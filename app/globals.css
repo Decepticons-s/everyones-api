@@ -1,0 +1,42 @@
+:root {
+  color-scheme: light;
+  background: #f7f2ea;
+  color: #231f20;
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+
+a {
+  color: inherit;
+}
+
+main {
+  min-height: 100vh;
+  padding: 48px;
+}
+
+.shell {
+  margin: 0 auto;
+  max-width: 960px;
+  border: 1px solid #e0d8cc;
+  border-radius: 24px;
+  background: #fffaf3;
+  padding: 32px;
+  box-shadow: 0 20px 60px rgb(35 31 32 / 8%);
+}
+
+.eyebrow {
+  color: #8a6f4d;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
