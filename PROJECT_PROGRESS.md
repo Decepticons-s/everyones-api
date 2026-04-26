@@ -436,12 +436,12 @@ Review/debug 结论：
 
 ## 当前下一步
 
-提交第 8 切片；提交后选择是否进入 manual health refresh admin endpoint slice。
+选择是否进入 manual health refresh admin endpoint slice。
 
 建议优先级：
 
-1. 提交第 8 切片，排除 `.gitignore` 和 `.claude/scheduled_tasks.lock`。
-2. 后续在同一 admin guard/handler pattern 下实现 manual health refresh admin endpoint。
+1. 在已建立 admin guard/handler pattern 基础上，实现 manual health refresh admin endpoint。
+2. 该 slice 仍属于 admin endpoint 权限边界，需要先明确批准 scope 后再实现。
 3. 暂不建议直接做 streaming；先补 supplier account 运维闭环和安全触发入口。
 
 注意：`.gitignore` 仍有会话前既有工作区修改，`.claude/scheduled_tasks.lock` 未跟踪；二者都不属于已提交切片，后续提交前需继续排除。
