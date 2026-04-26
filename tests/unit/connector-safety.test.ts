@@ -1,0 +1,75 @@
+import { describe, expect, test } from 'vitest'
+
+import { assertPublicSidecarPath, assertSafeConnectorAuthorizationUrl, redactConnectorSecrets } from '@/modules/connector/connector-safety'
+
+describe('connector safety', () => {
+  test('redacts raw connector secrets recursively without mutating input', () => {
+    const metadata = Object.freeze({
+      requestId: 'request-1',
+      accessToken: 'raw-access-token',
+      nested: Object.freeze({ refreshToken: 'raw-refresh-token', account: 'safe-label' }),
+      headers: Object.freeze({ authorization: 'Bearer raw-token', cookie: 'session=raw-cookie' }),
+    })
+
+    const redacted = redactConnectorSecrets(metadata)
+
+    expect(redacted).toEqual({
+      requestId: 'request-1',
+      accessToken: '[redacted]',
+      nested: { refreshToken: '[redacted]', account: 'safe-label' },
+      headers: { authorization: '[redacted]', cookie: '[redacted]' },
+    })
+    expect(metadata.nested.refreshToken).toBe('raw-refresh-token')
+  })
+
+  test('redacts secret arrays and unsupported metadata values', () => {
+    expect(redactConnectorSecrets([{ apiKey: 'raw-api-key' }, undefined])).toEqual([{ apiKey: '[redacted]' }, null])
+  })
+
+  test('blocks public exposure of CLIProxyAPI management endpoints', () => {
+    expect(() => assertPublicSidecarPath('/v1/chat/completions')).not.toThrow()
+    expect(() => assertPublicSidecarPath('/api/management/oauth/callback')).toThrow('cliproxy_management_endpoint_not_public')
+    expect(() => assertPublicSidecarPath('/api/management%2foauth/callback')).toThrow('cliproxy_management_endpoint_not_public')
+    expect(() => assertPublicSidecarPath('/api%252fmanagement/oauth')).toThrow('cliproxy_management_endpoint_not_public')
+    expect(() => assertPublicSidecarPath('/api%25252525252Fmanagement/oauth')).toThrow('cliproxy_management_endpoint_not_public')
+    expect(() => assertPublicSidecarPath('/API/management/oauth')).toThrow('cliproxy_management_endpoint_not_public')
+    expect(() => assertPublicSidecarPath('/%2fapi/management/oauth/callback')).toThrow('cliproxy_management_endpoint_not_public')
+    expect(() => assertPublicSidecarPath('//api/management/oauth/callback')).toThrow('cliproxy_management_endpoint_not_public')
+    expect(() => assertPublicSidecarPath('/%2e%2e%2fapi%2fmanagement')).toThrow('cliproxy_management_endpoint_not_public')
+    expect(() => assertPublicSidecarPath('/api/management/../oauth')).toThrow('cliproxy_management_endpoint_not_public')
+    expect(() => assertPublicSidecarPath('/api/management%2f..%2foauth')).toThrow('cliproxy_management_endpoint_not_public')
+    expect(() => assertPublicSidecarPath('/api%5cmanagement')).toThrow('cliproxy_management_endpoint_not_public')
+    expect(() => assertPublicSidecarPath('/dashboard/config')).toThrow('cliproxy_management_endpoint_not_public')
+    expect(() => assertPublicSidecarPath('/%2fdashboard/config')).toThrow('cliproxy_management_endpoint_not_public')
+    expect(() => assertPublicSidecarPath('/dashboard?tab=config')).toThrow('cliproxy_management_endpoint_not_public')
+    expect(() => assertPublicSidecarPath('/api/management#oauth')).toThrow('cliproxy_management_endpoint_not_public')
+  })
+
+  test('allows only configured supplier connector authorization URLs', () => {
+    const policy = Object.freeze({ allowedHttpsHosts: Object.freeze([' CONNECT.EXAMPLE.COM ']), allowLocalHttp: true })
+
+    expect(() => assertSafeConnectorAuthorizationUrl('https://connect.example.com/oauth', policy)).not.toThrow()
+    expect(() => assertSafeConnectorAuthorizationUrl('HTTPS://CONNECT.EXAMPLE.COM/oauth', policy)).not.toThrow()
+    expect(() => assertSafeConnectorAuthorizationUrl('http://localhost:3010/oauth', policy)).not.toThrow()
+    expect(() => assertSafeConnectorAuthorizationUrl('not a url', policy)).toThrow('supplier_connector_authorization_url_not_allowed')
+    expect(() => assertSafeConnectorAuthorizationUrl('https://evil.example.com/oauth', policy)).toThrow(
+      'supplier_connector_authorization_url_not_allowed',
+    )
+    expect(() => assertSafeConnectorAuthorizationUrl('mock://cliproxy/connect/openai', policy)).toThrow(
+      'supplier_connector_authorization_url_not_allowed',
+    )
+    expect(() => assertSafeConnectorAuthorizationUrl('javascript:alert(1)', policy)).toThrow('supplier_connector_authorization_url_not_allowed')
+    expect(() => assertSafeConnectorAuthorizationUrl('http://evil.example.com/oauth', policy)).toThrow(
+      'supplier_connector_authorization_url_not_allowed',
+    )
+  })
+
+  test('requires HTTPS when local authorization URLs are disabled', () => {
+    const policy = Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: false })
+
+    expect(() => assertSafeConnectorAuthorizationUrl('https://connect.example.com/oauth', policy)).not.toThrow()
+    expect(() => assertSafeConnectorAuthorizationUrl('http://localhost:3010/oauth', policy)).toThrow(
+      'supplier_connector_authorization_url_not_allowed',
+    )
+  })
+})

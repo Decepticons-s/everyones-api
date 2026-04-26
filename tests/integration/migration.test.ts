@@ -11,7 +11,7 @@ async function createMigratedDatabase(): Promise<PGlite> {
 }
 
 describe('database migrations', () => {
-  test('creates Phase 1 baseline tables and migration state', async () => {
+  test('creates foundation and supplier connector spike tables with migration state', async () => {
     const database = await createMigratedDatabase()
 
     const result = await database.query<{ table_name: string }>(
@@ -28,6 +28,9 @@ ORDER BY table_name
       'model_catalog',
       'roles',
       'schema_migrations',
+      'supplier_accounts',
+      'supplier_connector_sessions',
+      'supplier_quota_policies',
       'user_roles',
       'users',
       'wallets',
@@ -46,7 +49,19 @@ ORDER BY indexname
     )
 
     expect(result.rows.map((row) => row.indexname)).toEqual(
-      expect.arrayContaining(['idx_audit_logs_actor_user_id', 'idx_audit_logs_created_at', 'idx_user_roles_role_id', 'idx_wallets_user_id']),
+      expect.arrayContaining([
+        'idx_audit_logs_actor_user_id',
+        'idx_audit_logs_created_at',
+        'idx_supplier_accounts_status_health_provider',
+        'idx_supplier_accounts_supplier_user_created',
+        'idx_supplier_accounts_supplier_user_role',
+        'idx_supplier_connector_sessions_account_fk',
+        'idx_supplier_connector_sessions_user_role',
+        'idx_supplier_connector_sessions_user_status',
+        'idx_supplier_quota_policies_account_status',
+        'idx_user_roles_role_id',
+        'idx_wallets_user_id',
+      ]),
     )
   })
 
@@ -63,7 +78,7 @@ ORDER BY indexname
     const database = new PGlite()
 
     const beforeApply = await checkMigrations(database as DatabaseClient)
-    expect(beforeApply.pendingMigrationIds).toEqual(['0001_phase_1_foundation'])
+    expect(beforeApply.pendingMigrationIds).toEqual(['0001_phase_1_foundation', '0002_supplier_connector_spike'])
 
     await applyMigrations(database as DatabaseClient)
 
