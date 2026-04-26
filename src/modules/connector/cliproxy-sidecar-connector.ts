@@ -2,6 +2,7 @@ import { z } from 'zod'
 
 import { assertPublicSidecarPath } from './connector-safety'
 import type {
+  CompleteConnectionRequest,
   CompleteConnectionResult,
   ConnectorStreamEvent,
   ExecuteStreamingRequest,
@@ -30,14 +31,25 @@ type CLIProxySidecarConnectorDependencies = Readonly<{
   fetch?: typeof fetch
 }>
 
+const connectorRefMaxLength = 512
+const accountLabelMaxLength = 256
+
 const startResponseSchema = z.strictObject({
   authorizationUrl: z.string().min(1),
   connectorSessionRef: z.string().min(1),
   expiresAt: z.string().datetime({ offset: true }),
 })
 
+const completeResponseSchema = z.strictObject({
+  connectorAccountRef: z.string().min(1).max(connectorRefMaxLength),
+  encryptedCredentialRef: z.string().min(1).max(connectorRefMaxLength),
+  accountLabel: z.string().min(1).max(accountLabelMaxLength),
+  connectedAt: z.string().datetime({ offset: true }),
+})
+
 const maxResponseBodyBytes = 64 * 1024
 const startPath = '/supplier-connections/start'
+const completePath = '/supplier-connections/complete'
 
 export function createCLIProxySidecarConnector(dependencies: CLIProxySidecarConnectorDependencies): SupplierConnector {
   const fetchImplementation = dependencies.fetch ?? fetch
@@ -45,7 +57,7 @@ export function createCLIProxySidecarConnector(dependencies: CLIProxySidecarConn
 
   return Object.freeze({
     startConnection: async (request): Promise<StartedConnectionResult> => startConnection(fetchImplementation, config, request),
-    completeConnection: async (): Promise<CompleteConnectionResult> => unsupportedConnectorResult(),
+    completeConnection: async (request): Promise<CompleteConnectionResult> => completeConnection(fetchImplementation, config, request),
     refreshHealth: async (): Promise<RefreshHealthResult> => unsupportedConnectorResult(),
     executeStreamingRequest: async function* (request: ExecuteStreamingRequest): AsyncIterable<ConnectorStreamEvent> {
       void request
@@ -85,6 +97,46 @@ async function startConnection(fetchImplementation: typeof fetch, config: CLIPro
     })
   } catch (error) {
     throw new Error('cliproxy_sidecar_start_failed', { cause: error })
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
+async function completeConnection(
+  fetchImplementation: typeof fetch,
+  config: CLIProxySidecarConfig,
+  request: CompleteConnectionRequest,
+): Promise<Extract<CompleteConnectionResult, { status: 'connected' }>> {
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), config.timeoutMs)
+
+  try {
+    const response = await fetchImplementation(new URL(completePath, config.baseUrl).toString(), {
+      method: 'POST',
+      headers: createHeaders(config),
+      body: JSON.stringify({ supplierUserId: request.supplierUserId, provider: request.provider, connectorSessionRef: request.connectorSessionRef }),
+      redirect: 'manual',
+      signal: controller.signal,
+    })
+
+    if (response.status < 200 || response.status >= 300) {
+      throw new Error('cliproxy_sidecar_complete_failed')
+    }
+
+    const body = await readBoundedResponseBody(response)
+    const parsedBody = completeResponseSchema.parse(JSON.parse(body))
+
+    return Object.freeze({
+      status: 'connected' as const,
+      provider: request.provider,
+      connectorType: 'cliproxy_sidecar' as const,
+      connectorAccountRef: parsedBody.connectorAccountRef,
+      encryptedCredentialRef: parsedBody.encryptedCredentialRef,
+      accountLabel: parsedBody.accountLabel,
+      connectedAt: parsedBody.connectedAt,
+    })
+  } catch (error) {
+    throw new Error('cliproxy_sidecar_complete_failed', { cause: error })
   } finally {
     clearTimeout(timeout)
   }

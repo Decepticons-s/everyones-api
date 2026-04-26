@@ -79,13 +79,9 @@ describe('CLIProxy sidecar connector', () => {
     ).toThrow('cliproxy_sidecar_config_invalid')
   })
 
-  test('returns unavailable for unsupported completion and health contracts', async () => {
+  test('returns unavailable for unsupported health contracts', async () => {
     const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: vi.fn() })
 
-    await expect(connector.completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'sidecar-session-1' })).resolves.toEqual({
-      status: 'unavailable',
-      reason: 'supplier_connector_not_configured',
-    })
     await expect(connector.refreshHealth({ supplierAccountId: 'supplier-account-1', connectorAccountRef: 'connector-account-1', provider: 'openai' })).resolves.toEqual({
       status: 'unavailable',
       reason: 'supplier_connector_not_configured',
@@ -160,6 +156,126 @@ describe('CLIProxy sidecar connector', () => {
         headers: expect.objectContaining({ authorization: 'Bearer sidecar-secret-token' }),
       }),
     )
+  })
+
+  test('completes a sidecar connection and normalizes the result shape', async () => {
+    const fetchMock = vi.fn(async () =>
+      createJsonResponse({
+        connectorAccountRef: 'sidecar-account-1',
+        encryptedCredentialRef: 'kms://credential-ref-1',
+        accountLabel: 'Production OpenAI',
+        connectedAt: '2026-04-25T00:00:00.000Z',
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
+
+    await expect(
+      connector.completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'sidecar-session-1' }),
+    ).resolves.toEqual({
+      status: 'connected',
+      provider: 'openai',
+      connectorType: 'cliproxy_sidecar',
+      connectorAccountRef: 'sidecar-account-1',
+      encryptedCredentialRef: 'kms://credential-ref-1',
+      accountLabel: 'Production OpenAI',
+      connectedAt: '2026-04-25T00:00:00.000Z',
+    })
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:4010/supplier-connections/complete',
+      expect.objectContaining({
+        method: 'POST',
+        redirect: 'manual',
+        body: JSON.stringify({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'sidecar-session-1' }),
+        headers: expect.objectContaining({ accept: 'application/json', 'content-type': 'application/json' }),
+      }),
+    )
+  })
+
+  test('sends configured bearer token for completion requests', async () => {
+    const fetchMock = vi.fn(async () =>
+      createJsonResponse({
+        connectorAccountRef: 'sidecar-account-1',
+        encryptedCredentialRef: 'kms://credential-ref-1',
+        accountLabel: 'Production OpenAI',
+        connectedAt: '2026-04-25T00:00:00.000Z',
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({ ...sidecarConfig, bearerToken: 'sidecar-secret-token' }),
+      fetch: fetchMock,
+    })
+
+    await connector.completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'sidecar-session-1' })
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        headers: expect.objectContaining({ authorization: 'Bearer sidecar-secret-token' }),
+      }),
+    )
+  })
+
+  test.each([
+    ['non-2xx response', async () => createTextResponse({ status: 500, body: 'token=raw-secret' })],
+    ['redirect response', async () => createTextResponse({ status: 302, body: '', headers: { location: 'https://evil.example.com/oauth' } })],
+    ['invalid JSON', async () => createTextResponse({ status: 200, body: '{', headers: { 'content-type': 'application/json' } })],
+    ['schema mismatch', async () => createJsonResponse({ connectorAccountRef: 'sidecar-account-1' })],
+    [
+      'unexpected keys',
+      async () =>
+        createJsonResponse({
+          connectorAccountRef: 'sidecar-account-1',
+          encryptedCredentialRef: 'kms://credential-ref-1',
+          accountLabel: 'Production OpenAI',
+          connectedAt: '2026-04-25T00:00:00.000Z',
+          accessToken: 'raw-secret',
+        }),
+    ],
+    [
+      'field length overflow',
+      async () =>
+        createJsonResponse({
+          connectorAccountRef: 'x'.repeat(513),
+          encryptedCredentialRef: 'kms://credential-ref-1',
+          accountLabel: 'Production OpenAI',
+          connectedAt: '2026-04-25T00:00:00.000Z',
+        }),
+    ],
+    ['oversized body', async () => createTextResponse({ status: 200, body: JSON.stringify({ data: 'x'.repeat(70_000) }) })],
+  ])('fails closed for completion %s', async (_name, responseFactory) => {
+    const fetchMock = vi.fn(responseFactory)
+    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
+
+    await expect(connector.completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'sidecar-session-1' })).rejects.toThrow(
+      'cliproxy_sidecar_complete_failed',
+    )
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  test('fails closed when the completion request times out', async () => {
+    const fetchMock = vi.fn(
+      (_input: string | URL | Request, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')))
+        }),
+    )
+    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
+
+    await expect(connector.completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'sidecar-session-1' })).rejects.toThrow(
+      'cliproxy_sidecar_complete_failed',
+    )
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  test('does not leak configured bearer token or sidecar body when completion fails', async () => {
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({ ...sidecarConfig, bearerToken: 'sidecar-secret-token' }),
+      fetch: vi.fn(async () => createTextResponse({ status: 500, body: 'sidecar-secret-token raw-body-secret' })),
+    })
+
+    await expect(
+      connector.completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'sidecar-session-1' }),
+    ).rejects.not.toThrow(/sidecar-secret-token|raw-body-secret/)
   })
 
   test('does not leak configured bearer token when sidecar fails', async () => {

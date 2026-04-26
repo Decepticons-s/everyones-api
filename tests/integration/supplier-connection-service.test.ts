@@ -72,6 +72,130 @@ describe('supplier connection service', () => {
     expect(sessions.rows[0]).toEqual({ connector_type: 'cliproxy_sidecar', status: 'pending' })
   })
 
+  test('finalizes a DB account through CLIProxy sidecar completion without exposing connector refs', async () => {
+    const database = await createMigratedDatabase()
+    await createSupplierUser(database)
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({
+        baseUrl: 'http://127.0.0.1:4010',
+        timeoutMs: 50,
+        authorizationUrlAllowlist: Object.freeze([
+          Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth' }),
+        ]),
+      }),
+      fetch: async (input) => {
+        const url = String(input)
+
+        if (url.endsWith('/supplier-connections/complete')) {
+          return new Response(
+            JSON.stringify({
+              connectorAccountRef: 'sidecar-account-1',
+              encryptedCredentialRef: 'kms://credential-ref-1',
+              accountLabel: 'Production OpenAI',
+              connectedAt: '2026-04-25T00:00:00.000Z',
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+
+        return new Response(
+          JSON.stringify({
+            authorizationUrl: 'https://connect.example.com/oauth/start?state=abc',
+            connectorSessionRef: 'sidecar-session-complete-1',
+            expiresAt: '2099-01-01T00:15:00.000Z',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      },
+    })
+    const service = createSupplierService({
+      repository: createSupplierRepository(database as DatabaseClient),
+      connector,
+      authorizationUrlPolicy: Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: false }),
+    })
+
+    const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
+    const completed = await service.completeConnection({
+      supplierUserId: '10000000-0000-0000-0000-000000000301',
+      provider: 'openai',
+      connectorSessionRef: started.connectorSessionRef,
+    })
+    const sessions = await database.query<{ status: string }>(
+      'SELECT status FROM supplier_connector_sessions WHERE connector_session_ref = $1',
+      [started.connectorSessionRef],
+    )
+    const accounts = await database.query<{ connector_account_ref: string; encrypted_credential_ref: string | null }>(
+      'SELECT connector_account_ref, encrypted_credential_ref FROM supplier_accounts WHERE id = $1',
+      [completed.account.id],
+    )
+
+    expect(completed.account).toMatchObject({
+      supplierUserId: '10000000-0000-0000-0000-000000000301',
+      provider: 'openai',
+      accountLabel: 'Production OpenAI',
+      connectorType: 'cliproxy_sidecar',
+      status: 'connected',
+      healthState: 'unknown',
+    })
+    expect(JSON.stringify(completed.account)).not.toMatch(/encryptedCredentialRef|connectorAccountRef|kms:\/\//i)
+    expect(sessions.rows[0]).toEqual({ status: 'completed' })
+    expect(accounts.rows[0]).toEqual({ connector_account_ref: 'sidecar-account-1', encrypted_credential_ref: 'kms://credential-ref-1' })
+  })
+
+  test('marks a reserved CLIProxy sidecar session failed and redacts completion errors', async () => {
+    const database = await createMigratedDatabase()
+    await createSupplierUser(database)
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({
+        baseUrl: 'http://127.0.0.1:4010',
+        timeoutMs: 50,
+        authorizationUrlAllowlist: Object.freeze([
+          Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth' }),
+        ]),
+        bearerToken: 'sidecar-secret-token',
+      }),
+      fetch: async (input) => {
+        const url = String(input)
+
+        if (url.endsWith('/supplier-connections/complete')) {
+          return new Response('sidecar-secret-token raw-sidecar-body', { status: 500 })
+        }
+
+        return new Response(
+          JSON.stringify({
+            authorizationUrl: 'https://connect.example.com/oauth/start?state=abc',
+            connectorSessionRef: 'sidecar-session-failure-1',
+            expiresAt: '2099-01-01T00:15:00.000Z',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      },
+    })
+    const service = createSupplierService({
+      repository: createSupplierRepository(database as DatabaseClient),
+      connector,
+      authorizationUrlPolicy: Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: false }),
+    })
+
+    const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
+
+    const completePromise = service.completeConnection({
+      supplierUserId: '10000000-0000-0000-0000-000000000301',
+      provider: 'openai',
+      connectorSessionRef: started.connectorSessionRef,
+    })
+
+    await expect(completePromise).rejects.toThrow('supplier_connector_operation_failed')
+    await expect(completePromise).rejects.not.toThrow(/sidecar-secret-token|raw-sidecar-body|cliproxy_sidecar_complete_failed/)
+
+    const sessions = await database.query<{ status: string }>(
+      'SELECT status FROM supplier_connector_sessions WHERE connector_session_ref = $1',
+      [started.connectorSessionRef],
+    )
+
+    expect(sessions.rows[0]).toEqual({ status: 'failed' })
+  })
+
   test('records a pending connector session and connected supplier account through mocked sidecar flow', async () => {
     const database = await createMigratedDatabase()
     await createSupplierUser(database)
