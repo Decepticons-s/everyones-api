@@ -135,7 +135,9 @@ Review/debug 结论：
 
 ### 4. Completion unknown / reconcile production-enablement slice
 
-状态：review/debug 复验通过，建议提交
+状态：已提交
+
+Commit：`2b5678b feat: add completion unknown reconciliation flow`
 
 完成内容：
 
@@ -157,6 +159,7 @@ Review/debug 结论：
 - `npm test` 通过，26 files / 162 tests。
 - `npm run typecheck` 通过。
 - `npm run lint` 通过。
+- 提交前 checks：`npm test`、`npm run typecheck`、`npm run lint` 均通过。
 
 测试新增覆盖：
 
@@ -195,20 +198,65 @@ Review/debug 结论：
 - Sidecar 返回的 `connectedAt` 会被校验，但持久化时 DB finalization time 仍是 source of truth。
 - 过期 pending sessions 目前依赖 reservation/finalization guards；后续 UX 可能需要 cleanup/status job。
 
+## 进行中
+
+### 5. Manual reconcile service trigger
+
+状态：review 通过，待排除 `.gitignore` 后提交
+
+目标：
+
+- 为 `completion_unknown` 增加最小手动 reconcile 触发入口，让 recovery path 可被后续 admin/API/job 调用。
+- 当前项目没有成熟 `/api/admin` route-level guard，因此本切片不暴露 public HTTP endpoint。
+
+批准 scope：
+
+- 新增 internal service method `reconcileConnectionCompletionBySessionId({ connectorSessionId })` 或等价命名。
+- 请求只接受 internal `connectorSessionId`，不得接受 `connectorSessionRef`、`supplierUserId`、`provider`、`connectorAccountRef`、`encryptedCredentialRef`。
+- 新增 repository reserve-by-id 方法，只允许 `completion_unknown` 且 `expires_at > NOW()` 的 session 进入 reconcile reservation。
+- service 从 session record 派生 `supplierUserId`、`provider`、`connectorSessionRef`，复用既有 `completeReservedConnection(...)` / equivalent logic。
+- successful manual reconcile：`completion_unknown` -> `completed`。
+- ambiguous failure：保持 `completion_unknown`。
+- non-unknown session：拒绝，且 connector 不应被调用。
+- 每次手动触发最多一次 connector completion call；不做 automatic retry loop。
+- 返回 safe `SupplierAccountView`，不泄露 connector refs、credential refs、sidecar body、bearer token、reservation token 或 session internals。
+
+本切片不做：
+
+- 不新增 public `/api` endpoint。
+- 不新增 `/admin/internal` endpoint。
+- 不做 scheduler/job framework。
+- 不做 supplier dashboard、streaming、cleanup/revoke endpoint。
+- 不做 broad service/repository refactor。
+
+实现进展：
+
+- 已新增 `SupplierService.reconcileConnectionCompletionBySessionId({ connectorSessionId })`。
+- 已新增 `SupplierRepository.reserveUnknownConnectorSessionById(connectorSessionId)`。
+- 已补 unit/integration 覆盖 service derive behavior、non-unknown no connector call、ambiguous remains unknown、success completes、redaction 和 no automatic retry。
+
+验证：
+
+- `npm test -- tests/unit/supplier-service.test.ts` 通过，28 tests。
+- `npm test -- tests/integration/supplier-connection-service.test.ts` 通过，23 tests。
+- `npm test` 通过，26 files / 170 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
 ## 当前下一步
 
-准备提交第 4 切片。
+准备提交第 5 切片。
 
 提交前确认：
 
-- 不要包含 `.gitignore` 的会话前既有修改，除非用户确认它属于本切片。
-- 包含第 4 切片相关代码、测试和 `PROJECT_PROGRESS.md`。
+- 排除 `.gitignore`；它是会话前既有工作区修改，不属于本切片。
+- 包含第 5 切片相关代码、测试和 `PROJECT_PROGRESS.md`。
 - 提交前再跑 `npm test`、`npm run typecheck`、`npm run lint`。
 
 建议 commit message：
 
 ```text
-feat: add completion unknown reconciliation flow
+feat: add manual completion reconcile trigger
 ```
 
 提交后回报 commit hash、included files、checks。

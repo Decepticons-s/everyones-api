@@ -27,10 +27,15 @@ export type RefreshSupplierHealthRequest = Readonly<{
   supplierAccountId: string
 }>
 
+export type ReconcileConnectionCompletionBySessionIdRequest = Readonly<{
+  connectorSessionId: string
+}>
+
 export type SupplierService = Readonly<{
   startConnection: (request: StartConnectionRequest) => Promise<StartedConnectionResult>
   completeConnection: (request: CompleteSupplierConnectionRequest) => Promise<Readonly<{ account: SupplierAccountView }>>
   reconcileConnectionCompletion: (request: CompleteSupplierConnectionRequest) => Promise<Readonly<{ account: SupplierAccountView }>>
+  reconcileConnectionCompletionBySessionId: (request: ReconcileConnectionCompletionBySessionIdRequest) => Promise<Readonly<{ account: SupplierAccountView }>>
   refreshHealth: (request: RefreshSupplierHealthRequest) => Promise<Extract<RefreshHealthResult, { status: 'checked' }>>
   listAccountViews: (supplierUserId: string) => Promise<readonly SupplierAccountView[]>
 }>
@@ -45,6 +50,8 @@ const defaultAuthorizationUrlPolicy = Object.freeze({
   allowedHttpsHosts: Object.freeze([]),
   allowLocalHttp: false,
 })
+
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const allowedTransitions: Readonly<Record<SupplierAccountStatus, readonly SupplierAccountStatus[]>> = Object.freeze({
   pending_connection: transitionTargets('connected', 'disabled', 'revoked', 'error'),
@@ -99,6 +106,21 @@ export function createSupplierService(dependencies: SupplierServiceDependencies)
       const session = await dependencies.repository.reserveUnknownConnectorSession(request.connectorSessionRef, request.supplierUserId, request.provider)
 
       return completeReservedConnection(dependencies.repository, dependencies.connector, request, session)
+    },
+    reconcileConnectionCompletionBySessionId: async (request) => {
+      assertValidConnectorSessionId(request.connectorSessionId)
+      const session = await dependencies.repository.reserveUnknownConnectorSessionById(request.connectorSessionId)
+
+      return completeReservedConnection(
+        dependencies.repository,
+        dependencies.connector,
+        {
+          supplierUserId: session.supplierUserId,
+          provider: session.provider,
+          connectorSessionRef: session.connectorSessionRef,
+        },
+        session,
+      )
     },
     refreshHealth: async (request) => {
       const account = await dependencies.repository.findSupplierAccountById(request.supplierAccountId)
@@ -280,6 +302,12 @@ function requireCompletionReservationToken(completionReservationToken: string | 
 
 function transitionTargets(...targets: readonly SupplierAccountStatus[]): readonly SupplierAccountStatus[] {
   return Object.freeze([...targets])
+}
+
+function assertValidConnectorSessionId(connectorSessionId: string): void {
+  if (!uuidPattern.test(connectorSessionId)) {
+    throw new Error('supplier_connector_session_not_found')
+  }
 }
 
 export function assertSupplierStatusTransition(from: SupplierAccountStatus, to: SupplierAccountStatus): void {

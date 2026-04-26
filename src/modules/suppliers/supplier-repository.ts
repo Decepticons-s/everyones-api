@@ -81,6 +81,7 @@ export type SupplierRepository = Readonly<{
   createConnectorSession: (input: CreateConnectorSessionInput) => Promise<SupplierConnectorSessionRecord>
   reserveConnectorSession: (connectorSessionRef: string, supplierUserId: string, provider: 'openai') => Promise<SupplierConnectorSessionRecord>
   reserveUnknownConnectorSession: (connectorSessionRef: string, supplierUserId: string, provider: 'openai') => Promise<SupplierConnectorSessionRecord>
+  reserveUnknownConnectorSessionById: (connectorSessionId: string) => Promise<SupplierConnectorSessionRecord>
   markConnectorSessionCompletionUnknown: (connectorSessionId: string, completionReservationToken: string) => Promise<void>
   failConnectorSession: (connectorSessionId: string, completionReservationToken: string) => Promise<void>
   finalizeConnection: (input: FinalizeConnectionInput) => Promise<SupplierAccountRecord>
@@ -190,6 +191,36 @@ WHERE id = (
 RETURNING *
 `,
         [connectorSessionRef, supplierUserId, provider, completionReservationToken],
+      )
+      const row = result.rows[0]
+
+      if (!row) {
+        throw new Error('supplier_connector_session_not_found')
+      }
+
+      return mapConnectorSessionRow(row)
+    },
+    reserveUnknownConnectorSessionById: async (connectorSessionId) => {
+      const completionReservationToken = crypto.randomUUID()
+      const result = await client.query<SupplierConnectorSessionRow>(
+        `
+UPDATE supplier_connector_sessions
+SET
+  status = 'completing',
+  completion_reservation_token = $2,
+  completion_reserved_until = NOW() + INTERVAL '5 minutes',
+  updated_at = NOW()
+WHERE id = (
+  SELECT id
+  FROM supplier_connector_sessions
+  WHERE id = $1
+    AND status = 'completion_unknown'
+    AND expires_at > NOW()
+  FOR UPDATE
+)
+RETURNING *
+`,
+        [connectorSessionId, completionReservationToken],
       )
       const row = result.rows[0]
 

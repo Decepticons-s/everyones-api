@@ -7,12 +7,13 @@ import {
   assertSupplierStatusTransition,
   createSupplierService,
   toSupplierAccountView,
+  type ReconcileConnectionCompletionBySessionIdRequest,
   type SupplierAccountRecord,
 } from '@/modules/suppliers/supplier-service'
 
 const baseSupplierAccount: SupplierAccountRecord = Object.freeze({
   id: 'supplier-account-1',
-  connectorSessionId: 'connector-session-1',
+  connectorSessionId: '40000000-0000-0000-0000-000000000001',
   supplierUserId: 'supplier-user-1',
   provider: 'openai',
   accountLabel: 'Primary authorized account',
@@ -36,7 +37,7 @@ function createRepository(overrides: Partial<SupplierRepository> = Object.freeze
     assertSupplierUserCanConnect: async () => undefined,
     createConnectorSession: async () =>
       Object.freeze({
-        id: 'connector-session-1',
+        id: '40000000-0000-0000-0000-000000000001',
         supplierUserId: 'supplier-user-1',
         provider: 'openai' as const,
         connectorType: 'mock' as const,
@@ -52,7 +53,7 @@ function createRepository(overrides: Partial<SupplierRepository> = Object.freeze
       }),
     reserveConnectorSession: async () =>
       Object.freeze({
-        id: 'connector-session-1',
+        id: '40000000-0000-0000-0000-000000000001',
         supplierUserId: 'supplier-user-1',
         provider: 'openai' as const,
         connectorType: 'mock' as const,
@@ -68,7 +69,23 @@ function createRepository(overrides: Partial<SupplierRepository> = Object.freeze
       }),
     reserveUnknownConnectorSession: async () =>
       Object.freeze({
-        id: 'connector-session-1',
+        id: '40000000-0000-0000-0000-000000000001',
+        supplierUserId: 'supplier-user-1',
+        provider: 'openai' as const,
+        connectorType: 'mock' as const,
+        connectorSessionRef: 'connector-session-ref-1',
+        authorizationUrl: 'http://localhost:3010/mock/cliproxy/connect/openai',
+        status: 'completing' as const,
+        expiresAt: '2099-01-01T00:00:00.000Z',
+        createdAt: '2026-04-25T00:00:00.000Z',
+        updatedAt: '2026-04-25T00:00:00.000Z',
+        completionReservationToken: 'reservation-token-1',
+        completionReservedUntil: null,
+        completedAt: null,
+      }),
+    reserveUnknownConnectorSessionById: async () =>
+      Object.freeze({
+        id: '40000000-0000-0000-0000-000000000001',
         supplierUserId: 'supplier-user-1',
         provider: 'openai' as const,
         connectorType: 'mock' as const,
@@ -132,6 +149,12 @@ function createConnector(overrides: Partial<SupplierConnector> = Object.freeze({
 }
 
 describe('supplier service', () => {
+  test('session-id reconcile request only accepts the internal session id', () => {
+    const request = { connectorSessionId: '40000000-0000-0000-0000-000000000001' } satisfies ReconcileConnectionCompletionBySessionIdRequest
+
+    expect(Object.keys(request)).toEqual(['connectorSessionId'])
+  })
+
   test('allows the expected connection and health-check status path', () => {
     expect(() => assertSupplierStatusTransition('pending_connection', 'connected')).not.toThrow()
     expect(() => assertSupplierStatusTransition('connected', 'health_checking')).not.toThrow()
@@ -277,7 +300,7 @@ describe('supplier service', () => {
     await expect(
       service.completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'connector-session-ref-1' }),
     ).rejects.toThrow('supplier_connector_operation_failed')
-    expect(failedSessionId).toBe('connector-session-1')
+    expect(failedSessionId).toBe('40000000-0000-0000-0000-000000000001')
     expect(unknownSessionId).toBeNull()
   })
 
@@ -303,7 +326,7 @@ describe('supplier service', () => {
     await expect(
       service.completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'connector-session-ref-1' }),
     ).rejects.toThrow('supplier_connector_operation_failed')
-    expect(unknownSessionId).toBe('connector-session-1')
+    expect(unknownSessionId).toBe('40000000-0000-0000-0000-000000000001')
     expect(failedSessionId).toBeNull()
   })
 
@@ -329,7 +352,7 @@ describe('supplier service', () => {
 
     await expect(completion).rejects.toThrow('supplier_connector_operation_failed')
     await expect(completion).rejects.not.toThrow(/sidecar-account-1|kms:\/\/credential-ref-1|connectorAccountRef|encryptedCredentialRef/)
-    expect(unknownSessionId).toBe('connector-session-1')
+    expect(unknownSessionId).toBe('40000000-0000-0000-0000-000000000001')
     expect(failedSessionId).toBeNull()
   })
 
@@ -340,7 +363,7 @@ describe('supplier service', () => {
         reserveUnknownConnectorSession: async () => {
           reservedUnknown = true
           return Object.freeze({
-            id: 'connector-session-1',
+            id: '40000000-0000-0000-0000-000000000001',
             supplierUserId: 'supplier-user-1',
             provider: 'openai' as const,
             connectorType: 'mock' as const,
@@ -387,7 +410,144 @@ describe('supplier service', () => {
     await expect(
       service.reconcileConnectionCompletion({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'connector-session-ref-1' }),
     ).rejects.toThrow('supplier_connector_operation_failed')
-    expect(unknownSessionId).toBe('connector-session-1')
+    expect(unknownSessionId).toBe('40000000-0000-0000-0000-000000000001')
+    expect(failedSessionId).toBeNull()
+  })
+
+  test('reconciles completion_unknown by session id using derived session fields', async () => {
+    let reservedConnectorSessionId: string | null = null
+    let completionRequest: Parameters<SupplierConnector['completeConnection']>[0] | null = null
+    const service = createSupplierService({
+      repository: createRepository({
+        reserveUnknownConnectorSessionById: async (connectorSessionId) => {
+          reservedConnectorSessionId = connectorSessionId
+          return Object.freeze({
+            id: '40000000-0000-0000-0000-000000000001',
+            supplierUserId: 'derived-supplier-user-1',
+            provider: 'openai' as const,
+            connectorType: 'mock' as const,
+            connectorSessionRef: 'derived-connector-session-ref-1',
+            authorizationUrl: 'http://localhost:3010/mock/cliproxy/connect/openai',
+            status: 'completing' as const,
+            expiresAt: '2099-01-01T00:00:00.000Z',
+            createdAt: '2026-04-25T00:00:00.000Z',
+            updatedAt: '2026-04-25T00:00:00.000Z',
+            completionReservationToken: 'reconcile-reservation-token-1',
+            completionReservedUntil: null,
+            completedAt: null,
+          })
+        },
+        finalizeConnection: async (input) =>
+          Object.freeze({
+            ...baseSupplierAccount,
+            supplierUserId: input.account.supplierUserId,
+            connectorSessionId: input.connectorSessionId,
+            accountLabel: input.account.accountLabel,
+            connectorAccountRef: input.account.connectorAccountRef,
+            encryptedCredentialRef: input.account.encryptedCredentialRef,
+          }),
+      }),
+      connector: createConnector({
+        completeConnection: async (request) => {
+          completionRequest = request
+          return Object.freeze({
+            status: 'connected' as const,
+            provider: 'openai' as const,
+            connectorType: 'cliproxy_sidecar' as const,
+            connectorAccountRef: 'secret-sidecar-account-by-id',
+            encryptedCredentialRef: 'kms://secret-credential-by-id',
+            accountLabel: 'Manual Reconciled Account',
+            connectedAt: '2026-04-25T00:00:00.000Z',
+          })
+        },
+      }),
+    })
+
+    const reconciled = await service.reconcileConnectionCompletionBySessionId({ connectorSessionId: '40000000-0000-0000-0000-000000000001' })
+
+    expect(reservedConnectorSessionId).toBe('40000000-0000-0000-0000-000000000001')
+    expect(completionRequest).toEqual({
+      supplierUserId: 'derived-supplier-user-1',
+      provider: 'openai',
+      connectorSessionRef: 'derived-connector-session-ref-1',
+    })
+    expect(reconciled.account).toMatchObject({ supplierUserId: 'derived-supplier-user-1', accountLabel: 'Manual Reconciled Account' })
+    expect(JSON.stringify(reconciled.account)).not.toMatch(/secret-sidecar-account-by-id|kms:\/\/secret-credential-by-id|connectorAccountRef|encryptedCredentialRef|derived-connector-session-ref-1/)
+  })
+
+  test('does not query repository or call connector completion for malformed session ids', async () => {
+    let reserveByIdCallCount = 0
+    let completeConnectionCallCount = 0
+    const service = createSupplierService({
+      repository: createRepository({
+        reserveUnknownConnectorSessionById: async () => {
+          reserveByIdCallCount += 1
+          throw new Error('repository_should_not_be_called')
+        },
+      }),
+      connector: createConnector({
+        completeConnection: async () => {
+          completeConnectionCallCount += 1
+          throw new Error('connector_should_not_be_called')
+        },
+      }),
+    })
+
+    await expect(service.reconcileConnectionCompletionBySessionId({ connectorSessionId: 'not-a-session-id' })).rejects.toThrow(
+      'supplier_connector_session_not_found',
+    )
+    expect(reserveByIdCallCount).toBe(0)
+    expect(completeConnectionCallCount).toBe(0)
+  })
+
+  test('does not call connector completion when session id is not reservable', async () => {
+    let completeConnectionCallCount = 0
+    const service = createSupplierService({
+      repository: createRepository({
+        reserveUnknownConnectorSessionById: async () => {
+          throw new Error('supplier_connector_session_not_found')
+        },
+      }),
+      connector: createConnector({
+        completeConnection: async () => {
+          completeConnectionCallCount += 1
+          throw new Error('connector_should_not_be_called')
+        },
+      }),
+    })
+
+    await expect(service.reconcileConnectionCompletionBySessionId({ connectorSessionId: '40000000-0000-0000-0000-000000000001' })).rejects.toThrow(
+      'supplier_connector_session_not_found',
+    )
+    expect(completeConnectionCallCount).toBe(0)
+  })
+
+  test('keeps session-id reconcile ambiguity in completion_unknown and calls connector once', async () => {
+    let failedSessionId: string | null = null
+    let unknownSessionId: string | null = null
+    let completeConnectionCallCount = 0
+    const service = createSupplierService({
+      repository: createRepository({
+        markConnectorSessionCompletionUnknown: async (connectorSessionId) => {
+          unknownSessionId = connectorSessionId
+        },
+        failConnectorSession: async (connectorSessionId) => {
+          failedSessionId = connectorSessionId
+        },
+      }),
+      connector: createConnector({
+        completeConnection: async () => {
+          completeConnectionCallCount += 1
+          throw new ConnectorCompletionUnknownError()
+        },
+      }),
+    })
+
+    await expect(service.reconcileConnectionCompletionBySessionId({ connectorSessionId: '40000000-0000-0000-0000-000000000001' })).rejects.toThrow(
+      'supplier_connector_operation_failed',
+    )
+    expect(completeConnectionCallCount).toBe(1)
+    expect(unknownSessionId).toBe('40000000-0000-0000-0000-000000000001')
     expect(failedSessionId).toBeNull()
   })
 

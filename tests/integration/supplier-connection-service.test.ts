@@ -636,6 +636,100 @@ WHERE id = $1
     expect(sessions.rows[0]).toEqual({ status: 'completed' })
   })
 
+  test('manually reconciles a completion_unknown session by internal session id', async () => {
+    const database = await createMigratedDatabase()
+    await createSupplierUser(database)
+    let completeConnectionCallCount = 0
+    const connector = Object.freeze({
+      ...createMockSupplierConnector(),
+      completeConnection: async () => {
+        completeConnectionCallCount += 1
+        return Object.freeze({
+          status: 'connected' as const,
+          provider: 'openai' as const,
+          connectorType: 'cliproxy_sidecar' as const,
+          connectorAccountRef: 'sidecar-account-manual-reconciled-1',
+          encryptedCredentialRef: 'kms://credential-manual-reconciled-1',
+          accountLabel: 'Manual Reconciled OpenAI',
+          connectedAt: '2026-04-25T00:00:00.000Z',
+        })
+      },
+    })
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const service = createSupplierService({ repository, connector, authorizationUrlPolicy: mockAuthorizationUrlPolicy })
+    const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
+    const reservation = await repository.reserveConnectorSession(started.connectorSessionRef, '10000000-0000-0000-0000-000000000301', 'openai')
+    await repository.markConnectorSessionCompletionUnknown(reservation.id, reservation.completionReservationToken ?? '')
+
+    const reconciled = await service.reconcileConnectionCompletionBySessionId({ connectorSessionId: reservation.id })
+    const sessions = await database.query<{ status: string; completion_reservation_token: string | null }>(
+      'SELECT status, completion_reservation_token::text AS completion_reservation_token FROM supplier_connector_sessions WHERE id = $1',
+      [reservation.id],
+    )
+
+    expect(completeConnectionCallCount).toBe(1)
+    expect(reconciled.account).toMatchObject({ accountLabel: 'Manual Reconciled OpenAI', status: 'connected' })
+    expect(JSON.stringify(reconciled.account)).not.toMatch(
+      /sidecar-account-manual-reconciled-1|kms:\/\/credential-manual-reconciled-1|connectorAccountRef|encryptedCredentialRef|connectorSessionRef|completionReservationToken|sidecar-session/,
+    )
+    expect(sessions.rows[0]).toEqual({ status: 'completed', completion_reservation_token: null })
+  })
+
+  test('does not call connector when session-id reconcile targets a non-unknown session', async () => {
+    const database = await createMigratedDatabase()
+    await createSupplierUser(database)
+    let completeConnectionCallCount = 0
+    const connector = Object.freeze({
+      ...createMockSupplierConnector(),
+      completeConnection: async () => {
+        completeConnectionCallCount += 1
+        throw new Error('connector_should_not_be_called')
+      },
+    })
+    const service = createSupplierService({
+      repository: createSupplierRepository(database as DatabaseClient),
+      connector,
+      authorizationUrlPolicy: mockAuthorizationUrlPolicy,
+    })
+    const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
+    const sessions = await database.query<{ id: string }>('SELECT id FROM supplier_connector_sessions WHERE connector_session_ref = $1', [started.connectorSessionRef])
+
+    await expect(service.reconcileConnectionCompletionBySessionId({ connectorSessionId: sessions.rows[0]?.id ?? '' })).rejects.toThrow(
+      'supplier_connector_session_not_found',
+    )
+    expect(completeConnectionCallCount).toBe(0)
+  })
+
+  test('keeps completion_unknown when session-id reconcile encounters another ambiguous completion', async () => {
+    const database = await createMigratedDatabase()
+    await createSupplierUser(database)
+    let completeConnectionCallCount = 0
+    const connector = Object.freeze({
+      ...createMockSupplierConnector(),
+      completeConnection: async () => {
+        completeConnectionCallCount += 1
+        throw new ConnectorCompletionUnknownError()
+      },
+    })
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const service = createSupplierService({ repository, connector, authorizationUrlPolicy: mockAuthorizationUrlPolicy })
+    const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
+    const reservation = await repository.reserveConnectorSession(started.connectorSessionRef, '10000000-0000-0000-0000-000000000301', 'openai')
+    await repository.markConnectorSessionCompletionUnknown(reservation.id, reservation.completionReservationToken ?? '')
+
+    const reconciliation = service.reconcileConnectionCompletionBySessionId({ connectorSessionId: reservation.id })
+
+    await expect(reconciliation).rejects.toThrow('supplier_connector_operation_failed')
+    await expect(reconciliation).rejects.not.toThrow(/sidecar|token|connectorSessionRef|completionReservationToken|raw-sidecar-body/)
+    const sessions = await database.query<{ status: string; completion_reservation_token: string | null }>(
+      'SELECT status, completion_reservation_token::text AS completion_reservation_token FROM supplier_connector_sessions WHERE id = $1',
+      [reservation.id],
+    )
+
+    expect(completeConnectionCallCount).toBe(1)
+    expect(sessions.rows[0]).toEqual({ status: 'completion_unknown', completion_reservation_token: null })
+  })
+
   test('keeps completion_unknown when reconcile encounters another ambiguous completion', async () => {
     const database = await createMigratedDatabase()
     await createSupplierUser(database)

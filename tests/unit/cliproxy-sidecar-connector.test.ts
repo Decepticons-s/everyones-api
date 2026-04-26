@@ -56,6 +56,9 @@ function createRepository(overrides: Partial<SupplierRepository> = Object.freeze
     reserveUnknownConnectorSession: async () => {
       throw new Error('not_used')
     },
+    reserveUnknownConnectorSessionById: async () => {
+      throw new Error('not_used')
+    },
     markConnectorSessionCompletionUnknown: async () => undefined,
     failConnectorSession: async () => undefined,
     finalizeConnection: async () => {
