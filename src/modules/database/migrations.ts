@@ -188,4 +188,27 @@ DROP TABLE IF EXISTS supplier_accounts;
 DROP TABLE IF EXISTS supplier_connector_sessions;
 `,
   },
+  {
+    id: '0003_supplier_completion_unknown',
+    up: `
+ALTER TABLE supplier_connector_sessions
+DROP CONSTRAINT supplier_connector_sessions_status_check;
+
+ALTER TABLE supplier_connector_sessions
+ADD CONSTRAINT supplier_connector_sessions_status_check
+CHECK (status IN ('pending', 'completing', 'completion_unknown', 'completed', 'expired', 'failed'));
+`,
+    down: `
+UPDATE supplier_connector_sessions
+SET status = 'failed', updated_at = NOW()
+WHERE status = 'completion_unknown';
+
+ALTER TABLE supplier_connector_sessions
+DROP CONSTRAINT supplier_connector_sessions_status_check;
+
+ALTER TABLE supplier_connector_sessions
+ADD CONSTRAINT supplier_connector_sessions_status_check
+CHECK (status IN ('pending', 'completing', 'completed', 'expired', 'failed'));
+`,
+  },
 ])

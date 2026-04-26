@@ -44,6 +44,37 @@ describe('environment config', () => {
     })
   })
 
+  test.each(['http://localhost:4010', 'http://127.0.0.1:4010', 'http://[::1]:4010'])(
+    'allows local HTTP CLIProxy sidecar base URL outside production: %s',
+    (baseUrl) => {
+      const config = loadConfig({
+        ...sidecarEnv,
+        NODE_ENV: 'development',
+        CLIPROXY_SIDECAR_BASE_URL: baseUrl,
+      })
+
+      expect(config.cliproxySidecar?.baseUrl).toBe(baseUrl)
+    },
+  )
+
+  test('allows HTTPS non-local CLIProxy sidecar base URL', () => {
+    const config = loadConfig({
+      ...sidecarEnv,
+      CLIPROXY_SIDECAR_BASE_URL: 'https://sidecar.example.com',
+    })
+
+    expect(config.cliproxySidecar?.baseUrl).toBe('https://sidecar.example.com')
+  })
+
+  test('fails fast when non-production CLIProxy sidecar URL uses non-local HTTP', () => {
+    expect(() =>
+      loadConfig({
+        ...sidecarEnv,
+        CLIPROXY_SIDECAR_BASE_URL: 'http://sidecar.example.com',
+      }),
+    ).toThrow(/Invalid environment configuration/)
+  })
+
   test('fails fast when production CLIProxy sidecar URL is not HTTPS', () => {
     expect(() =>
       loadConfig({

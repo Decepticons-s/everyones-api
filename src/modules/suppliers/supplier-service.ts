@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import { assertConnectorResultHasNoFinancialTruth } from '@/modules/connector/connector-boundary'
 import { assertSafeConnectorAuthorizationUrl, type ConnectorAuthorizationUrlPolicy } from '@/modules/connector/connector-safety'
+import { ConnectorCompletionUnknownError } from '@/modules/connector/supplier-connector'
 import type {
   ConnectorHealthState,
   RefreshHealthResult,
@@ -29,6 +30,7 @@ export type RefreshSupplierHealthRequest = Readonly<{
 export type SupplierService = Readonly<{
   startConnection: (request: StartConnectionRequest) => Promise<StartedConnectionResult>
   completeConnection: (request: CompleteSupplierConnectionRequest) => Promise<Readonly<{ account: SupplierAccountView }>>
+  reconcileConnectionCompletion: (request: CompleteSupplierConnectionRequest) => Promise<Readonly<{ account: SupplierAccountView }>>
   refreshHealth: (request: RefreshSupplierHealthRequest) => Promise<Extract<RefreshHealthResult, { status: 'checked' }>>
   listAccountViews: (supplierUserId: string) => Promise<readonly SupplierAccountView[]>
 }>
@@ -91,39 +93,12 @@ export function createSupplierService(dependencies: SupplierServiceDependencies)
     completeConnection: async (request) => {
       const session = await dependencies.repository.reserveConnectorSession(request.connectorSessionRef, request.supplierUserId, request.provider)
 
-      try {
-        const result = await dependencies.connector.completeConnection(request)
+      return completeReservedConnection(dependencies.repository, dependencies.connector, request, session)
+    },
+    reconcileConnectionCompletion: async (request) => {
+      const session = await dependencies.repository.reserveUnknownConnectorSession(request.connectorSessionRef, request.supplierUserId, request.provider)
 
-        if (result.status === 'unavailable') {
-          throw toSafeConnectorError(result)
-        }
-
-        assertConnectorResultHasNoFinancialTruth(result)
-
-        const account = await dependencies.repository.finalizeConnection({
-          connectorSessionId: session.id,
-          completionReservationToken: requireCompletionReservationToken(session.completionReservationToken),
-          account: {
-            id: randomUUID(),
-            supplierUserId: request.supplierUserId,
-            provider: result.provider,
-            accountLabel: result.accountLabel,
-            connectorType: result.connectorType,
-            connectorAccountRef: result.connectorAccountRef,
-            encryptedCredentialRef: result.encryptedCredentialRef,
-            status: 'connected',
-          },
-        })
-
-        return Object.freeze({ account: toSupplierAccountView(account) })
-      } catch (error) {
-        return await markConnectorSessionFailed(
-          dependencies.repository,
-          session.id,
-          requireCompletionReservationToken(session.completionReservationToken),
-          toSafeConnectorError(error),
-        )
-      }
+      return completeReservedConnection(dependencies.repository, dependencies.connector, request, session)
     },
     refreshHealth: async (request) => {
       const account = await dependencies.repository.findSupplierAccountById(request.supplierAccountId)
@@ -173,6 +148,68 @@ export function createSupplierService(dependencies: SupplierServiceDependencies)
   })
 }
 
+async function completeReservedConnection(
+  repository: SupplierRepository,
+  connector: SupplierConnector,
+  request: CompleteSupplierConnectionRequest,
+  session: Awaited<ReturnType<SupplierRepository['reserveConnectorSession']>>,
+): Promise<Readonly<{ account: SupplierAccountView }>> {
+  const completionReservationToken = requireCompletionReservationToken(session.completionReservationToken)
+  let result: Awaited<ReturnType<SupplierConnector['completeConnection']>>
+
+  try {
+    result = await connector.completeConnection(request)
+  } catch (error) {
+    if (error instanceof ConnectorCompletionUnknownError) {
+      return await markConnectorSessionCompletionUnknown(repository, session.id, completionReservationToken, toSafeConnectorError(error))
+    }
+
+    return await markConnectorSessionFailed(repository, session.id, completionReservationToken, toSafeConnectorError(error))
+  }
+
+  if (result.status === 'unavailable') {
+    return await markConnectorSessionFailed(repository, session.id, completionReservationToken, toSafeConnectorError(result))
+  }
+
+  assertConnectorResultHasNoFinancialTruth(result)
+
+  try {
+    const account = await repository.finalizeConnection({
+      connectorSessionId: session.id,
+      completionReservationToken,
+      account: {
+        id: randomUUID(),
+        supplierUserId: request.supplierUserId,
+        provider: result.provider,
+        accountLabel: result.accountLabel,
+        connectorType: result.connectorType,
+        connectorAccountRef: result.connectorAccountRef,
+        encryptedCredentialRef: result.encryptedCredentialRef,
+        status: 'connected',
+      },
+    })
+
+    return Object.freeze({ account: toSupplierAccountView(account) })
+  } catch (error) {
+    return await markConnectorSessionCompletionUnknown(repository, session.id, completionReservationToken, toSafeConnectorError(error))
+  }
+}
+
+async function markConnectorSessionCompletionUnknown(
+  repository: SupplierRepository,
+  connectorSessionId: string,
+  completionReservationToken: string,
+  cause: unknown,
+): Promise<never> {
+  try {
+    await repository.markConnectorSessionCompletionUnknown(connectorSessionId, completionReservationToken)
+  } catch (cleanupError) {
+    throw combineFailureWithCleanupError(cause, cleanupError)
+  }
+
+  throw normalizeError(cause)
+}
+
 async function markConnectorSessionFailed(
   repository: SupplierRepository,
   connectorSessionId: string,
@@ -208,19 +245,25 @@ async function markSupplierHealthFailed(repository: SupplierRepository, account:
 
 function combineFailureWithCleanupError(cause: unknown, cleanupError: unknown): AggregateError | Error {
   const normalizedCause = normalizeError(cause)
-  const normalizedCleanupError = normalizeError(cleanupError)
+  const safeCleanupError = toSafeCleanupError(cleanupError)
 
-  if (normalizedCause === normalizedCleanupError) {
+  if (normalizedCause.message === safeCleanupError.message) {
     return normalizedCause
   }
 
-  return new AggregateError([normalizedCause, normalizedCleanupError], 'supplier_cleanup_failed_after_operation_error')
+  return new AggregateError([normalizedCause, safeCleanupError], 'supplier_cleanup_failed_after_operation_error')
 }
 
 function toSafeConnectorError(error: unknown): Error {
   void error
 
   return new Error('supplier_connector_operation_failed')
+}
+
+function toSafeCleanupError(error: unknown): Error {
+  void error
+
+  return new Error('supplier_cleanup_operation_failed')
 }
 
 function normalizeError(error: unknown): Error {

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import { assertPublicSidecarPath } from './connector-safety'
+import { ConnectorCompletionUnknownError } from './supplier-connector'
 import type {
   CompleteConnectionRequest,
   CompleteConnectionResult,
@@ -45,6 +46,11 @@ const completeResponseSchema = z.strictObject({
   encryptedCredentialRef: z.string().min(1).max(connectorRefMaxLength),
   accountLabel: z.string().min(1).max(accountLabelMaxLength),
   connectedAt: z.string().datetime({ offset: true }),
+})
+
+const completeBusinessFailureSchema = z.strictObject({
+  status: z.literal('failed'),
+  reason: z.literal('completion_not_completed'),
 })
 
 const maxResponseBodyBytes = 64 * 1024
@@ -109,36 +115,61 @@ async function completeConnection(
 ): Promise<Extract<CompleteConnectionResult, { status: 'connected' }>> {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), config.timeoutMs)
+  let response: Response
 
   try {
-    const response = await fetchImplementation(new URL(completePath, config.baseUrl).toString(), {
+    response = await fetchImplementation(new URL(completePath, config.baseUrl).toString(), {
       method: 'POST',
       headers: createHeaders(config),
       body: JSON.stringify({ supplierUserId: request.supplierUserId, provider: request.provider, connectorSessionRef: request.connectorSessionRef }),
       redirect: 'manual',
       signal: controller.signal,
     })
+  } catch {
+    clearTimeout(timeout)
+    throw new ConnectorCompletionUnknownError()
+  }
 
+  try {
     if (response.status < 200 || response.status >= 300) {
+      await assertExplicitCompleteBusinessFailure(response)
       throw new Error('cliproxy_sidecar_complete_failed')
     }
 
+    return await parseCompletedConnectionResponse(response, request.provider)
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
+async function parseCompletedConnectionResponse(
+  response: Response,
+  provider: CompleteConnectionRequest['provider'],
+): Promise<Extract<CompleteConnectionResult, { status: 'connected' }>> {
+  try {
     const body = await readBoundedResponseBody(response)
     const parsedBody = completeResponseSchema.parse(JSON.parse(body))
 
     return Object.freeze({
       status: 'connected' as const,
-      provider: request.provider,
+      provider,
       connectorType: 'cliproxy_sidecar' as const,
       connectorAccountRef: parsedBody.connectorAccountRef,
       encryptedCredentialRef: parsedBody.encryptedCredentialRef,
       accountLabel: parsedBody.accountLabel,
       connectedAt: parsedBody.connectedAt,
     })
-  } catch (error) {
-    throw new Error('cliproxy_sidecar_complete_failed', { cause: error })
-  } finally {
-    clearTimeout(timeout)
+  } catch {
+    throw new ConnectorCompletionUnknownError()
+  }
+}
+
+async function assertExplicitCompleteBusinessFailure(response: Response): Promise<void> {
+  try {
+    const body = await readBoundedResponseBody(response)
+    completeBusinessFailureSchema.parse(JSON.parse(body))
+  } catch {
+    throw new ConnectorCompletionUnknownError()
   }
 }
 
@@ -234,6 +265,10 @@ function normalizeBaseUrl(baseUrl: string): string {
     throw new Error('cliproxy_sidecar_config_invalid')
   }
 
+  if (parsedUrl.protocol === 'http:' && !isLocalHttpHostname(parsedUrl.hostname)) {
+    throw new Error('cliproxy_sidecar_config_invalid')
+  }
+
   if (parsedUrl.username || parsedUrl.password || parsedUrl.search || parsedUrl.hash) {
     throw new Error('cliproxy_sidecar_config_invalid')
   }
@@ -245,6 +280,12 @@ function normalizeBaseUrl(baseUrl: string): string {
   parsedUrl.pathname = ''
 
   return parsedUrl.toString().replace(/\/$/, '')
+}
+
+function isLocalHttpHostname(hostname: string): boolean {
+  const normalizedHostname = hostname.toLowerCase()
+
+  return normalizedHostname === 'localhost' || normalizedHostname === '127.0.0.1' || normalizedHostname === '[::1]'
 }
 
 function normalizeAllowlistEntry(entry: AuthorizationUrlAllowlistEntry): AuthorizationUrlAllowlistEntry {

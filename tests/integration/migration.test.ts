@@ -78,7 +78,7 @@ ORDER BY indexname
     const database = new PGlite()
 
     const beforeApply = await checkMigrations(database as DatabaseClient)
-    expect(beforeApply.pendingMigrationIds).toEqual(['0001_phase_1_foundation', '0002_supplier_connector_spike'])
+    expect(beforeApply.pendingMigrationIds).toEqual(['0001_phase_1_foundation', '0002_supplier_connector_spike', '0003_supplier_completion_unknown'])
 
     await applyMigrations(database as DatabaseClient)
 

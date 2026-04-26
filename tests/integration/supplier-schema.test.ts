@@ -381,6 +381,37 @@ VALUES (
 `,
       ),
     ).rejects.toThrow()
+
+    await expect(
+      database.query(
+        `
+INSERT INTO supplier_connector_sessions (
+  id,
+  supplier_user_id,
+  provider,
+  connector_type,
+  connector_session_ref,
+  authorization_url,
+  status,
+  expires_at,
+  completion_reservation_token,
+  completion_reserved_until
+)
+VALUES (
+  '40000000-0000-0000-0000-000000000204',
+  '10000000-0000-0000-0000-000000000201',
+  'openai',
+  'mock',
+  'mock-session-invalid-unknown-fields',
+  'http://localhost:3010/mock/cliproxy/connect/openai',
+  'completion_unknown',
+  '2099-01-01T00:00:00.000Z',
+  '50000000-0000-0000-0000-000000000204',
+  '2099-01-01T00:00:00.000Z'
+)
+`,
+      ),
+    ).rejects.toThrow()
   })
 
   test('rejects partially populated connector session reservation fields', async () => {

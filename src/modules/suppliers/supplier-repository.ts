@@ -30,7 +30,7 @@ type SupplierConnectorSessionRow = Readonly<{
   connector_type: 'cliproxy_sidecar' | 'mock'
   connector_session_ref: string
   authorization_url: string
-  status: 'pending' | 'completing' | 'completed' | 'expired' | 'failed'
+  status: 'pending' | 'completing' | 'completion_unknown' | 'completed' | 'expired' | 'failed'
   expires_at: Date | string
   completion_reservation_token: string | null
   completion_reserved_until: Date | string | null
@@ -80,6 +80,8 @@ export type SupplierRepository = Readonly<{
   assertSupplierUserCanConnect: (supplierUserId: string) => Promise<void>
   createConnectorSession: (input: CreateConnectorSessionInput) => Promise<SupplierConnectorSessionRecord>
   reserveConnectorSession: (connectorSessionRef: string, supplierUserId: string, provider: 'openai') => Promise<SupplierConnectorSessionRecord>
+  reserveUnknownConnectorSession: (connectorSessionRef: string, supplierUserId: string, provider: 'openai') => Promise<SupplierConnectorSessionRecord>
+  markConnectorSessionCompletionUnknown: (connectorSessionId: string, completionReservationToken: string) => Promise<void>
   failConnectorSession: (connectorSessionId: string, completionReservationToken: string) => Promise<void>
   finalizeConnection: (input: FinalizeConnectionInput) => Promise<SupplierAccountRecord>
   findSupplierAccountById: (id: string) => Promise<SupplierAccountRecord | null>
@@ -164,6 +166,60 @@ RETURNING *
       }
 
       return mapConnectorSessionRow(row)
+    },
+    reserveUnknownConnectorSession: async (connectorSessionRef, supplierUserId, provider) => {
+      const completionReservationToken = crypto.randomUUID()
+      const result = await client.query<SupplierConnectorSessionRow>(
+        `
+UPDATE supplier_connector_sessions
+SET
+  status = 'completing',
+  completion_reservation_token = $4,
+  completion_reserved_until = NOW() + INTERVAL '5 minutes',
+  updated_at = NOW()
+WHERE id = (
+  SELECT id
+  FROM supplier_connector_sessions
+  WHERE connector_session_ref = $1
+    AND supplier_user_id = $2
+    AND provider = $3
+    AND status = 'completion_unknown'
+    AND expires_at > NOW()
+  FOR UPDATE
+)
+RETURNING *
+`,
+        [connectorSessionRef, supplierUserId, provider, completionReservationToken],
+      )
+      const row = result.rows[0]
+
+      if (!row) {
+        throw new Error('supplier_connector_session_not_found')
+      }
+
+      return mapConnectorSessionRow(row)
+    },
+    markConnectorSessionCompletionUnknown: async (connectorSessionId, completionReservationToken) => {
+      const result = await client.query<{ id: string }>(
+        `
+UPDATE supplier_connector_sessions
+SET
+  status = 'completion_unknown',
+  completion_reservation_token = NULL,
+  completion_reserved_until = NULL,
+  updated_at = NOW()
+WHERE id = $1
+  AND completion_reservation_token = $2
+  AND status = 'completing'
+  AND completion_reserved_until >= NOW()
+RETURNING id
+`,
+        [connectorSessionId, completionReservationToken],
+      )
+
+      if (result.rows.length === 0) {
+        throw new Error('supplier_connector_session_not_found')
+      }
     },
     failConnectorSession: async (connectorSessionId, completionReservationToken) => {
       const result = await client.query<{ id: string }>(

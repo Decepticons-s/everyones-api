@@ -73,8 +73,8 @@ function parseSidecarBaseUrl(baseUrl: string, nodeEnv: ParsedEnv['NODE_ENV']): s
     throw new Error('cliproxy sidecar base URL protocol is not supported')
   }
 
-  if (nodeEnv === 'production' && parsedUrl.protocol !== 'https:') {
-    throw new Error('production cliproxy sidecar base URL must use HTTPS')
+  if (parsedUrl.protocol === 'http:' && (nodeEnv === 'production' || !isLocalhost(parsedUrl.hostname))) {
+    throw new Error('cliproxy sidecar base URL HTTP entries are only allowed for local development')
   }
 
   if (parsedUrl.username || parsedUrl.password || parsedUrl.search || parsedUrl.hash) {

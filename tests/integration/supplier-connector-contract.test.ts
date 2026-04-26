@@ -28,6 +28,16 @@ describe('mock supplier connector contract', () => {
     expect(serialized).not.toMatch(/accessToken|refreshToken|authorizationHeader|cookie|apiKey/i)
   })
 
+  test('keeps completion idempotent by connector session reference for safe reconcile', async () => {
+    const connector = createMockSupplierConnector()
+    const request = Object.freeze({ supplierUserId: 'supplier-1', provider: 'openai' as const, connectorSessionRef: 'mock-session:idempotent-1' })
+
+    const firstCompletion = await connector.completeConnection(request)
+    const repeatedCompletion = await connector.completeConnection(request)
+
+    expect(repeatedCompletion).toEqual(firstCompletion)
+  })
+
   test('normalizes mocked streaming lifecycle events for request-attempt finalization', async () => {
     const connector = createMockSupplierConnector({
       streamEvents: [

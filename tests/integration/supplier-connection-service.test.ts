@@ -3,6 +3,7 @@ import { describe, expect, test } from 'vitest'
 
 import { createCLIProxySidecarConnector } from '@/modules/connector/cliproxy-sidecar-connector'
 import { createMockSupplierConnector } from '@/modules/connector/mock-supplier-connector'
+import { ConnectorCompletionUnknownError } from '@/modules/connector/supplier-connector'
 import { applyMigrations } from '@/modules/database/migration-runner'
 import type { DatabaseClient } from '@/modules/database/postgres'
 import { createSupplierRepository } from '@/modules/suppliers/supplier-repository'
@@ -142,7 +143,7 @@ describe('supplier connection service', () => {
     expect(accounts.rows[0]).toEqual({ connector_account_ref: 'sidecar-account-1', encrypted_credential_ref: 'kms://credential-ref-1' })
   })
 
-  test('marks a reserved CLIProxy sidecar session failed and redacts completion errors', async () => {
+  test('marks a reserved CLIProxy sidecar session failed and redacts explicit completion business failures', async () => {
     const database = await createMigratedDatabase()
     await createSupplierUser(database)
     const connector = createCLIProxySidecarConnector({
@@ -158,7 +159,10 @@ describe('supplier connection service', () => {
         const url = String(input)
 
         if (url.endsWith('/supplier-connections/complete')) {
-          return new Response('sidecar-secret-token raw-sidecar-body', { status: 500 })
+          return new Response(JSON.stringify({ status: 'failed', reason: 'completion_not_completed' }), {
+            status: 409,
+            headers: { 'content-type': 'application/json' },
+          })
         }
 
         return new Response(
@@ -186,7 +190,7 @@ describe('supplier connection service', () => {
     })
 
     await expect(completePromise).rejects.toThrow('supplier_connector_operation_failed')
-    await expect(completePromise).rejects.not.toThrow(/sidecar-secret-token|raw-sidecar-body|cliproxy_sidecar_complete_failed/)
+    await expect(completePromise).rejects.not.toThrow(/sidecar-secret-token|raw-sidecar-body|completion_not_completed|cliproxy_sidecar_complete_failed/)
 
     const sessions = await database.query<{ status: string }>(
       'SELECT status FROM supplier_connector_sessions WHERE connector_session_ref = $1',
@@ -194,6 +198,157 @@ describe('supplier connection service', () => {
     )
 
     expect(sessions.rows[0]).toEqual({ status: 'failed' })
+  })
+
+  test('treats raw non-2xx completion responses as completion_unknown after request is sent', async () => {
+    const database = await createMigratedDatabase()
+    await createSupplierUser(database)
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({
+        baseUrl: 'http://127.0.0.1:4010',
+        timeoutMs: 50,
+        authorizationUrlAllowlist: Object.freeze([
+          Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth' }),
+        ]),
+        bearerToken: 'sidecar-secret-token',
+      }),
+      fetch: async (input) => {
+        const url = String(input)
+
+        if (url.endsWith('/supplier-connections/complete')) {
+          return new Response('sidecar-secret-token raw-sidecar-body', { status: 500 })
+        }
+
+        return new Response(
+          JSON.stringify({
+            authorizationUrl: 'https://connect.example.com/oauth/start?state=abc',
+            connectorSessionRef: 'sidecar-session-raw-non-2xx-1',
+            expiresAt: '2099-01-01T00:15:00.000Z',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      },
+    })
+    const service = createSupplierService({
+      repository: createSupplierRepository(database as DatabaseClient),
+      connector,
+      authorizationUrlPolicy: Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: false }),
+    })
+
+    const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
+    const completion = service.completeConnection({
+      supplierUserId: '10000000-0000-0000-0000-000000000301',
+      provider: 'openai',
+      connectorSessionRef: started.connectorSessionRef,
+    })
+
+    await expect(completion).rejects.toThrow('supplier_connector_operation_failed')
+    await expect(completion).rejects.not.toThrow(/sidecar-secret-token|raw-sidecar-body/)
+
+    const sessions = await database.query<{ status: string }>('SELECT status FROM supplier_connector_sessions WHERE connector_session_ref = $1', [started.connectorSessionRef])
+
+    expect(sessions.rows[0]).toEqual({ status: 'completion_unknown' })
+  })
+
+  test('marks ambiguous CLIProxy completion as completion_unknown instead of failed', async () => {
+    const database = await createMigratedDatabase()
+    await createSupplierUser(database)
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({
+        baseUrl: 'http://127.0.0.1:4010',
+        timeoutMs: 50,
+        authorizationUrlAllowlist: Object.freeze([
+          Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth' }),
+        ]),
+      }),
+      fetch: async (input, init) => {
+        const url = String(input)
+
+        if (url.endsWith('/supplier-connections/complete')) {
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')))
+          })
+        }
+
+        return new Response(
+          JSON.stringify({
+            authorizationUrl: 'https://connect.example.com/oauth/start?state=abc',
+            connectorSessionRef: 'sidecar-session-unknown-1',
+            expiresAt: '2099-01-01T00:15:00.000Z',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      },
+    })
+    const service = createSupplierService({
+      repository: createSupplierRepository(database as DatabaseClient),
+      connector,
+      authorizationUrlPolicy: Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: false }),
+    })
+
+    const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
+    const completion = service.completeConnection({
+      supplierUserId: '10000000-0000-0000-0000-000000000301',
+      provider: 'openai',
+      connectorSessionRef: started.connectorSessionRef,
+    })
+
+    await expect(completion).rejects.toThrow('supplier_connector_operation_failed')
+
+    const sessions = await database.query<{ status: string; completion_reservation_token: string | null }>(
+      'SELECT status, completion_reservation_token::text AS completion_reservation_token FROM supplier_connector_sessions WHERE connector_session_ref = $1',
+      [started.connectorSessionRef],
+    )
+
+    expect(sessions.rows[0]).toEqual({ status: 'completion_unknown', completion_reservation_token: null })
+  })
+
+  test('treats invalid completion response JSON as completion_unknown after request is sent', async () => {
+    const database = await createMigratedDatabase()
+    await createSupplierUser(database)
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({
+        baseUrl: 'http://127.0.0.1:4010',
+        timeoutMs: 50,
+        authorizationUrlAllowlist: Object.freeze([
+          Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth' }),
+        ]),
+      }),
+      fetch: async (input) => {
+        const url = String(input)
+
+        if (url.endsWith('/supplier-connections/complete')) {
+          return new Response('{', { status: 200, headers: { 'content-type': 'application/json' } })
+        }
+
+        return new Response(
+          JSON.stringify({
+            authorizationUrl: 'https://connect.example.com/oauth/start?state=abc',
+            connectorSessionRef: 'sidecar-session-invalid-json-1',
+            expiresAt: '2099-01-01T00:15:00.000Z',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      },
+    })
+    const service = createSupplierService({
+      repository: createSupplierRepository(database as DatabaseClient),
+      connector,
+      authorizationUrlPolicy: Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: false }),
+    })
+
+    const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
+    await expect(
+      service.completeConnection({
+        supplierUserId: '10000000-0000-0000-0000-000000000301',
+        provider: 'openai',
+        connectorSessionRef: started.connectorSessionRef,
+      }),
+    ).rejects.toThrow('supplier_connector_operation_failed')
+
+    const sessions = await database.query<{ status: string }>('SELECT status FROM supplier_connector_sessions WHERE connector_session_ref = $1', [started.connectorSessionRef])
+
+    expect(sessions.rows[0]).toEqual({ status: 'completion_unknown' })
   })
 
   test('records a pending connector session and connected supplier account through mocked sidecar flow', async () => {
@@ -355,6 +510,162 @@ WHERE id = $1
     expect(sessions.rows[0]?.status).toBe('completing')
   })
 
+  test('reconcile reserve rejects expired completion_unknown sessions', async () => {
+    const database = await createMigratedDatabase()
+    await createSupplierUser(database)
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const service = createSupplierService({
+      repository,
+      connector: createMockSupplierConnector(),
+      authorizationUrlPolicy: mockAuthorizationUrlPolicy,
+    })
+    const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
+    const reservation = await repository.reserveConnectorSession(started.connectorSessionRef, '10000000-0000-0000-0000-000000000301', 'openai')
+    await repository.markConnectorSessionCompletionUnknown(reservation.id, reservation.completionReservationToken ?? '')
+    await database.query(
+      `
+UPDATE supplier_connector_sessions
+SET expires_at = NOW() - INTERVAL '1 second'
+WHERE id = $1
+`,
+      [reservation.id],
+    )
+
+    await expect(repository.reserveUnknownConnectorSession(started.connectorSessionRef, '10000000-0000-0000-0000-000000000301', 'openai')).rejects.toThrow(
+      'supplier_connector_session_not_found',
+    )
+  })
+
+  test('ordinary reserve rejects completion_unknown sessions', async () => {
+    const database = await createMigratedDatabase()
+    await createSupplierUser(database)
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const service = createSupplierService({
+      repository,
+      connector: createMockSupplierConnector(),
+      authorizationUrlPolicy: mockAuthorizationUrlPolicy,
+    })
+    const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
+    const reservation = await repository.reserveConnectorSession(started.connectorSessionRef, '10000000-0000-0000-0000-000000000301', 'openai')
+
+    await repository.markConnectorSessionCompletionUnknown(reservation.id, reservation.completionReservationToken ?? '')
+
+    await expect(repository.reserveConnectorSession(started.connectorSessionRef, '10000000-0000-0000-0000-000000000301', 'openai')).rejects.toThrow(
+      'supplier_connector_session_not_found',
+    )
+  })
+
+  test('does not mark completion_unknown for a newer completion reservation after a stale ambiguity', async () => {
+    const database = await createMigratedDatabase()
+    await createSupplierUser(database)
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const service = createSupplierService({
+      repository,
+      connector: createMockSupplierConnector(),
+      authorizationUrlPolicy: mockAuthorizationUrlPolicy,
+    })
+    const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
+    const staleReservation = await repository.reserveConnectorSession(
+      started.connectorSessionRef,
+      '10000000-0000-0000-0000-000000000301',
+      'openai',
+    )
+    await database.query(
+      `
+UPDATE supplier_connector_sessions
+SET completion_reserved_until = NOW() - INTERVAL '1 second'
+WHERE id = $1
+`,
+      [staleReservation.id],
+    )
+    const currentReservation = await repository.reserveConnectorSession(
+      started.connectorSessionRef,
+      '10000000-0000-0000-0000-000000000301',
+      'openai',
+    )
+
+    await expect(repository.markConnectorSessionCompletionUnknown(staleReservation.id, staleReservation.completionReservationToken ?? '')).rejects.toThrow(
+      'supplier_connector_session_not_found',
+    )
+    const sessions = await database.query<{ status: string; completion_reservation_token: string }>(
+      `
+SELECT status, completion_reservation_token::text AS completion_reservation_token
+FROM supplier_connector_sessions
+WHERE id = $1
+`,
+      [currentReservation.id],
+    )
+
+    expect(sessions.rows[0]).toEqual({
+      status: 'completing',
+      completion_reservation_token: currentReservation.completionReservationToken,
+    })
+  })
+
+  test('reconciles a completion_unknown session to completed through idempotent sidecar completion', async () => {
+    const database = await createMigratedDatabase()
+    await createSupplierUser(database)
+    const connector = Object.freeze({
+      ...createMockSupplierConnector(),
+      completeConnection: async () =>
+        Object.freeze({
+          status: 'connected' as const,
+          provider: 'openai' as const,
+          connectorType: 'cliproxy_sidecar' as const,
+          connectorAccountRef: 'sidecar-account-reconciled-1',
+          encryptedCredentialRef: 'kms://credential-reconciled-1',
+          accountLabel: 'Reconciled OpenAI',
+          connectedAt: '2026-04-25T00:00:00.000Z',
+        }),
+    })
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const service = createSupplierService({ repository, connector, authorizationUrlPolicy: mockAuthorizationUrlPolicy })
+    const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
+    const reservation = await repository.reserveConnectorSession(started.connectorSessionRef, '10000000-0000-0000-0000-000000000301', 'openai')
+    await repository.markConnectorSessionCompletionUnknown(reservation.id, reservation.completionReservationToken ?? '')
+
+    const reconciled = await service.reconcileConnectionCompletion({
+      supplierUserId: '10000000-0000-0000-0000-000000000301',
+      provider: 'openai',
+      connectorSessionRef: started.connectorSessionRef,
+    })
+    const sessions = await database.query<{ status: string }>('SELECT status FROM supplier_connector_sessions WHERE connector_session_ref = $1', [started.connectorSessionRef])
+
+    expect(reconciled.account).toMatchObject({ accountLabel: 'Reconciled OpenAI', status: 'connected' })
+    expect(JSON.stringify(reconciled.account)).not.toMatch(/sidecar-account-reconciled-1|kms:\/\/credential-reconciled-1|connectorAccountRef|encryptedCredentialRef/)
+    expect(sessions.rows[0]).toEqual({ status: 'completed' })
+  })
+
+  test('keeps completion_unknown when reconcile encounters another ambiguous completion', async () => {
+    const database = await createMigratedDatabase()
+    await createSupplierUser(database)
+    const connector = Object.freeze({
+      ...createMockSupplierConnector(),
+      completeConnection: async () => {
+        throw new ConnectorCompletionUnknownError()
+      },
+    })
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const service = createSupplierService({ repository, connector, authorizationUrlPolicy: mockAuthorizationUrlPolicy })
+    const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
+    const reservation = await repository.reserveConnectorSession(started.connectorSessionRef, '10000000-0000-0000-0000-000000000301', 'openai')
+    await repository.markConnectorSessionCompletionUnknown(reservation.id, reservation.completionReservationToken ?? '')
+
+    await expect(
+      service.reconcileConnectionCompletion({
+        supplierUserId: '10000000-0000-0000-0000-000000000301',
+        provider: 'openai',
+        connectorSessionRef: started.connectorSessionRef,
+      }),
+    ).rejects.toThrow('supplier_connector_operation_failed')
+    const sessions = await database.query<{ status: string; completion_reservation_token: string | null }>(
+      'SELECT status, completion_reservation_token::text AS completion_reservation_token FROM supplier_connector_sessions WHERE connector_session_ref = $1',
+      [started.connectorSessionRef],
+    )
+
+    expect(sessions.rows[0]).toEqual({ status: 'completion_unknown', completion_reservation_token: null })
+  })
+
   test('does not fail a newer completion reservation after stale connector failure', async () => {
     const database = await createMigratedDatabase()
     await createSupplierUser(database)
@@ -501,7 +812,7 @@ WHERE supplier_user_id = '10000000-0000-0000-0000-000000000301'
     ).rejects.toMatchObject({
       errors: [
         expect.objectContaining({ message: 'supplier_connector_operation_failed' }),
-        expect.objectContaining({ message: 'supplier_repository_expected_row' }),
+        expect.objectContaining({ message: 'supplier_cleanup_operation_failed' }),
       ],
     })
     const accountViews = await service.listAccountViews('10000000-0000-0000-0000-000000000301')

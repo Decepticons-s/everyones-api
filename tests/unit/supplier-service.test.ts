@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 
+import { ConnectorCompletionUnknownError } from '@/modules/connector/supplier-connector'
 import type { SupplierConnector } from '@/modules/connector/supplier-connector'
 import type { SupplierRepository } from '@/modules/suppliers/supplier-repository'
 import {
@@ -65,6 +66,23 @@ function createRepository(overrides: Partial<SupplierRepository> = Object.freeze
         completionReservedUntil: null,
         completedAt: null,
       }),
+    reserveUnknownConnectorSession: async () =>
+      Object.freeze({
+        id: 'connector-session-1',
+        supplierUserId: 'supplier-user-1',
+        provider: 'openai' as const,
+        connectorType: 'mock' as const,
+        connectorSessionRef: 'connector-session-ref-1',
+        authorizationUrl: 'http://localhost:3010/mock/cliproxy/connect/openai',
+        status: 'completing' as const,
+        expiresAt: '2099-01-01T00:00:00.000Z',
+        createdAt: '2026-04-25T00:00:00.000Z',
+        updatedAt: '2026-04-25T00:00:00.000Z',
+        completionReservationToken: 'reservation-token-1',
+        completionReservedUntil: null,
+        completedAt: null,
+      }),
+    markConnectorSessionCompletionUnknown: async () => undefined,
     failConnectorSession: async () => undefined,
     finalizeConnection: async () => baseSupplierAccount,
     findSupplierAccountById: async () => baseSupplierAccount,
@@ -239,10 +257,14 @@ describe('supplier service', () => {
     })
   })
 
-  test('marks reserved connector session failed when connector completion fails', async () => {
+  test('marks reserved connector session failed when connector completion definitively fails', async () => {
     let failedSessionId: string | null = null
+    let unknownSessionId: string | null = null
     const service = createSupplierService({
       repository: createRepository({
+        markConnectorSessionCompletionUnknown: async (connectorSessionId) => {
+          unknownSessionId = connectorSessionId
+        },
         failConnectorSession: async (connectorSessionId) => {
           failedSessionId = connectorSessionId
         },
@@ -256,6 +278,117 @@ describe('supplier service', () => {
       service.completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'connector-session-ref-1' }),
     ).rejects.toThrow('supplier_connector_operation_failed')
     expect(failedSessionId).toBe('connector-session-1')
+    expect(unknownSessionId).toBeNull()
+  })
+
+  test('marks reserved connector session completion_unknown when connector completion is ambiguous', async () => {
+    let failedSessionId: string | null = null
+    let unknownSessionId: string | null = null
+    const service = createSupplierService({
+      repository: createRepository({
+        markConnectorSessionCompletionUnknown: async (connectorSessionId) => {
+          unknownSessionId = connectorSessionId
+        },
+        failConnectorSession: async (connectorSessionId) => {
+          failedSessionId = connectorSessionId
+        },
+      }),
+      connector: createConnector({
+        completeConnection: async () => {
+          throw new ConnectorCompletionUnknownError()
+        },
+      }),
+    })
+
+    await expect(
+      service.completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'connector-session-ref-1' }),
+    ).rejects.toThrow('supplier_connector_operation_failed')
+    expect(unknownSessionId).toBe('connector-session-1')
+    expect(failedSessionId).toBeNull()
+  })
+
+  test('marks reserved connector session completion_unknown when DB finalization fails after sidecar success', async () => {
+    let failedSessionId: string | null = null
+    let unknownSessionId: string | null = null
+    const service = createSupplierService({
+      repository: createRepository({
+        markConnectorSessionCompletionUnknown: async (connectorSessionId) => {
+          unknownSessionId = connectorSessionId
+        },
+        failConnectorSession: async (connectorSessionId) => {
+          failedSessionId = connectorSessionId
+        },
+        finalizeConnection: async () => {
+          throw new Error('db_finalize_failed connectorAccountRef=sidecar-account-1 encryptedCredentialRef=kms://credential-ref-1')
+        },
+      }),
+      connector: createConnector(),
+    })
+
+    const completion = service.completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'connector-session-ref-1' })
+
+    await expect(completion).rejects.toThrow('supplier_connector_operation_failed')
+    await expect(completion).rejects.not.toThrow(/sidecar-account-1|kms:\/\/credential-ref-1|connectorAccountRef|encryptedCredentialRef/)
+    expect(unknownSessionId).toBe('connector-session-1')
+    expect(failedSessionId).toBeNull()
+  })
+
+  test('reconciles a completion_unknown session through idempotent completion', async () => {
+    let reservedUnknown = false
+    const service = createSupplierService({
+      repository: createRepository({
+        reserveUnknownConnectorSession: async () => {
+          reservedUnknown = true
+          return Object.freeze({
+            id: 'connector-session-1',
+            supplierUserId: 'supplier-user-1',
+            provider: 'openai' as const,
+            connectorType: 'mock' as const,
+            connectorSessionRef: 'connector-session-ref-1',
+            authorizationUrl: 'http://localhost:3010/mock/cliproxy/connect/openai',
+            status: 'completing' as const,
+            expiresAt: '2099-01-01T00:00:00.000Z',
+            createdAt: '2026-04-25T00:00:00.000Z',
+            updatedAt: '2026-04-25T00:00:00.000Z',
+            completionReservationToken: 'reconcile-reservation-token-1',
+            completionReservedUntil: null,
+            completedAt: null,
+          })
+        },
+      }),
+      connector: createConnector(),
+    })
+
+    await expect(
+      service.reconcileConnectionCompletion({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'connector-session-ref-1' }),
+    ).resolves.toMatchObject({ account: { id: 'supplier-account-1', accountLabel: 'Primary authorized account' } })
+    expect(reservedUnknown).toBe(true)
+  })
+
+  test('keeps reconcile ambiguity in completion_unknown instead of marking failed', async () => {
+    let failedSessionId: string | null = null
+    let unknownSessionId: string | null = null
+    const service = createSupplierService({
+      repository: createRepository({
+        markConnectorSessionCompletionUnknown: async (connectorSessionId) => {
+          unknownSessionId = connectorSessionId
+        },
+        failConnectorSession: async (connectorSessionId) => {
+          failedSessionId = connectorSessionId
+        },
+      }),
+      connector: createConnector({
+        completeConnection: async () => {
+          throw new ConnectorCompletionUnknownError()
+        },
+      }),
+    })
+
+    await expect(
+      service.reconcileConnectionCompletion({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'connector-session-ref-1' }),
+    ).rejects.toThrow('supplier_connector_operation_failed')
+    expect(unknownSessionId).toBe('connector-session-1')
+    expect(failedSessionId).toBeNull()
   })
 
   test('preserves connector completion error when session cleanup fails', async () => {
@@ -273,7 +406,7 @@ describe('supplier service', () => {
     await expect(
       service.completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'connector-session-ref-1' }),
     ).rejects.toMatchObject({
-      errors: [expect.objectContaining({ message: 'supplier_connector_operation_failed' }), expect.objectContaining({ message: 'cleanup_failed' })],
+      errors: [expect.objectContaining({ message: 'supplier_connector_operation_failed' }), expect.objectContaining({ message: 'supplier_cleanup_operation_failed' })],
     })
   })
 
@@ -294,7 +427,7 @@ describe('supplier service', () => {
     await expect(
       service.completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'connector-session-ref-1' }),
     ).rejects.toMatchObject({
-      errors: [expect.objectContaining({ message: 'supplier_connector_operation_failed' }), expect.objectContaining({ message: 'cleanup_failed' })],
+      errors: [expect.objectContaining({ message: 'supplier_connector_operation_failed' }), expect.objectContaining({ message: 'supplier_cleanup_operation_failed' })],
     })
   })
 
@@ -463,7 +596,7 @@ describe('supplier service', () => {
     })
 
     await expect(service.refreshHealth({ supplierUserId: 'supplier-user-1', supplierAccountId: 'supplier-account-1' })).rejects.toMatchObject({
-      errors: [expect.objectContaining({ message: 'supplier_connector_operation_failed' }), expect.objectContaining({ message: 'health_cleanup_failed' })],
+      errors: [expect.objectContaining({ message: 'supplier_connector_operation_failed' }), expect.objectContaining({ message: 'supplier_cleanup_operation_failed' })],
     })
   })
 

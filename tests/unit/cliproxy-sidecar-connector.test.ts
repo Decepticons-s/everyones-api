@@ -1,6 +1,7 @@
 import { describe, expect, test, vi } from 'vitest'
 
 import { createCLIProxySidecarConnector } from '@/modules/connector/cliproxy-sidecar-connector'
+import { ConnectorCompletionUnknownError } from '@/modules/connector/supplier-connector'
 import { createSupplierService } from '@/modules/suppliers/supplier-service'
 
 import type { SupplierRepository } from '@/modules/suppliers/supplier-repository'
@@ -52,6 +53,10 @@ function createRepository(overrides: Partial<SupplierRepository> = Object.freeze
     reserveConnectorSession: async () => {
       throw new Error('not_used')
     },
+    reserveUnknownConnectorSession: async () => {
+      throw new Error('not_used')
+    },
+    markConnectorSessionCompletionUnknown: async () => undefined,
     failConnectorSession: async () => undefined,
     finalizeConnection: async () => {
       throw new Error('not_used')
@@ -70,6 +75,15 @@ function createRepository(overrides: Partial<SupplierRepository> = Object.freeze
 }
 
 describe('CLIProxy sidecar connector', () => {
+  test('rejects direct sidecar config with plaintext non-local HTTP base URL', () => {
+    expect(() =>
+      createCLIProxySidecarConnector({
+        config: Object.freeze({ ...sidecarConfig, baseUrl: 'http://sidecar.example.com' }),
+        fetch: vi.fn(),
+      }),
+    ).toThrow('cliproxy_sidecar_config_invalid')
+  })
+
   test('rejects direct sidecar config with a non-root base URL path', () => {
     expect(() =>
       createCLIProxySidecarConnector({
@@ -216,7 +230,19 @@ describe('CLIProxy sidecar connector', () => {
   })
 
   test.each([
-    ['non-2xx response', async () => createTextResponse({ status: 500, body: 'token=raw-secret' })],
+    ['structured business failure', async () => createJsonResponse({ status: 'failed', reason: 'completion_not_completed' }, 409)],
+  ])('fails closed for explicit completion business failure %s', async (_name, responseFactory) => {
+    const fetchMock = vi.fn(responseFactory)
+    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
+
+    await expect(connector.completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'sidecar-session-1' })).rejects.toThrow(
+      'cliproxy_sidecar_complete_failed',
+    )
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  test.each([
+    ['non-2xx raw body', async () => createTextResponse({ status: 500, body: 'token=raw-secret' })],
     ['redirect response', async () => createTextResponse({ status: 302, body: '', headers: { location: 'https://evil.example.com/oauth' } })],
     ['invalid JSON', async () => createTextResponse({ status: 200, body: '{', headers: { 'content-type': 'application/json' } })],
     ['schema mismatch', async () => createJsonResponse({ connectorAccountRef: 'sidecar-account-1' })],
@@ -242,17 +268,39 @@ describe('CLIProxy sidecar connector', () => {
         }),
     ],
     ['oversized body', async () => createTextResponse({ status: 200, body: JSON.stringify({ data: 'x'.repeat(70_000) }) })],
-  ])('fails closed for completion %s', async (_name, responseFactory) => {
+  ])('classifies request-sent completion ambiguity as unknown for %s', async (_name, responseFactory) => {
     const fetchMock = vi.fn(responseFactory)
     const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
 
     await expect(connector.completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'sidecar-session-1' })).rejects.toThrow(
-      'cliproxy_sidecar_complete_failed',
+      ConnectorCompletionUnknownError,
     )
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  test('fails closed when the completion request times out', async () => {
+  test('classifies completion body read timeout as unknown', async () => {
+    const fetchMock = vi.fn(
+      (_input: string | URL | Request, init?: RequestInit) =>
+        Promise.resolve(
+          new Response(
+            new ReadableStream({
+              start(controller) {
+                init?.signal?.addEventListener('abort', () => controller.error(new DOMException('The operation was aborted.', 'AbortError')))
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          ),
+        ),
+    )
+    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
+
+    await expect(connector.completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'sidecar-session-1' })).rejects.toThrow(
+      ConnectorCompletionUnknownError,
+    )
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  test('classifies completion timeout as unknown', async () => {
     const fetchMock = vi.fn(
       (_input: string | URL | Request, init?: RequestInit) =>
         new Promise<Response>((_resolve, reject) => {
@@ -262,7 +310,7 @@ describe('CLIProxy sidecar connector', () => {
     const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
 
     await expect(connector.completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'sidecar-session-1' })).rejects.toThrow(
-      'cliproxy_sidecar_complete_failed',
+      ConnectorCompletionUnknownError,
     )
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
