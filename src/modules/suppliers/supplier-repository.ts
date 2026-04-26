@@ -1,0 +1,410 @@
+import type { DatabaseClient } from '@/modules/database/postgres'
+
+import type { SupplierAccountRecord, SupplierAccountStatus, SupplierConnectorSessionRecord } from './supplier-types'
+
+type SupplierAccountRow = Readonly<{
+  id: string
+  connector_session_id: string
+  supplier_user_id: string
+  provider: 'openai'
+  account_label: string
+  connector_type: 'cliproxy_sidecar'
+  connector_account_ref: string
+  encrypted_credential_ref: string | null
+  status: SupplierAccountStatus
+  health_state: 'unknown' | 'healthy' | 'degraded' | 'unhealthy' | 'cooldown'
+  last_health_check_at: Date | string | null
+  last_token_refresh_at: Date | string | null
+  cooldown_until: Date | string | null
+  failure_count_recent: number
+  latency_ewma_ms: number | null
+  created_at: Date | string
+  updated_at: Date | string
+  disabled_at: Date | string | null
+}>
+
+type SupplierConnectorSessionRow = Readonly<{
+  id: string
+  supplier_user_id: string
+  provider: 'openai'
+  connector_type: 'cliproxy_sidecar' | 'mock'
+  connector_session_ref: string
+  authorization_url: string
+  status: 'pending' | 'completing' | 'completed' | 'expired' | 'failed'
+  expires_at: Date | string
+  completion_reservation_token: string | null
+  completion_reserved_until: Date | string | null
+  created_at: Date | string
+  updated_at: Date | string
+  completed_at: Date | string | null
+}>
+
+export type CreateConnectorSessionInput = Readonly<{
+  id: string
+  supplierUserId: string
+  provider: 'openai'
+  connectorType: 'cliproxy_sidecar' | 'mock'
+  connectorSessionRef: string
+  authorizationUrl: string
+  expiresAt: string
+}>
+
+export type CreateSupplierAccountInput = Readonly<{
+  id: string
+  supplierUserId: string
+  provider: 'openai'
+  accountLabel: string
+  connectorType: 'cliproxy_sidecar'
+  connectorAccountRef: string
+  encryptedCredentialRef: string | null
+  status: SupplierAccountStatus
+}>
+
+export type UpdateSupplierHealthInput = Readonly<{
+  id: string
+  expectedStatus: SupplierAccountStatus
+  status: SupplierAccountStatus
+  healthState: 'unknown' | 'healthy' | 'degraded' | 'unhealthy' | 'cooldown'
+  checkedAt: string
+  lastTokenRefreshAt: string | null
+  cooldownUntil: string | null
+}>
+
+export type FinalizeConnectionInput = Readonly<{
+  connectorSessionId: string
+  completionReservationToken: string
+  account: CreateSupplierAccountInput
+}>
+
+export type SupplierRepository = Readonly<{
+  assertSupplierUserCanConnect: (supplierUserId: string) => Promise<void>
+  createConnectorSession: (input: CreateConnectorSessionInput) => Promise<SupplierConnectorSessionRecord>
+  reserveConnectorSession: (connectorSessionRef: string, supplierUserId: string, provider: 'openai') => Promise<SupplierConnectorSessionRecord>
+  failConnectorSession: (connectorSessionId: string, completionReservationToken: string) => Promise<void>
+  finalizeConnection: (input: FinalizeConnectionInput) => Promise<SupplierAccountRecord>
+  findSupplierAccountById: (id: string) => Promise<SupplierAccountRecord | null>
+  listSupplierAccountsByUserId: (supplierUserId: string) => Promise<readonly SupplierAccountRecord[]>
+  markSupplierHealthChecking: (id: string, expectedStatus: SupplierAccountStatus) => Promise<SupplierAccountRecord>
+  updateSupplierHealth: (input: UpdateSupplierHealthInput) => Promise<SupplierAccountRecord>
+}>
+
+export function createSupplierRepository(client: DatabaseClient): SupplierRepository {
+  return Object.freeze({
+    assertSupplierUserCanConnect: async (supplierUserId) => {
+      const result = await client.query<{ exists: boolean }>(
+        `
+SELECT EXISTS (
+  SELECT 1
+  FROM user_roles
+  INNER JOIN users ON users.id = user_roles.user_id
+  WHERE user_roles.user_id = $1
+    AND user_roles.role_id = '00000000-0000-0000-0000-000000000002'
+    AND users.status = 'active'
+) AS exists
+`,
+        [supplierUserId],
+      )
+
+      if (!result.rows[0]?.exists) {
+        throw new Error('supplier_user_not_authorized')
+      }
+    },
+    createConnectorSession: async (input) => {
+      const result = await client.query<SupplierConnectorSessionRow>(
+        `
+INSERT INTO supplier_connector_sessions (
+  id,
+  supplier_user_id,
+  provider,
+  connector_type,
+  connector_session_ref,
+  authorization_url,
+  status,
+  expires_at
+)
+VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7)
+RETURNING *
+`,
+        [input.id, input.supplierUserId, input.provider, input.connectorType, input.connectorSessionRef, input.authorizationUrl, input.expiresAt],
+      )
+
+      return mapConnectorSessionRow(requireSingleRow(result.rows))
+    },
+    reserveConnectorSession: async (connectorSessionRef, supplierUserId, provider) => {
+      const completionReservationToken = crypto.randomUUID()
+      const result = await client.query<SupplierConnectorSessionRow>(
+        `
+UPDATE supplier_connector_sessions
+SET
+  status = 'completing',
+  completion_reservation_token = $4,
+  completion_reserved_until = NOW() + INTERVAL '5 minutes',
+  updated_at = NOW()
+WHERE id = (
+  SELECT id
+  FROM supplier_connector_sessions
+  WHERE connector_session_ref = $1
+    AND supplier_user_id = $2
+    AND provider = $3
+    AND expires_at > NOW()
+    AND (
+      status = 'pending'
+      OR (status = 'completing' AND completion_reserved_until < NOW())
+    )
+  FOR UPDATE
+)
+RETURNING *
+`,
+        [connectorSessionRef, supplierUserId, provider, completionReservationToken],
+      )
+      const row = result.rows[0]
+
+      if (!row) {
+        throw new Error('supplier_connector_session_not_found')
+      }
+
+      return mapConnectorSessionRow(row)
+    },
+    failConnectorSession: async (connectorSessionId, completionReservationToken) => {
+      const result = await client.query<{ id: string }>(
+        `
+UPDATE supplier_connector_sessions
+SET
+  status = 'failed',
+  completion_reservation_token = NULL,
+  completion_reserved_until = NULL,
+  updated_at = NOW()
+WHERE id = $1
+  AND completion_reservation_token = $2
+  AND status = 'completing'
+  AND completion_reserved_until >= NOW()
+RETURNING id
+`,
+        [connectorSessionId, completionReservationToken],
+      )
+
+      if (result.rows.length === 0) {
+        throw new Error('supplier_connector_session_not_found')
+      }
+    },
+    finalizeConnection: async (input) => {
+      await client.query('BEGIN')
+
+      try {
+        await lockCompletingConnectorSession(
+          client,
+          input.connectorSessionId,
+          input.completionReservationToken,
+          input.account.supplierUserId,
+          input.account.provider,
+        )
+        const account = await createSupplierAccount(client, input.connectorSessionId, input.account)
+        await client.query(
+          `
+UPDATE supplier_connector_sessions
+SET
+  status = 'completed',
+  completion_reservation_token = NULL,
+  completion_reserved_until = NULL,
+  completed_at = NOW(),
+  updated_at = NOW()
+WHERE id = $1
+`,
+          [input.connectorSessionId],
+        )
+        await client.query('COMMIT')
+
+        return account
+      } catch (error) {
+        try {
+          await client.query('ROLLBACK')
+        } catch (rollbackError) {
+          throw new AggregateError([normalizeError(error), normalizeError(rollbackError)], 'supplier_finalize_rollback_failed')
+        }
+
+        throw normalizeError(error)
+      }
+    },
+    findSupplierAccountById: async (id) => {
+      const result = await client.query<SupplierAccountRow>('SELECT * FROM supplier_accounts WHERE id = $1', [id])
+      const row = result.rows[0]
+
+      return row ? mapSupplierAccountRow(row) : null
+    },
+    listSupplierAccountsByUserId: async (supplierUserId) => {
+      const result = await client.query<SupplierAccountRow>(
+        `
+SELECT *
+FROM supplier_accounts
+WHERE supplier_user_id = $1
+ORDER BY created_at, id
+`,
+        [supplierUserId],
+      )
+
+      return result.rows.map((row) => mapSupplierAccountRow(row))
+    },
+    markSupplierHealthChecking: async (id, expectedStatus) => {
+      const result = await client.query<SupplierAccountRow>(
+        `
+UPDATE supplier_accounts
+SET status = 'health_checking', updated_at = NOW()
+WHERE id = $1
+  AND status = $2
+RETURNING *
+`,
+        [id, expectedStatus],
+      )
+
+      return mapSupplierAccountRow(requireSingleRow(result.rows))
+    },
+    updateSupplierHealth: async (input) => {
+      const result = await client.query<SupplierAccountRow>(
+        `
+UPDATE supplier_accounts
+SET
+  status = $2,
+  health_state = $3,
+  last_health_check_at = $4,
+  last_token_refresh_at = $5,
+  cooldown_until = $6,
+  updated_at = NOW()
+WHERE id = $1
+  AND status = $7
+RETURNING *
+`,
+        [input.id, input.status, input.healthState, input.checkedAt, input.lastTokenRefreshAt, input.cooldownUntil, input.expectedStatus],
+      )
+
+      return mapSupplierAccountRow(requireSingleRow(result.rows))
+    },
+  })
+}
+
+async function lockCompletingConnectorSession(
+  client: DatabaseClient,
+  connectorSessionId: string,
+  completionReservationToken: string,
+  supplierUserId: string,
+  provider: 'openai',
+): Promise<SupplierConnectorSessionRecord> {
+  const result = await client.query<SupplierConnectorSessionRow>(
+    `
+SELECT *
+FROM supplier_connector_sessions
+WHERE id = $1
+  AND completion_reservation_token = $2
+  AND supplier_user_id = $3
+  AND provider = $4
+  AND status = 'completing'
+  AND expires_at > NOW()
+  AND completion_reserved_until >= NOW()
+FOR UPDATE
+`,
+    [connectorSessionId, completionReservationToken, supplierUserId, provider],
+  )
+  const row = result.rows[0]
+
+  if (!row) {
+    throw new Error('supplier_connector_session_not_found')
+  }
+
+  return mapConnectorSessionRow(row)
+}
+
+async function createSupplierAccount(
+  client: DatabaseClient,
+  connectorSessionId: string,
+  input: CreateSupplierAccountInput,
+): Promise<SupplierAccountRecord> {
+  const result = await client.query<SupplierAccountRow>(
+    `
+INSERT INTO supplier_accounts (
+  id,
+  connector_session_id,
+  supplier_user_id,
+  provider,
+  account_label,
+  connector_type,
+  connector_account_ref,
+  encrypted_credential_ref,
+  status,
+  health_state
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'unknown')
+RETURNING *
+`,
+    [
+      input.id,
+      connectorSessionId,
+      input.supplierUserId,
+      input.provider,
+      input.accountLabel,
+      input.connectorType,
+      input.connectorAccountRef,
+      input.encryptedCredentialRef,
+      input.status,
+    ],
+  )
+
+  return mapSupplierAccountRow(requireSingleRow(result.rows))
+}
+
+function normalizeError(error: unknown): Error {
+  return error instanceof Error ? error : new Error(String(error))
+}
+
+function requireSingleRow<Row>(rows: readonly Row[]): Row {
+  const row = rows[0]
+
+  if (!row) {
+    throw new Error('supplier_repository_expected_row')
+  }
+
+  return row
+}
+
+function mapConnectorSessionRow(row: SupplierConnectorSessionRow): SupplierConnectorSessionRecord {
+  return Object.freeze({
+    id: row.id,
+    supplierUserId: row.supplier_user_id,
+    provider: row.provider,
+    connectorType: row.connector_type,
+    connectorSessionRef: row.connector_session_ref,
+    authorizationUrl: row.authorization_url,
+    status: row.status,
+    expiresAt: toIsoString(row.expires_at),
+    completionReservationToken: row.completion_reservation_token,
+    completionReservedUntil: row.completion_reserved_until ? toIsoString(row.completion_reserved_until) : null,
+    createdAt: toIsoString(row.created_at),
+    updatedAt: toIsoString(row.updated_at),
+    completedAt: row.completed_at ? toIsoString(row.completed_at) : null,
+  })
+}
+
+function mapSupplierAccountRow(row: SupplierAccountRow): SupplierAccountRecord {
+  return Object.freeze({
+    id: row.id,
+    connectorSessionId: row.connector_session_id,
+    supplierUserId: row.supplier_user_id,
+    provider: row.provider,
+    accountLabel: row.account_label,
+    connectorType: row.connector_type,
+    connectorAccountRef: row.connector_account_ref,
+    encryptedCredentialRef: row.encrypted_credential_ref,
+    status: row.status,
+    healthState: row.health_state,
+    lastHealthCheckAt: row.last_health_check_at ? toIsoString(row.last_health_check_at) : null,
+    lastTokenRefreshAt: row.last_token_refresh_at ? toIsoString(row.last_token_refresh_at) : null,
+    cooldownUntil: row.cooldown_until ? toIsoString(row.cooldown_until) : null,
+    failureCountRecent: row.failure_count_recent,
+    latencyEwmaMs: row.latency_ewma_ms,
+    createdAt: toIsoString(row.created_at),
+    updatedAt: toIsoString(row.updated_at),
+    disabledAt: row.disabled_at ? toIsoString(row.disabled_at) : null,
+  })
+}
+
+function toIsoString(value: Date | string): string {
+  return value instanceof Date ? value.toISOString() : new Date(value).toISOString()
+}

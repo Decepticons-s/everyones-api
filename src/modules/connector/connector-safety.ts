@@ -1,0 +1,105 @@
+const redactedValue = '[redacted]'
+const secretKeyPattern = /^(accessToken|refreshToken|authorization|cookie|apiKey|token|secret)$/i
+const blockedPublicSidecarPrefixes = Object.freeze(['/api/management', '/management', '/dashboard', '/debug', '/metrics'])
+const localAuthorizationHosts: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
+const maxPathDecodeSteps = 5
+
+export type ConnectorAuthorizationUrlPolicy = Readonly<{
+  allowedHttpsHosts: readonly string[]
+  allowLocalHttp: boolean
+}>
+
+type JsonSafeValue = string | number | boolean | null | readonly JsonSafeValue[] | { readonly [key: string]: JsonSafeValue }
+
+export function redactConnectorSecrets(value: unknown): JsonSafeValue {
+  if (Array.isArray(value)) {
+    return value.map((item) => redactConnectorSecrets(item))
+  }
+
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entryValue]) => [key, secretKeyPattern.test(key) ? redactedValue : redactConnectorSecrets(entryValue)]),
+    )
+  }
+
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' || value === null) {
+    return value
+  }
+
+  return null
+}
+
+export function assertPublicSidecarPath(pathname: string): void {
+  for (const canonicalPath of getCanonicalPathCandidates(pathname)) {
+    if (isBlockedPublicSidecarPath(canonicalPath)) {
+      throw new Error('cliproxy_management_endpoint_not_public')
+    }
+  }
+}
+
+export function assertSafeConnectorAuthorizationUrl(authorizationUrl: string, policy: ConnectorAuthorizationUrlPolicy): void {
+  const parsedUrl = parseConnectorAuthorizationUrl(authorizationUrl)
+  const allowedHttpsHosts = new Set(policy.allowedHttpsHosts.map((host) => host.trim().toLowerCase()))
+  const hostname = parsedUrl.hostname.toLowerCase()
+  const isAllowedHttpsUrl = parsedUrl.protocol === 'https:' && allowedHttpsHosts.has(hostname)
+  const isAllowedLocalUrl = policy.allowLocalHttp && parsedUrl.protocol === 'http:' && localAuthorizationHosts.has(hostname)
+
+  if (!isAllowedHttpsUrl && !isAllowedLocalUrl) {
+    throw new Error('supplier_connector_authorization_url_not_allowed')
+  }
+
+  assertPublicSidecarPath(parsedUrl.pathname)
+}
+
+function parseConnectorAuthorizationUrl(authorizationUrl: string): URL {
+  try {
+    return new URL(authorizationUrl)
+  } catch {
+    throw new Error('supplier_connector_authorization_url_not_allowed')
+  }
+}
+
+function getCanonicalPathCandidates(pathname: string): readonly string[] {
+  const candidates = new Set<string>()
+  let currentPath = pathname.startsWith('/') ? pathname : `/${pathname}`
+
+  for (let decodeCount = 0; decodeCount < maxPathDecodeSteps; decodeCount += 1) {
+    candidates.add(normalizeSlashes(currentPath))
+    candidates.add(canonicalizePathname(currentPath))
+
+    const decodedPath = decodePathname(currentPath)
+    if (decodedPath === currentPath) {
+      return Object.freeze([...candidates])
+    }
+
+    currentPath = decodedPath
+  }
+
+  throw new Error('cliproxy_management_endpoint_not_public')
+}
+
+function canonicalizePathname(pathname: string): string {
+  const prefixedPathname = normalizeSlashes(pathname)
+
+  return new URL(`http://localhost${prefixedPathname}`).pathname
+}
+
+function normalizeSlashes(pathname: string): string {
+  const slashNormalizedPath = pathname.replaceAll('\\', '/').replace(/\/{2,}/g, '/')
+
+  return slashNormalizedPath.startsWith('/') ? slashNormalizedPath : `/${slashNormalizedPath}`
+}
+
+function isBlockedPublicSidecarPath(pathname: string): boolean {
+  const lowerCasePathname = pathname.toLowerCase()
+
+  return blockedPublicSidecarPrefixes.some((prefix) => lowerCasePathname === prefix || lowerCasePathname.startsWith(`${prefix}/`))
+}
+
+function decodePathname(pathname: string): string {
+  try {
+    return decodeURIComponent(pathname)
+  } catch {
+    throw new Error('cliproxy_management_endpoint_not_public')
+  }
+}

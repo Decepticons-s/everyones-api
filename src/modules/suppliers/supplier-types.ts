@@ -1,0 +1,69 @@
+import type { ConnectorHealthState, SupplierConnectorType, SupportedSupplierProvider } from '@/modules/connector/supplier-connector'
+
+export type SupplierAccountStatus =
+  | 'pending_connection'
+  | 'connected'
+  | 'health_checking'
+  | 'active'
+  | 'cooldown'
+  | 'disabled'
+  | 'revoked'
+  | 'error'
+
+export type SupplierQuotaPolicyStatus = 'draft' | 'active' | 'paused' | 'expired'
+export type SupplierQuotaPeriodType = 'daily' | 'weekly' | 'monthly' | 'provider_period'
+
+export type SupplierAccountRecord = Readonly<{
+  id: string
+  connectorSessionId: string
+  supplierUserId: string
+  provider: SupportedSupplierProvider
+  accountLabel: string
+  connectorType: SupplierConnectorType
+  connectorAccountRef: string
+  encryptedCredentialRef: string | null
+  status: SupplierAccountStatus
+  healthState: ConnectorHealthState
+  lastHealthCheckAt: string | null
+  lastTokenRefreshAt: string | null
+  cooldownUntil: string | null
+  failureCountRecent: number
+  latencyEwmaMs: number | null
+  createdAt: string
+  updatedAt: string
+  disabledAt: string | null
+}>
+
+export type SupplierAccountView = Readonly<{
+  id: string
+  supplierUserId: string
+  provider: SupportedSupplierProvider
+  accountLabel: string
+  connectorType: SupplierConnectorType
+  status: SupplierAccountStatus
+  healthState: ConnectorHealthState
+  lastHealthCheckAt: string | null
+  lastTokenRefreshAt: string | null
+  cooldownUntil: string | null
+  failureCountRecent: number
+  latencyEwmaMs: number | null
+  createdAt: string
+  updatedAt: string
+  disabledAt: string | null
+}>
+
+export type SupplierConnectorSessionRecord = Readonly<{
+  id: string
+  supplierUserId: string
+  provider: SupportedSupplierProvider
+  connectorType: SupplierConnectorType | 'mock'
+  connectorSessionRef: string
+  authorizationUrl: string
+  status: 'pending' | 'completing' | 'completed' | 'expired' | 'failed'
+  expiresAt: string
+  completionReservationToken: string | null
+  completionReservedUntil: string | null
+  createdAt: string
+  updatedAt: string
+  completedAt: string | null
+}>

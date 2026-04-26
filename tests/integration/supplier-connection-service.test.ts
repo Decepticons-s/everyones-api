@@ -1,0 +1,349 @@
+import { PGlite } from '@electric-sql/pglite'
+import { describe, expect, test } from 'vitest'
+
+import { createMockSupplierConnector } from '@/modules/connector/mock-supplier-connector'
+import { applyMigrations } from '@/modules/database/migration-runner'
+import type { DatabaseClient } from '@/modules/database/postgres'
+import { createSupplierRepository } from '@/modules/suppliers/supplier-repository'
+import { createSupplierService } from '@/modules/suppliers/supplier-service'
+
+async function createMigratedDatabase(): Promise<PGlite> {
+  const database = new PGlite()
+  await applyMigrations(database as DatabaseClient)
+  return database
+}
+
+const mockAuthorizationUrlPolicy = Object.freeze({
+  allowedHttpsHosts: Object.freeze([]),
+  allowLocalHttp: true,
+})
+
+async function createSupplierUser(database: PGlite): Promise<void> {
+  await database.query(
+    `
+INSERT INTO users (id, email, display_name, status)
+VALUES ('10000000-0000-0000-0000-000000000301', 'supplier-service@example.com', 'Supplier Service', 'active')
+`,
+  )
+  await database.query(
+    `
+INSERT INTO user_roles (user_id, role_id)
+VALUES ('10000000-0000-0000-0000-000000000301', '00000000-0000-0000-0000-000000000002')
+`,
+  )
+}
+
+describe('supplier connection service', () => {
+  test('records a pending connector session and connected supplier account through mocked sidecar flow', async () => {
+    const database = await createMigratedDatabase()
+    await createSupplierUser(database)
+    const service = createSupplierService({
+      repository: createSupplierRepository(database as DatabaseClient),
+      connector: createMockSupplierConnector(),
+      authorizationUrlPolicy: mockAuthorizationUrlPolicy,
+    })
+
+    const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
+    expect(started).toMatchObject({ status: 'started', connectorType: 'mock', provider: 'openai' })
+
+    const completed = await service.completeConnection({
+      supplierUserId: '10000000-0000-0000-0000-000000000301',
+      provider: 'openai',
+      connectorSessionRef: started.connectorSessionRef,
+    })
+
+    expect(completed.account).toMatchObject({
+      supplierUserId: '10000000-0000-0000-0000-000000000301',
+      provider: 'openai',
+      status: 'connected',
+      healthState: 'unknown',
+    })
+    expect(JSON.stringify(completed.account)).not.toMatch(/encryptedCredentialRef|connectorAccountRef|kms:\/\//i)
+
+    const accounts = await service.listAccountViews('10000000-0000-0000-0000-000000000301')
+    expect(accounts).toHaveLength(1)
+    expect(JSON.stringify(accounts[0])).not.toMatch(/encryptedCredentialRef|connectorAccountRef|kms:\/\//i)
+  })
+
+  test('rejects connection start for disabled supplier users', async () => {
+    const database = await createMigratedDatabase()
+    await database.query(
+      `
+INSERT INTO users (id, email, display_name, status)
+VALUES ('10000000-0000-0000-0000-000000000304', 'disabled-supplier@example.com', 'Disabled Supplier', 'disabled')
+`,
+    )
+    await database.query(
+      `
+INSERT INTO user_roles (user_id, role_id)
+VALUES ('10000000-0000-0000-0000-000000000304', '00000000-0000-0000-0000-000000000002')
+`,
+    )
+    const service = createSupplierService({
+      repository: createSupplierRepository(database as DatabaseClient),
+      connector: createMockSupplierConnector(),
+      authorizationUrlPolicy: mockAuthorizationUrlPolicy,
+    })
+
+    await expect(service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000304', provider: 'openai' })).rejects.toThrow(
+      'supplier_user_not_authorized',
+    )
+  })
+
+  test('rejects connection completion without an owned pending connector session', async () => {
+    const database = await createMigratedDatabase()
+    await createSupplierUser(database)
+    await database.query(
+      `
+INSERT INTO users (id, email, display_name, status)
+VALUES ('10000000-0000-0000-0000-000000000302', 'other-supplier@example.com', 'Other Supplier', 'active')
+`,
+    )
+    await database.query(
+      `
+INSERT INTO user_roles (user_id, role_id)
+VALUES ('10000000-0000-0000-0000-000000000302', '00000000-0000-0000-0000-000000000002')
+`,
+    )
+    const service = createSupplierService({
+      repository: createSupplierRepository(database as DatabaseClient),
+      connector: createMockSupplierConnector(),
+      authorizationUrlPolicy: mockAuthorizationUrlPolicy,
+    })
+    const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
+
+    await expect(
+      service.completeConnection({
+        supplierUserId: '10000000-0000-0000-0000-000000000302',
+        provider: 'openai',
+        connectorSessionRef: started.connectorSessionRef,
+      }),
+    ).rejects.toThrow('supplier_connector_session_not_found')
+
+    const accounts = await service.listAccountViews('10000000-0000-0000-0000-000000000302')
+    expect(accounts).toEqual([])
+  })
+
+  test('does not call connector completion when the session is not owned by the supplier', async () => {
+    const database = await createMigratedDatabase()
+    await createSupplierUser(database)
+    await database.query(
+      `
+INSERT INTO users (id, email, display_name, status)
+VALUES ('10000000-0000-0000-0000-000000000303', 'third-supplier@example.com', 'Third Supplier', 'active')
+`,
+    )
+    await database.query(
+      `
+INSERT INTO user_roles (user_id, role_id)
+VALUES ('10000000-0000-0000-0000-000000000303', '00000000-0000-0000-0000-000000000002')
+`,
+    )
+    const connector = createMockSupplierConnector()
+    let completeConnectionCallCount = 0
+    const countingConnector = Object.freeze({
+      ...connector,
+      completeConnection: async (...args: Parameters<typeof connector.completeConnection>) => {
+        completeConnectionCallCount += 1
+        return connector.completeConnection(...args)
+      },
+    })
+    const service = createSupplierService({
+      repository: createSupplierRepository(database as DatabaseClient),
+      connector: countingConnector,
+      authorizationUrlPolicy: mockAuthorizationUrlPolicy,
+    })
+    const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
+
+    await expect(
+      service.completeConnection({
+        supplierUserId: '10000000-0000-0000-0000-000000000303',
+        provider: 'openai',
+        connectorSessionRef: started.connectorSessionRef,
+      }),
+    ).rejects.toThrow('supplier_connector_session_not_found')
+    expect(completeConnectionCallCount).toBe(0)
+  })
+
+  test('does not fail an expired completion reservation', async () => {
+    const database = await createMigratedDatabase()
+    await createSupplierUser(database)
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const service = createSupplierService({
+      repository,
+      connector: createMockSupplierConnector(),
+      authorizationUrlPolicy: mockAuthorizationUrlPolicy,
+    })
+    const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
+    const reservation = await repository.reserveConnectorSession(started.connectorSessionRef, '10000000-0000-0000-0000-000000000301', 'openai')
+    await database.query(
+      `
+UPDATE supplier_connector_sessions
+SET completion_reserved_until = NOW() - INTERVAL '1 second'
+WHERE id = $1
+`,
+      [reservation.id],
+    )
+
+    const reservationToken = reservation.completionReservationToken
+    expect(reservationToken).toBeTruthy()
+    await expect(repository.failConnectorSession(reservation.id, reservationToken ?? '')).rejects.toThrow('supplier_connector_session_not_found')
+    const sessions = await database.query<{ status: string }>('SELECT status FROM supplier_connector_sessions WHERE id = $1', [reservation.id])
+
+    expect(sessions.rows[0]?.status).toBe('completing')
+  })
+
+  test('does not fail a newer completion reservation after stale connector failure', async () => {
+    const database = await createMigratedDatabase()
+    await createSupplierUser(database)
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const service = createSupplierService({
+      repository,
+      connector: createMockSupplierConnector(),
+      authorizationUrlPolicy: mockAuthorizationUrlPolicy,
+    })
+    const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
+    const staleReservation = await repository.reserveConnectorSession(
+      started.connectorSessionRef,
+      '10000000-0000-0000-0000-000000000301',
+      'openai',
+    )
+    await database.query(
+      `
+UPDATE supplier_connector_sessions
+SET completion_reserved_until = NOW() - INTERVAL '1 second'
+WHERE id = $1
+`,
+      [staleReservation.id],
+    )
+    const currentReservation = await repository.reserveConnectorSession(
+      started.connectorSessionRef,
+      '10000000-0000-0000-0000-000000000301',
+      'openai',
+    )
+
+    const staleReservationToken = staleReservation.completionReservationToken
+    expect(staleReservationToken).toBeTruthy()
+    await expect(repository.failConnectorSession(staleReservation.id, staleReservationToken ?? '')).rejects.toThrow(
+      'supplier_connector_session_not_found',
+    )
+    const sessions = await database.query<{ status: string; completion_reservation_token: string }>(
+      `
+SELECT status, completion_reservation_token::text AS completion_reservation_token
+FROM supplier_connector_sessions
+WHERE id = $1
+`,
+      [currentReservation.id],
+    )
+
+    expect(sessions.rows[0]).toEqual({
+      status: 'completing',
+      completion_reservation_token: currentReservation.completionReservationToken,
+    })
+  })
+
+  test('fails a matching completion reservation without throwing', async () => {
+    const database = await createMigratedDatabase()
+    await createSupplierUser(database)
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const service = createSupplierService({
+      repository,
+      connector: createMockSupplierConnector(),
+      authorizationUrlPolicy: mockAuthorizationUrlPolicy,
+    })
+    const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
+    const reservation = await repository.reserveConnectorSession(started.connectorSessionRef, '10000000-0000-0000-0000-000000000301', 'openai')
+
+    const reservationToken = reservation.completionReservationToken
+    expect(reservationToken).toBeTruthy()
+    await expect(repository.failConnectorSession(reservation.id, reservationToken ?? '')).resolves.toBeUndefined()
+    const sessions = await database.query<{
+      status: string
+      completion_reservation_token: string | null
+      completion_reserved_until: Date | null
+    }>(
+      `
+SELECT status, completion_reservation_token::text AS completion_reservation_token, completion_reserved_until
+FROM supplier_connector_sessions
+WHERE id = $1
+`,
+      [reservation.id],
+    )
+
+    expect(sessions.rows[0]).toEqual({
+      status: 'failed',
+      completion_reservation_token: null,
+      completion_reserved_until: null,
+    })
+  })
+
+  test('refreshes supplier account health and capabilities without exposing connector credentials', async () => {
+    const database = await createMigratedDatabase()
+    await createSupplierUser(database)
+    const service = createSupplierService({
+      repository: createSupplierRepository(database as DatabaseClient),
+      connector: createMockSupplierConnector(),
+      authorizationUrlPolicy: mockAuthorizationUrlPolicy,
+    })
+
+    const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
+    const completed = await service.completeConnection({
+      supplierUserId: '10000000-0000-0000-0000-000000000301',
+      provider: 'openai',
+      connectorSessionRef: started.connectorSessionRef,
+    })
+
+    const health = await service.refreshHealth({
+      supplierUserId: '10000000-0000-0000-0000-000000000301',
+      supplierAccountId: completed.account.id,
+    })
+    const accountViews = await service.listAccountViews('10000000-0000-0000-0000-000000000301')
+
+    expect(health).toMatchObject({ healthState: 'healthy', supportedModels: ['gpt-5.5'] })
+    expect(accountViews[0]).toMatchObject({ status: 'active', healthState: 'healthy' })
+    expect(JSON.stringify(health)).not.toMatch(/accessToken|refreshToken|authorization|cookie|apiKey/i)
+  })
+
+  test('does not overwrite account status changed during health refresh', async () => {
+    const database = await createMigratedDatabase()
+    await createSupplierUser(database)
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const connector = createMockSupplierConnector()
+    const racingConnector = Object.freeze({
+      ...connector,
+      refreshHealth: async (...args: Parameters<typeof connector.refreshHealth>) => {
+        await database.query(
+          `
+UPDATE supplier_accounts
+SET status = 'disabled', updated_at = NOW()
+WHERE supplier_user_id = '10000000-0000-0000-0000-000000000301'
+`,
+        )
+        return connector.refreshHealth(...args)
+      },
+    })
+    const service = createSupplierService({
+      repository,
+      connector: racingConnector,
+      authorizationUrlPolicy: mockAuthorizationUrlPolicy,
+    })
+    const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
+    const completed = await service.completeConnection({
+      supplierUserId: '10000000-0000-0000-0000-000000000301',
+      provider: 'openai',
+      connectorSessionRef: started.connectorSessionRef,
+    })
+
+    await expect(
+      service.refreshHealth({ supplierUserId: '10000000-0000-0000-0000-000000000301', supplierAccountId: completed.account.id }),
+    ).rejects.toMatchObject({
+      errors: [
+        expect.objectContaining({ message: 'supplier_connector_operation_failed' }),
+        expect.objectContaining({ message: 'supplier_repository_expected_row' }),
+      ],
+    })
+    const accountViews = await service.listAccountViews('10000000-0000-0000-0000-000000000301')
+
+    expect(accountViews[0]).toMatchObject({ status: 'disabled' })
+  })
+})
