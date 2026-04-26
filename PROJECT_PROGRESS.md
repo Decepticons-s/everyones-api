@@ -370,7 +370,9 @@ Review/debug 结论：
 
 ### 8. Manual completion reconcile admin endpoint
 
-状态：review 通过，待提交
+状态：已提交
+
+Commit：`db98769 feat: add admin completion reconcile endpoint`
 
 批准 scope：
 
