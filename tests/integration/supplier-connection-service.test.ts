@@ -1,6 +1,7 @@
 import { PGlite } from '@electric-sql/pglite'
 import { describe, expect, test } from 'vitest'
 
+import { createCLIProxySidecarConnector } from '@/modules/connector/cliproxy-sidecar-connector'
 import { createMockSupplierConnector } from '@/modules/connector/mock-supplier-connector'
 import { applyMigrations } from '@/modules/database/migration-runner'
 import type { DatabaseClient } from '@/modules/database/postgres'
@@ -34,6 +35,43 @@ VALUES ('10000000-0000-0000-0000-000000000301', '00000000-0000-0000-0000-0000000
 }
 
 describe('supplier connection service', () => {
+  test('records a pending connector session with CLIProxy sidecar connector type', async () => {
+    const database = await createMigratedDatabase()
+    await createSupplierUser(database)
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({
+        baseUrl: 'http://127.0.0.1:4010',
+        timeoutMs: 50,
+        authorizationUrlAllowlist: Object.freeze([
+          Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth' }),
+        ]),
+      }),
+      fetch: async () =>
+        new Response(
+          JSON.stringify({
+            authorizationUrl: 'https://connect.example.com/oauth/start?state=abc',
+            connectorSessionRef: 'sidecar-session-1',
+            expiresAt: '2099-01-01T00:15:00.000Z',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+    })
+    const service = createSupplierService({
+      repository: createSupplierRepository(database as DatabaseClient),
+      connector,
+      authorizationUrlPolicy: Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: false }),
+    })
+
+    const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
+    const sessions = await database.query<{ connector_type: string; status: string }>(
+      'SELECT connector_type, status FROM supplier_connector_sessions WHERE connector_session_ref = $1',
+      [started.connectorSessionRef],
+    )
+
+    expect(started).toMatchObject({ status: 'started', connectorType: 'cliproxy_sidecar', provider: 'openai' })
+    expect(sessions.rows[0]).toEqual({ connector_type: 'cliproxy_sidecar', status: 'pending' })
+  })
+
   test('records a pending connector session and connected supplier account through mocked sidecar flow', async () => {
     const database = await createMigratedDatabase()
     await createSupplierUser(database)
