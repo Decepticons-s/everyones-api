@@ -1,0 +1,213 @@
+import { z } from 'zod'
+
+import { assertPublicSidecarPath } from './connector-safety'
+import type {
+  CompleteConnectionResult,
+  ConnectorStreamEvent,
+  ExecuteStreamingRequest,
+  RefreshHealthResult,
+  StartConnectionRequest,
+  StartedConnectionResult,
+  SupplierConnector,
+} from './supplier-connector'
+
+export type AuthorizationUrlAllowlistEntry = Readonly<{
+  protocol: 'https:' | 'http:'
+  hostname: string
+  port?: string
+  pathPrefix: string
+}>
+
+export type CLIProxySidecarConfig = Readonly<{
+  baseUrl: string
+  timeoutMs: number
+  authorizationUrlAllowlist: readonly AuthorizationUrlAllowlistEntry[]
+  bearerToken?: string
+}>
+
+type CLIProxySidecarConnectorDependencies = Readonly<{
+  config: CLIProxySidecarConfig
+  fetch?: typeof fetch
+}>
+
+const startResponseSchema = z.strictObject({
+  authorizationUrl: z.string().min(1),
+  connectorSessionRef: z.string().min(1),
+  expiresAt: z.string().datetime({ offset: true }),
+})
+
+const maxResponseBodyBytes = 64 * 1024
+const startPath = '/supplier-connections/start'
+
+export function createCLIProxySidecarConnector(dependencies: CLIProxySidecarConnectorDependencies): SupplierConnector {
+  const fetchImplementation = dependencies.fetch ?? fetch
+  const config = normalizeConfig(dependencies.config)
+
+  return Object.freeze({
+    startConnection: async (request): Promise<StartedConnectionResult> => startConnection(fetchImplementation, config, request),
+    completeConnection: async (): Promise<CompleteConnectionResult> => unsupportedConnectorResult(),
+    refreshHealth: async (): Promise<RefreshHealthResult> => unsupportedConnectorResult(),
+    executeStreamingRequest: async function* (request: ExecuteStreamingRequest): AsyncIterable<ConnectorStreamEvent> {
+      void request
+      throw new Error('cliproxy_sidecar_operation_not_supported')
+    },
+  })
+}
+
+async function startConnection(fetchImplementation: typeof fetch, config: CLIProxySidecarConfig, request: StartConnectionRequest): Promise<StartedConnectionResult> {
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), config.timeoutMs)
+
+  try {
+    const response = await fetchImplementation(new URL(startPath, config.baseUrl).toString(), {
+      method: 'POST',
+      headers: createHeaders(config),
+      body: JSON.stringify({ supplierUserId: request.supplierUserId, provider: request.provider }),
+      redirect: 'manual',
+      signal: controller.signal,
+    })
+
+    if (response.status < 200 || response.status >= 300) {
+      throw new Error('cliproxy_sidecar_start_failed')
+    }
+
+    const body = await readBoundedResponseBody(response)
+    const parsedBody = startResponseSchema.parse(JSON.parse(body))
+    assertAllowedAuthorizationUrl(parsedBody.authorizationUrl, config.authorizationUrlAllowlist)
+
+    return Object.freeze({
+      status: 'started' as const,
+      connectorType: 'cliproxy_sidecar' as const,
+      provider: request.provider,
+      authorizationUrl: parsedBody.authorizationUrl,
+      connectorSessionRef: parsedBody.connectorSessionRef,
+      expiresAt: parsedBody.expiresAt,
+    })
+  } catch (error) {
+    throw new Error('cliproxy_sidecar_start_failed', { cause: error })
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
+function createHeaders(config: CLIProxySidecarConfig): HeadersInit {
+  return Object.freeze({
+    'content-type': 'application/json',
+    accept: 'application/json',
+    ...(config.bearerToken ? { authorization: `Bearer ${config.bearerToken}` } : {}),
+  })
+}
+
+async function readBoundedResponseBody(response: Response): Promise<string> {
+  const reader = response.body?.getReader()
+
+  if (!reader) {
+    return ''
+  }
+
+  const chunks: Uint8Array[] = []
+  let byteLength = 0
+
+  while (true) {
+    const { done, value } = await reader.read()
+
+    if (done) {
+      return new TextDecoder().decode(concatChunks(chunks, byteLength))
+    }
+
+    byteLength += value.byteLength
+
+    if (byteLength > maxResponseBodyBytes) {
+      await reader.cancel()
+      throw new Error('cliproxy_sidecar_response_too_large')
+    }
+
+    chunks.push(value)
+  }
+}
+
+function concatChunks(chunks: readonly Uint8Array[], byteLength: number): Uint8Array {
+  const body = new Uint8Array(byteLength)
+  let offset = 0
+
+  for (const chunk of chunks) {
+    body.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+
+  return body
+}
+
+function assertAllowedAuthorizationUrl(authorizationUrl: string, allowlist: readonly AuthorizationUrlAllowlistEntry[]): void {
+  const parsedUrl = parseAuthorizationUrl(authorizationUrl)
+  const hostname = parsedUrl.hostname.toLowerCase()
+
+  assertPublicSidecarPath(parsedUrl.pathname)
+
+  const isAllowed = allowlist.some((entry) => {
+    const normalizedEntry = normalizeAllowlistEntry(entry)
+    const portMatches = (normalizedEntry.port ?? '') === parsedUrl.port
+    const pathMatches =
+      normalizedEntry.pathPrefix === '/' || parsedUrl.pathname === normalizedEntry.pathPrefix || parsedUrl.pathname.startsWith(`${normalizedEntry.pathPrefix}/`)
+
+    return normalizedEntry.protocol === parsedUrl.protocol && normalizedEntry.hostname === hostname && portMatches && pathMatches
+  })
+
+  if (!isAllowed) {
+    throw new Error('cliproxy_sidecar_authorization_url_not_allowed')
+  }
+}
+
+function parseAuthorizationUrl(authorizationUrl: string): URL {
+  try {
+    return new URL(authorizationUrl)
+  } catch {
+    throw new Error('cliproxy_sidecar_authorization_url_not_allowed')
+  }
+}
+
+function normalizeConfig(config: CLIProxySidecarConfig): CLIProxySidecarConfig {
+  return Object.freeze({
+    baseUrl: normalizeBaseUrl(config.baseUrl),
+    timeoutMs: config.timeoutMs,
+    authorizationUrlAllowlist: Object.freeze(config.authorizationUrlAllowlist.map((entry) => normalizeAllowlistEntry(entry))),
+    ...(config.bearerToken ? { bearerToken: config.bearerToken } : {}),
+  })
+}
+
+function normalizeBaseUrl(baseUrl: string): string {
+  const parsedUrl = new URL(baseUrl)
+
+  if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+    throw new Error('cliproxy_sidecar_config_invalid')
+  }
+
+  if (parsedUrl.username || parsedUrl.password || parsedUrl.search || parsedUrl.hash) {
+    throw new Error('cliproxy_sidecar_config_invalid')
+  }
+
+  if (parsedUrl.pathname !== '/' && parsedUrl.pathname !== '') {
+    throw new Error('cliproxy_sidecar_config_invalid')
+  }
+
+  parsedUrl.pathname = ''
+
+  return parsedUrl.toString().replace(/\/$/, '')
+}
+
+function normalizeAllowlistEntry(entry: AuthorizationUrlAllowlistEntry): AuthorizationUrlAllowlistEntry {
+  const normalizedPathPrefix = entry.pathPrefix.startsWith('/') ? entry.pathPrefix : `/${entry.pathPrefix}`
+
+  assertPublicSidecarPath(normalizedPathPrefix)
+
+  return Object.freeze({
+    protocol: entry.protocol,
+    hostname: entry.hostname.trim().toLowerCase(),
+    ...(entry.port ? { port: entry.port } : {}),
+    pathPrefix: normalizedPathPrefix.replace(/\/$/, '') || '/',
+  })
+}
+
+function unsupportedConnectorResult(): Readonly<{ status: 'unavailable'; reason: 'supplier_connector_not_configured' }> {
+  return Object.freeze({ status: 'unavailable' as const, reason: 'supplier_connector_not_configured' as const })
+}

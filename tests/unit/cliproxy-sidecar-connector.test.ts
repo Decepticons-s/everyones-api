@@ -1,0 +1,266 @@
+import { describe, expect, test, vi } from 'vitest'
+
+import { createCLIProxySidecarConnector } from '@/modules/connector/cliproxy-sidecar-connector'
+import { createSupplierService } from '@/modules/suppliers/supplier-service'
+
+import type { SupplierRepository } from '@/modules/suppliers/supplier-repository'
+
+type MockFetchResponse = Readonly<{
+  status: number
+  body: string
+  headers?: Readonly<Record<string, string>>
+}>
+
+const sidecarConfig = Object.freeze({
+  baseUrl: 'http://127.0.0.1:4010',
+  timeoutMs: 50,
+  authorizationUrlAllowlist: Object.freeze([
+    Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth' }),
+  ]),
+})
+
+function createJsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
+function createTextResponse({ status, body, headers = Object.freeze({}) }: MockFetchResponse): Response {
+  return new Response(body, { status, headers })
+}
+
+function createRepository(overrides: Partial<SupplierRepository> = Object.freeze({})): SupplierRepository {
+  const repository: SupplierRepository = {
+    assertSupplierUserCanConnect: async () => undefined,
+    createConnectorSession: async () =>
+      Object.freeze({
+        id: 'connector-session-1',
+        supplierUserId: 'supplier-user-1',
+        provider: 'openai' as const,
+        connectorType: 'cliproxy_sidecar' as const,
+        connectorSessionRef: 'sidecar-session-1',
+        authorizationUrl: 'https://connect.example.com/oauth/start?state=abc',
+        status: 'pending' as const,
+        expiresAt: '2099-01-01T00:15:00.000Z',
+        createdAt: '2026-04-25T00:00:00.000Z',
+        updatedAt: '2026-04-25T00:00:00.000Z',
+        completionReservationToken: null,
+        completionReservedUntil: null,
+        completedAt: null,
+      }),
+    reserveConnectorSession: async () => {
+      throw new Error('not_used')
+    },
+    failConnectorSession: async () => undefined,
+    finalizeConnection: async () => {
+      throw new Error('not_used')
+    },
+    findSupplierAccountById: async () => null,
+    listSupplierAccountsByUserId: async () => [],
+    markSupplierHealthChecking: async () => {
+      throw new Error('not_used')
+    },
+    updateSupplierHealth: async () => {
+      throw new Error('not_used')
+    },
+  }
+
+  return Object.freeze({ ...repository, ...overrides })
+}
+
+describe('CLIProxy sidecar connector', () => {
+  test('rejects direct sidecar config with a non-root base URL path', () => {
+    expect(() =>
+      createCLIProxySidecarConnector({
+        config: Object.freeze({ ...sidecarConfig, baseUrl: 'https://sidecar.example.com/proxy' }),
+        fetch: vi.fn(),
+      }),
+    ).toThrow('cliproxy_sidecar_config_invalid')
+  })
+
+  test('returns unavailable for unsupported completion and health contracts', async () => {
+    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: vi.fn() })
+
+    await expect(connector.completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'sidecar-session-1' })).resolves.toEqual({
+      status: 'unavailable',
+      reason: 'supplier_connector_not_configured',
+    })
+    await expect(connector.refreshHealth({ supplierAccountId: 'supplier-account-1', connectorAccountRef: 'connector-account-1', provider: 'openai' })).resolves.toEqual({
+      status: 'unavailable',
+      reason: 'supplier_connector_not_configured',
+    })
+  })
+
+  test('throws for unsupported streaming requests', async () => {
+    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: vi.fn() })
+
+    const streamingRequest = async (): Promise<void> => {
+      for await (const event of connector.executeStreamingRequest({
+        supplierAccountId: 'supplier-account-1',
+        connectorAccountRef: 'connector-account-1',
+        provider: 'openai',
+        model: 'gpt-5.5',
+        messages: [],
+        stream: true,
+      })) {
+        void event
+      }
+    }
+
+    await expect(streamingRequest()).rejects.toThrow('cliproxy_sidecar_operation_not_supported')
+  })
+
+  test('starts a sidecar connection and normalizes the result shape', async () => {
+    const fetchMock = vi.fn(async () =>
+      createJsonResponse({
+        authorizationUrl: 'https://connect.example.com/oauth/start?state=abc',
+        connectorSessionRef: 'sidecar-session-1',
+        expiresAt: '2099-01-01T00:15:00.000Z',
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
+
+    await expect(connector.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })).resolves.toEqual({
+      status: 'started',
+      connectorType: 'cliproxy_sidecar',
+      provider: 'openai',
+      authorizationUrl: 'https://connect.example.com/oauth/start?state=abc',
+      connectorSessionRef: 'sidecar-session-1',
+      expiresAt: '2099-01-01T00:15:00.000Z',
+    })
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:4010/supplier-connections/start',
+      expect.objectContaining({
+        method: 'POST',
+        redirect: 'manual',
+        body: JSON.stringify({ supplierUserId: 'supplier-user-1', provider: 'openai' }),
+      }),
+    )
+  })
+
+  test('sends configured bearer token as an authorization header', async () => {
+    const fetchMock = vi.fn(async () =>
+      createJsonResponse({
+        authorizationUrl: 'https://connect.example.com/oauth/start?state=abc',
+        connectorSessionRef: 'sidecar-session-1',
+        expiresAt: '2099-01-01T00:15:00.000Z',
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({ ...sidecarConfig, bearerToken: 'sidecar-secret-token' }),
+      fetch: fetchMock,
+    })
+
+    await connector.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        headers: expect.objectContaining({ authorization: 'Bearer sidecar-secret-token' }),
+      }),
+    )
+  })
+
+  test('does not leak configured bearer token when sidecar fails', async () => {
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({ ...sidecarConfig, bearerToken: 'sidecar-secret-token' }),
+      fetch: vi.fn(async () => createTextResponse({ status: 500, body: 'sidecar-secret-token' })),
+    })
+
+    await expect(connector.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })).rejects.not.toThrow(/sidecar-secret-token/)
+  })
+
+  test.each([
+    ['non-2xx response', async () => createTextResponse({ status: 500, body: 'token=raw-secret' })],
+    ['redirect response', async () => createTextResponse({ status: 302, body: '', headers: { location: 'https://evil.example.com/oauth' } })],
+    ['invalid JSON', async () => createTextResponse({ status: 200, body: '{', headers: { 'content-type': 'application/json' } })],
+    ['schema mismatch', async () => createJsonResponse({ authorizationUrl: 'https://connect.example.com/oauth/start' })],
+    ['oversized body', async () => createTextResponse({ status: 200, body: JSON.stringify({ data: 'x'.repeat(70_000) }) })],
+  ])('fails closed for %s', async (_name, responseFactory) => {
+    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: vi.fn(responseFactory) })
+
+    await expect(connector.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })).rejects.toThrow('cliproxy_sidecar_start_failed')
+  })
+
+  test('fails closed when the request times out', async () => {
+    const fetchMock = vi.fn(
+      (_input: string | URL | Request, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')))
+        }),
+    )
+    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
+
+    await expect(connector.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })).rejects.toThrow('cliproxy_sidecar_start_failed')
+  })
+
+  test('allows root path prefix to match public nested paths', async () => {
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({
+        ...sidecarConfig,
+        authorizationUrlAllowlist: Object.freeze([
+          Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/' }),
+        ]),
+      }),
+      fetch: vi.fn(async () =>
+        createJsonResponse({
+          authorizationUrl: 'https://connect.example.com/oauth/start?state=abc',
+          connectorSessionRef: 'sidecar-session-1',
+          expiresAt: '2099-01-01T00:15:00.000Z',
+        }),
+      ),
+    })
+
+    await expect(connector.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })).resolves.toMatchObject({
+      authorizationUrl: 'https://connect.example.com/oauth/start?state=abc',
+    })
+  })
+
+  test.each([
+    ['malformed URL', 'not-a-url'],
+    ['disallowed host', 'https://evil.example.com/oauth/start'],
+    ['disallowed path', 'https://connect.example.com/dashboard'],
+    ['encoded management path', 'https://connect.example.com/oauth/%2e%2e/management'],
+    ['userinfo host confusion', 'https://connect.example.com@evil.example.com/oauth/start'],
+    ['case-normalized host and path block', 'https://CONNECT.EXAMPLE.COM/METRICS'],
+    ['trailing slash outside prefix', 'https://connect.example.com/oauth2/'],
+  ])('fails closed for %s authorization URLs', async (_name, authorizationUrl) => {
+    const connector = createCLIProxySidecarConnector({
+      config: sidecarConfig,
+      fetch: vi.fn(async () =>
+        createJsonResponse({
+          authorizationUrl,
+          connectorSessionRef: 'sidecar-session-1',
+          expiresAt: '2099-01-01T00:15:00.000Z',
+        }),
+      ),
+    })
+
+    await expect(connector.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })).rejects.toThrow('cliproxy_sidecar_start_failed')
+  })
+
+  test('service sanitizes sidecar raw errors and does not create a pending session on failure', async () => {
+    let createSessionCallCount = 0
+    const connector = createCLIProxySidecarConnector({
+      config: sidecarConfig,
+      fetch: vi.fn(async () => createTextResponse({ status: 500, body: 'token=raw-secret apiKey=raw-key' })),
+    })
+    const service = createSupplierService({
+      repository: createRepository({
+        createConnectorSession: async (...args) => {
+          createSessionCallCount += 1
+          return createRepository().createConnectorSession(...args)
+        },
+      }),
+      connector,
+      authorizationUrlPolicy: Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: false }),
+    })
+
+    await expect(service.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })).rejects.toThrow(
+      'supplier_connector_operation_failed',
+    )
+    await expect(service.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })).rejects.not.toThrow(/raw-secret|raw-key|token|apiKey/)
+    expect(createSessionCallCount).toBe(0)
+  })
+})
