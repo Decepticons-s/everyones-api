@@ -368,14 +368,78 @@ Review/debug 结论：
 - Final code re-review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready to commit。
 - Final TypeScript re-review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready to commit。
 
+### 8. Manual completion reconcile admin endpoint
+
+状态：review 通过，待提交
+
+批准 scope：
+
+- 新增 `POST /api/admin/supplier-connector-sessions/reconcile-completion`。
+- 使用已提交的 `verifyAdminRouteAuthorization` guard。
+- `ADMIN_TRIGGER_TOKEN` 在 route wiring 中读取；missing/blank/mismatch/missing Bearer 均 fail-closed 为 `401 unauthorized`。
+- Auth check 必须发生在 DB pool/client/service construction 前。
+- Request body strict validation，只接受 `{ connectorSessionId }`，并要求 UUID 格式。
+- Unauthorized / invalid / rate-limited request 不得调用 supplier service 或 connector。
+- 通过 auth + validation 后只调用 `reconcileConnectionCompletionBySessionId({ connectorSessionId })`。
+- Success response 必须通过 runtime safe allowlist/schema 重建，只返回 `{ account: SupplierAccountView }`。
+- Error response 使用 safe envelope，不泄露 connector refs、credential refs、connectorSessionRef、reservation tokens、sidecar body、bearer/admin tokens、raw stack/cause 或 cleanup internals。
+- 增加 minimal local bounded rate limiter 和 redacted audit hook。
+
+本切片不做：
+
+- 不新增 manual health refresh endpoint。
+- 不做 scheduler/job framework。
+- 不做 supplier dashboard/UI。
+- 不做 streaming。
+- 不做 cleanup/revoke endpoint。
+- 不做 payment、deployment、push/PR。
+- 不做 broad refactor。
+
+完成回报：
+
+- 新增 route：`app/api/admin/supplier-connector-sessions/reconcile-completion/route.ts`。
+- 新增 testable handler：`src/modules/admin/admin-manual-completion-reconcile-handler.ts`。
+- 新增 bounded local limiter：`src/modules/admin/admin-manual-reconcile-rate-limiter.ts`。
+- Route 先执行 auth gate，auth 通过后才创建 DB pool/client/service graph。
+- Handler strict-parse request，invalid JSON、missing field、invalid type、unknown keys、invalid UUID 均返回 `400 invalid_request`。
+- Rate limit 返回 `429 rate_limited`，且不调用 service。
+- Success response 使用 safe Zod schema allowlist，drop service output 中任何 extra/sensitive fields。
+- Audit callback 覆盖 unauthorized、invalid request、rate-limited、success、failure；audit hook failure 会发出 sanitized `onAuditFailure` signal 且不影响请求路径。
+- Rate limiter 使用 bounded mutable `Map`，支持 stale-key eviction、max entries cap、oldest-key eviction，并修复 existing-key-at-capacity 不应 evict unrelated key 的问题。
+
+测试新增覆盖：
+
+- Unit handler 覆盖 missing auth、missing env token、malformed body、unknown keys、invalid UUID、rate-limited、success safe response、adversarial service output redaction、service error mapping、audit events、audit failure sanitized signal。
+- Unit limiter 覆盖 deny after threshold、stale-key eviction、max-entry cap/oldest eviction、existing-key update at capacity does not evict unrelated keys。
+- Integration route 覆盖 missing auth、missing env token fail-closed、malformed JSON、unknown key、invalid UUID、actual route-level rate limit、happy path success、success redaction。
+
+验证：
+
+- Targeted unit handler tests 通过。
+- Targeted unit limiter tests 通过。
+- Targeted integration route tests 通过。
+- `npm test` 通过，30 files / 221 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+- `npm run test:coverage` 通过，statements 94.81%、branches 88.47%、functions 95.4%、lines 94.82%。
+
+Review/debug 结论：
+
+- Initial review 发现 blocking issues：response redaction trust-based、auth 前分配 DB resource、connectorSessionId 格式校验不足、缺少 anti-replay/rate limit、缺少 audit/security logging。
+- Dev 修复后 re-review 继续发现：audit hook failure silent catch、rate-limit state unbounded、limiter existing-key-at-capacity evicts unrelated key、429 error code 使用 `invalid_request`。
+- Dev 已逐项最小修复并补测试。
+- Final focused code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready to commit。
+- Final focused security review 通过，无 CRITICAL/HIGH/MEDIUM，ready to commit。
+- Final focused TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM，ready to commit。
+
 ## 当前下一步
 
-选择是否进入第一个 admin trigger endpoint slice。
+提交第 8 切片；提交后选择是否进入 manual health refresh admin endpoint slice。
 
 建议优先级：
 
-1. 在已建立 admin guard 的基础上，实现 manual completion reconcile admin endpoint，优先关闭 `completion_unknown` recovery 的运维入口缺口。
-2. 后续再实现 manual health refresh admin endpoint。
+1. 提交第 8 切片，排除 `.gitignore` 和 `.claude/scheduled_tasks.lock`。
+2. 后续在同一 admin guard/handler pattern 下实现 manual health refresh admin endpoint。
 3. 暂不建议直接做 streaming；先补 supplier account 运维闭环和安全触发入口。
 
 注意：`.gitignore` 仍有会话前既有工作区修改，`.claude/scheduled_tasks.lock` 未跟踪；二者都不属于已提交切片，后续提交前需继续排除。
