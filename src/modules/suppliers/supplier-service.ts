@@ -70,7 +70,7 @@ export function createSupplierService(dependencies: SupplierServiceDependencies)
       }
 
       if (result.status === 'unavailable') {
-        throw new Error(result.reason)
+        throw toSafeConnectorError(result)
       }
 
       assertConnectorResultHasNoFinancialTruth(result)
@@ -95,7 +95,7 @@ export function createSupplierService(dependencies: SupplierServiceDependencies)
         const result = await dependencies.connector.completeConnection(request)
 
         if (result.status === 'unavailable') {
-          throw new Error(result.reason)
+          throw toSafeConnectorError(result)
         }
 
         assertConnectorResultHasNoFinancialTruth(result)
@@ -143,7 +143,7 @@ export function createSupplierService(dependencies: SupplierServiceDependencies)
         })
 
         if (result.status === 'unavailable') {
-          throw new Error(result.reason)
+          throw toSafeConnectorError(result)
         }
 
         assertConnectorResultHasNoFinancialTruth(result)
@@ -162,9 +162,7 @@ export function createSupplierService(dependencies: SupplierServiceDependencies)
 
         return safeResult
       } catch (error) {
-        const safeError = error instanceof Error && error.message === 'supplier_connector_not_configured' ? error : toSafeConnectorError(error)
-
-        return await markSupplierHealthFailed(dependencies.repository, account, safeError)
+        return await markSupplierHealthFailed(dependencies.repository, account, toSafeConnectorError(error))
       }
     },
     listAccountViews: async (supplierUserId) => {

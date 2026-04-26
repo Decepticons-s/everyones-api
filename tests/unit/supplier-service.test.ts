@@ -128,12 +128,12 @@ describe('supplier service', () => {
     const service = createSupplierService({
       repository: createRepository(),
       connector: createConnector({
-        startConnection: async () => Object.freeze({ status: 'unavailable' as const, reason: 'supplier_connector_not_configured' as const }),
+        startConnection: async () => Object.freeze({ status: 'unavailable' as const, reason: 'supplier_connector_not_configured token=raw-secret' as never }),
       }),
     })
 
     await expect(service.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })).rejects.toThrow(
-      'supplier_connector_not_configured',
+      'supplier_connector_operation_failed',
     )
   })
 
@@ -248,7 +248,7 @@ describe('supplier service', () => {
         },
       }),
       connector: createConnector({
-        completeConnection: async () => Object.freeze({ status: 'unavailable' as const, reason: 'supplier_connector_not_configured' as const }),
+        completeConnection: async () => Object.freeze({ status: 'unavailable' as const, reason: 'supplier_connector_not_configured token=raw-secret' as never }),
       }),
     })
 
@@ -266,7 +266,7 @@ describe('supplier service', () => {
         },
       }),
       connector: createConnector({
-        completeConnection: async () => Object.freeze({ status: 'unavailable' as const, reason: 'supplier_connector_not_configured' as const }),
+        completeConnection: async () => Object.freeze({ status: 'unavailable' as const, reason: 'supplier_connector_not_configured token=raw-secret' as never }),
       }),
     })
 
@@ -389,11 +389,11 @@ describe('supplier service', () => {
         },
       }),
       connector: createConnector({
-        refreshHealth: async () => Object.freeze({ status: 'unavailable' as const, reason: 'supplier_connector_not_configured' as const }),
+        refreshHealth: async () => Object.freeze({ status: 'unavailable' as const, reason: 'supplier_connector_not_configured token=raw-secret' as never }),
       }),
     })
 
-    await expect(service.refreshHealth({ supplierUserId: 'supplier-user-1', supplierAccountId: 'supplier-account-1' })).rejects.toThrow('supplier_connector_not_configured')
+    await expect(service.refreshHealth({ supplierUserId: 'supplier-user-1', supplierAccountId: 'supplier-account-1' })).rejects.toThrow('supplier_connector_operation_failed')
     expect(updatedStatuses).toEqual(['error'])
   })
 
