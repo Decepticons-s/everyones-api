@@ -248,7 +248,9 @@ Commit：`0926c60 feat: add manual completion reconcile trigger`
 
 ### 6. CLIProxyAPI sidecar refreshHealth + manual health refresh service flow
 
-状态：review 通过，待提交
+状态：已提交
+
+Commit：`c293bae feat: add sidecar supplier health refresh`
 
 批准 scope：
 
@@ -308,19 +310,12 @@ Review/debug 结论：
 
 ## 当前下一步
 
-提交第 6 切片。
+选择下一个 supplier connector slice。
 
-提交前确认：
+建议优先级：
 
-- 排除 `.gitignore`；它是会话前既有工作区修改，不属于本切片。
-- 排除 `.claude/scheduled_tasks.lock`；它是 loop/scheduler 运行产生的本地文件，不属于本切片。
-- 包含第 6 切片相关代码、测试和 `PROJECT_PROGRESS.md`。
-- 提交前 checks 已由 dev/review 跑过并通过：`npm test`、`npm run typecheck`、`npm run lint`。
+1. 设计 admin-only route-level guard，然后把 manual reconcile / manual health refresh 接到安全的 admin trigger。
+2. 或做 Supplier-facing connection status/account management 的最小只读 surface，但需要先明确 frontend/API scope。
+3. 暂不建议直接做 streaming；先补 supplier account 运维闭环和安全触发入口。
 
-建议 commit message：
-
-```text
-feat: add sidecar supplier health refresh
-```
-
-提交后回报 commit hash、included files、checks。
+注意：`.gitignore` 仍有会话前既有工作区修改，`.claude/scheduled_tasks.lock` 未跟踪；二者都不属于已提交切片，后续提交前需继续排除。
