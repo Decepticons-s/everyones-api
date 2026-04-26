@@ -1,10 +1,16 @@
 import { z } from 'zod'
 
+import type { AuthorizationUrlAllowlistEntry, CLIProxySidecarConfig } from '@/modules/connector/cliproxy-sidecar-connector'
+
 const envSchema = z.object({
   DATABASE_URL: z.string().min(1),
   REDIS_URL: z.string().min(1),
   AUTH_SESSION_SECRET: z.string().min(32),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  CLIPROXY_SIDECAR_BASE_URL: z.string().optional(),
+  CLIPROXY_SIDECAR_TIMEOUT_MS: z.coerce.number().int().min(100).max(5_000).optional(),
+  CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: z.string().optional(),
+  CLIPROXY_SIDECAR_BEARER_TOKEN: z.string().min(1).optional(),
 })
 
 export type AppConfig = Readonly<{
@@ -12,6 +18,7 @@ export type AppConfig = Readonly<{
   redisUrl: string
   authSessionSecret: string
   nodeEnv: 'development' | 'test' | 'production'
+  cliproxySidecar: CLIProxySidecarConfig | null
 }>
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -21,10 +28,109 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error(`Invalid environment configuration: ${result.error.message}`)
   }
 
+  try {
+    return Object.freeze({
+      databaseUrl: result.data.DATABASE_URL,
+      redisUrl: result.data.REDIS_URL,
+      authSessionSecret: result.data.AUTH_SESSION_SECRET,
+      nodeEnv: result.data.NODE_ENV,
+      cliproxySidecar: createCLIProxySidecarConfig(result.data),
+    })
+  } catch (error) {
+    throw new Error(`Invalid environment configuration: ${error instanceof Error ? error.message : 'invalid cliproxy sidecar config'}`)
+  }
+}
+
+type ParsedEnv = z.infer<typeof envSchema>
+
+function createCLIProxySidecarConfig(env: ParsedEnv): CLIProxySidecarConfig | null {
+  const hasAnySidecarConfig = Boolean(
+    env.CLIPROXY_SIDECAR_BASE_URL || env.CLIPROXY_SIDECAR_TIMEOUT_MS || env.CLIPROXY_AUTHORIZATION_URL_ALLOWLIST || env.CLIPROXY_SIDECAR_BEARER_TOKEN,
+  )
+
+  if (!hasAnySidecarConfig) {
+    return null
+  }
+
+  if (!env.CLIPROXY_SIDECAR_BASE_URL || !env.CLIPROXY_SIDECAR_TIMEOUT_MS || !env.CLIPROXY_AUTHORIZATION_URL_ALLOWLIST) {
+    throw new Error('cliproxy sidecar config is incomplete')
+  }
+
+  const baseUrl = parseSidecarBaseUrl(env.CLIPROXY_SIDECAR_BASE_URL, env.NODE_ENV)
+
   return Object.freeze({
-    databaseUrl: result.data.DATABASE_URL,
-    redisUrl: result.data.REDIS_URL,
-    authSessionSecret: result.data.AUTH_SESSION_SECRET,
-    nodeEnv: result.data.NODE_ENV,
+    baseUrl,
+    timeoutMs: env.CLIPROXY_SIDECAR_TIMEOUT_MS,
+    authorizationUrlAllowlist: parseAuthorizationUrlAllowlist(env.CLIPROXY_AUTHORIZATION_URL_ALLOWLIST, env.NODE_ENV),
+    ...(env.CLIPROXY_SIDECAR_BEARER_TOKEN ? { bearerToken: env.CLIPROXY_SIDECAR_BEARER_TOKEN } : {}),
   })
+}
+
+function parseSidecarBaseUrl(baseUrl: string, nodeEnv: ParsedEnv['NODE_ENV']): string {
+  const parsedUrl = new URL(baseUrl)
+
+  if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+    throw new Error('cliproxy sidecar base URL protocol is not supported')
+  }
+
+  if (nodeEnv === 'production' && parsedUrl.protocol !== 'https:') {
+    throw new Error('production cliproxy sidecar base URL must use HTTPS')
+  }
+
+  if (parsedUrl.username || parsedUrl.password || parsedUrl.search || parsedUrl.hash) {
+    throw new Error('cliproxy sidecar base URL cannot include credentials, query, or hash')
+  }
+
+  if (nodeEnv === 'production' && !parsedUrl.hostname) {
+    throw new Error('production cliproxy sidecar base URL must include an explicit host')
+  }
+
+  if (parsedUrl.pathname !== '/' && parsedUrl.pathname !== '') {
+    throw new Error('cliproxy sidecar base URL must not include a path')
+  }
+
+  parsedUrl.pathname = ''
+
+  return parsedUrl.toString().replace(/\/$/, '')
+}
+
+function parseAuthorizationUrlAllowlist(value: string, nodeEnv: ParsedEnv['NODE_ENV']): readonly AuthorizationUrlAllowlistEntry[] {
+  const entries = value
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .map((entry) => parseAuthorizationUrlAllowlistEntry(entry, nodeEnv))
+
+  if (entries.length === 0) {
+    throw new Error('cliproxy authorization URL allowlist cannot be empty')
+  }
+
+  return Object.freeze(entries)
+}
+
+function parseAuthorizationUrlAllowlistEntry(entry: string, nodeEnv: ParsedEnv['NODE_ENV']): AuthorizationUrlAllowlistEntry {
+  const parsedUrl = new URL(entry)
+
+  if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+    throw new Error('cliproxy authorization URL allowlist protocol is not supported')
+  }
+
+  if (parsedUrl.protocol === 'http:' && (nodeEnv === 'production' || !isLocalhost(parsedUrl.hostname))) {
+    throw new Error('cliproxy authorization URL allowlist HTTP entries are only allowed for local development')
+  }
+
+  if (parsedUrl.username || parsedUrl.password || parsedUrl.search || parsedUrl.hash) {
+    throw new Error('cliproxy authorization URL allowlist entry cannot include credentials, query, or hash')
+  }
+
+  return Object.freeze({
+    protocol: parsedUrl.protocol,
+    hostname: parsedUrl.hostname.toLowerCase(),
+    ...(parsedUrl.port ? { port: parsedUrl.port } : {}),
+    pathPrefix: parsedUrl.pathname.replace(/\/$/, '') || '/',
+  })
+}
+
+function isLocalhost(hostname: string): boolean {
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]'
 }

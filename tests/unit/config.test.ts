@@ -2,18 +2,129 @@ import { describe, expect, test } from 'vitest'
 
 import { loadConfig } from '@/config/env'
 
+const baseEnv = Object.freeze({
+  DATABASE_URL: 'postgres://postgres:postgres@localhost:5432/everyones_api',
+  REDIS_URL: 'redis://localhost:6379',
+  AUTH_SESSION_SECRET: 'a'.repeat(32),
+})
+
+const sidecarEnv = Object.freeze({
+  ...baseEnv,
+  NODE_ENV: 'test' as const,
+  CLIPROXY_SIDECAR_BASE_URL: 'http://127.0.0.1:4010',
+  CLIPROXY_SIDECAR_TIMEOUT_MS: '250',
+  CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: 'https://connect.example.com/oauth',
+})
+
 describe('environment config', () => {
   test('loads required values into an immutable config object', () => {
     const config = loadConfig({
-      DATABASE_URL: 'postgres://postgres:postgres@localhost:5432/everyones_api',
-      REDIS_URL: 'redis://localhost:6379',
-      AUTH_SESSION_SECRET: 'a'.repeat(32),
+      ...baseEnv,
       NODE_ENV: 'test',
     })
 
     expect(config.databaseUrl).toBe('postgres://postgres:postgres@localhost:5432/everyones_api')
     expect(config.redisUrl).toBe('redis://localhost:6379')
     expect(Object.isFrozen(config)).toBe(true)
+  })
+
+  test('loads validated CLIProxy sidecar config when present', () => {
+    const config = loadConfig({
+      ...sidecarEnv,
+      CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: 'https://connect.example.com/oauth,https://connect2.example.com:8443/connect',
+    })
+
+    expect(config.cliproxySidecar).toEqual({
+      baseUrl: 'http://127.0.0.1:4010',
+      timeoutMs: 250,
+      authorizationUrlAllowlist: [
+        { protocol: 'https:', hostname: 'connect.example.com', pathPrefix: '/oauth' },
+        { protocol: 'https:', hostname: 'connect2.example.com', port: '8443', pathPrefix: '/connect' },
+      ],
+    })
+  })
+
+  test('fails fast when production CLIProxy sidecar URL is not HTTPS', () => {
+    expect(() =>
+      loadConfig({
+        ...sidecarEnv,
+        NODE_ENV: 'production',
+        CLIPROXY_SIDECAR_BASE_URL: 'http://127.0.0.1:4010',
+      }),
+    ).toThrow(/Invalid environment configuration/)
+  })
+
+  test('fails fast when sidecar config is incomplete', () => {
+    expect(() =>
+      loadConfig({
+        ...baseEnv,
+        NODE_ENV: 'test',
+        CLIPROXY_SIDECAR_BASE_URL: 'http://127.0.0.1:4010',
+      }),
+    ).toThrow(/Invalid environment configuration/)
+  })
+
+  test('fails fast when authorization URL allowlist is empty', () => {
+    expect(() =>
+      loadConfig({
+        ...sidecarEnv,
+        CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: ' , ',
+      }),
+    ).toThrow(/Invalid environment configuration/)
+  })
+
+  test.each(['https://connect.example.com/oauth?state=abc', 'https://connect.example.com/oauth#callback', 'https://user:pass@connect.example.com/oauth'])(
+    'fails fast when authorization URL allowlist entry includes disallowed URL parts: %s',
+    (allowlistEntry) => {
+      expect(() =>
+        loadConfig({
+          ...sidecarEnv,
+          CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: allowlistEntry,
+        }),
+      ).toThrow(/Invalid environment configuration/)
+    },
+  )
+
+  test('fails fast when production authorization URL allowlist includes HTTP', () => {
+    expect(() =>
+      loadConfig({
+        ...sidecarEnv,
+        NODE_ENV: 'production',
+        CLIPROXY_SIDECAR_BASE_URL: 'https://sidecar.example.com',
+        CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: 'http://localhost/oauth',
+      }),
+    ).toThrow(/Invalid environment configuration/)
+  })
+
+  test.each(['http://localhost/oauth', 'http://127.0.0.1/oauth', 'http://[::1]/oauth'])(
+    'allows local HTTP authorization URL allowlist outside production: %s',
+    (allowlistEntry) => {
+      const config = loadConfig({
+        ...sidecarEnv,
+        NODE_ENV: 'development',
+        CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: allowlistEntry,
+      })
+
+      expect(config.cliproxySidecar?.authorizationUrlAllowlist[0]?.protocol).toBe('http:')
+    },
+  )
+
+  test('fails fast when non-production authorization URL allowlist includes non-local HTTP', () => {
+    expect(() =>
+      loadConfig({
+        ...sidecarEnv,
+        CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: 'http://connect.example.com/oauth',
+      }),
+    ).toThrow(/Invalid environment configuration/)
+  })
+
+  test('fails fast when CLIProxy sidecar base URL includes a non-root path', () => {
+    expect(() =>
+      loadConfig({
+        ...sidecarEnv,
+        CLIPROXY_SIDECAR_BASE_URL: 'https://sidecar.example.com/sidecar',
+      }),
+    ).toThrow(/Invalid environment configuration/)
   })
 
   test('fails fast when required values are missing', () => {
