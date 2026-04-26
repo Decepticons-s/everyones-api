@@ -308,14 +308,72 @@ Review/debug 结论：
 - Final code re-review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready to commit。
 - Final TypeScript re-review 通过，无 CRITICAL/HIGH/MEDIUM，只有 non-blocking LOW：移除 `{ cause }` 降低内部 debug causality，但符合 fail-closed/redaction tradeoff，ready to commit。
 
+### 7. Admin-only route guard boundary
+
+状态：review 通过，待提交
+
+批准 scope：
+
+- 新增 reusable admin route guard helper。
+- 使用 server-to-server bearer token model，通过 dependency-injected `adminTriggerToken` 验证 `Authorization: Bearer <token>`。
+- 所有 auth failure 对外统一返回 safe generic `unauthorized` envelope，避免泄露部署状态。
+- missing/blank configured token、missing/malformed/non-Bearer/empty/wrong Authorization 均 fail-closed。
+- 使用 timing-safe token comparison。
+- 不泄露 request token、configured token、raw Authorization header、stack 或 cause。
+
+本切片不做：
+
+- 不新增 `/api/admin/...` endpoint。
+- 不新增 manual reconcile endpoint。
+- 不新增 manual health refresh endpoint。
+- 不调用 connector/service。
+- 不做 scheduler/job framework。
+- 不做 streaming、dashboard/UI、cleanup/revoke、payment、deployment 或 broad refactor。
+
+完成回报：
+
+- 新增 `src/modules/admin/admin-route-guard.ts`。
+- 新增 `verifyAdminRouteAuthorization({ authorizationHeader, adminTriggerToken })`。
+- 返回 `{ ok: true }` 或 `{ ok: false, response: { success: false, data: null, error: 'unauthorized' } }`。
+- 先按 TDD 实现 guard；security review 发现 distinct `admin_trigger_unavailable` 会泄露部署状态后，已最小修复为所有 auth failure 统一 `unauthorized`。
+
+测试新增覆盖：
+
+- Missing/blank configured token denied。
+- Missing Authorization denied。
+- Non-Bearer scheme denied。
+- Malformed Bearer values denied。
+- Wrong token denied。
+- Matching token success。
+- Case-insensitive `Bearer` scheme accepted。
+- Denied response serialization 不包含 request token、configured token 或 raw Authorization header。
+
+验证：
+
+- `npm test -- tests/unit/admin-route-guard.test.ts` 通过，9 tests。
+- `npm test` 通过，27 files / 197 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+- `npm run test:coverage` 通过，statements 94.69%、branches 89.27%、functions 95.42%、lines 94.70%。
+
+Review/debug 结论：
+
+- Initial code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Initial TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM，只有 non-blocking LOW：可选增加 compile-time union narrowing assertion。
+- Initial security review 无 CRITICAL/HIGH；发现 1 个 MEDIUM：missing/blank configured token 返回 distinct `admin_trigger_unavailable` 泄露部署状态。
+- Dev 已做最小修复：所有 auth failure 对外统一 `unauthorized`。
+- Final security re-review 确认 previous MEDIUM resolved，无 CRITICAL/HIGH/MEDIUM/LOW，ready to commit。
+- Final code re-review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready to commit。
+- Final TypeScript re-review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready to commit。
+
 ## 当前下一步
 
-选择下一个 supplier connector slice。
+选择是否进入第一个 admin trigger endpoint slice。
 
 建议优先级：
 
-1. 设计 admin-only route-level guard，然后把 manual reconcile / manual health refresh 接到安全的 admin trigger。
-2. 或做 Supplier-facing connection status/account management 的最小只读 surface，但需要先明确 frontend/API scope。
+1. 在已建立 admin guard 的基础上，实现 manual completion reconcile admin endpoint，优先关闭 `completion_unknown` recovery 的运维入口缺口。
+2. 后续再实现 manual health refresh admin endpoint。
 3. 暂不建议直接做 streaming；先补 supplier account 运维闭环和安全触发入口。
 
 注意：`.gitignore` 仍有会话前既有工作区修改，`.claude/scheduled_tasks.lock` 未跟踪；二者都不属于已提交切片，后续提交前需继续排除。
