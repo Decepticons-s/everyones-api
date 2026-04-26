@@ -913,4 +913,89 @@ WHERE supplier_user_id = '10000000-0000-0000-0000-000000000301'
 
     expect(accountViews[0]).toMatchObject({ status: 'disabled' })
   })
+
+  test('manually refreshes supplier health by internal account id', async () => {
+    const database = await createMigratedDatabase()
+    await createSupplierUser(database)
+    const service = createSupplierService({
+      repository: createSupplierRepository(database as DatabaseClient),
+      connector: createMockSupplierConnector(),
+      authorizationUrlPolicy: mockAuthorizationUrlPolicy,
+    })
+
+    const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
+    const completed = await service.completeConnection({
+      supplierUserId: '10000000-0000-0000-0000-000000000301',
+      provider: 'openai',
+      connectorSessionRef: started.connectorSessionRef,
+    })
+
+    const refreshed = await service.refreshHealthByAccountId({ supplierAccountId: completed.account.id })
+
+    expect(refreshed.account).toMatchObject({ id: completed.account.id, status: 'active', healthState: 'healthy' })
+    expect(JSON.stringify(refreshed.account)).not.toMatch(/connectorAccountRef|encryptedCredentialRef|kms:\/\//i)
+  })
+
+  test('manual refresh does not call connector when account id does not exist', async () => {
+    const database = await createMigratedDatabase()
+    await createSupplierUser(database)
+    let refreshHealthCallCount = 0
+    const connector = createMockSupplierConnector()
+    const countingConnector = Object.freeze({
+      ...connector,
+      refreshHealth: async (...args: Parameters<typeof connector.refreshHealth>) => {
+        refreshHealthCallCount += 1
+        return connector.refreshHealth(...args)
+      },
+    })
+    const service = createSupplierService({
+      repository: createSupplierRepository(database as DatabaseClient),
+      connector: countingConnector,
+      authorizationUrlPolicy: mockAuthorizationUrlPolicy,
+    })
+
+    await expect(service.refreshHealthByAccountId({ supplierAccountId: '50000000-0000-0000-0000-000000000999' })).rejects.toThrow('supplier_account_not_found')
+    expect(refreshHealthCallCount).toBe(0)
+  })
+
+  test('manual refresh keeps status guard and redacts connector failure', async () => {
+    const database = await createMigratedDatabase()
+    await createSupplierUser(database)
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const connector = createMockSupplierConnector()
+    const failingConnector = Object.freeze({
+      ...connector,
+      refreshHealth: async (...args: Parameters<typeof connector.refreshHealth>) => {
+        await database.query(
+          `
+UPDATE supplier_accounts
+SET status = 'disabled', updated_at = NOW()
+WHERE supplier_user_id = '10000000-0000-0000-0000-000000000301'
+`,
+        )
+        void args
+        throw new Error('token=raw-secret connectorAccountRef=raw-ref')
+      },
+    })
+    const service = createSupplierService({ repository, connector: failingConnector, authorizationUrlPolicy: mockAuthorizationUrlPolicy })
+    const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
+    const completed = await service.completeConnection({
+      supplierUserId: '10000000-0000-0000-0000-000000000301',
+      provider: 'openai',
+      connectorSessionRef: started.connectorSessionRef,
+    })
+
+    const refresh = service.refreshHealthByAccountId({ supplierAccountId: completed.account.id })
+
+    await expect(refresh).rejects.toMatchObject({
+      errors: [
+        expect.objectContaining({ message: 'supplier_connector_operation_failed' }),
+        expect.objectContaining({ message: 'supplier_cleanup_operation_failed' }),
+      ],
+    })
+    await expect(refresh).rejects.not.toThrow(/raw-secret|raw-ref|token|connectorAccountRef/)
+    const accountViews = await service.listAccountViews('10000000-0000-0000-0000-000000000301')
+
+    expect(accountViews[0]).toMatchObject({ status: 'disabled' })
+  })
 })

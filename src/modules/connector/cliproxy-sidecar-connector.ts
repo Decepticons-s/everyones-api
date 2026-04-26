@@ -56,6 +56,17 @@ const completeBusinessFailureSchema = z.strictObject({
 const maxResponseBodyBytes = 64 * 1024
 const startPath = '/supplier-connections/start'
 const completePath = '/supplier-connections/complete'
+const refreshHealthPath = '/supplier-accounts/refresh-health'
+
+const refreshHealthResponseSchema = z.strictObject({
+  status: z.literal('checked'),
+  healthState: z.enum(['unknown', 'healthy', 'degraded', 'unhealthy', 'cooldown']),
+  supportedModels: z.array(z.string()).optional(),
+  checkedAt: z.string().datetime({ offset: true }),
+  lastTokenRefreshAt: z.string().datetime({ offset: true }).nullable(),
+  cooldownUntil: z.string().datetime({ offset: true }).nullable(),
+  safeMessage: z.string().min(1).max(1024).optional(),
+})
 
 export function createCLIProxySidecarConnector(dependencies: CLIProxySidecarConnectorDependencies): SupplierConnector {
   const fetchImplementation = dependencies.fetch ?? fetch
@@ -64,7 +75,7 @@ export function createCLIProxySidecarConnector(dependencies: CLIProxySidecarConn
   return Object.freeze({
     startConnection: async (request): Promise<StartedConnectionResult> => startConnection(fetchImplementation, config, request),
     completeConnection: async (request): Promise<CompleteConnectionResult> => completeConnection(fetchImplementation, config, request),
-    refreshHealth: async (): Promise<RefreshHealthResult> => unsupportedConnectorResult(),
+    refreshHealth: async (request): Promise<RefreshHealthResult> => refreshHealth(fetchImplementation, config, request),
     executeStreamingRequest: async function* (request: ExecuteStreamingRequest): AsyncIterable<ConnectorStreamEvent> {
       void request
       throw new Error('cliproxy_sidecar_operation_not_supported')
@@ -101,8 +112,8 @@ async function startConnection(fetchImplementation: typeof fetch, config: CLIPro
       connectorSessionRef: parsedBody.connectorSessionRef,
       expiresAt: parsedBody.expiresAt,
     })
-  } catch (error) {
-    throw new Error('cliproxy_sidecar_start_failed', { cause: error })
+  } catch {
+    throw new Error('cliproxy_sidecar_start_failed')
   } finally {
     clearTimeout(timeout)
   }
@@ -137,6 +148,50 @@ async function completeConnection(
     }
 
     return await parseCompletedConnectionResponse(response, request.provider)
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
+async function refreshHealth(
+  fetchImplementation: typeof fetch,
+  config: CLIProxySidecarConfig,
+  request: Parameters<SupplierConnector['refreshHealth']>[0],
+): Promise<Extract<RefreshHealthResult, { status: 'checked' }>> {
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), config.timeoutMs)
+
+  try {
+    const response = await fetchImplementation(new URL(refreshHealthPath, config.baseUrl).toString(), {
+      method: 'POST',
+      headers: createHeaders(config),
+      body: JSON.stringify({
+        supplierAccountId: request.supplierAccountId,
+        provider: request.provider,
+        connectorAccountRef: request.connectorAccountRef,
+      }),
+      redirect: 'manual',
+      signal: controller.signal,
+    })
+
+    if (response.status < 200 || response.status >= 300) {
+      throw new Error('cliproxy_sidecar_refresh_health_failed')
+    }
+
+    const body = await readBoundedResponseBody(response)
+    const parsedBody = refreshHealthResponseSchema.parse(JSON.parse(body))
+
+    return Object.freeze({
+      status: 'checked' as const,
+      healthState: parsedBody.healthState,
+      supportedModels: Object.freeze(parsedBody.supportedModels ?? []),
+      checkedAt: parsedBody.checkedAt,
+      lastTokenRefreshAt: parsedBody.lastTokenRefreshAt,
+      cooldownUntil: parsedBody.cooldownUntil,
+      ...(parsedBody.safeMessage ? { safeMessage: parsedBody.safeMessage } : {}),
+    })
+  } catch {
+    throw new Error('cliproxy_sidecar_refresh_health_failed')
   } finally {
     clearTimeout(timeout)
   }
@@ -301,6 +356,3 @@ function normalizeAllowlistEntry(entry: AuthorizationUrlAllowlistEntry): Authori
   })
 }
 
-function unsupportedConnectorResult(): Readonly<{ status: 'unavailable'; reason: 'supplier_connector_not_configured' }> {
-  return Object.freeze({ status: 'unavailable' as const, reason: 'supplier_connector_not_configured' as const })
-}

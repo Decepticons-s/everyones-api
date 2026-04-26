@@ -27,6 +27,10 @@ export type RefreshSupplierHealthRequest = Readonly<{
   supplierAccountId: string
 }>
 
+export type RefreshHealthByAccountIdRequest = Readonly<{
+  supplierAccountId: string
+}>
+
 export type ReconcileConnectionCompletionBySessionIdRequest = Readonly<{
   connectorSessionId: string
 }>
@@ -37,6 +41,7 @@ export type SupplierService = Readonly<{
   reconcileConnectionCompletion: (request: CompleteSupplierConnectionRequest) => Promise<Readonly<{ account: SupplierAccountView }>>
   reconcileConnectionCompletionBySessionId: (request: ReconcileConnectionCompletionBySessionIdRequest) => Promise<Readonly<{ account: SupplierAccountView }>>
   refreshHealth: (request: RefreshSupplierHealthRequest) => Promise<Extract<RefreshHealthResult, { status: 'checked' }>>
+  refreshHealthByAccountId: (request: RefreshHealthByAccountIdRequest) => Promise<Readonly<{ account: SupplierAccountView }>>
   listAccountViews: (supplierUserId: string) => Promise<readonly SupplierAccountView[]>
 }>
 
@@ -129,38 +134,20 @@ export function createSupplierService(dependencies: SupplierServiceDependencies)
         throw new Error('supplier_account_not_found')
       }
 
-      assertSupplierStatusTransition(account.status, 'health_checking')
-      await dependencies.repository.markSupplierHealthChecking(account.id, account.status)
+      const refreshed = await refreshAccountHealth(dependencies.repository, dependencies.connector, account)
 
-      try {
-        const result = await dependencies.connector.refreshHealth({
-          supplierAccountId: account.id,
-          connectorAccountRef: account.connectorAccountRef,
-          provider: account.provider,
-        })
+      return refreshed.health
+    },
+    refreshHealthByAccountId: async (request) => {
+      const account = await dependencies.repository.findSupplierAccountById(request.supplierAccountId)
 
-        if (result.status === 'unavailable') {
-          throw toSafeConnectorError(result)
-        }
-
-        assertConnectorResultHasNoFinancialTruth(result)
-        const safeResult = toRefreshHealthView(result)
-        const nextStatus = getStatusForHealth(result.healthState)
-        assertSupplierStatusTransition('health_checking', nextStatus)
-        await dependencies.repository.updateSupplierHealth({
-          id: account.id,
-          expectedStatus: 'health_checking',
-          status: nextStatus,
-          healthState: result.healthState,
-          checkedAt: result.checkedAt,
-          lastTokenRefreshAt: result.lastTokenRefreshAt,
-          cooldownUntil: result.cooldownUntil,
-        })
-
-        return safeResult
-      } catch (error) {
-        return await markSupplierHealthFailed(dependencies.repository, account, toSafeConnectorError(error))
+      if (!account) {
+        throw new Error('supplier_account_not_found')
       }
+
+      const refreshed = await refreshAccountHealth(dependencies.repository, dependencies.connector, account)
+
+      return Object.freeze({ account: refreshed.account })
     },
     listAccountViews: async (supplierUserId) => {
       const accounts = await dependencies.repository.listSupplierAccountsByUserId(supplierUserId)
@@ -245,6 +232,48 @@ async function markConnectorSessionFailed(
   }
 
   throw normalizeError(cause)
+}
+
+async function refreshAccountHealth(
+  repository: SupplierRepository,
+  connector: SupplierConnector,
+  account: SupplierAccountRecord,
+): Promise<Readonly<{ account: SupplierAccountView; health: Extract<RefreshHealthResult, { status: 'checked' }> }>> {
+  assertSupplierStatusTransition(account.status, 'health_checking')
+  await repository.markSupplierHealthChecking(account.id, account.status)
+
+  try {
+    const result = await connector.refreshHealth({
+      supplierAccountId: account.id,
+      connectorAccountRef: account.connectorAccountRef,
+      provider: account.provider,
+    })
+
+    if (result.status === 'unavailable') {
+      throw toSafeConnectorError(result)
+    }
+
+    assertConnectorResultHasNoFinancialTruth(result)
+    const safeHealth = toRefreshHealthView(result)
+    const nextStatus = getStatusForHealth(result.healthState)
+    assertSupplierStatusTransition('health_checking', nextStatus)
+    const updatedAccount = await repository.updateSupplierHealth({
+      id: account.id,
+      expectedStatus: 'health_checking',
+      status: nextStatus,
+      healthState: result.healthState,
+      checkedAt: result.checkedAt,
+      lastTokenRefreshAt: result.lastTokenRefreshAt,
+      cooldownUntil: result.cooldownUntil,
+    })
+
+    return Object.freeze({
+      account: toSupplierAccountView(updatedAccount),
+      health: safeHealth,
+    })
+  } catch (error) {
+    return await markSupplierHealthFailed(repository, account, toSafeConnectorError(error))
+  }
 }
 
 async function markSupplierHealthFailed(repository: SupplierRepository, account: SupplierAccountRecord, cause: unknown): Promise<never> {

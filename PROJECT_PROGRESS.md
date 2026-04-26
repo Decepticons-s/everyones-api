@@ -179,11 +179,10 @@ Commit：`2b5678b feat: add completion unknown reconciliation flow`
 
 - Public supplier connection API routes，如果 frontend 或 sidecar flow 需要。
 - OAuth/provider callback route，如果 control plane 必须接收 callback payload。
-- CLIProxyAPI sidecar `refreshHealth` adapter。
-- Supplier account health refresh 的调度或手动触发 flow。
+- Supplier account health refresh 的 scheduler/job 或 admin-only HTTP trigger（需要先设计 route-level admin guard）。
 - Supplier connector streaming，如果产品 scope 需要。
 - 用于 orphan sidecar credentials 的 credential cleanup/revoke/abort endpoint。
-- 将 internal `reconcileConnectionCompletion(...)` 接到后续手动触发入口或 job（本切片未做 public API / scheduler）。
+- 将 internal `reconcileConnectionCompletion(...)` 接到后续手动触发入口或 job（当前仍未做 public API / scheduler）。
 - Supplier-facing UI/dashboard，用于 connection status 和 account management。
 - 生产部署配置：sidecar base URL、allowlist、timeout、bearer token。
 
@@ -197,12 +196,15 @@ Commit：`2b5678b feat: add completion unknown reconciliation flow`
 - 目前没有 public callback route；当前工作仍在既有 service boundary 后面。
 - Sidecar 返回的 `connectedAt` 会被校验，但持久化时 DB finalization time 仍是 source of truth。
 - 过期 pending sessions 目前依赖 reservation/finalization guards；后续 UX 可能需要 cleanup/status job。
+- `refreshHealthByAccountId(...)` 是 internal service method；如果后续暴露为 HTTP/API trigger，必须先补 route-level admin guard，避免按 account id 越权刷新任意 supplier account。
 
 ## 进行中
 
 ### 5. Manual reconcile service trigger
 
-状态：review 通过，待排除 `.gitignore` 后提交
+状态：已提交
+
+Commit：`0926c60 feat: add manual completion reconcile trigger`
 
 目标：
 
@@ -242,21 +244,83 @@ Commit：`2b5678b feat: add completion unknown reconciliation flow`
 - `npm test` 通过，26 files / 170 tests。
 - `npm run typecheck` 通过。
 - `npm run lint` 通过。
+- 提交前 checks：`npm test`、`npm run typecheck`、`npm run lint` 均通过。
+
+### 6. CLIProxyAPI sidecar refreshHealth + manual health refresh service flow
+
+状态：review 通过，待提交
+
+批准 scope：
+
+- 实现 `createCLIProxySidecarConnector().refreshHealth(...)`。
+- Endpoint：`POST /supplier-accounts/refresh-health`。
+- Request body 只发送 `supplierAccountId`、`provider`、`connectorAccountRef`。
+- Response 使用 strict schema validation，normalize 为 `RefreshHealthResult`。
+- 保持 manual redirects、timeout、no retry、bounded 64KB body reader、generic adapter errors 和 optional bearer token header。
+- 新增 internal service method `refreshHealthByAccountId({ supplierAccountId })`。
+- service 只从 DB account record 派生 provider、supplier user context 和 connector account ref，不接受 caller 传入 connector refs、credential refs、provider 或 supplier user id。
+- 更新 supplier account health，并返回 safe `SupplierAccountView`。
+- 保持既有 user-scoped `refreshHealth({ supplierUserId, supplierAccountId })` 行为兼容。
+
+本切片不做：
+
+- 不新增 public/admin HTTP endpoint。
+- 不做 scheduler/job framework。
+- 不做 streaming。
+- 不做 supplier dashboard/UI。
+- 不做 cleanup/revoke endpoint。
+- 不做 schema migration。
+- 不做 broad service/repository refactor。
+
+完成回报：
+
+- CLIProxy sidecar `refreshHealth(...)` 已实现 `POST /supplier-accounts/refresh-health`。
+- Adapter 使用 manual redirects、AbortController timeout、bounded body、strict schema、optional bearer token、generic `cliproxy_sidecar_refresh_health_failed`，且无 retry。
+- 新增 `SupplierService.refreshHealthByAccountId({ supplierAccountId })`，只接受 internal account id，并从 DB 派生 connector inputs。
+- Manual health refresh 成功后持久化 account health，并返回 `{ account: SupplierAccountView }` safe shape。
+- 为避免 observability 序列化泄露 sidecar/parser/schema/body 细节，`startConnection` 和 `refreshHealth` generic adapter errors 不再挂 raw caught error `cause`。
+
+测试新增覆盖：
+
+- Adapter happy path normalization、bearer token、strict schema/unexpected keys、non-2xx、3xx、invalid JSON、oversized body、timeout、no retry、secret/body non-leakage。
+- Service unit 覆盖 request shape、DB-derived connector inputs、missing account no connector call、non-refreshable status no connector call、connector failure redaction 和 safe failure state。
+- Integration 覆盖 manual refresh-by-account-id success、missing account no connector call、status guard/race 和 redacted failure handling。
+
+验证：
+
+- `npm test -- tests/unit/cliproxy-sidecar-connector.test.ts` 通过，45 tests。
+- `npm test -- tests/unit/supplier-service.test.ts` 通过，33 tests。
+- `npm test -- tests/integration/supplier-connection-service.test.ts` 通过，26 tests。
+- Targeted combined tests 通过，104 tests。
+- `npm test` 通过，188 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+- `npm run test:coverage` 通过，statements 94.45%、branches 88.66%、functions 95.3%、lines 94.46%。
+
+Review/debug 结论：
+
+- Initial code review 和 TypeScript review 无 CRITICAL/HIGH/MEDIUM/LOW findings。
+- Initial security review 无 CRITICAL/HIGH；发现 1 个 MEDIUM：raw error `cause` 可能被日志/observability 序列化泄露 sidecar/parser/schema/body 细节。
+- Dev 已做最小修复：`startConnection` 和 `refreshHealth` 不再在 generic adapter error 上挂 raw caught error `cause`。
+- Final security re-review 确认 previous MEDIUM resolved，无新 CRITICAL/HIGH/MEDIUM/LOW。
+- Final code re-review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready to commit。
+- Final TypeScript re-review 通过，无 CRITICAL/HIGH/MEDIUM，只有 non-blocking LOW：移除 `{ cause }` 降低内部 debug causality，但符合 fail-closed/redaction tradeoff，ready to commit。
 
 ## 当前下一步
 
-准备提交第 5 切片。
+提交第 6 切片。
 
 提交前确认：
 
 - 排除 `.gitignore`；它是会话前既有工作区修改，不属于本切片。
-- 包含第 5 切片相关代码、测试和 `PROJECT_PROGRESS.md`。
-- 提交前再跑 `npm test`、`npm run typecheck`、`npm run lint`。
+- 排除 `.claude/scheduled_tasks.lock`；它是 loop/scheduler 运行产生的本地文件，不属于本切片。
+- 包含第 6 切片相关代码、测试和 `PROJECT_PROGRESS.md`。
+- 提交前 checks 已由 dev/review 跑过并通过：`npm test`、`npm run typecheck`、`npm run lint`。
 
 建议 commit message：
 
 ```text
-feat: add manual completion reconcile trigger
+feat: add sidecar supplier health refresh
 ```
 
 提交后回报 commit hash、included files、checks。

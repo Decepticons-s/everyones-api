@@ -8,6 +8,7 @@ import {
   createSupplierService,
   toSupplierAccountView,
   type ReconcileConnectionCompletionBySessionIdRequest,
+  type RefreshHealthByAccountIdRequest,
   type SupplierAccountRecord,
 } from '@/modules/suppliers/supplier-service'
 
@@ -153,6 +154,12 @@ describe('supplier service', () => {
     const request = { connectorSessionId: '40000000-0000-0000-0000-000000000001' } satisfies ReconcileConnectionCompletionBySessionIdRequest
 
     expect(Object.keys(request)).toEqual(['connectorSessionId'])
+  })
+
+  test('manual health refresh request only accepts internal supplier account id', () => {
+    const request = { supplierAccountId: 'supplier-account-1' } satisfies RefreshHealthByAccountIdRequest
+
+    expect(Object.keys(request)).toEqual(['supplierAccountId'])
   })
 
   test('allows the expected connection and health-check status path', () => {
@@ -670,6 +677,103 @@ describe('supplier service', () => {
         provider: 'openai',
       },
     ])
+  })
+
+  test('manual refresh derives connector inputs from repository and returns safe account view', async () => {
+    let refreshRequest: Parameters<SupplierConnector['refreshHealth']>[0] | null = null
+    const service = createSupplierService({
+      repository: createRepository({
+        updateSupplierHealth: async (input) =>
+          Object.freeze({
+            ...baseSupplierAccount,
+            status: input.status,
+            healthState: input.healthState,
+            lastHealthCheckAt: input.checkedAt,
+            lastTokenRefreshAt: input.lastTokenRefreshAt,
+            cooldownUntil: input.cooldownUntil,
+          }),
+      }),
+      connector: createConnector({
+        refreshHealth: async (request) => {
+          refreshRequest = request
+          return Object.freeze({
+            status: 'checked' as const,
+            healthState: 'healthy' as const,
+            supportedModels: Object.freeze(['gpt-5.5']),
+            checkedAt: '2026-04-25T00:01:00.000Z',
+            lastTokenRefreshAt: '2026-04-25T00:01:00.000Z',
+            cooldownUntil: null,
+          })
+        },
+      }),
+    })
+
+    const result = await service.refreshHealthByAccountId({ supplierAccountId: 'supplier-account-1' })
+
+    expect(refreshRequest).toEqual({
+      supplierAccountId: 'supplier-account-1',
+      connectorAccountRef: 'cliproxy-internal-account-1',
+      provider: 'openai',
+    })
+    expect(result.account).toMatchObject({ id: 'supplier-account-1', healthState: 'healthy', status: 'active' })
+    expect(JSON.stringify(result.account)).not.toMatch(/connectorAccountRef|encryptedCredentialRef|cliproxy-internal-account-1|kms:\/\//)
+  })
+
+  test('manual refresh does not call connector when account is missing', async () => {
+    let refreshHealthCallCount = 0
+    const service = createSupplierService({
+      repository: createRepository({
+        findSupplierAccountById: async () => null,
+      }),
+      connector: createConnector({
+        refreshHealth: async () => {
+          refreshHealthCallCount += 1
+          throw new Error('connector_should_not_be_called')
+        },
+      }),
+    })
+
+    await expect(service.refreshHealthByAccountId({ supplierAccountId: 'missing-account' })).rejects.toThrow('supplier_account_not_found')
+    expect(refreshHealthCallCount).toBe(0)
+  })
+
+  test('manual refresh does not call connector when account status is not refreshable', async () => {
+    let refreshHealthCallCount = 0
+    const service = createSupplierService({
+      repository: createRepository({
+        findSupplierAccountById: async () => Object.freeze({ ...baseSupplierAccount, status: 'disabled' }),
+      }),
+      connector: createConnector({
+        refreshHealth: async () => {
+          refreshHealthCallCount += 1
+          throw new Error('connector_should_not_be_called')
+        },
+      }),
+    })
+
+    await expect(service.refreshHealthByAccountId({ supplierAccountId: 'supplier-account-1' })).rejects.toThrow('invalid_supplier_status_transition')
+    expect(refreshHealthCallCount).toBe(0)
+  })
+
+  test('manual refresh redacts connector errors and marks safe failure state', async () => {
+    const updatedStatuses: string[] = []
+    const service = createSupplierService({
+      repository: createRepository({
+        updateSupplierHealth: async (input) => {
+          updatedStatuses.push(input.status)
+          return baseSupplierAccount
+        },
+      }),
+      connector: createConnector({
+        refreshHealth: async () => {
+          throw new Error('token=raw-secret connector_account_ref=raw-ref')
+        },
+      }),
+    })
+
+    await expect(service.refreshHealthByAccountId({ supplierAccountId: 'supplier-account-1' })).rejects.toThrow('supplier_connector_operation_failed')
+    await expect(service.refreshHealthByAccountId({ supplierAccountId: 'supplier-account-1' })).rejects.not.toThrow(/raw-secret|raw-ref|token|connector_account_ref/)
+    expect(updatedStatuses).toEqual(['error', 'error'])
   })
 
   test('marks supplier account error when health connector is unavailable', async () => {
