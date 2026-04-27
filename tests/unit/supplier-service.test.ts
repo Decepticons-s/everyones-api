@@ -176,7 +176,7 @@ describe('supplier service', () => {
     const service = createSupplierService({
       repository: createRepository(),
       connector: createConnector({
-        startConnection: async () => Object.freeze({ status: 'unavailable' as const, reason: 'supplier_connector_not_configured token=raw-secret' as never }),
+        startConnection: async () => Object.freeze({ status: 'unavailable' as const, reason: 'supplier_connector_not_configured' }),
       }),
     })
 
@@ -300,7 +300,7 @@ describe('supplier service', () => {
         },
       }),
       connector: createConnector({
-        completeConnection: async () => Object.freeze({ status: 'unavailable' as const, reason: 'supplier_connector_not_configured token=raw-secret' as never }),
+        completeConnection: async () => Object.freeze({ status: 'unavailable' as const, reason: 'supplier_connector_not_configured' }),
       }),
     })
 
@@ -651,7 +651,7 @@ describe('supplier service', () => {
         },
       }),
       connector: createConnector({
-        completeConnection: async () => Object.freeze({ status: 'unavailable' as const, reason: 'supplier_connector_not_configured token=raw-secret' as never }),
+        completeConnection: async () => Object.freeze({ status: 'unavailable' as const, reason: 'supplier_connector_not_configured' }),
       }),
     })
 
@@ -985,6 +985,64 @@ describe('supplier service', () => {
     expect(updatedStatuses).toEqual(['error', 'error'])
   })
 
+  test('manual refresh preserves token/cooldown state on unavailable connector and redacts raw failure details', async () => {
+    const previousLastTokenRefreshAt = '2026-04-25T00:02:00.000Z'
+    const previousCooldownUntil = '2026-04-25T00:15:00.000Z'
+    const updateInputs: Array<{
+      id: string
+      expectedStatus: string
+      status: string
+      healthState: string
+      lastTokenRefreshAt: string | null
+      cooldownUntil: string | null
+    }> = []
+
+    const service = createSupplierService({
+      repository: createRepository({
+        findSupplierAccountById: async () =>
+          Object.freeze({
+            ...baseSupplierAccount,
+            status: 'active',
+            lastTokenRefreshAt: previousLastTokenRefreshAt,
+            cooldownUntil: previousCooldownUntil,
+          }),
+        updateSupplierHealth: async (input) => {
+          updateInputs.push({
+            id: input.id,
+            expectedStatus: input.expectedStatus,
+            status: input.status,
+            healthState: input.healthState,
+            lastTokenRefreshAt: input.lastTokenRefreshAt,
+            cooldownUntil: input.cooldownUntil,
+          })
+          return baseSupplierAccount
+        },
+      }),
+      connector: createConnector({
+        refreshHealth: async () =>
+          Object.freeze({
+            status: 'unavailable' as const,
+            reason: 'supplier_connector_not_configured',
+          }),
+      }),
+    })
+
+    const refresh = service.refreshHealthByAccountId({ supplierAccountId: 'supplier-account-1' })
+
+    await expect(refresh).rejects.toThrow('supplier_connector_operation_failed')
+    await expect(refresh).rejects.not.toThrow(/raw-secret|raw-ref|token|connectorAccountRef|sidecar unavailable|🔥/)
+    expect(updateInputs).toEqual([
+      {
+        id: 'supplier-account-1',
+        expectedStatus: 'health_checking',
+        status: 'error',
+        healthState: 'unhealthy',
+        lastTokenRefreshAt: previousLastTokenRefreshAt,
+        cooldownUntil: previousCooldownUntil,
+      },
+    ])
+  })
+
   test('marks supplier account error when health connector is unavailable', async () => {
     const updatedStatuses: string[] = []
     const service = createSupplierService({
@@ -995,7 +1053,7 @@ describe('supplier service', () => {
         },
       }),
       connector: createConnector({
-        refreshHealth: async () => Object.freeze({ status: 'unavailable' as const, reason: 'supplier_connector_not_configured token=raw-secret' as never }),
+        refreshHealth: async () => Object.freeze({ status: 'unavailable' as const, reason: 'supplier_connector_not_configured' }),
       }),
     })
 

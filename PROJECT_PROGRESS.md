@@ -2569,6 +2569,40 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 72. Supplier manual refresh unavailable state preservation coverage
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Supplier service tests-only manual health refresh unavailable connector state-preservation/redaction coverage。
+- 覆盖 `SupplierService.refreshHealthByAccountId(...)` 在 connector 返回 typed unavailable 时，error update 保留既有 token refresh/cooldown state，且对外错误保持 generic。
+- 顺手修复同文件既有 unavailable connector tests 的 unsafe `as never` test casts，保持 typed connector reason contract。
+- 保持 runtime source behavior、connector public API、endpoint behavior、endpoint permission boundary、schema/data migration、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `tests/unit/supplier-service.test.ts`。
+- 新增 manual refresh unavailable connector test：捕获 `updateSupplierHealth(...)` input，验证 `status: 'error'`、`healthState: 'unhealthy'`、`expectedStatus: 'health_checking'`，并保留 previous `lastTokenRefreshAt` / `cooldownUntil`。
+- 断言 `refreshHealthByAccountId(...)` 抛出 `supplier_connector_operation_failed`，且不暴露 raw token/ref/sidecar wording。
+- 将同文件既有 unavailable connector tests 中 `supplier_connector_not_configured token=raw-secret` unsafe casts 替换为 typed `supplier_connector_not_configured` reason。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/supplier-service.test.ts tests/unit/mock-supplier-connector.test.ts` 通过，109 tests。
+- `npm test` 通过，46 files / 404 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+- Scoped grep：`as never` 在本轮 scoped files 中无残留。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，主窗口统一验收。
+- 初次 TypeScript review 发现 unsafe `as never` cast；已由 dev/TDD subagent 最小修复，并重新通过 targeted/full/typecheck/lint 与三类复审。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
