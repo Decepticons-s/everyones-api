@@ -46,6 +46,134 @@ vi.mock('@/modules/connector/cliproxy-sidecar-connector', () => ({
 
 import { POST, resetAdminManualHealthRefreshRateLimitStateForTests } from '../../app/api/admin/supplier-accounts/refresh-health/route'
 
+const EXPECTED_UNAUTHORIZED_AUDIT_EVENT = 'admin_manual_health_refresh' as const
+
+type UnauthorizedRouteAuditMetadata = Readonly<{
+  result: 'unauthorized'
+  errorCode: 'unauthorized'
+}>
+
+type UnauthorizedRouteAuditEntry = Readonly<{
+  level: 'warn'
+  event: typeof EXPECTED_UNAUTHORIZED_AUDIT_EVENT
+  metadata: UnauthorizedRouteAuditMetadata
+  timestamp: string
+}>
+
+const EXPECTED_UNAUTHORIZED_ROUTE_AUDIT_ENTRY = {
+  level: 'warn',
+  event: EXPECTED_UNAUTHORIZED_AUDIT_EVENT,
+  metadata: {
+    result: 'unauthorized',
+    errorCode: 'unauthorized',
+  },
+} as const
+
+const FORBIDDEN_UNAUTHORIZED_AUDIT_SUBSTRINGS = [
+  'expected-token',
+  'authorization',
+  'bearer',
+  'token',
+  'connectorref',
+  'connectoraccountref',
+  'credential',
+  'stack',
+  'cause',
+  'requestbody',
+  'supplieraccountid',
+] as const
+
+const isObjectRecord = (value: unknown): value is Record<string, unknown> => {
+  return typeof value === 'object' && value !== null
+}
+
+const hasExactKeys = (value: Record<string, unknown>, expectedKeys: ReadonlyArray<string>): boolean => {
+  const actualKeys = Object.keys(value)
+  return actualKeys.length === expectedKeys.length && actualKeys.every((key) => expectedKeys.includes(key))
+}
+
+const isUnauthorizedRouteAuditEntry = (value: unknown): value is UnauthorizedRouteAuditEntry => {
+  if (!isObjectRecord(value)) {
+    return false
+  }
+
+  if (!hasExactKeys(value, ['level', 'event', 'metadata', 'timestamp'])) {
+    return false
+  }
+
+  if (value.level !== 'warn') {
+    return false
+  }
+
+  if (value.event !== EXPECTED_UNAUTHORIZED_AUDIT_EVENT) {
+    return false
+  }
+
+  if (typeof value.timestamp !== 'string') {
+    return false
+  }
+
+  if (!isObjectRecord(value.metadata)) {
+    return false
+  }
+
+  if (!hasExactKeys(value.metadata, ['result', 'errorCode'])) {
+    return false
+  }
+
+  return value.metadata.result === 'unauthorized' && value.metadata.errorCode === 'unauthorized'
+}
+
+const isUnauthorizedEventForAdminManualHealthRefresh = (value: unknown): boolean => {
+  if (!isObjectRecord(value)) {
+    return false
+  }
+
+  if (value.event !== EXPECTED_UNAUTHORIZED_AUDIT_EVENT) {
+    return false
+  }
+
+  if (!isObjectRecord(value.metadata)) {
+    return false
+  }
+
+  return value.metadata.result === 'unauthorized'
+}
+
+const collectUnauthorizedRouteAuditEntries = (stdoutOutput: string): ReadonlyArray<unknown> => {
+  return stdoutOutput
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .flatMap((line) => {
+      try {
+        const parsed: unknown = JSON.parse(line)
+        return isUnauthorizedEventForAdminManualHealthRefresh(parsed) ? [parsed] : []
+      } catch {
+        return []
+      }
+    })
+}
+
+const isExpectedUnauthorizedRouteAuditEntry = (entry: UnauthorizedRouteAuditEntry): boolean => {
+  return (
+    entry.level === EXPECTED_UNAUTHORIZED_ROUTE_AUDIT_ENTRY.level &&
+    entry.event === EXPECTED_UNAUTHORIZED_ROUTE_AUDIT_ENTRY.event &&
+    entry.metadata.result === EXPECTED_UNAUTHORIZED_ROUTE_AUDIT_ENTRY.metadata.result &&
+    entry.metadata.errorCode === EXPECTED_UNAUTHORIZED_ROUTE_AUDIT_ENTRY.metadata.errorCode
+  )
+}
+
+const assertAllUnauthorizedRouteAuditEntriesAreSanitized = (entries: ReadonlyArray<UnauthorizedRouteAuditEntry>): void => {
+  const normalizedEntries = entries.map((entry) => JSON.stringify(entry).toLowerCase())
+
+  for (const normalizedEntry of normalizedEntries) {
+    for (const forbiddenSubstring of FORBIDDEN_UNAUTHORIZED_AUDIT_SUBSTRINGS) {
+      expect(normalizedEntry).not.toContain(forbiddenSubstring)
+    }
+  }
+}
+
 describe('admin refresh health API route', () => {
   beforeEach(() => {
     mocks.refreshHealthByAccountId.mockReset()
@@ -91,42 +219,13 @@ describe('admin refresh health API route', () => {
         .map((callArgs) => callArgs.map((arg) => String(arg)).join(''))
         .join('')
 
-      const routeAuditEntries = stdoutOutput
-        .split('\n')
-        .map((line) => line.trim())
-        .filter((line) => line.length > 0)
-        .flatMap((line) => {
-          try {
-            const parsed = JSON.parse(line) as Readonly<{
-              event?: string
-              metadata?: Readonly<{
-                result?: string
-                errorCode?: string
-              }>
-            }>
+      const unauthorizedRouteAuditEntries = collectUnauthorizedRouteAuditEntries(stdoutOutput)
 
-            return parsed.event === 'admin_manual_health_refresh' ? [parsed] : []
-          } catch {
-            return []
-          }
-        })
-
-      expect(routeAuditEntries).toHaveLength(1)
-      expect(routeAuditEntries[0]).toMatchObject({
-        event: 'admin_manual_health_refresh',
-        metadata: {
-          result: 'unauthorized',
-          errorCode: 'unauthorized',
-        },
-      })
-
-      const normalizedRouteAuditEntry = JSON.stringify(routeAuditEntries[0]).toLowerCase()
-      expect(normalizedRouteAuditEntry).not.toContain('expected-token')
-      expect(normalizedRouteAuditEntry).not.toContain('authorization')
-      expect(normalizedRouteAuditEntry).not.toContain('bearer')
-      expect(normalizedRouteAuditEntry).not.toContain('token')
-      expect(normalizedRouteAuditEntry).not.toContain('connectoraccountref')
-      expect(normalizedRouteAuditEntry).not.toContain('credential')
+      expect(unauthorizedRouteAuditEntries.length).toBeGreaterThan(0)
+      const safeUnauthorizedRouteAuditEntries = unauthorizedRouteAuditEntries.filter(isUnauthorizedRouteAuditEntry)
+      expect(safeUnauthorizedRouteAuditEntries).toHaveLength(unauthorizedRouteAuditEntries.length)
+      expect(safeUnauthorizedRouteAuditEntries.some(isExpectedUnauthorizedRouteAuditEntry)).toBe(true)
+      assertAllUnauthorizedRouteAuditEntriesAreSanitized(safeUnauthorizedRouteAuditEntries)
 
       expect(mocks.createDatabasePool).not.toHaveBeenCalled()
       expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
@@ -138,9 +237,10 @@ describe('admin refresh health API route', () => {
     }
   })
 
-  test('returns unauthorized when ADMIN_TRIGGER_TOKEN is missing and does not allocate DB resources', async () => {
+  test('returns unauthorized when ADMIN_TRIGGER_TOKEN is missing, emits sanitized audit, and does not allocate resources', async () => {
     vi.stubEnv('ADMIN_TRIGGER_TOKEN', '')
 
+    const stdoutWrite = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
     const request = new NextRequest('http://localhost/api/admin/supplier-accounts/refresh-health', {
       method: 'POST',
       headers: {
@@ -150,16 +250,33 @@ describe('admin refresh health API route', () => {
       body: JSON.stringify({ supplierAccountId: '40000000-0000-0000-0000-000000000001' }),
     })
 
-    const response = await POST(request)
-    const body = await response.json()
+    try {
+      const response = await POST(request)
+      const body = await response.json()
 
-    expect(response.status).toBe(401)
-    expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
-    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
-    expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
-    expect(mocks.createUnavailableSupplierConnector).not.toHaveBeenCalled()
-    expect(mocks.createCLIProxySidecarConnector).not.toHaveBeenCalled()
-    expect(mocks.refreshHealthByAccountId).not.toHaveBeenCalled()
+      expect(response.status).toBe(401)
+      expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
+
+      const stdoutOutput = stdoutWrite.mock.calls
+        .map((callArgs) => callArgs.map((arg) => String(arg)).join(''))
+        .join('')
+
+      const unauthorizedRouteAuditEntries = collectUnauthorizedRouteAuditEntries(stdoutOutput)
+
+      expect(unauthorizedRouteAuditEntries.length).toBeGreaterThan(0)
+      const safeUnauthorizedRouteAuditEntries = unauthorizedRouteAuditEntries.filter(isUnauthorizedRouteAuditEntry)
+      expect(safeUnauthorizedRouteAuditEntries).toHaveLength(unauthorizedRouteAuditEntries.length)
+      expect(safeUnauthorizedRouteAuditEntries.some(isExpectedUnauthorizedRouteAuditEntry)).toBe(true)
+      assertAllUnauthorizedRouteAuditEntriesAreSanitized(safeUnauthorizedRouteAuditEntries)
+
+      expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+      expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
+      expect(mocks.createUnavailableSupplierConnector).not.toHaveBeenCalled()
+      expect(mocks.createCLIProxySidecarConnector).not.toHaveBeenCalled()
+      expect(mocks.refreshHealthByAccountId).not.toHaveBeenCalled()
+    } finally {
+      stdoutWrite.mockRestore()
+    }
   })
 
   test('returns invalid_request for malformed JSON and does not allocate DB or connector resources', async () => {

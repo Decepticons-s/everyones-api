@@ -1144,6 +1144,43 @@ Review/debug 结论：
 - Security review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
 
+### 29. Admin health refresh missing-token audit test
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Tests-only hardening。
+- 加强 `POST /api/admin/supplier-accounts/refresh-health` integration test 对 missing `ADMIN_TRIGGER_TOKEN` denial path 的覆盖。
+- 锁住 unauthorized response、sanitized audit emission、no DB allocation、no connector allocation 和 no service call invariant。
+- 不改 production code、endpoint、route URL、auth model、rate-limit、audit implementation、service call、request/response schema、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 更新 `tests/integration/api-admin-refresh-health-route.test.ts`。
+- Missing authorization 和 missing `ADMIN_TRIGGER_TOKEN` unauthorized tests 共享严格 stdout audit parsing helper。
+- Audit JSON parsing 使用 `unknown` + sound type guards，要求 exact top-level keys、exact metadata keys、`level: warn`、route event、`timestamp` string、`result/errorCode: unauthorized`。
+- 对捕获到的所有 `admin_manual_health_refresh` unauthorized audit entries 执行 exact safe-schema 和 forbidden substring 检查，避免单个安全 entry 掩盖其它 unsafe same-event log。
+- 两个 denial paths 均断言不创建 DB pool/client、不创建 unavailable/CLIProxy connector、不调用 `refreshHealthByAccountId(...)`。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/api-admin-refresh-health-route.test.ts` 通过，7 tests。
+- `npm test` 通过，43 files / 334 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Planning 由 planner/code-architect subagents 完成；主窗口选择 tests-only health refresh missing-token audit/no-allocation parity slice。
+- Development 由 subagent 完成；主窗口仅做 manager/orchestrator 验收。
+- Initial security review 发现 MEDIUM：denylist-only sanitization 不够，应增加 schema-level allowlist。Dev 已改为 exact schema validation。
+- Initial TypeScript review 发现 MEDIUM：`toHaveLength(1)` 对 stdout-derived audit entries 过于 brittle。Dev 已改为 count-agnostic matching，并最终覆盖所有同 event unauthorized entries。
+- Re-review 发现 MEDIUM：type guard 未验证 `level`/`timestamp` 且只验证一个安全 entry。Dev 已修复为 sound type guard，并检查所有 same-event unauthorized entries。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：若未来 logger 切换到 stderr/其它 transport，stdout-only test 会有覆盖盲点。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
@@ -1158,4 +1195,4 @@ Deferred risks：
 
 - Admin manual trigger rate limiter 当前为 in-memory per-process，不是 distributed limiter；多实例部署或严格全局限流需要 Redis/shared limiter 或 gateway-level control。
 
-注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`package.json` autopilot scripts 和 `scripts/claude-autopilot-*`/`scripts/autopilot-bin/` 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
+注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
