@@ -2536,6 +2536,39 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 71. CLIProxy startConnection contract and failure no-leak coverage
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- CLIProxy sidecar connector tests-only startConnection response contract/failure no-leak coverage。
+- 覆盖 `startConnection(...)` 对 malformed sidecar response 和 raw failure body 均 fail closed，且 error surface 不泄漏 token/session refs/raw sidecar content。
+- 保持 runtime source behavior、connector public API、endpoint behavior、endpoint permission boundary、schema/data migration、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `tests/unit/cliproxy-sidecar-connector.test.ts`。
+- 新增 malformed `startConnection(...)` contract table coverage：empty `connectorSessionRef`、invalid `expiresAt`、unexpected response key。
+- 新增 raw sidecar failure no-leak coverage，断言 thrown message 精确为 `cliproxy_sidecar_start_failed`。
+- 断言 serialized thrown error 不包含 raw secret、raw session ref、sidecar bearer token、token-like key/value、`connectorSessionRef=` 或 `expiresAt=`。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/supplier-service.test.ts tests/unit/mock-supplier-connector.test.ts` 通过，109 tests。
+- `npm test` 通过，46 files / 404 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+- Scoped grep：`as never` 在本轮 scoped files 中无残留。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，主窗口统一验收。
+- RED before GREEN 未观察到：新增测试首次运行即通过，说明现有 adapter behavior 已满足 strict contract/no-leak 约束。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
