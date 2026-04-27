@@ -537,7 +537,7 @@ Review/debug 结论：
 
 ### 11. Supplier operations hardening test refinement
 
-状态：review 通过，待提交
+状态：已提交，commit `1f91092 test: refine supplier error redaction assertions`
 
 批准 scope：
 
