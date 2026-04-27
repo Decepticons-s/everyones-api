@@ -494,16 +494,22 @@ describe('admin refresh health API route', () => {
     }
   })
 
-  test('uses CLIProxy connector when sidecar config is present and preserves safe success behavior', async () => {
+  test('forwards exact CLIProxy sidecar config (including authorizationUrlAllowlist) and preserves safe success behavior', async () => {
+    const cliproxySidecarConfig = {
+      baseUrl: 'http://127.0.0.1:9000',
+      timeoutMs: 5_000,
+      authorizationUrlAllowlist: Object.freeze([
+        'https://auth.openai.com/oauth/token',
+        'https://login.example.com/oauth/token',
+      ]),
+    }
+
     mocks.loadConfig.mockReturnValue({
       databaseUrl: 'postgres://test',
       redisUrl: 'redis://test',
       authSessionSecret: 'a'.repeat(32),
       nodeEnv: 'test',
-      cliproxySidecar: {
-        baseUrl: 'http://127.0.0.1:9000',
-        timeoutMs: 5_000,
-      },
+      cliproxySidecar: cliproxySidecarConfig,
     })
     mocks.refreshHealthByAccountId.mockResolvedValue(SUCCESS_REFRESH_HEALTH_SERVICE_RESULT)
 
@@ -541,6 +547,7 @@ describe('admin refresh health API route', () => {
       expect(mocks.createDatabasePool).toHaveBeenCalledTimes(1)
       expect(mocks.withDatabaseClient).toHaveBeenCalledTimes(1)
       expect(mocks.createCLIProxySidecarConnector).toHaveBeenCalledTimes(1)
+      expect(mocks.createCLIProxySidecarConnector.mock.calls[0]?.[0]?.config).toBe(cliproxySidecarConfig)
       expect(mocks.createUnavailableSupplierConnector).not.toHaveBeenCalled()
       expect(poolEnd).toHaveBeenCalledTimes(1)
     } finally {
