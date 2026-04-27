@@ -1393,6 +1393,44 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 36. Admin completion reconcile service-failure audit schema test
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Tests-only hardening。
+- 加强 `POST /api/admin/supplier-connector-sessions/reconcile-completion` unexpected service failure path 的 safe failure envelope、audit schema 和 sanitization 覆盖。
+- 保持现有 endpoint behavior、response contract 和 runtime code 不变。
+- 不改 production code、endpoint、route URL、auth model、rate-limit thresholds/keys/semantics、audit implementation、service call、request/response schema、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 更新 `tests/integration/api-admin-reconcile-completion-route.test.ts`。
+- 新增 service failure test，模拟 `reconcileConnectionCompletionBySessionId(...)` 抛出包含 auth/token/api-key/secret/password/session/cookie/connector/credential/stack/cause/request-body 诱饵的 error。
+- 断言 route 返回 safe `502` envelope：`{ success: false, data: null, error: 'supplier_connector_operation_failed' }`，且 response body 不包含敏感诱饵或 admin bearer token。
+- 捕获当前请求 stdout，要求 matching `admin_manual_completion_reconcile` failed/failure audit entries 存在，entry 和 metadata 都通过 strict exact-key allowlist，`level: error`，`timestamp` string，`errorCode: supplier_connector_operation_failed`，可选 `targetConnectorSessionId` 必须是 canonical UUID-like。
+- 对 matching audit entries 和 full captured stdout 都执行 forbidden substring / exact sensitive value 检查，避免非 matching log line 泄漏被忽略。
+- 断言 failure path 只调用一次 `reconcileConnectionCompletionBySessionId(...)`，且参数只包含 internal `connectorSessionId`。
+- 本切片未修改 runtime code。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/api-admin-reconcile-completion-route.test.ts` 通过，11 tests。
+- `npm test` 通过，43 files / 336 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Planning 由 planner/code-architect subagents 完成；主窗口选择 tests-only completion reconcile service-failure audit hardening slice。
+- Development 和 review-finding fixes 由 subagents 完成；主窗口仅做 manager/orchestrator 验收。
+- Initial code review 发现 HIGH：service-failure audit shape guard 使用 required-key 而非 exact-key validation。已改为 strict exact-key allowlist。
+- Initial security review 发现 MEDIUM：leakage checks 只覆盖 filtered audit entries，且缺少 service single-call invariant。已增加 full stdout sanitization assertions 和 `toHaveBeenCalledTimes(1)`。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

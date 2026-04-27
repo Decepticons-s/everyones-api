@@ -187,9 +187,75 @@ const FORBIDDEN_INVALID_REQUEST_AUDIT_SUBSTRINGS = [
 
 const FORBIDDEN_INVALID_REQUEST_AUDIT_EXACT_VALUES = ['sensitive-ref', 'sensitive-credential', 'expected-token'] as const
 
+const EXPECTED_SERVICE_FAILURE_AUDIT_EVENT = 'admin_manual_completion_reconcile' as const
+const EXPECTED_SERVICE_FAILURE_ERROR_CODE = 'supplier_connector_operation_failed' as const
+
+type ServiceFailureRouteAuditMetadata = Readonly<{
+  result: 'failed' | 'failure'
+  errorCode: typeof EXPECTED_SERVICE_FAILURE_ERROR_CODE
+  targetConnectorSessionId?: string
+}>
+
+type ServiceFailureRouteAuditEntry = Readonly<{
+  level: 'error'
+  event: typeof EXPECTED_SERVICE_FAILURE_AUDIT_EVENT
+  metadata: ServiceFailureRouteAuditMetadata
+  timestamp: string
+}>
+
+const FORBIDDEN_SERVICE_FAILURE_AUDIT_SUBSTRINGS = [
+  'auth',
+  'authorization',
+  'bearer',
+  'token',
+  'apikey',
+  'api-key',
+  'api_key',
+  'secret',
+  'password',
+  'sessiontoken',
+  'session-token',
+  'session_token',
+  'set-cookie',
+  'setcookie',
+  'connectorref',
+  'connectoraccountref',
+  'credential',
+  'stack',
+  'cause',
+  'requestbody',
+] as const
+
+const FORBIDDEN_SERVICE_FAILURE_AUDIT_EXACT_VALUES = [
+  'sensitive-auth-bait',
+  'sensitive-bearer-token-bait',
+  'sensitive-api-key-bait',
+  'sensitive-secret-bait',
+  'sensitive-password-bait',
+  'sensitive-session-token-bait',
+  'sensitive-set-cookie-bait',
+  'sensitive-connector-ref-bait',
+  'sensitive-connector-account-ref-bait',
+  'sensitive-credential-bait',
+  'sensitive-stack-bait',
+  'sensitive-cause-bait',
+  'sensitive-request-body-bait',
+  'expected-token',
+] as const
+
 const REQUIRED_ROUTE_AUDIT_ENTRY_KEYS = ['level', 'event', 'metadata', 'timestamp'] as const
 const REQUIRED_ERROR_METADATA_KEYS = ['result', 'errorCode'] as const
 const REQUIRED_TARGET_CONNECTOR_SESSION_METADATA_KEYS = ['result', 'targetConnectorSessionId', 'errorCode'] as const
+
+const hasExactKeys = (value: Record<string, unknown>, requiredKeys: readonly string[]): boolean => {
+  const valueKeys = Object.keys(value)
+
+  if (valueKeys.length !== requiredKeys.length) {
+    return false
+  }
+
+  return requiredKeys.every((requiredKey) => Object.prototype.hasOwnProperty.call(value, requiredKey))
+}
 
 const isUnauthorizedRouteAuditEntry = (value: unknown): value is UnauthorizedRouteAuditEntry => {
   if (!isObjectRecord(value) || !hasRequiredKeys(value, REQUIRED_ROUTE_AUDIT_ENTRY_KEYS)) {
@@ -284,6 +350,43 @@ const isExpectedUnauthorizedRouteAuditEntry = (entry: UnauthorizedRouteAuditEntr
     entry.metadata.result === EXPECTED_UNAUTHORIZED_ROUTE_AUDIT_ENTRY.metadata.result &&
     entry.metadata.errorCode === EXPECTED_UNAUTHORIZED_ROUTE_AUDIT_ENTRY.metadata.errorCode
   )
+}
+
+const isServiceFailureRouteAuditEntry = (value: unknown): value is ServiceFailureRouteAuditEntry => {
+  if (!isObjectRecord(value) || !hasExactKeys(value, REQUIRED_ROUTE_AUDIT_ENTRY_KEYS)) {
+    return false
+  }
+
+  if (value.level !== 'error' || value.event !== EXPECTED_SERVICE_FAILURE_AUDIT_EVENT || typeof value.timestamp !== 'string') {
+    return false
+  }
+
+  if (!isObjectRecord(value.metadata)) {
+    return false
+  }
+
+  const hasOnlyErrorMetadataKeys = hasExactKeys(value.metadata, REQUIRED_ERROR_METADATA_KEYS)
+  const hasOnlyTargetConnectorSessionMetadataKeys = hasExactKeys(
+    value.metadata,
+    REQUIRED_TARGET_CONNECTOR_SESSION_METADATA_KEYS,
+  )
+
+  if (!hasOnlyErrorMetadataKeys && !hasOnlyTargetConnectorSessionMetadataKeys) {
+    return false
+  }
+
+  const hasKnownResult = value.metadata.result === 'failed' || value.metadata.result === 'failure'
+  const hasKnownErrorCode = value.metadata.errorCode === EXPECTED_SERVICE_FAILURE_ERROR_CODE
+
+  if (!hasKnownResult || !hasKnownErrorCode) {
+    return false
+  }
+
+  if (hasOnlyTargetConnectorSessionMetadataKeys) {
+    return isCanonicalUuidLikeString(value.metadata.targetConnectorSessionId)
+  }
+
+  return true
 }
 
 describe('admin reconcile completion API route', () => {
@@ -648,6 +751,91 @@ describe('admin reconcile completion API route', () => {
     expect(mocks.createDatabasePool).not.toHaveBeenCalled()
     expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
     expect(mocks.reconcileConnectionCompletionBySessionId).toHaveBeenCalledTimes(3)
+  })
+
+  test('returns safe failure envelope for unexpected reconcile service errors and emits sanitized failure audit schema', async () => {
+    mocks.reconcileConnectionCompletionBySessionId.mockRejectedValue(
+      new Error(
+        [
+          'sensitive-auth-bait',
+          'sensitive-bearer-token-bait',
+          'sensitive-api-key-bait',
+          'sensitive-secret-bait',
+          'sensitive-password-bait',
+          'sensitive-session-token-bait',
+          'sensitive-set-cookie-bait',
+          'sensitive-connector-ref-bait',
+          'sensitive-connector-account-ref-bait',
+          'sensitive-credential-bait',
+          'sensitive-stack-bait',
+          'sensitive-cause-bait',
+          'sensitive-request-body-bait',
+        ].join(' '),
+      ),
+    )
+
+    const stdoutWrite = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+    const request = new NextRequest('http://localhost/api/admin/supplier-connector-sessions/reconcile-completion', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer expected-token',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ connectorSessionId: '40000000-0000-0000-0000-000000000001' }),
+    })
+
+    try {
+      const response = await POST(request)
+      const body = await response.json()
+
+      expect(response.status).toBe(502)
+      expect(body).toEqual({ success: false, data: null, error: 'supplier_connector_operation_failed' })
+      const serializedBody = JSON.stringify(body)
+      expect(serializedBody).not.toContain('sensitive-auth-bait')
+      expect(serializedBody).not.toContain('sensitive-bearer-token-bait')
+      expect(serializedBody).not.toContain('sensitive-api-key-bait')
+      expect(serializedBody).not.toContain('sensitive-secret-bait')
+      expect(serializedBody).not.toContain('sensitive-password-bait')
+      expect(serializedBody).not.toContain('sensitive-session-token-bait')
+      expect(serializedBody).not.toContain('sensitive-set-cookie-bait')
+      expect(serializedBody).not.toContain('sensitive-connector-ref-bait')
+      expect(serializedBody).not.toContain('sensitive-connector-account-ref-bait')
+      expect(serializedBody).not.toContain('sensitive-credential-bait')
+      expect(serializedBody).not.toContain('sensitive-stack-bait')
+      expect(serializedBody).not.toContain('sensitive-cause-bait')
+      expect(serializedBody).not.toContain('sensitive-request-body-bait')
+      expect(serializedBody).not.toContain('expected-token')
+
+      const stdoutOutput = stdoutWrite.mock.calls
+        .map((callArgs) => callArgs.map((arg) => String(arg)).join(''))
+        .join('')
+
+      const serviceFailureRouteAuditEntries = [
+        ...collectAuditEntriesByEventAndResult(stdoutOutput, EXPECTED_SERVICE_FAILURE_AUDIT_EVENT, 'failed'),
+        ...collectAuditEntriesByEventAndResult(stdoutOutput, EXPECTED_SERVICE_FAILURE_AUDIT_EVENT, 'failure'),
+      ]
+
+      expect(serviceFailureRouteAuditEntries.length).toBeGreaterThan(0)
+
+      const safeServiceFailureRouteAuditEntries = serviceFailureRouteAuditEntries.filter(isServiceFailureRouteAuditEntry)
+      expect(safeServiceFailureRouteAuditEntries).toHaveLength(serviceFailureRouteAuditEntries.length)
+      assertEntriesDoNotContainSubstrings(safeServiceFailureRouteAuditEntries, FORBIDDEN_SERVICE_FAILURE_AUDIT_SUBSTRINGS)
+      assertEntriesDoNotContainExactValues(safeServiceFailureRouteAuditEntries, FORBIDDEN_SERVICE_FAILURE_AUDIT_EXACT_VALUES)
+
+      for (const exactValue of FORBIDDEN_SERVICE_FAILURE_AUDIT_EXACT_VALUES) {
+        expect(stdoutOutput).not.toContain(exactValue)
+      }
+
+      const lowerCasedStdoutOutput = stdoutOutput.toLowerCase()
+      for (const forbiddenSubstring of FORBIDDEN_SERVICE_FAILURE_AUDIT_SUBSTRINGS) {
+        expect(lowerCasedStdoutOutput).not.toContain(forbiddenSubstring)
+      }
+
+      expect(mocks.reconcileConnectionCompletionBySessionId).toHaveBeenCalledTimes(1)
+      expect(mocks.reconcileConnectionCompletionBySessionId).toHaveBeenCalledWith({ connectorSessionId: '40000000-0000-0000-0000-000000000001' })
+    } finally {
+      stdoutWrite.mockRestore()
+    }
   })
 
   test('returns safe success envelope when authorization and payload are valid', async () => {
