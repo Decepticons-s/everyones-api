@@ -3310,6 +3310,35 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 99. Admin reconcile-completion exact CLIProxy config forwarding parity
+
+本轮 scope：
+
+- 文件：`tests/integration/api-admin-reconcile-completion-route.test.ts`
+- 目标：加固 admin reconcile-completion route 的 CLIProxy sidecar config forwarding 测试，确保与 refresh-health route 保持同等严格度。
+
+完成回报：
+
+- Reconcile route 现在断言 `createCLIProxySidecarConnector` 接收到的 `.config` 与 `loadConfig().cliproxySidecar` 是同一对象实例。
+- 新增 `authorizationUrlAllowlist` identity 断言，确认 allowlist array 与首个 allowlist entry 均按原对象透传。
+- 保留结构化 `toEqual` 断言，辅助捕获 allowlist 值漂移。
+- Runtime 无需修改：现有 route 已满足 exact config forwarding contract。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/api-admin-reconcile-completion-route.test.ts tests/integration/api-admin-refresh-health-route.test.ts` 通过，2 files / 24 tests。
+- `npm test` 通过，47 files / 454 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 未观察到：现有 runtime 已满足 stricter identity assertions；新增测试作为 regression guard。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

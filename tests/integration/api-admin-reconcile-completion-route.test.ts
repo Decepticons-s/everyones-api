@@ -948,24 +948,28 @@ describe('admin reconcile completion API route', () => {
     }
   })
 
-  test('uses CLIProxy sidecar connector when cliproxy sidecar config is present', async () => {
+  test('forwards exact CLIProxy sidecar config (including authorizationUrlAllowlist identity) when cliproxy config is present', async () => {
+    const allowlistEntry = Object.freeze({
+      protocol: 'http:' as const,
+      hostname: 'localhost',
+      port: '3001',
+      pathPrefix: '/oauth',
+    })
+
+    const authorizationUrlAllowlist = Object.freeze([allowlistEntry])
+
+    const cliproxySidecarConfig = Object.freeze({
+      baseUrl: 'http://localhost:3001',
+      timeoutMs: 1_000,
+      authorizationUrlAllowlist,
+    })
+
     vi.mocked(loadConfig).mockReturnValue({
       databaseUrl: 'postgres://test',
       redisUrl: 'redis://test',
       authSessionSecret: 'a'.repeat(32),
       nodeEnv: 'test',
-      cliproxySidecar: Object.freeze({
-        baseUrl: 'http://localhost:3001',
-        timeoutMs: 1_000,
-        authorizationUrlAllowlist: Object.freeze([
-          Object.freeze({
-            protocol: 'http:' as const,
-            hostname: 'localhost',
-            port: '3001',
-            pathPrefix: '/oauth',
-          }),
-        ]),
-      }),
+      cliproxySidecar: cliproxySidecarConfig,
     })
 
     mocks.reconcileConnectionCompletionBySessionId.mockResolvedValue({
@@ -1003,6 +1007,20 @@ describe('admin reconcile completion API route', () => {
     expect(response.status).toBe(200)
     expect(body).toMatchObject({ success: true, error: null })
     expect(mocks.createCLIProxySidecarConnector).toHaveBeenCalledTimes(1)
+
+    const createCLIProxySidecarConnectorArg = mocks.createCLIProxySidecarConnector.mock.calls[0]?.[0]
+    expect(createCLIProxySidecarConnectorArg?.config).toBe(cliproxySidecarConfig)
+    expect(createCLIProxySidecarConnectorArg?.config.authorizationUrlAllowlist).toBe(authorizationUrlAllowlist)
+    expect(createCLIProxySidecarConnectorArg?.config.authorizationUrlAllowlist[0]).toBe(allowlistEntry)
+    expect(createCLIProxySidecarConnectorArg?.config.authorizationUrlAllowlist).toEqual([
+      {
+        protocol: 'http:',
+        hostname: 'localhost',
+        port: '3001',
+        pathPrefix: '/oauth',
+      },
+    ])
+
     expect(mocks.createUnavailableSupplierConnector).not.toHaveBeenCalled()
   })
 
