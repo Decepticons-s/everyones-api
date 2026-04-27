@@ -440,6 +440,31 @@ describe('CLIProxy sidecar connector', () => {
     expect(headers.get('authorization')).toBeNull()
   })
 
+  test('does not send authorization header for startConnection when bearer token is whitespace-only', async () => {
+    const fetchMock = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>(async () =>
+      createJsonResponse({
+        authorizationUrl: 'https://connect.example.com/oauth/start?state=abc',
+        connectorSessionRef: 'sidecar-session-1',
+        expiresAt: '2099-01-01T00:15:00.000Z',
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({ ...sidecarConfig, bearerToken: '   \t\n  ' }),
+      fetch: fetchMock,
+    })
+
+    await connector.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })
+
+    const call = fetchMock.mock.calls[0]
+    expect(call).toBeDefined()
+    const [, init] = call
+    const headers = new Headers(init?.headers)
+
+    expect(headers.get('accept')).toBe('application/json')
+    expect(headers.get('content-type')).toBe('application/json')
+    expect(headers.get('authorization')).toBeNull()
+  })
+
   test('completes a sidecar connection and normalizes the result shape', async () => {
     const fetchMock = vi.fn(async () =>
       createJsonResponse({
@@ -524,6 +549,32 @@ describe('CLIProxy sidecar connector', () => {
     expect(headers.get('authorization')).toBeNull()
   })
 
+  test('does not send authorization header for completion requests when bearer token is whitespace-only', async () => {
+    const fetchMock = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>(async () =>
+      createJsonResponse({
+        connectorAccountRef: 'sidecar-account-1',
+        encryptedCredentialRef: 'kms://credential-ref-1',
+        accountLabel: 'Production OpenAI',
+        connectedAt: '2026-04-25T00:00:00.000Z',
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({ ...sidecarConfig, bearerToken: '   \n\t  ' }),
+      fetch: fetchMock,
+    })
+
+    await connector.completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'sidecar-session-1' })
+
+    const call = fetchMock.mock.calls[0]
+    expect(call).toBeDefined()
+    const [, init] = call
+    const headers = new Headers(init?.headers)
+
+    expect(headers.get('accept')).toBe('application/json')
+    expect(headers.get('content-type')).toBe('application/json')
+    expect(headers.get('authorization')).toBeNull()
+  })
+
   test('sends configured bearer token for refresh health requests', async () => {
     const fetchMock = vi.fn(async () =>
       createJsonResponse({
@@ -566,6 +617,34 @@ describe('CLIProxy sidecar connector', () => {
       }),
     )
     const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
+
+    await connector.refreshHealth({ supplierAccountId: 'supplier-account-1', connectorAccountRef: 'connector-account-1', provider: 'openai' })
+
+    const call = fetchMock.mock.calls[0]
+    expect(call).toBeDefined()
+    const [, init] = call
+    const headers = new Headers(init?.headers)
+
+    expect(headers.get('accept')).toBe('application/json')
+    expect(headers.get('content-type')).toBe('application/json')
+    expect(headers.get('authorization')).toBeNull()
+  })
+
+  test('does not send authorization header for refresh health requests when bearer token is whitespace-only', async () => {
+    const fetchMock = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>(async () =>
+      createJsonResponse({
+        status: 'checked',
+        healthState: 'healthy',
+        supportedModels: ['gpt-5.5'],
+        checkedAt: '2026-04-25T00:01:00.000Z',
+        lastTokenRefreshAt: null,
+        cooldownUntil: null,
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({ ...sidecarConfig, bearerToken: '  \t   ' }),
+      fetch: fetchMock,
+    })
 
     await connector.refreshHealth({ supplierAccountId: 'supplier-account-1', connectorAccountRef: 'connector-account-1', provider: 'openai' })
 

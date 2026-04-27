@@ -3574,6 +3574,36 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 108. CLIProxy sidecar whitespace bearer token guard
+
+本轮 scope：
+
+- 文件：`src/modules/connector/cliproxy-sidecar-connector.ts`
+- 文件：`tests/unit/cliproxy-sidecar-connector.test.ts`
+- 目标：防止 direct CLIProxy sidecar connector config 中 blank/whitespace-only `bearerToken` 生成无效 `Authorization` header。
+
+完成回报：
+
+- 新增 `startConnection`、`completeConnection`、`refreshHealth` 三类 whitespace-only bearer token 测试，均断言保留 JSON request headers 且不发送 `authorization` header。
+- `createHeaders` 现在对 `config.bearerToken` 做 `trim()`，仅在 trimmed token 非空时发送 `Authorization: Bearer <token>`。
+- 未改变 env config parser semantics；本 slice 仅在 connector header emission 边界做防御性 normalization。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/api-admin-reconcile-completion-route.test.ts tests/unit/cliproxy-sidecar-connector.test.ts` 通过，2 files / 105 tests。
+- `npm test` 通过，47 files / 467 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：新增 whitespace-only bearer token tests 初次失败，runtime 会发送 `Bearer`/空白 token header。
+- GREEN：最小 runtime guard 后 targeted tests 与全量 checks 均通过。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

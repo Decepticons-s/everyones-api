@@ -229,10 +229,12 @@ async function assertExplicitCompleteBusinessFailure(response: Response): Promis
 }
 
 function createHeaders(config: CLIProxySidecarConfig): HeadersInit {
+  const bearerToken = config.bearerToken?.trim()
+
   return Object.freeze({
     'content-type': 'application/json',
     accept: 'application/json',
-    ...(config.bearerToken ? { authorization: `Bearer ${config.bearerToken}` } : {}),
+    ...(bearerToken ? { authorization: `Bearer ${bearerToken}` } : {}),
   })
 }
 
