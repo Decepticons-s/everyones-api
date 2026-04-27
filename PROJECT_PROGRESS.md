@@ -832,6 +832,38 @@ Review/debug 结论：
 - Security review 通过，无 CRITICAL/HIGH/MEDIUM，确认 auth、rate-limit、audit、redaction 行为未弱化。
 - TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM，ready。
 
+### 20. Shared admin manual service error mapping helper
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Behavior-preserving refactor plus direct tests。
+- 抽取 admin manual completion reconcile / health refresh handlers 重复的 service error mapping。
+- 新增 shared mapper 直接单元测试，覆盖 operation-specific not-found、shared status transition、generic connector failure fallback 和 frozen mapping invariant。
+- 不改 endpoint、route、auth model、request/response schema、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 新增 `src/modules/admin/admin-manual-service-error-mapping.ts`。
+- 导出 `mapAdminManualCompletionReconcileServiceError(...)`、`mapAdminManualHealthRefreshServiceError(...)` 和对应 error-code/result types。
+- `admin-manual-completion-reconcile-handler` 和 `admin-manual-health-refresh-handler` 改用 shared mapper，移除重复本地 service error mapping 分支。
+- 新增 `tests/unit/admin-manual-service-error-mapping.test.ts` 直接覆盖 shared mapper。
+
+验证：
+
+- RED：`npm test -- tests/unit/admin-manual-service-error-mapping.test.ts` 先因 shared module 不存在失败。
+- Targeted tests：`npm test -- tests/unit/admin-manual-service-error-mapping.test.ts tests/unit/admin-manual-completion-reconcile-handler.test.ts tests/unit/admin-manual-health-refresh-handler.test.ts` 通过，32 tests。
+- `npm test` 通过，39 files / 303 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready。
+- Security review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，确认 auth、rate-limit、audit、redaction 行为未弱化。
+- TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

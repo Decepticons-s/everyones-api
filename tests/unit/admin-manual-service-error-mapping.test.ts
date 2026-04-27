@@ -1,0 +1,60 @@
+import { describe, expect, test } from 'vitest'
+
+import {
+  mapAdminManualCompletionReconcileServiceError,
+  mapAdminManualHealthRefreshServiceError,
+} from '@/modules/admin/admin-manual-service-error-mapping'
+
+describe('admin manual service error mapping', () => {
+  test('maps completion reconcile not found to 404', () => {
+    expect(mapAdminManualCompletionReconcileServiceError(new Error('supplier_connector_session_not_found'))).toEqual({
+      status: 404,
+      error: 'supplier_connector_session_not_found',
+    })
+  })
+
+  test('maps health refresh not found to 404', () => {
+    expect(mapAdminManualHealthRefreshServiceError(new Error('supplier_account_not_found'))).toEqual({
+      status: 404,
+      error: 'supplier_account_not_found',
+    })
+  })
+
+  test('maps shared invalid status transition to 409', () => {
+    expect(mapAdminManualCompletionReconcileServiceError(new Error('invalid_supplier_status_transition'))).toEqual({
+      status: 409,
+      error: 'invalid_supplier_status_transition',
+    })
+    expect(mapAdminManualHealthRefreshServiceError(new Error('invalid_supplier_status_transition'))).toEqual({
+      status: 409,
+      error: 'invalid_supplier_status_transition',
+    })
+  })
+
+  test('maps explicit connector operation failures to 502', () => {
+    expect(mapAdminManualCompletionReconcileServiceError(new Error('supplier_connector_operation_failed'))).toEqual({
+      status: 502,
+      error: 'supplier_connector_operation_failed',
+    })
+    expect(mapAdminManualHealthRefreshServiceError(new Error('supplier_connector_operation_failed'))).toEqual({
+      status: 502,
+      error: 'supplier_connector_operation_failed',
+    })
+  })
+
+  test('maps unknown errors to generic connector operation failures', () => {
+    expect(mapAdminManualCompletionReconcileServiceError(new Error('raw sidecar body'))).toEqual({
+      status: 502,
+      error: 'supplier_connector_operation_failed',
+    })
+    expect(mapAdminManualHealthRefreshServiceError('raw sidecar body')).toEqual({
+      status: 502,
+      error: 'supplier_connector_operation_failed',
+    })
+  })
+
+  test('returns frozen mapping results', () => {
+    expect(Object.isFrozen(mapAdminManualCompletionReconcileServiceError(new Error('raw sidecar body')))).toBe(true)
+    expect(Object.isFrozen(mapAdminManualHealthRefreshServiceError(new Error('raw sidecar body')))).toBe(true)
+  })
+})

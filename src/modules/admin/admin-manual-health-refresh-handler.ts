@@ -16,6 +16,10 @@ import {
   adminManualSafeSupplierAccountSuccessDataSchema,
   type AdminManualSafeSupplierAccountSuccessData,
 } from '@/modules/admin/admin-manual-safe-account-response'
+import {
+  mapAdminManualHealthRefreshServiceError,
+  type AdminManualHealthRefreshServiceErrorCode,
+} from '@/modules/admin/admin-manual-service-error-mapping'
 import { verifyAdminRouteAuthorization } from '@/modules/admin/admin-route-guard'
 
 const supplierAccountIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -28,9 +32,7 @@ type ManualHealthRefreshErrorCode =
   | 'unauthorized'
   | 'invalid_request'
   | 'rate_limited'
-  | 'supplier_account_not_found'
-  | 'invalid_supplier_status_transition'
-  | 'supplier_connector_operation_failed'
+  | AdminManualHealthRefreshServiceErrorCode
 
 type ManualHealthRefreshSuccessData = AdminManualSafeSupplierAccountSuccessData
 
@@ -172,21 +174,7 @@ async function parseRequestBody(
 }
 
 function mapServiceError(error: unknown): Readonly<{ status: number; error: ManualHealthRefreshErrorCode }> {
-  if (error instanceof Error) {
-    if (error.message === 'supplier_account_not_found') {
-      return Object.freeze({ status: 404, error: 'supplier_account_not_found' })
-    }
-
-    if (error.message === 'invalid_supplier_status_transition') {
-      return Object.freeze({ status: 409, error: 'invalid_supplier_status_transition' })
-    }
-
-    if (error.message === 'supplier_connector_operation_failed') {
-      return Object.freeze({ status: 502, error: 'supplier_connector_operation_failed' })
-    }
-  }
-
-  return Object.freeze({ status: 502, error: 'supplier_connector_operation_failed' })
+  return mapAdminManualHealthRefreshServiceError(error)
 }
 
 function createSuccessResponse(data: ManualHealthRefreshSuccessData): ManualHealthRefreshSuccessResponse {
