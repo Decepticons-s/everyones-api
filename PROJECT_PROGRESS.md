@@ -3604,9 +3604,39 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 109. CLIProxy sidecar bearer token env trim validation
+
+本轮 scope：
+
+- 文件：`src/config/env.ts`
+- 文件：`tests/unit/config.test.ts`
+- 目标：收紧 `CLIPROXY_SIDECAR_BEARER_TOKEN` env parser，避免 whitespace-only token 被当作有效 secret，并规范 surrounding whitespace。
+
+完成回报：
+
+- `CLIPROXY_SIDECAR_BEARER_TOKEN` schema 现在使用 `z.string().trim().min(1).optional()`。
+- 非空 token 会 trim 后进入 `cliproxySidecar.bearerToken`。
+- whitespace-only token 会 fail fast 为 invalid environment configuration，避免 silent blank auth 或保留误输入空白。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/config.test.ts tests/unit/connector-safety.test.ts` 通过，2 files / 41 tests。
+- `npm test` 通过，47 files / 471 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：surrounding whitespace 被保留，whitespace-only token 未 fail fast。
+- GREEN：最小 env schema trim guard 后 targeted tests 与全量 checks 均通过。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-选择下一个 supplier/account operations slice。
+继续提交本轮 connector safety hyphenated secret alias redaction slice。
 
 建议优先级：
 

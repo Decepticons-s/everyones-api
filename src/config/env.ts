@@ -10,7 +10,7 @@ const envSchema = z.object({
   CLIPROXY_SIDECAR_BASE_URL: z.string().optional(),
   CLIPROXY_SIDECAR_TIMEOUT_MS: z.coerce.number().int().min(100).max(5_000).optional(),
   CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: z.string().optional(),
-  CLIPROXY_SIDECAR_BEARER_TOKEN: z.string().min(1).optional(),
+  CLIPROXY_SIDECAR_BEARER_TOKEN: z.string().trim().min(1).optional(),
 })
 
 export type AppConfig = Readonly<{

@@ -62,6 +62,25 @@ describe('environment config', () => {
     })
   })
 
+  test('trims surrounding whitespace for synthetic sidecar bearer token', () => {
+    const config = loadConfig({
+      ...sidecarEnv,
+      CLIPROXY_SIDECAR_BEARER_TOKEN: '  synthetic-sidecar-bearer-token  ',
+      CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: 'https://connect.example.com/oauth,https://connect2.example.com:8443/connect',
+    })
+
+    expect(config.cliproxySidecar?.bearerToken).toBe('synthetic-sidecar-bearer-token')
+  })
+
+  test('fails fast when synthetic sidecar bearer token is whitespace only', () => {
+    expect(() =>
+      loadConfig({
+        ...sidecarEnv,
+        CLIPROXY_SIDECAR_BEARER_TOKEN: '   ',
+      }),
+    ).toThrow(/Invalid environment configuration/)
+  })
+
   test('omits sidecar bearer token when env var is unset and preserves existing sidecar parsing', () => {
     const config = loadConfig({
       ...sidecarEnv,
