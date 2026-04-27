@@ -90,16 +90,49 @@ describe('createMockSupplierConnector account-operation parity', () => {
   test('returns new immutable objects for repeated account operations', async () => {
     // Arrange
     const connector = createMockSupplierConnector({ connectionNonce: 'nonce-repeat' })
-    const request = Object.freeze({ supplierUserId: 'supplier-user-1', provider: 'openai' as const })
+    const startRequest = Object.freeze({ supplierUserId: 'supplier-user-1', provider: 'openai' as const })
+    const completeRequest = Object.freeze({
+      supplierUserId: 'supplier-user-1',
+      provider: 'openai' as const,
+      connectorSessionRef: 'session-repeat',
+    })
+    const healthRequest = Object.freeze({
+      supplierAccountId: 'supplier-account-1',
+      connectorAccountRef: 'connector-account-1',
+      provider: 'openai' as const,
+    })
 
     // Act
-    const first = await connector.startConnection(request)
-    const second = await connector.startConnection(request)
+    const firstStart = await connector.startConnection(startRequest)
+    const secondStart = await connector.startConnection(startRequest)
+    const firstComplete = await connector.completeConnection(completeRequest)
+    const secondComplete = await connector.completeConnection(completeRequest)
+    const firstHealth = await connector.refreshHealth(healthRequest)
+    const secondHealth = await connector.refreshHealth(healthRequest)
 
     // Assert
-    expect(first).toEqual(second)
-    expect(first).not.toBe(second)
-    expect(Object.isFrozen(first)).toBe(true)
-    expect(Object.isFrozen(second)).toBe(true)
+    expect(firstStart).toEqual(secondStart)
+    expect(firstStart).not.toBe(secondStart)
+    expect(Object.isFrozen(firstStart)).toBe(true)
+    expect(Object.isFrozen(secondStart)).toBe(true)
+
+    expect(firstComplete).toEqual(secondComplete)
+    expect(firstComplete).not.toBe(secondComplete)
+    expect(Object.isFrozen(firstComplete)).toBe(true)
+    expect(Object.isFrozen(secondComplete)).toBe(true)
+
+    expect(firstHealth).toEqual(secondHealth)
+    expect(firstHealth).not.toBe(secondHealth)
+    expect(Object.isFrozen(firstHealth)).toBe(true)
+    expect(Object.isFrozen(secondHealth)).toBe(true)
+
+    if (firstHealth.status !== 'checked' || secondHealth.status !== 'checked') {
+      throw new Error('Expected checked refreshHealth result')
+    }
+
+    expect(Object.isFrozen(firstHealth.supportedModels)).toBe(true)
+    expect(Object.isFrozen(secondHealth.supportedModels)).toBe(true)
+    expect(firstHealth.supportedModels).not.toBe(secondHealth.supportedModels)
+    expect(firstHealth.supportedModels).toEqual(secondHealth.supportedModels)
   })
 })
