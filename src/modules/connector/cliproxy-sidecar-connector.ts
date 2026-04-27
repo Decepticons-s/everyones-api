@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import { assertPublicSidecarPath } from './connector-safety'
+import { assertPublicSidecarPath, scrubSafeConnectorMessage } from './connector-safety'
 import { ConnectorCompletionUnknownError } from './supplier-connector'
 import type {
   CompleteConnectionRequest,
@@ -188,7 +188,7 @@ async function refreshHealth(
       checkedAt: parsedBody.checkedAt,
       lastTokenRefreshAt: parsedBody.lastTokenRefreshAt,
       cooldownUntil: parsedBody.cooldownUntil,
-      ...(parsedBody.safeMessage ? { safeMessage: parsedBody.safeMessage } : {}),
+      ...(parsedBody.safeMessage ? { safeMessage: scrubSafeConnectorMessage(parsedBody.safeMessage) } : {}),
     })
   } catch {
     throw new Error('cliproxy_sidecar_refresh_health_failed')

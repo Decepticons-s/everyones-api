@@ -77,6 +77,7 @@ function mapSharedAdminManualServiceError(
 
 function findKnownErrorMessage(error: unknown, knownMessages: readonly string[]): string | null {
   const queuedErrors = [error]
+  const visitedErrors = new Set<Error>()
   let nextErrorIndex = 0
 
   while (nextErrorIndex < queuedErrors.length) {
@@ -87,6 +88,12 @@ function findKnownErrorMessage(error: unknown, knownMessages: readonly string[])
       continue
     }
 
+    if (visitedErrors.has(currentError)) {
+      continue
+    }
+
+    visitedErrors.add(currentError)
+
     if (knownMessages.includes(currentError.message)) {
       return currentError.message
     }
@@ -95,6 +102,8 @@ function findKnownErrorMessage(error: unknown, knownMessages: readonly string[])
       const nestedErrors = Array.from(currentError.errors)
       queuedErrors.push(...nestedErrors)
     }
+
+    queuedErrors.push(currentError.cause)
   }
 
   return null

@@ -1997,6 +1997,98 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 54. CLIProxy refresh health safeMessage redaction
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- CLIProxy sidecar connector health payload security/consistency hardening。
+- Scrub secret-looking key/value pairs from sidecar-provided `safeMessage` before returning serialized connector results。
+- 保持 connector public API、endpoint behavior、schema/data migration、streaming runtime、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `src/modules/connector/connector-safety.ts`，新增 `scrubSafeConnectorMessage(...)`，覆盖 token/secret/api key/authorization/cookie 等 key-value、quoted、JSON-ish、Bearer forms。
+- 扩展 `redactConnectorSecrets(...)` structured secret aliases，覆盖 `refresh_token`、`client_secret`、`id_token`、`xApiKey` 等 variants，同时保持 `tokenizationStatus` 不被误红action。
+- 更新 `src/modules/connector/cliproxy-sidecar-connector.ts`，在 `refreshHealth(...)` 返回前 scrub `safeMessage`。
+- 更新 `tests/unit/connector-safety.test.ts`、`tests/unit/cliproxy-sidecar-connector.test.ts` 和 `tests/integration/supplier-connector-contract.test.ts`，覆盖 serialized output 不泄漏 raw secret-looking values。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/connector-safety.test.ts tests/unit/cliproxy-sidecar-connector.test.ts tests/integration/supplier-connector-contract.test.ts tests/unit/admin-manual-service-error-mapping.test.ts tests/unit/connector-boundary.test.ts` 通过，84 tests。
+- `npm test` 通过，45 files / 373 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，RED 覆盖 raw safeMessage secret-looking values 泄漏，GREEN 后进入 review gate。
+- Security review 曾指出 safeMessage scrub coverage 不完整；后续由 subagent 扩展 regex 与测试覆盖 `apiKey`、`xApiKey`、`authorizationHeader`、`cookie`、snake-case aliases、quoted/JSON-ish/Bearer forms。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
+### 55. Admin manual Error.cause service mapping
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Admin manual supplier connector operation error mapping consistency hardening。
+- 在不泄漏 raw upstream/sidecar error message 的前提下识别 `Error.cause` chain 中的 known internal service errors。
+- 保持 endpoint 权限边界、schema/data migration、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `src/modules/admin/admin-manual-service-error-mapping.ts`。
+- `findKnownErrorMessage(...)` 现在遍历 `AggregateError.errors` 与 `Error.cause`，并使用 visited set 防止 cyclic causes 重复处理。
+- 更新 `tests/unit/admin-manual-service-error-mapping.test.ts`，覆盖 nested `Error.cause` chain 和 `AggregateError` cause chain 中的 known error mapping。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/connector-safety.test.ts tests/unit/cliproxy-sidecar-connector.test.ts tests/integration/supplier-connector-contract.test.ts tests/unit/admin-manual-service-error-mapping.test.ts tests/unit/connector-boundary.test.ts` 通过，84 tests。
+- `npm test` 通过，45 files / 373 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，RED 覆盖 known service error only in cause chain 被 generic 502 吞掉，GREEN 后进入 review gate。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
+### 56. Unavailable supplier connector immutability parity
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Supplier connector unavailable adapter parity/test hardening。
+- 锁定 unavailable result 的 stable shared reference 和 frozen immutable shape，防止 future mutation side effects。
+- 保持 runtime source behavior、connector public API、endpoint behavior、schema/data migration、streaming runtime、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `tests/unit/connector-boundary.test.ts`。
+- 新增 repeated `startConnection(...)`、`completeConnection(...)`、`refreshHealth(...)` 返回同一 frozen unavailable result 的断言。
+- 新增 mutation attempt 不影响后续 unavailable result shape 的断言。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/connector-safety.test.ts tests/unit/cliproxy-sidecar-connector.test.ts tests/integration/supplier-connector-contract.test.ts tests/unit/admin-manual-service-error-mapping.test.ts tests/unit/connector-boundary.test.ts` 通过，84 tests。
+- `npm test` 通过，45 files / 373 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成。当前 runtime 已满足 immutable/stable unavailable result contract，因此该 slice 为 tests-only hardening。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

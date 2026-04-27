@@ -69,6 +69,30 @@ describe('admin manual service error mapping', () => {
     })
   })
 
+  test('maps known completion reconcile errors found only in nested Error.cause chains', () => {
+    const error = new Error('top level unknown error', {
+      cause: new Error('middle unknown error', {
+        cause: new Error('supplier_connector_session_not_found'),
+      }),
+    })
+
+    expect(mapAdminManualCompletionReconcileServiceError(error)).toEqual({
+      status: 404,
+      error: 'supplier_connector_session_not_found',
+    })
+  })
+
+  test('maps known health refresh errors found in AggregateError cause chains', () => {
+    const error = new AggregateError([new Error('raw sidecar body')], 'aggregate unknown', {
+      cause: new Error('invalid_supplier_status_transition'),
+    })
+
+    expect(mapAdminManualHealthRefreshServiceError(error)).toEqual({
+      status: 409,
+      error: 'invalid_supplier_status_transition',
+    })
+  })
+
   test('maps unknown errors to generic connector operation failures', () => {
     expect(mapAdminManualCompletionReconcileServiceError(new Error('raw sidecar body'))).toEqual({
       status: 502,

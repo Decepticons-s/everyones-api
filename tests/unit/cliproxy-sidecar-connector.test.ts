@@ -129,6 +129,50 @@ describe('CLIProxy sidecar connector', () => {
     )
   })
 
+  test('scrubs secret-looking key-value pairs from refresh health safeMessage values', async () => {
+    const fetchMock = vi.fn(async () =>
+      createJsonResponse({
+        status: 'checked',
+        healthState: 'degraded',
+        supportedModels: ['gpt-5.5'],
+        checkedAt: '2026-04-25T00:01:00.000Z',
+        lastTokenRefreshAt: null,
+        cooldownUntil: null,
+        safeMessage:
+          'diag access_token=abc123 refresh_token = "ref-123" client_secret:sec-123 id_token : "id-123" x-api-key = key-123 apiKey=camel-123 xApiKey=xcamel-123 authorizationHeader=Bearer bearer2-123 cookie=session-cookie-123 Authorization: Bearer bearer-123 "token":"json-123" token="quoted-123"',
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
+
+    const result = await connector.refreshHealth({ supplierAccountId: 'supplier-account-1', connectorAccountRef: 'connector-account-1', provider: 'openai' })
+    const serialized = JSON.stringify(result)
+
+    expect(result).toMatchObject({
+      status: 'checked',
+      healthState: 'degraded',
+    })
+
+    if (result.status !== 'checked') {
+      throw new Error('Expected checked refresh health result')
+    }
+
+    const safeMessage = result.safeMessage ?? ''
+    expect(safeMessage).toContain('access_token=[redacted]')
+    expect(safeMessage).toContain('refresh_token=[redacted]')
+    expect(safeMessage).toContain('client_secret=[redacted]')
+    expect(safeMessage).toContain('id_token=[redacted]')
+    expect(safeMessage).toContain('x-api-key=[redacted]')
+    expect(safeMessage).toContain('apiKey=[redacted]')
+    expect(safeMessage).toContain('xApiKey=[redacted]')
+    expect(safeMessage).toContain('authorizationHeader=[redacted]')
+    expect(safeMessage).toContain('cookie=[redacted]')
+    expect(safeMessage).toContain('Authorization=[redacted]')
+    expect(safeMessage).toContain('"token"=[redacted]')
+    expect(safeMessage).toContain('token=[redacted]')
+
+    expect(serialized).not.toMatch(/abc123|ref-123|sec-123|id-123|key-123|camel-123|xcamel-123|bearer2-123|session-cookie-123|bearer-123|json-123|quoted-123/)
+  })
+
   test('throws for unsupported streaming requests', async () => {
     const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: vi.fn() })
 

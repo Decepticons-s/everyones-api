@@ -46,6 +46,54 @@ describe('supplier connector boundary', () => {
     expect(streamEvents).toEqual([])
   })
 
+  test('returns an immutable unavailable result with stable reference across repeated calls', async () => {
+    const connector: SupplierConnector = createUnavailableSupplierConnector()
+
+    const startResult = await connector.startConnection({ supplierUserId: 'supplier-1', provider: 'openai' })
+    const secondStartResult = await connector.startConnection({ supplierUserId: 'supplier-1', provider: 'openai' })
+    const completeResult = await connector.completeConnection({
+      supplierUserId: 'supplier-1',
+      provider: 'openai',
+      connectorSessionRef: 'session-1',
+    })
+    const healthResult = await connector.refreshHealth({
+      supplierAccountId: 'supplier-account-1',
+      connectorAccountRef: 'account-1',
+      provider: 'openai',
+    })
+
+    expect(startResult).toBe(secondStartResult)
+    expect(startResult).toBe(completeResult)
+    expect(startResult).toBe(healthResult)
+    expect(startResult).toEqual({
+      status: 'unavailable',
+      reason: 'supplier_connector_not_configured',
+    })
+    expect(Object.isFrozen(startResult)).toBe(true)
+  })
+
+  test('prevents mutation side effects on unavailable result shape', async () => {
+    const connector: SupplierConnector = createUnavailableSupplierConnector()
+
+    const unavailableResult = await connector.startConnection({ supplierUserId: 'supplier-1', provider: 'openai' })
+
+    expect(() => {
+      ;(unavailableResult as { status: string }).status = 'started'
+    }).toThrow(TypeError)
+
+    const resultAfterMutationAttempt = await connector.completeConnection({
+      supplierUserId: 'supplier-1',
+      provider: 'openai',
+      connectorSessionRef: 'session-1',
+    })
+
+    expect(resultAfterMutationAttempt).toBe(unavailableResult)
+    expect(resultAfterMutationAttempt).toEqual({
+      status: 'unavailable',
+      reason: 'supplier_connector_not_configured',
+    })
+  })
+
   test('rejects connector results that try to carry marketplace financial truth', () => {
     expect(() => assertConnectorResultHasNoFinancialTruth({ connectorAccountRef: 'account-1', amount: 10 })).toThrow(
       'connector_result_contains_marketplace_financial_truth',

@@ -1,8 +1,9 @@
 const redactedValue = '[redacted]'
-const secretKeyPattern = /^(accessToken|access_token|refreshToken|authorization|authorizationHeader|cookie|apiKey|api_key|x-api-key|x_api_key|idToken|clientSecret|token|secret)$/i
+const secretKeyPattern = /^(accessToken|access_token|refreshToken|refresh_token|authorization|authorizationHeader|cookie|apiKey|api_key|xApiKey|x-api-key|x_api_key|idToken|id_token|clientSecret|client_secret|token|secret)$/i
 const blockedPublicSidecarPrefixes = Object.freeze(['/api/management', '/management', '/dashboard', '/debug', '/metrics'])
 const localAuthorizationHosts: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 const maxPathDecodeSteps = 5
+const safeMessageSecretPattern = /("?(?:accessToken|access_token|refreshToken|refresh_token|clientSecret|client_secret|idToken|id_token|token|secret|apiKey|api(?:_|-)key|xApiKey|x(?:_|-)api(?:_|-)key|authorizationHeader|authorization|cookie)"?)\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|Bearer\s+[^\s,]+|[^\s",]+)/gi
 
 export type ConnectorAuthorizationUrlPolicy = Readonly<{
   allowedHttpsHosts: readonly string[]
@@ -49,6 +50,10 @@ export function assertSafeConnectorAuthorizationUrl(authorizationUrl: string, po
   }
 
   assertPublicSidecarPath(parsedUrl.pathname)
+}
+
+export function scrubSafeConnectorMessage(message: string): string {
+  return message.replace(safeMessageSecretPattern, '$1=[redacted]')
 }
 
 function parseConnectorAuthorizationUrl(authorizationUrl: string): URL {

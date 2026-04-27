@@ -1,5 +1,6 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 
+import { createCLIProxySidecarConnector } from '@/modules/connector/cliproxy-sidecar-connector'
 import { createMockSupplierConnector } from '@/modules/connector/mock-supplier-connector'
 
 const leakedSecretKeyNamePattern = /accessToken|refreshToken|authorizationHeader|cookie|apiKey/i
@@ -18,6 +19,19 @@ async function collectEvents<T>(events: AsyncIterable<T>): Promise<readonly T[]>
 function assertNoSerializedSecretLeak(serialized: string): void {
   expect(serialized).not.toMatch(leakedSecretKeyNamePattern)
   expect(serialized).not.toMatch(leakedSecretValuePattern)
+}
+
+const sidecarConfig = Object.freeze({
+  baseUrl: 'http://127.0.0.1:4010',
+  timeoutMs: 50,
+  authorizationUrlAllowlist: Object.freeze([Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth' })]),
+})
+
+function createJsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
 }
 
 describe('mock supplier connector contract', () => {
@@ -107,6 +121,31 @@ describe('mock supplier connector contract', () => {
 
     expect(firstAttemptEvents).toEqual(secondAttemptEvents)
     expect(firstAttemptEvents.map((event) => event.type)).toEqual(['first_token', 'completed'])
+  })
+
+  test('serializes sidecar refresh health safeMessage without leaking secret-looking value pairs', async () => {
+    const connector = createCLIProxySidecarConnector({
+      config: sidecarConfig,
+      fetch: vi.fn(async () =>
+        createJsonResponse({
+          status: 'checked',
+          healthState: 'degraded',
+          supportedModels: ['gpt-5.5'],
+          checkedAt: '2026-04-25T00:01:00.000Z',
+          lastTokenRefreshAt: null,
+          cooldownUntil: null,
+          safeMessage: 'trace token=abc123 secret=top api_key=my-key authorization=Bearer-raw',
+        }),
+      ),
+    })
+
+    const result = await connector.refreshHealth({ supplierAccountId: 'supplier-account-1', connectorAccountRef: 'connector-account-1', provider: 'openai' })
+    const serialized = JSON.stringify(result)
+
+    expect(result).toMatchObject({
+      safeMessage: 'trace token=[redacted] secret=[redacted] api_key=[redacted] authorization=[redacted]',
+    })
+    expect(serialized).not.toMatch(/token=abc123|secret=top|api_key=my-key|authorization=Bearer-raw/)
   })
 
   test('marks pre-first-token failures as retryable without billing fields', async () => {

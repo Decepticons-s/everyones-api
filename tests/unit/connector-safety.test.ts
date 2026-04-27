@@ -38,15 +38,21 @@ describe('connector safety', () => {
       redactConnectorSecrets({
         authorizationHeader: 'Bearer raw-token',
         clientSecret: 'raw-client-secret',
+        client_secret: 'raw-client-secret-snake',
         access_token: 'raw-access-token',
+        refresh_token: 'raw-refresh-token-snake',
         idToken: 'raw-id-token',
+        id_token: 'raw-id-token-snake',
         tokenizationStatus: 'safe-value',
       }),
     ).toEqual({
       authorizationHeader: '[redacted]',
       clientSecret: '[redacted]',
+      client_secret: '[redacted]',
       access_token: '[redacted]',
+      refresh_token: '[redacted]',
       idToken: '[redacted]',
+      id_token: '[redacted]',
       tokenizationStatus: 'safe-value',
     })
   })
