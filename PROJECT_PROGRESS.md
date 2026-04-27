@@ -597,7 +597,7 @@ Review/debug 结论：
 
 ### 13. Admin manual rate limiter config validation consolidation
 
-状态：review 通过，待提交
+状态：已提交，commit `7e2ea38 refactor: share admin limiter config validation`
 
 批准 scope：
 
