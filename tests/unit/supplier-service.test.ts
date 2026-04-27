@@ -1077,6 +1077,7 @@ describe('supplier service', () => {
       { id: 'supplier-account-b', supplierUserId: 'supplier-user-list-1', accountLabel: 'Account B', status: 'active', healthState: 'degraded' },
     ])
     expect(views).toHaveLength(2)
+    expect(Object.isFrozen(views)).toBe(true)
     expect(Object.isFrozen(views[0])).toBe(true)
     expect(Object.isFrozen(views[1])).toBe(true)
 

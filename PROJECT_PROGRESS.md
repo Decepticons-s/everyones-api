@@ -2440,6 +2440,37 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 68. Supplier account list view array immutability coverage
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Supplier service account list view array immutability coverage。
+- 覆盖 `SupplierService.listAccountViews(...)` 返回 frozen array wrapper，而不只是 frozen account view objects。
+- 保持 connector public API、endpoint behavior、endpoint permission boundary、schema/data migration、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `tests/unit/supplier-service.test.ts`。
+- 更新 `src/modules/suppliers/supplier-service.ts`，对 `accounts.map(toSupplierAccountView)` 结果执行 `Object.freeze(...)`。
+- TDD RED 已观察到：新增 `Object.isFrozen(views)` 断言先失败，显示返回 array wrapper 未冻结。
+- GREEN 后 `listAccountViews(...)` 返回的 array wrapper 和每个 account view 均为 immutable/frozen。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/supplier-service.test.ts tests/unit/cliproxy-sidecar-connector.test.ts` 通过，98 tests。
+- `npm test` 通过，46 files / 397 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，主窗口统一验收。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

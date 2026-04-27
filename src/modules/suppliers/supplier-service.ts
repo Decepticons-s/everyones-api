@@ -152,7 +152,7 @@ export function createSupplierService(dependencies: SupplierServiceDependencies)
     listAccountViews: async (supplierUserId) => {
       const accounts = await dependencies.repository.listSupplierAccountsByUserId(supplierUserId)
 
-      return accounts.map((account) => toSupplierAccountView(account))
+      return Object.freeze(accounts.map((account) => toSupplierAccountView(account)))
     },
   })
 }
