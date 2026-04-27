@@ -2,6 +2,11 @@ import { z } from 'zod'
 import { NextResponse, type NextRequest } from 'next/server'
 
 import {
+  emitAdminManualAuditEvent,
+  type AdminManualAuditDependencies,
+  type AdminManualAuditEvent,
+} from '@/modules/admin/admin-manual-audit-event'
+import {
   adminManualSafeSupplierAccountSuccessDataSchema,
   type AdminManualSafeSupplierAccountSuccessData,
 } from '@/modules/admin/admin-manual-safe-account-response'
@@ -37,25 +42,13 @@ type ManualHealthRefreshErrorResponse = Readonly<{
 
 export type ManualHealthRefreshRequest = z.infer<typeof requestBodySchema>
 
-type ManualHealthRefreshAuditEvent = Readonly<{
-  action: 'admin_manual_health_refresh'
-  result: 'unauthorized' | 'invalid_request' | 'rate_limited' | 'succeeded' | 'failed'
-  targetSupplierAccountId?: string
-  errorCode?: ManualHealthRefreshErrorCode
-}>
+type ManualHealthRefreshAuditEvent = AdminManualAuditEvent &
+  Readonly<{
+    action: 'admin_manual_health_refresh'
+    errorCode?: ManualHealthRefreshErrorCode
+  }>
 
-type ManualHealthRefreshAuditFailureEvent = Readonly<{
-  action: 'admin_manual_health_refresh'
-  failure: 'audit_hook_failed'
-  attemptedResult: ManualHealthRefreshAuditEvent['result']
-  targetSupplierAccountId?: string
-  errorCode?: ManualHealthRefreshErrorCode
-}>
-
-type ManualHealthRefreshAuditDependencies = Readonly<{
-  onAuditEvent?: (event: ManualHealthRefreshAuditEvent) => Promise<void> | void
-  onAuditFailure?: (event: ManualHealthRefreshAuditFailureEvent) => Promise<void> | void
-}>
+type ManualHealthRefreshAuditDependencies = AdminManualAuditDependencies<ManualHealthRefreshAuditEvent>
 
 type ManualHealthRefreshExecutorDependencies = ManualHealthRefreshAuditDependencies &
   Readonly<{
@@ -215,29 +208,5 @@ function createFailureResponse(error: ManualHealthRefreshErrorCode): ManualHealt
 }
 
 async function emitAuditEvent(dependencies: ManualHealthRefreshAuditDependencies, event: ManualHealthRefreshAuditEvent): Promise<void> {
-  if (!dependencies.onAuditEvent) {
-    return
-  }
-
-  try {
-    await dependencies.onAuditEvent(event)
-  } catch {
-    if (!dependencies.onAuditFailure) {
-      return
-    }
-
-    try {
-      await dependencies.onAuditFailure(
-        Object.freeze({
-          action: event.action,
-          failure: 'audit_hook_failed',
-          attemptedResult: event.result,
-          ...(event.targetSupplierAccountId ? { targetSupplierAccountId: event.targetSupplierAccountId } : {}),
-          ...(event.errorCode ? { errorCode: event.errorCode } : {}),
-        }),
-      )
-    } catch {
-      return
-    }
-  }
+  await emitAdminManualAuditEvent(dependencies, event)
 }

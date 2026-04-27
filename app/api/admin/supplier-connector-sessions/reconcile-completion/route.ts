@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 
 import { loadConfig } from '@/config/env'
+import { emitAdminManualAuditEvent, type AdminManualAuditEvent, type AdminManualAuditFailureEvent } from '@/modules/admin/admin-manual-audit-event'
 import { createAdminManualCompletionReconcileHandler } from '@/modules/admin/admin-manual-completion-reconcile-handler'
 import { createAdminManualReconcileRateLimiter } from '@/modules/admin/admin-manual-reconcile-rate-limiter'
 import { verifyAdminRouteAuthorization } from '@/modules/admin/admin-route-guard'
@@ -23,6 +24,11 @@ const adminManualReconcileRateLimiter = createAdminManualReconcileRateLimiter({
   maxEntries: RATE_LIMIT_MAX_ENTRIES,
 })
 
+const adminManualCompletionReconcileRouteAuditHooks = Object.freeze({
+  onAuditEvent: writeAdminManualCompletionReconcileAuditEvent,
+  onAuditFailure: writeAdminManualCompletionReconcileAuditFailure,
+})
+
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const authorizationResult = verifyAdminRouteAuthorization({
     authorizationHeader: request.headers.get('authorization') ?? undefined,
@@ -30,6 +36,12 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   })
 
   if (!authorizationResult.ok) {
+    await emitAdminManualAuditEvent(adminManualCompletionReconcileRouteAuditHooks, {
+      action: 'admin_manual_completion_reconcile',
+      result: 'unauthorized',
+      errorCode: 'unauthorized',
+    })
+
     return NextResponse.json(authorizationResult.response, { status: 401 })
   }
 
@@ -51,34 +63,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         adminTriggerToken: process.env.ADMIN_TRIGGER_TOKEN,
         reconcileConnectionCompletionBySessionId: supplierService.reconcileConnectionCompletionBySessionId,
         shouldAllowManualReconcileRequest: (rateLimitRequest) => adminManualReconcileRateLimiter.shouldAllow(rateLimitRequest),
-        onAuditEvent: (event) => {
-          const level = event.result === 'failed' ? 'error' : event.result === 'succeeded' ? 'info' : 'warn'
-          process.stdout.write(
-            `${createStructuredLog({
-              level,
-              event: event.action,
-              metadata: {
-                result: event.result,
-                targetConnectorSessionId: event.targetConnectorSessionId,
-                errorCode: event.errorCode,
-              },
-            })}\n`,
-          )
-        },
-        onAuditFailure: (event) => {
-          process.stdout.write(
-            `${createStructuredLog({
-              level: 'warn',
-              event: event.action,
-              metadata: {
-                failure: event.failure,
-                attemptedResult: event.attemptedResult,
-                targetConnectorSessionId: event.targetConnectorSessionId,
-                errorCode: event.errorCode,
-              },
-            })}\n`,
-          )
-        },
+        ...adminManualCompletionReconcileRouteAuditHooks,
       })
 
       return await handler(request)
@@ -86,6 +71,36 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   } finally {
     await pool.end()
   }
+}
+
+function writeAdminManualCompletionReconcileAuditEvent(event: AdminManualAuditEvent): void {
+  const level = event.result === 'failed' ? 'error' : event.result === 'succeeded' ? 'info' : 'warn'
+  process.stdout.write(
+    `${createStructuredLog({
+      level,
+      event: event.action,
+      metadata: {
+        result: event.result,
+        targetConnectorSessionId: event.targetConnectorSessionId,
+        errorCode: event.errorCode,
+      },
+    })}\n`,
+  )
+}
+
+function writeAdminManualCompletionReconcileAuditFailure(event: AdminManualAuditFailureEvent): void {
+  process.stdout.write(
+    `${createStructuredLog({
+      level: 'warn',
+      event: event.action,
+      metadata: {
+        failure: event.failure,
+        attemptedResult: event.attemptedResult,
+        targetConnectorSessionId: event.targetConnectorSessionId,
+        errorCode: event.errorCode,
+      },
+    })}\n`,
+  )
 }
 
 export function resetAdminManualReconcileRateLimitStateForTests(): void {

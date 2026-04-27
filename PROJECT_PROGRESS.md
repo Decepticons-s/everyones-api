@@ -1,6 +1,6 @@
 # 项目进度
 
-最后更新：2026-04-26
+最后更新：2026-04-27
 
 ## 协作模式
 
@@ -754,6 +754,51 @@ Review/debug 结论：
 - Code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready。
 - Security review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready。
 - TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready。
+
+### 18. Shared admin manual audit event helper
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Behavior-preserving refactor plus direct tests。
+- 抽取 admin manual completion reconcile / health refresh handlers 重复的 audit event + audit failure handling。
+- 为 audit hook 增加 bounded fail-open timeout，避免 denial path 被 audit sink 阻塞。
+- 补齐 completion reconcile route early unauthorized path 的 sanitized audit signal，同时保持未授权请求不分配 DB/connector/service 资源。
+- 不改 endpoint URL、auth model、request/response schema、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或 broad refactor。
+
+完成回报：
+
+- 新增 `src/modules/admin/admin-manual-audit-event.ts`，集中导出 admin manual audit event types 和 `emitAdminManualAuditEvent(...)`。
+- `emitAdminManualAuditEvent(...)` 对 audit hook 和 audit failure hook 使用 250ms bounded fail-open timeout，并在成功路径清理 timeout timer。
+- audit failure event 只包含 sanitized action/result/target id/errorCode，不传播 raw thrown error、stack、cause 或 token/body。
+- 当 audit failure hook 也失败或超时时，写入 sanitized stderr fallback telemetry `admin_manual_audit_failure_hook_failed`。
+- `admin-manual-completion-reconcile-handler` 和 `admin-manual-health-refresh-handler` 改用 shared helper，移除重复 audit failure handling。
+- `POST /api/admin/supplier-connector-sessions/reconcile-completion` 的 early unauthorized path 现在发出 sanitized audit signal，且仍在 DB pool/client/service/connector construction 前返回。
+- 新增 `tests/unit/admin-manual-audit-event.test.ts` 直接覆盖 success、sanitized failure、blocked hook timeout、fallback telemetry non-leakage。
+- 更新 `tests/integration/api-admin-reconcile-completion-route.test.ts` 覆盖 unauthorized audit non-leakage 且不分配 DB resources。
+
+验证：
+
+- RED：新增 `admin-manual-audit-event` 测试先因 shared module 不存在失败。
+- RED：blocked audit hook timeout 测试先因现有实现会卡住失败。
+- RED：completion reconcile route unauthorized audit 测试先因 stdout 无 audit call 失败。
+- RED：fallback telemetry 测试先因 stderr 无 fallback signal 失败。
+- Targeted tests：`npm test -- tests/unit/admin-manual-audit-event.test.ts tests/integration/api-admin-reconcile-completion-route.test.ts` 通过，12 tests。
+- Targeted handler tests：`npm test -- tests/unit/admin-manual-audit-event.test.ts tests/unit/admin-manual-completion-reconcile-handler.test.ts tests/unit/admin-manual-health-refresh-handler.test.ts` 通过，31 tests。
+- `npm test` 通过，37 files / 295 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Initial reviews 发现 MEDIUM：audit hooks 在 denial path 被 await 且无 timeout；已加 250ms bounded fail-open timeout 并补测试。
+- Initial TypeScript review 发现 MEDIUM/HIGH：callback type intersection/unsafe failure event cast；已改为 generic audit dependency + fixed failure event type，移除 unsafe cast。
+- Security review 发现 completion reconcile route early unauthorized audit blind spot；已补 sanitized audit signal，保持不分配 DB resources。
+- Final code review 发现 audit failure hook 也失败时无 fallback telemetry；已补 sanitized stderr fallback。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready。
 
 ## 当前下一步
 

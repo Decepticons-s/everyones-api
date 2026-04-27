@@ -2,6 +2,11 @@ import { z } from 'zod'
 import { NextResponse, type NextRequest } from 'next/server'
 
 import {
+  emitAdminManualAuditEvent,
+  type AdminManualAuditDependencies,
+  type AdminManualAuditEvent,
+} from '@/modules/admin/admin-manual-audit-event'
+import {
   adminManualSafeSupplierAccountSuccessDataSchema,
   type AdminManualSafeSupplierAccountSuccessData,
 } from '@/modules/admin/admin-manual-safe-account-response'
@@ -37,28 +42,20 @@ type ManualCompletionReconcileErrorResponse = Readonly<{
 
 type ManualCompletionReconcileRequest = z.infer<typeof requestBodySchema>
 
-type ManualCompletionReconcileAuditEvent = Readonly<{
-  action: 'admin_manual_completion_reconcile'
-  result: 'unauthorized' | 'invalid_request' | 'rate_limited' | 'succeeded' | 'failed'
-  targetConnectorSessionId?: string
-  errorCode?: ManualCompletionReconcileErrorCode
-}>
+type ManualCompletionReconcileAuditEvent = AdminManualAuditEvent &
+  Readonly<{
+    action: 'admin_manual_completion_reconcile'
+    errorCode?: ManualCompletionReconcileErrorCode
+  }>
 
-type ManualCompletionReconcileAuditFailureEvent = Readonly<{
-  action: 'admin_manual_completion_reconcile'
-  failure: 'audit_hook_failed'
-  attemptedResult: ManualCompletionReconcileAuditEvent['result']
-  targetConnectorSessionId?: string
-  errorCode?: ManualCompletionReconcileErrorCode
-}>
+type ManualCompletionReconcileAuditDependencies = AdminManualAuditDependencies<ManualCompletionReconcileAuditEvent>
 
-type ManualCompletionReconcileHandlerDependencies = Readonly<{
-  adminTriggerToken: string | undefined
-  reconcileConnectionCompletionBySessionId: (request: Readonly<{ connectorSessionId: string }>) => Promise<unknown>
-  shouldAllowManualReconcileRequest?: (request: Readonly<{ connectorSessionId: string }>) => Promise<boolean> | boolean
-  onAuditEvent?: (event: ManualCompletionReconcileAuditEvent) => Promise<void> | void
-  onAuditFailure?: (event: ManualCompletionReconcileAuditFailureEvent) => Promise<void> | void
-}>
+type ManualCompletionReconcileHandlerDependencies = ManualCompletionReconcileAuditDependencies &
+  Readonly<{
+    adminTriggerToken: string | undefined
+    reconcileConnectionCompletionBySessionId: (request: Readonly<{ connectorSessionId: string }>) => Promise<unknown>
+    shouldAllowManualReconcileRequest?: (request: Readonly<{ connectorSessionId: string }>) => Promise<boolean> | boolean
+  }>
 
 export function createAdminManualCompletionReconcileHandler(dependencies: ManualCompletionReconcileHandlerDependencies) {
   return async function handleAdminManualCompletionReconcile(request: NextRequest): Promise<NextResponse> {
@@ -190,29 +187,5 @@ async function emitAuditEvent(
   dependencies: ManualCompletionReconcileHandlerDependencies,
   event: ManualCompletionReconcileAuditEvent,
 ): Promise<void> {
-  if (!dependencies.onAuditEvent) {
-    return
-  }
-
-  try {
-    await dependencies.onAuditEvent(event)
-  } catch {
-    if (!dependencies.onAuditFailure) {
-      return
-    }
-
-    try {
-      await dependencies.onAuditFailure(
-        Object.freeze({
-          action: event.action,
-          failure: 'audit_hook_failed',
-          attemptedResult: event.result,
-          ...(event.targetConnectorSessionId ? { targetConnectorSessionId: event.targetConnectorSessionId } : {}),
-          ...(event.errorCode ? { errorCode: event.errorCode } : {}),
-        }),
-      )
-    } catch {
-      return
-    }
-  }
+  await emitAdminManualAuditEvent(dependencies, event)
 }

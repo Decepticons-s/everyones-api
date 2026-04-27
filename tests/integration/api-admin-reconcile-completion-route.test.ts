@@ -63,7 +63,8 @@ describe('admin reconcile completion API route', () => {
     resetAdminManualReconcileRateLimitStateForTests()
   })
 
-  test('returns unauthorized for missing authorization and does not allocate DB resources', async () => {
+  test('returns unauthorized for missing authorization, emits sanitized audit, and does not allocate DB resources', async () => {
+    const stdoutWrite = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
     const request = new NextRequest('http://localhost/api/admin/supplier-connector-sessions/reconcile-completion', {
       method: 'POST',
       headers: {
@@ -77,9 +78,14 @@ describe('admin reconcile completion API route', () => {
 
     expect(response.status).toBe(401)
     expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
+    expect(stdoutWrite).toHaveBeenCalledWith(expect.stringContaining('admin_manual_completion_reconcile'))
+    expect(stdoutWrite).toHaveBeenCalledWith(expect.stringContaining('unauthorized'))
+    expect(JSON.stringify(stdoutWrite.mock.calls)).not.toContain('expected-token')
     expect(mocks.createDatabasePool).not.toHaveBeenCalled()
     expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
     expect(mocks.reconcileConnectionCompletionBySessionId).not.toHaveBeenCalled()
+
+    stdoutWrite.mockRestore()
   })
 
   test('returns unauthorized when ADMIN_TRIGGER_TOKEN is missing and does not allocate DB resources', async () => {
