@@ -3784,9 +3784,39 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 115. Mock supplier connector deep stream event immutability
+
+本轮 scope：
+
+- 文件：`src/modules/connector/mock-supplier-connector.ts`
+- 文件：`tests/unit/mock-supplier-connector.test.ts`
+- 目标：让 mock supplier connector 的 configured stream events 在 connector 创建后不受 caller 后续 nested mutation 影响。
+
+完成回报：
+
+- `createMockSupplierConnector(...)` 现在对 configured `streamEvents` 做 deep-copy/deep-freeze，覆盖 nested objects/arrays。
+- 新增测试验证创建 connector 后修改原始 `usage_received.usage` 不会污染 emitted events。
+- 保留既有 emitted event shape 与 frozen output contract；未实现 real streaming runtime。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/connector-safety.test.ts tests/unit/mock-supplier-connector.test.ts tests/unit/cliproxy-sidecar-connector.test.ts` 通过，3 files / 124 tests。
+- `npm test` 通过，47 files / 493 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：connector 创建后 mutation 原始 nested `usage` 会泄漏到 emitted events。
+- GREEN：最小 deep-copy/deep-freeze guard 后 targeted tests 与全量 checks 均通过。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续提交本轮剩余 supplier/account operations slices。
+继续提交本轮剩余 CLIProxy sidecar config validation slice。
 
 建议优先级：
 

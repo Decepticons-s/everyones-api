@@ -121,6 +121,60 @@ describe('createMockSupplierConnector account-operation parity', () => {
     expect(Object.isFrozen(emittedEvents[0])).toBe(true)
   })
 
+  test('executeStreamingRequest protects nested configured stream event objects from post-create mutation', async () => {
+    // Arrange
+    const configuredEvents = [
+      {
+        type: 'usage_received' as const,
+        occurredAt: '2026-04-26T00:00:00.005Z',
+        usage: { inputTokens: 1, outputTokens: 2, billableUnits: 3 },
+      },
+      { type: 'completed' as const, occurredAt: '2026-04-26T00:00:00.010Z' },
+    ]
+    const connector = createMockSupplierConnector({ streamEvents: configuredEvents })
+
+    const firstConfiguredEvent = configuredEvents[0]
+    if (!firstConfiguredEvent || firstConfiguredEvent.type !== 'usage_received') {
+      throw new Error('Expected first configured usage event')
+    }
+
+    firstConfiguredEvent.usage.inputTokens = 999
+    firstConfiguredEvent.usage.outputTokens = 999
+    firstConfiguredEvent.usage.billableUnits = 999
+
+    // Act
+    const emittedEvents: unknown[] = []
+    for await (const event of connector.executeStreamingRequest({
+      supplierAccountId: 'supplier-account-1',
+      connectorAccountRef: 'connector-account-1',
+      provider: 'openai',
+      model: 'gpt-5.5',
+      messages: Object.freeze([{ role: 'user' as const, content: 'hi' }]),
+      stream: true,
+    })) {
+      emittedEvents.push(event)
+    }
+
+    // Assert
+    expect(emittedEvents).toEqual([
+      {
+        type: 'usage_received',
+        occurredAt: '2026-04-26T00:00:00.005Z',
+        usage: { inputTokens: 1, outputTokens: 2, billableUnits: 3 },
+      },
+      { type: 'completed', occurredAt: '2026-04-26T00:00:00.010Z' },
+    ])
+
+    const usageEvent = emittedEvents[0]
+    if (typeof usageEvent !== 'object' || usageEvent === null || !('usage' in usageEvent)) {
+      throw new Error('Expected usage_received event')
+    }
+
+    expect(Object.isFrozen(usageEvent)).toBe(true)
+    expect(Object.isFrozen(usageEvent.usage)).toBe(true)
+    expect(usageEvent.usage).not.toBe(configuredEvents[0].usage)
+  })
+
   test('returns fresh frozen outputs and does not mutate caller-owned account-operation requests', async () => {
     // Arrange
     const connector = createMockSupplierConnector({ connectionNonce: 'nonce-repeat' })

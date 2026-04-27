@@ -17,14 +17,24 @@ const defaultStreamEvents: readonly ConnectorStreamEvent[] = Object.freeze([
   Object.freeze({ type: 'completed' as const, occurredAt: '2026-04-25T00:00:00.010Z' }),
 ])
 
-export function createMockSupplierConnector(options: MockSupplierConnectorOptions = Object.freeze({})): SupplierConnector {
-  const streamEvents = Object.freeze(
-    (options.streamEvents ?? defaultStreamEvents).map((event) =>
-      Object.freeze({
-        ...event,
-      }),
-    ),
+function deepFreezeCopy<T>(value: T): T {
+  if (value === null || typeof value !== 'object') {
+    return value
+  }
+
+  if (Array.isArray(value)) {
+    return Object.freeze(value.map((item) => deepFreezeCopy(item))) as T
+  }
+
+  const copiedObject = Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).map(([key, nestedValue]) => [key, deepFreezeCopy(nestedValue)]),
   )
+
+  return Object.freeze(copiedObject) as T
+}
+
+export function createMockSupplierConnector(options: MockSupplierConnectorOptions = Object.freeze({})): SupplierConnector {
+  const streamEvents = Object.freeze((options.streamEvents ?? defaultStreamEvents).map((event) => deepFreezeCopy(event)))
   const connectionNonce = options.connectionNonce ?? 'default'
 
   return Object.freeze({
