@@ -25,7 +25,15 @@ const connectorSecretAliases = Object.freeze([
   'token',
   'secret',
 ])
-const safeMessageOnlySecretAliases = Object.freeze(['api-key', 'connectorAccountRef', 'encryptedCredentialRef', 'credentialRef'])
+const safeMessageOnlySecretAliases = Object.freeze([
+  'api-key',
+  'connectorAccountRef',
+  'encryptedCredentialRef',
+  'credentialRef',
+  'connector-account-ref',
+  'encrypted-credential-ref',
+  'credential-ref',
+])
 
 const secretKeyPattern = new RegExp(`^(?:${buildAliasAlternation(connectorSecretAliases)})$`, 'i')
 const blockedPublicSidecarPrefixes = Object.freeze(['/api/management', '/management', '/dashboard', '/debug', '/metrics'])
@@ -33,7 +41,7 @@ const localAuthorizationHosts: ReadonlySet<string> = new Set(['localhost', '127.
 const maxPathDecodeSteps = 5
 const safeMessageSecretAliases = Object.freeze([...connectorSecretAliases, ...safeMessageOnlySecretAliases])
 const safeMessageSecretPattern = new RegExp(
-  `(^|[^A-Za-z0-9_])((?:"(?:${buildAliasAlternation(safeMessageSecretAliases)})")|(?:${buildAliasAlternation(safeMessageSecretAliases)}))(?![A-Za-z0-9_])\\s*[:=]\\s*(?:"[^"\\r\\n]*"|'[^'\\r\\n]*'|Bearer\\s+[^\\s,]+|[^\\s",&]+)`,
+  `(^|[^A-Za-z0-9_-])((?:"(?:${buildAliasAlternation(safeMessageSecretAliases)})")|(?:${buildAliasAlternation(safeMessageSecretAliases)}))(?![A-Za-z0-9_-])\\s*[:=]\\s*(?:"[^"\\r\\n]*"|'[^'\\r\\n]*'|Bearer\\s+[^\\s,]+|[^\\s",&]+)`,
   'gi',
 )
 

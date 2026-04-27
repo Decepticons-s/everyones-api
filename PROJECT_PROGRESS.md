@@ -3665,9 +3665,39 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 111. Connector safety connector-private hyphenated alias redaction
+
+本轮 scope：
+
+- 文件：`src/modules/connector/connector-safety.ts`
+- 文件：`tests/unit/connector-safety.test.ts`
+- 目标：补齐 `connector-account-ref`、`encrypted-credential-ref`、`credential-ref` 等 connector-private hyphenated aliases 的 safe-message redaction，并避免 hyphenated key superset 被误 redacted。
+
+完成回报：
+
+- `scrubSafeConnectorMessage(...)` 现在 redacts connector-private hyphenated aliases 的 plain 与 quoted forms。
+- Safe-message token boundary 现在把 hyphen 视为 key identity 的一部分，避免 `connector-account-ref-count`、`internal-connector-account-ref` 等非 secret diagnostics 被 partial match redacted。
+- 保留既有 camelCase/snake_case connector private aliases 和 prior secret aliases redaction 行为。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/config.test.ts tests/unit/connector-safety.test.ts tests/unit/cliproxy-sidecar-connector.test.ts` 通过，3 files / 146 tests。
+- `npm test` 通过，47 files / 486 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：connector-private hyphenated aliases 初次未 redacted；review fix RED 已观察到 hyphenated alias supersets 被 over-redacted。
+- 初次 TypeScript review 发现 hyphenated key supersets over-redaction MEDIUM；已由 subagent 收紧 boundary 并复验。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-选择下一个 supplier/account operations slice。
+继续提交本轮剩余 supplier/account operations slices。
 
 建议优先级：
 

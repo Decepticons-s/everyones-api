@@ -192,6 +192,41 @@ describe('connector safety', () => {
     )
   })
 
+  test('redacts hyphenated connector-private reference aliases in plain messages', () => {
+    const message =
+      'connector-account-ref=sidecar-account-private-1 encrypted-credential-ref=kms://credential-private-1 credential-ref=credential-private-1 trace=safe-trace status=401'
+
+    expect(scrubSafeConnectorMessage(message)).toBe(
+      'connector-account-ref=[redacted] encrypted-credential-ref=[redacted] credential-ref=[redacted] trace=safe-trace status=401',
+    )
+  })
+
+  test('redacts quoted hyphenated connector-private aliases while preserving safe diagnostics', () => {
+    const message =
+      '{"connector-account-ref":"sidecar-account-private-1","encrypted-credential-ref":"kms://credential-private-1","credential-ref":"credential-private-1","trace":"safe-trace","status":401}'
+
+    expect(scrubSafeConnectorMessage(message)).toBe(
+      '{"connector-account-ref"=[redacted],"encrypted-credential-ref"=[redacted],"credential-ref"=[redacted],"trace":"safe-trace","status":401}',
+    )
+  })
+
+  test('does not over-redact hyphenated connector-private alias supersets in plain messages', () => {
+    const message =
+      'connector-account-ref-count=3 encrypted-credential-ref-status=ok credential-ref-count=2 trace=safe-trace'
+
+    expect(scrubSafeConnectorMessage(message)).toBe(
+      'connector-account-ref-count=3 encrypted-credential-ref-status=ok credential-ref-count=2 trace=safe-trace',
+    )
+  })
+
+  test('does not redact prefixed hyphenated key supersets that contain secret aliases', () => {
+    const message = 'internal-connector-account-ref=3 internal-encrypted-credential-ref=ok internal-credential-ref=2 trace=safe-trace'
+
+    expect(scrubSafeConnectorMessage(message)).toBe(
+      'internal-connector-account-ref=3 internal-encrypted-credential-ref=ok internal-credential-ref=2 trace=safe-trace',
+    )
+  })
+
   test('redacts hyphenated secret aliases while preserving safe diagnostics', () => {
     const message =
       'connector failed client-secret=client_secret_fake refresh-token=refresh_token_fake id-token=id_token_fake trace=safe-trace status=401'
