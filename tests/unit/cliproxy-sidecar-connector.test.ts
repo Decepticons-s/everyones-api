@@ -128,6 +128,15 @@ describe('CLIProxy sidecar connector', () => {
     ).toThrow('cliproxy_sidecar_config_invalid')
   })
 
+  test('rejects direct sidecar config when bearerToken contains CRLF characters', () => {
+    expect(() =>
+      createCLIProxySidecarConnector({
+        config: Object.freeze({ ...sidecarConfig, bearerToken: 'abc\r\nx:y' }),
+        fetch: vi.fn(),
+      }),
+    ).toThrow('cliproxy_sidecar_config_invalid')
+  })
+
   test('refreshes sidecar supplier health and normalizes the result shape', async () => {
     const fetchMock = vi.fn(async () =>
       createJsonResponse({
@@ -645,7 +654,7 @@ describe('CLIProxy sidecar connector', () => {
       }),
     )
     const connector = createCLIProxySidecarConnector({
-      config: Object.freeze({ ...sidecarConfig, bearerToken: '   \t\n  ' }),
+      config: Object.freeze({ ...sidecarConfig, bearerToken: '   \t   ' }),
       fetch: fetchMock,
     })
 
@@ -755,7 +764,7 @@ describe('CLIProxy sidecar connector', () => {
       }),
     )
     const connector = createCLIProxySidecarConnector({
-      config: Object.freeze({ ...sidecarConfig, bearerToken: '   \n\t  ' }),
+      config: Object.freeze({ ...sidecarConfig, bearerToken: '   \t  ' }),
       fetch: fetchMock,
     })
 

@@ -327,8 +327,16 @@ function normalizeConfig(config: CLIProxySidecarConfig): CLIProxySidecarConfig {
     baseUrl: normalizeBaseUrl(config.baseUrl),
     timeoutMs: normalizeTimeoutMs(config.timeoutMs),
     authorizationUrlAllowlist: Object.freeze(config.authorizationUrlAllowlist.map((entry) => normalizeAllowlistEntry(entry))),
-    ...(config.bearerToken ? { bearerToken: config.bearerToken } : {}),
+    ...(config.bearerToken ? { bearerToken: normalizeBearerToken(config.bearerToken) } : {}),
   })
+}
+
+function normalizeBearerToken(bearerToken: string): string {
+  if (/[\r\n]/.test(bearerToken)) {
+    throw new Error('cliproxy_sidecar_config_invalid')
+  }
+
+  return bearerToken
 }
 
 function normalizeTimeoutMs(timeoutMs: number): number {
