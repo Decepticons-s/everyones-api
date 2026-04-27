@@ -2504,6 +2504,38 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 70. Manual refresh account view adversarial output redaction coverage
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Supplier service tests-only manual refresh safe account view redaction coverage。
+- 覆盖 `SupplierService.refreshHealthByAccountId(...)` 在 repository update output 含 adversarial sensitive fields 时，仍只返回 safe `SupplierAccountView`。
+- 保持 runtime source behavior、connector public API、endpoint behavior、endpoint permission boundary、schema/data migration、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `tests/unit/supplier-service.test.ts`。
+- 新增 manual refresh success response redaction test。
+- 模拟 repository `updateSupplierHealth(...)` 返回包含 `connectorAccountRef`、`encryptedCredentialRef`、`connectorSessionId`、reservation-like values、raw sidecar refs、raw credential refs 和 `kms://` bait 的 adversarial record。
+- 断言 returned `result.account` 只暴露 safe account view fields，不序列化泄漏 sensitive keys 或 raw sensitive values。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/supplier-service.test.ts` 通过，40 tests。
+- `npm test` 通过，46 files / 398 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮为 manager-only 单 slice；该 slice 由独立 dev/TDD agent 完成，主窗口统一验收。
+- RED before GREEN 未观察到：新增测试首次运行即通过，说明现有 safe-view mapping 已满足约束。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

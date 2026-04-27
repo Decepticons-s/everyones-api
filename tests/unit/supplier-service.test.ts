@@ -870,6 +870,64 @@ describe('supplier service', () => {
     expect(JSON.stringify(result.account)).not.toMatch(/connectorAccountRef|encryptedCredentialRef|cliproxy-internal-account-1|kms:\/\//)
   })
 
+  test('manual refresh returns only safe account view fields against adversarial repository output', async () => {
+    const rawConnectorAccountRef = 'sidecar://raw/account/ref-7'
+    const rawEncryptedCredentialRef = "kms://raw/credential/ref-7-🔥-';DROP TABLE vault;"
+    const rawConnectorSessionId = '40000000-0000-0000-0000-000000000777'
+    const rawReservationToken = 'completionReservationToken=raw-reservation-token-7'
+    const rawSidecarRef = 'rawSidecarRef=sidecar-internal-7'
+    const rawCredentialRef = 'rawCredentialRef=credential-internal-7'
+    const kmsBait = 'kms://bait/should-never-leak'
+
+    const service = createSupplierService({
+      repository: createRepository({
+        updateSupplierHealth: async (input) =>
+          Object.freeze({
+            ...baseSupplierAccount,
+            status: input.status,
+            healthState: input.healthState,
+            lastHealthCheckAt: input.checkedAt,
+            lastTokenRefreshAt: input.lastTokenRefreshAt,
+            cooldownUntil: input.cooldownUntil,
+            connectorAccountRef: rawConnectorAccountRef,
+            encryptedCredentialRef: rawEncryptedCredentialRef,
+            connectorSessionId: rawConnectorSessionId,
+            completionReservationToken: rawReservationToken,
+            reservationLikeValue: rawReservationToken,
+            rawSidecarRef,
+            rawCredentialRef,
+            kmsBait,
+          } as SupplierAccountRecord),
+      }),
+      connector: createConnector({
+        refreshHealth: async () =>
+          Object.freeze({
+            status: 'checked' as const,
+            healthState: 'healthy' as const,
+            supportedModels: Object.freeze(['gpt-5.5']),
+            checkedAt: '2026-04-25T00:01:00.000Z',
+            lastTokenRefreshAt: '2026-04-25T00:01:00.000Z',
+            cooldownUntil: null,
+          }),
+      }),
+    })
+
+    const result = await service.refreshHealthByAccountId({ supplierAccountId: 'supplier-account-1' })
+    const serialized = JSON.stringify(result.account)
+
+    expect(result.account).toMatchObject({ id: 'supplier-account-1', healthState: 'healthy', status: 'active' })
+    expect(serialized).not.toMatch(
+      /connectorAccountRef|encryptedCredentialRef|connectorSessionId|completionReservationToken|reservationLike|rawSidecarRef|rawCredentialRef|kms:\/\//,
+    )
+    expect(serialized).not.toContain(rawConnectorAccountRef)
+    expect(serialized).not.toContain(rawEncryptedCredentialRef)
+    expect(serialized).not.toContain(rawConnectorSessionId)
+    expect(serialized).not.toContain(rawReservationToken)
+    expect(serialized).not.toContain(rawSidecarRef)
+    expect(serialized).not.toContain(rawCredentialRef)
+    expect(serialized).not.toContain(kmsBait)
+  })
+
   test('manual refresh does not call connector when account is missing', async () => {
     let refreshHealthCallCount = 0
     const service = createSupplierService({
