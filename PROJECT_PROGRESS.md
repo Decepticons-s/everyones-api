@@ -535,6 +535,35 @@ Review/debug 结论：
 - Security review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：部分 redaction assertions 主要检查 error message 而不是完整 structured error object，可后续增强。
 - TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：一个 test 中对同一 operation 调用两次可能有轻微 determinism/readability 风险，可后续清理。
 
+### 11. Supplier operations hardening test refinement
+
+状态：review 通过，待提交
+
+批准 scope：
+
+- Tests-only refinement slice。
+- 只处理 Slice 10 review LOW 项。
+- 不改生产代码、endpoint、auth model、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment 或 broad refactor。
+
+完成回报：
+
+- `tests/unit/cliproxy-sidecar-connector.test.ts` 中 `refreshHealth(...)` redirect-like redaction test 改为只调用一次 operation。
+- 捕获 thrown error object，断言 generic `cliproxy_sidecar_refresh_health_failed` message。
+- 序列化 name/message/stack/cause/enumerable props 后断言不包含 raw connector ref、raw credential ref、输入 connectorAccountRef、bearer token、raw secret 或 `kms://`。
+
+验证：
+
+- `npm test -- /Users/leo/everyones-api/tests/unit/cliproxy-sidecar-connector.test.ts` 通过，49 tests。
+- `npm test` 通过，33 files / 262 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Code review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：`.gitignore` 和 `.claude/scheduled_tasks.lock` 仍需保持不提交。
+- Security review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：同样提醒 commit scope hygiene。
+- TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready to commit。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

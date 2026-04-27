@@ -473,23 +473,38 @@ describe('CLIProxy sidecar connector', () => {
   })
 
   test('keeps refresh health failures generic across redirect-like responses without leaking sensitive fields', async () => {
+    const fetchMock = vi.fn(async () =>
+      createTextResponse({
+        status: 303,
+        body: 'connectorAccountRef=raw-connector-ref encryptedCredentialRef=kms://raw-credential-ref sidecar-secret-token',
+        headers: { location: 'https://evil.example.com/health?token=raw-secret' },
+      }),
+    )
     const connector = createCLIProxySidecarConnector({
       config: Object.freeze({ ...sidecarConfig, bearerToken: 'sidecar-secret-token' }),
-      fetch: vi.fn(async () =>
-        createTextResponse({
-          status: 303,
-          body: 'connectorAccountRef=raw-connector-ref encryptedCredentialRef=kms://raw-credential-ref sidecar-secret-token',
-          headers: { location: 'https://evil.example.com/health?token=raw-secret' },
-        }),
-      ),
+      fetch: fetchMock,
     })
 
-    await expect(
-      connector.refreshHealth({ supplierAccountId: 'supplier-account-1', connectorAccountRef: 'connector-account-1', provider: 'openai' }),
-    ).rejects.toThrow('cliproxy_sidecar_refresh_health_failed')
-    await expect(
-      connector.refreshHealth({ supplierAccountId: 'supplier-account-1', connectorAccountRef: 'connector-account-1', provider: 'openai' }),
-    ).rejects.not.toThrow(/raw-connector-ref|raw-credential-ref|connector-account-1|sidecar-secret-token|raw-secret|kms:\/\//)
+    const capturedError = await connector
+      .refreshHealth({ supplierAccountId: 'supplier-account-1', connectorAccountRef: 'connector-account-1', provider: 'openai' })
+      .then(() => null)
+      .catch((error: unknown) => error)
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(capturedError).toBeInstanceOf(Error)
+
+    const thrownError = capturedError as Error
+    expect(thrownError.message).toContain('cliproxy_sidecar_refresh_health_failed')
+
+    const serializedError = JSON.stringify({
+      name: thrownError.name,
+      message: thrownError.message,
+      stack: thrownError.stack,
+      cause: 'cause' in thrownError ? (thrownError as Error & { cause?: unknown }).cause : undefined,
+      ...Object.fromEntries(Object.entries(thrownError as Error & Record<string, unknown>)),
+    })
+
+    expect(serializedError).not.toMatch(/raw-connector-ref|raw-credential-ref|connector-account-1|sidecar-secret-token|raw-secret|kms:\/\//)
   })
 
   test('fails closed when refresh health request times out', async () => {
