@@ -310,6 +310,45 @@ describe('CLIProxy sidecar connector', () => {
     await expect(streamingRequest()).rejects.toThrow('cliproxy_sidecar_operation_not_supported')
   })
 
+  test('throws unsupported streaming error without mutating caller-owned nested request payload', async () => {
+    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: vi.fn() })
+    const nestedMessages = Object.freeze([
+      Object.freeze({ role: 'system' as const, content: 'system prompt' }),
+      Object.freeze({ role: 'user' as const, content: 'hello 世界' }),
+    ])
+    const request = Object.freeze({
+      supplierAccountId: 'supplier-account-1',
+      connectorAccountRef: 'connector-account-1',
+      provider: 'openai' as const,
+      model: 'gpt-5.5',
+      messages: nestedMessages,
+      stream: true as const,
+    })
+
+    const streamingRequest = async (): Promise<void> => {
+      for await (const event of connector.executeStreamingRequest(request)) {
+        void event
+      }
+    }
+
+    await expect(streamingRequest()).rejects.toThrow('cliproxy_sidecar_operation_not_supported')
+    expect(request).toEqual({
+      supplierAccountId: 'supplier-account-1',
+      connectorAccountRef: 'connector-account-1',
+      provider: 'openai',
+      model: 'gpt-5.5',
+      messages: [
+        { role: 'system', content: 'system prompt' },
+        { role: 'user', content: 'hello 世界' },
+      ],
+      stream: true,
+    })
+    expect(request.messages).toEqual([
+      { role: 'system', content: 'system prompt' },
+      { role: 'user', content: 'hello 世界' },
+    ])
+  })
+
   test('starts a sidecar connection and normalizes the result shape', async () => {
     const fetchMock = vi.fn(async () =>
       createJsonResponse({

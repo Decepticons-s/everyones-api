@@ -3725,9 +3725,38 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 113. CLIProxy unsupported streaming immutability regression
+
+本轮 scope：
+
+- 文件：`tests/unit/cliproxy-sidecar-connector.test.ts`
+- 目标：补齐 `executeStreamingRequest(...)` unsupported streaming guard 的 immutability regression coverage，确认不启动 streaming runtime。
+
+完成回报：
+
+- 新增 regression test，断言 `executeStreamingRequest(...)` reject `cliproxy_sidecar_operation_not_supported`。
+- 测试冻结 caller-owned request 与 nested messages，确认 unsupported streaming path 不 mutate 输入 payload。
+- Runtime 已满足 contract，本 slice 仅增加覆盖，不实现 streaming runtime。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/config.test.ts tests/unit/connector-safety.test.ts tests/unit/cliproxy-sidecar-connector.test.ts` 通过，3 files / 146 tests。
+- `npm test` 通过，47 files / 486 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 未观察到：现有 runtime 已立即抛出 unsupported streaming error 且不 mutate request；新增测试作为 regression guard。
+- 未触发 streaming runtime 实现或 public/admin endpoint boundary。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续提交本轮剩余 unsupported streaming immutability regression slice。
+选择下一个 supplier/account operations slice。
 
 建议优先级：
 
