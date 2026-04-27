@@ -2311,6 +2311,39 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 64. Supplier account list view safety coverage
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Supplier service tests-only account list view safety coverage。
+- 覆盖 `SupplierService.listAccountViews(...)` 使用 caller supplier user id 查询 repository，并将多个 supplier account records 映射为 safe immutable account views。
+- 保持 runtime source behavior、connector public API、endpoint behavior、endpoint permission boundary、schema/data migration、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `tests/unit/supplier-service.test.ts`。
+- 新增 `listAccountViews(...)` multi-account safe view test。
+- 断言 repository `listSupplierAccountsByUserId(...)` 使用传入的 supplier user id。
+- 断言 serialized account views 不包含 connector-private keys/values：`connectorAccountRef`、`encryptedCredentialRef`、`connectorSessionId`、`completionReservationToken`、raw sidecar refs、raw credential refs、reservation tokens 和 `kms://` credential prefixes。
+- 断言返回的每个 account view 为 frozen object。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/supplier-service.test.ts` 通过，38 tests。
+- `npm test` 通过，46 files / 391 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮为 manager-only 单 slice；该 slice 由独立 dev/TDD agent 完成，主窗口统一验收。
+- RED before GREEN 未观察到：新增测试首次运行即通过，说明现有行为已满足约束。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

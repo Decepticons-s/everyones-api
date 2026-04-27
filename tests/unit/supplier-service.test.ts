@@ -960,6 +960,84 @@ describe('supplier service', () => {
     )
   })
 
+  test('listAccountViews uses supplier user id and returns safe immutable views for multiple accounts', async () => {
+    let listSupplierAccountsByUserIdArgument: string | null = null
+    const privateConnectorAccountRefA = 'sidecar://account/raw-ref-a'
+    const privateConnectorAccountRefB = 'sidecar://account/raw-ref-b'
+    const rawCredentialRefA = "kms://credential/raw-a-🔥-';DROP TABLE creds;"
+    const rawCredentialRefB = 'kms://credential/raw-b'
+    const rawConnectorSessionIdA = '40000000-0000-0000-0000-000000000091'
+    const rawConnectorSessionIdB = '40000000-0000-0000-0000-000000000092'
+    const rawReservationTokenA = 'reservation-token-raw-a'
+    const rawReservationTokenB = 'reservation-token-raw-b'
+
+    const accountA = Object.freeze({
+      ...baseSupplierAccount,
+      id: 'supplier-account-a',
+      supplierUserId: 'supplier-user-list-1',
+      accountLabel: 'Account A',
+      connectorSessionId: rawConnectorSessionIdA,
+      connectorAccountRef: privateConnectorAccountRefA,
+      encryptedCredentialRef: rawCredentialRefA,
+    })
+    const accountB = Object.freeze({
+      ...baseSupplierAccount,
+      id: 'supplier-account-b',
+      supplierUserId: 'supplier-user-list-1',
+      accountLabel: 'Account B',
+      connectorSessionId: rawConnectorSessionIdB,
+      connectorAccountRef: privateConnectorAccountRefB,
+      encryptedCredentialRef: rawCredentialRefB,
+      status: 'active' as const,
+      healthState: 'degraded' as const,
+    })
+
+    const service = createSupplierService({
+      repository: createRepository({
+        listSupplierAccountsByUserId: async (supplierUserId) => {
+          listSupplierAccountsByUserIdArgument = supplierUserId
+          return [accountA, accountB]
+        },
+      }),
+      connector: createConnector(),
+    })
+
+    const views = await service.listAccountViews('supplier-user-list-1')
+    const serializedViews = JSON.stringify(views)
+
+    expect(listSupplierAccountsByUserIdArgument).toBe('supplier-user-list-1')
+    expect(views).toMatchObject([
+      { id: 'supplier-account-a', supplierUserId: 'supplier-user-list-1', accountLabel: 'Account A', status: 'connected', healthState: 'healthy' },
+      { id: 'supplier-account-b', supplierUserId: 'supplier-user-list-1', accountLabel: 'Account B', status: 'active', healthState: 'degraded' },
+    ])
+    expect(views).toHaveLength(2)
+    expect(Object.isFrozen(views[0])).toBe(true)
+    expect(Object.isFrozen(views[1])).toBe(true)
+
+    const forbiddenTokens = [
+      'connectorAccountRef',
+      'encryptedCredentialRef',
+      'connectorSessionId',
+      'completionReservationToken',
+      'rawSidecarAccountRef',
+      'rawCredentialRef',
+      'reservationToken',
+      privateConnectorAccountRefA,
+      privateConnectorAccountRefB,
+      rawCredentialRefA,
+      rawCredentialRefB,
+      rawConnectorSessionIdA,
+      rawConnectorSessionIdB,
+      rawReservationTokenA,
+      rawReservationTokenB,
+      'kms://',
+    ]
+
+    for (const forbiddenToken of forbiddenTokens) {
+      expect(serializedViews).not.toContain(forbiddenToken)
+    }
+  })
+
   test('returns supplier account views without internal connector or credential references', () => {
     const view = toSupplierAccountView(baseSupplierAccount)
     const serialized = JSON.stringify(view)
