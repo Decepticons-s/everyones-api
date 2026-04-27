@@ -63,6 +63,15 @@ describe('admin manual request body parser', () => {
     expect(result).toEqual({ ok: false })
   })
 
+  test('rejects declared content length based on string length when UTF-8 byte length is larger', async () => {
+    const schema = z.string().min(1)
+    const body = JSON.stringify('é')
+
+    const result = await parseAdminManualJsonRequestBody(createRequest(body, { 'content-length': String(body.length) }), schema)
+
+    expect(result).toEqual({ ok: false })
+  })
+
   test('rejects oversized actual content without a content-length header', async () => {
     const schema = z.string().min(1)
 

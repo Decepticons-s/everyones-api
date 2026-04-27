@@ -1718,6 +1718,38 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 45. Admin manual request body UTF-8 length test
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Tests-only hardening。
+- 加强 admin manual JSON request body parser 对 UTF-8 byte length 与 declared content-length 不一致场景的覆盖。
+- 保持现有 parser behavior、endpoint behavior、response contract 和 runtime code 不变。
+- 不改 production code、endpoint、route URL、auth model、rate-limit thresholds/keys/semantics、audit implementation、service call、request/response schema、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 更新 `tests/unit/admin-manual-request-body.test.ts`。
+- 新增 multibyte payload case：body 使用 `JSON.stringify('é')`，declared `content-length` 使用 JS string length，实际 UTF-8 byte length 更大。
+- 断言 parser 返回 `{ ok: false }`，锁定 byte-length validation boundary。
+- 本切片未修改 runtime code。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/admin-manual-request-body.test.ts` 通过，14 tests。
+- `npm test` 通过，45 files / 355 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，baseline targeted tests 13/13，通过后新增测试为 GREEN-on-current-runtime。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
