@@ -628,7 +628,7 @@ Review/debug 结论：
 
 ### 14. Shared admin manual rate limiter config utility tests
 
-状态：review 通过，待提交
+状态：已提交，commit `fd45a4b test: cover admin limiter config validation`
 
 批准 scope：
 
