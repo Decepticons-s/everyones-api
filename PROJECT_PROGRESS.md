@@ -2828,6 +2828,75 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 80. CLIProxy startConnection request minimization coverage
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- CLIProxy sidecar connector tests-only startConnection request minimization and caller-owned request immutability coverage。
+- 覆盖 `startConnection(...)` 即使 caller-owned request object 含 extra credential/token/internal fields，也只向 sidecar 发送 approved start request fields。
+- 保持 runtime source behavior、connector public API、endpoint behavior、endpoint permission boundary、schema/data migration、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `tests/unit/cliproxy-sidecar-connector.test.ts`。
+- 新增 `sends only approved startConnection request fields and does not mutate caller-owned request` 单测。
+- 使用 typed intersection + frozen caller-owned request，断言 sidecar request body 精确等于 `supplierUserId` 和 `provider`，且不包含 credential/token/internal extras。
+- 断言 caller-owned request 保持不变。
+
+验证：
+
+- Targeted/modified unit tests：`npm test -- tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/supplier-service.test.ts` 通过，111 tests。
+- `npm test` 通过，47 files / 413 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，主窗口统一验收。
+- RED before GREEN 未观察到：新增 test 首次通过，说明 existing CLIProxy adapter 已满足 start request minimization。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
+### 81. Supplier service startConnection safe projection and guard ordering
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Supplier service startConnection safe projection, redaction, and connector contract guard ordering coverage。
+- 覆盖 `startConnection(...)` 面对 connector result adversarial extra fields 时，仅 persist/return approved started-session fields。
+- 覆盖 connector start errors 保持 generic redacted failure surface。
+- 保持 endpoint behavior、endpoint permission boundary、schema/data migration、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `src/modules/suppliers/supplier-service.ts` 和 `tests/unit/supplier-service.test.ts`。
+- 新增 `toStartedConnectionView(...)`，对 started connector result 做 safe projection 后再持久化和返回。
+- 保持 `assertConnectorResultHasNoFinancialTruth(result)` 在 raw connector result 上先执行，避免 projection 掩盖 connector contract violation。
+- 新增 adversarial extra connector fields test，断言 persisted session input 和 returned result 不含 connector account/credential refs。
+- 新增 financial-truth rejection test，断言 raw connector result 含 `amount` 时仍被拒绝。
+- 新增 connector start error redaction test，断言 Error serialization 不泄漏 connector account/credential refs 或 `kms://`/secret-like fixture。
+
+验证：
+
+- Targeted/modified unit tests：`npm test -- tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/supplier-service.test.ts` 通过，111 tests。
+- `npm test` 通过，47 files / 413 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，主窗口统一验收。
+- RED before GREEN 已确认：adversarial extra fields test 初始失败于 `connector_result_contains_marketplace_financial_truth`，随后通过最小 runtime projection 修复。
+- Initial code review 发现 MEDIUM：financial-truth guard 一度运行在 projected result 上；已由 subagent 修复为先检查 raw result，并新增 `amount` rejection test。
+- Security review 曾提出 `refreshHealthByAccountId(...)` 条件性 IDOR HIGH；二次 trace 验证当前仅 admin manual route 可达，且 route 经 `verifyAdminRouteAuthorization(...)` / `ADMIN_TRIGGER_TOKEN` 保护，不是当前 slice regression；若未来暴露给 supplier/public endpoint，需先做权限边界决策。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

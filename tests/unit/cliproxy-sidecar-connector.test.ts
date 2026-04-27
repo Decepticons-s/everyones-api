@@ -328,6 +328,59 @@ describe('CLIProxy sidecar connector', () => {
     )
   })
 
+  test('sends only approved startConnection request fields and does not mutate caller-owned request', async () => {
+    const fetchMock = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>(async () =>
+      createJsonResponse({
+        authorizationUrl: 'https://connect.example.com/oauth/start?state=abc',
+        connectorSessionRef: 'sidecar-session-1',
+        expiresAt: '2099-01-01T00:15:00.000Z',
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
+
+    type StartRequest = Parameters<(typeof connector)['startConnection']>[0]
+
+    const startRequestWithExtras: Readonly<
+      StartRequest & {
+        encryptedCredentialRef: string
+        bearerToken: string
+        accessToken: string
+        internalReservationId: string
+      }
+    > = Object.freeze({
+      supplierUserId: 'supplier-user-1',
+      provider: 'openai',
+      encryptedCredentialRef: 'kms://credential-ref-should-not-send',
+      bearerToken: 'request-bearer-should-not-send',
+      accessToken: 'access-token-should-not-send',
+      internalReservationId: 'internal-reservation-id-should-not-send',
+    })
+
+    await connector.startConnection(startRequestWithExtras)
+
+    const call = fetchMock.mock.calls.at(0)
+    expect(call).toBeDefined()
+    const init = call?.[1]
+    const sentBody = JSON.parse(String(init?.body)) as Record<string, unknown>
+
+    expect(sentBody).toEqual({
+      supplierUserId: 'supplier-user-1',
+      provider: 'openai',
+    })
+    expect(sentBody).not.toHaveProperty('encryptedCredentialRef')
+    expect(sentBody).not.toHaveProperty('bearerToken')
+    expect(sentBody).not.toHaveProperty('accessToken')
+    expect(sentBody).not.toHaveProperty('internalReservationId')
+    expect(startRequestWithExtras).toEqual({
+      supplierUserId: 'supplier-user-1',
+      provider: 'openai',
+      encryptedCredentialRef: 'kms://credential-ref-should-not-send',
+      bearerToken: 'request-bearer-should-not-send',
+      accessToken: 'access-token-should-not-send',
+      internalReservationId: 'internal-reservation-id-should-not-send',
+    })
+  })
+
   test('sends configured bearer token as an authorization header', async () => {
     const fetchMock = vi.fn(async () =>
       createJsonResponse({

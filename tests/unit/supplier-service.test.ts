@@ -310,6 +310,139 @@ describe('supplier service', () => {
     })
   })
 
+  test('startConnection rejects connector results with marketplace financial truth', async () => {
+    type StartedConnectionWithFinancialTruth = Awaited<ReturnType<SupplierConnector['startConnection']>> &
+      Readonly<{
+        amount: number
+      }>
+
+    const service = createSupplierService({
+      repository: createRepository(),
+      connector: createConnector({
+        startConnection: async () =>
+          Object.freeze({
+            status: 'started' as const,
+            connectorType: 'cliproxy_sidecar' as const,
+            provider: 'openai' as const,
+            authorizationUrl: 'https://connect.example.com/oauth',
+            connectorSessionRef: 'connector-session-ref-1',
+            expiresAt: '2099-01-01T00:00:00.000Z',
+            amount: 10,
+          } satisfies StartedConnectionWithFinancialTruth),
+      }),
+      authorizationUrlPolicy: Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: false }),
+    })
+
+    await expect(service.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })).rejects.toThrow(
+      'connector_result_contains_marketplace_financial_truth',
+    )
+  })
+
+  test('startConnection persists and returns only safe started-session fields against adversarial connector extras', async () => {
+    type StartedConnectionWithAdversarialFields = Awaited<ReturnType<SupplierConnector['startConnection']>> &
+      Readonly<{
+        connectorAccountRef: string
+        encryptedCredentialRef: string
+      }>
+
+    const privateConnectorAccountRef = 'sidecar://private/account/ref-start-1'
+    const privateEncryptedCredentialRef = "kms://private/credential/ref-start-1-🔥-';DROP TABLE creds;"
+    let persistedSessionInput: Parameters<SupplierRepository['createConnectorSession']>[0] | null = null
+
+    const service = createSupplierService({
+      repository: createRepository({
+        createConnectorSession: async (input) => {
+          persistedSessionInput = input
+
+          return Object.freeze({
+            id: '40000000-0000-0000-0000-000000000001',
+            supplierUserId: 'supplier-user-1',
+            provider: 'openai' as const,
+            connectorType: 'cliproxy_sidecar' as const,
+            connectorSessionRef: 'connector-session-ref-1',
+            authorizationUrl: 'https://connect.example.com/oauth',
+            status: 'pending' as const,
+            expiresAt: '2099-01-01T00:00:00.000Z',
+            createdAt: '2026-04-25T00:00:00.000Z',
+            updatedAt: '2026-04-25T00:00:00.000Z',
+            completionReservationToken: null,
+            completionReservedUntil: null,
+            completedAt: null,
+          })
+        },
+      }),
+      connector: createConnector({
+        startConnection: async () => {
+          const connectorResult = Object.freeze({
+            status: 'started' as const,
+            connectorType: 'cliproxy_sidecar' as const,
+            provider: 'openai' as const,
+            authorizationUrl: 'https://connect.example.com/oauth',
+            connectorSessionRef: 'connector-session-ref-1',
+            expiresAt: '2099-01-01T00:00:00.000Z',
+            connectorAccountRef: privateConnectorAccountRef,
+            encryptedCredentialRef: privateEncryptedCredentialRef,
+          } satisfies StartedConnectionWithAdversarialFields)
+
+          return connectorResult
+        },
+      }),
+      authorizationUrlPolicy: Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: false }),
+    })
+
+    const result = await service.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })
+    const serializedResult = JSON.stringify(result)
+    const serializedPersistedInput = JSON.stringify(persistedSessionInput)
+
+    expect(result).toEqual({
+      status: 'started',
+      connectorType: 'cliproxy_sidecar',
+      provider: 'openai',
+      authorizationUrl: 'https://connect.example.com/oauth',
+      connectorSessionRef: 'connector-session-ref-1',
+      expiresAt: '2099-01-01T00:00:00.000Z',
+    })
+    expect(persistedSessionInput).toMatchObject({
+      supplierUserId: 'supplier-user-1',
+      provider: 'openai',
+      connectorType: 'cliproxy_sidecar',
+      connectorSessionRef: 'connector-session-ref-1',
+      authorizationUrl: 'https://connect.example.com/oauth',
+      expiresAt: '2099-01-01T00:00:00.000Z',
+    })
+
+    const forbiddenTokens = ['connectorAccountRef', 'encryptedCredentialRef', privateConnectorAccountRef, privateEncryptedCredentialRef, 'kms://']
+
+    for (const forbiddenToken of forbiddenTokens) {
+      expect(serializedResult).not.toContain(forbiddenToken)
+      expect(serializedPersistedInput).not.toContain(forbiddenToken)
+    }
+  })
+
+  test('startConnection redacts connector errors containing credential/account references', async () => {
+    const service = createSupplierService({
+      repository: createRepository(),
+      connector: createConnector({
+        startConnection: async () => {
+          throw new Error(
+            "connector_start_failed connectorAccountRef=sidecar-private-ref-start-2 encryptedCredentialRef=kms://credential-private-start-2 rawCredential=sk-private-start-2",
+          )
+        },
+      }),
+    })
+
+    const rejection = await service
+      .startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })
+      .then(() => null)
+      .catch((error: unknown) => error)
+
+    expect(rejection).not.toBeNull()
+    expect(rejection).toMatchObject({ message: 'supplier_connector_operation_failed' })
+
+    const serialized = serializeRejectionForRedactionAssertions(rejection)
+    expect(serialized).not.toMatch(/connectorAccountRef|encryptedCredentialRef|sidecar-private-ref-start-2|kms:\/\/credential-private-start-2|sk-private-start-2/)
+  })
+
   test('marks reserved connector session failed when connector completion definitively fails', async () => {
     let failedSessionId: string | null = null
     let unknownSessionId: string | null = null

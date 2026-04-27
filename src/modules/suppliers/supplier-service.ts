@@ -88,19 +88,20 @@ export function createSupplierService(dependencies: SupplierServiceDependencies)
       }
 
       assertConnectorResultHasNoFinancialTruth(result)
-      assertSafeConnectorAuthorizationUrl(result.authorizationUrl, authorizationUrlPolicy)
+      const safeStartedConnection = toStartedConnectionView(result)
+      assertSafeConnectorAuthorizationUrl(safeStartedConnection.authorizationUrl, authorizationUrlPolicy)
 
       await dependencies.repository.createConnectorSession({
         id: randomUUID(),
         supplierUserId: request.supplierUserId,
-        provider: result.provider,
-        connectorType: result.connectorType,
-        connectorSessionRef: result.connectorSessionRef,
-        authorizationUrl: result.authorizationUrl,
-        expiresAt: result.expiresAt,
+        provider: safeStartedConnection.provider,
+        connectorType: safeStartedConnection.connectorType,
+        connectorSessionRef: safeStartedConnection.connectorSessionRef,
+        authorizationUrl: safeStartedConnection.authorizationUrl,
+        expiresAt: safeStartedConnection.expiresAt,
       })
 
-      return result
+      return safeStartedConnection
     },
     completeConnection: async (request) => {
       const session = await dependencies.repository.reserveConnectorSession(request.connectorSessionRef, request.supplierUserId, request.provider)
@@ -362,6 +363,17 @@ export function toSupplierAccountView(account: SupplierAccountRecord): SupplierA
     createdAt: account.createdAt,
     updatedAt: account.updatedAt,
     disabledAt: account.disabledAt,
+  })
+}
+
+function toStartedConnectionView(result: StartedConnectionResult): StartedConnectionResult {
+  return Object.freeze({
+    status: result.status,
+    connectorType: result.connectorType,
+    provider: result.provider,
+    authorizationUrl: result.authorizationUrl,
+    connectorSessionRef: result.connectorSessionRef,
+    expiresAt: result.expiresAt,
   })
 }
 
