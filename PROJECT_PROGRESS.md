@@ -1003,13 +1003,47 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 确认 previous MEDIUM resolved，无 CRITICAL/HIGH/MEDIUM。
 
+### 25. Shared admin manual route rate limit config
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Behavior-preserving refactor plus direct tests。
+- 抽取 manual completion reconcile / health refresh admin routes 重复的 route-level rate-limit configuration constants。
+- 新增 shared config 直接单元测试，覆盖默认 route limiter config、authorized-route limiter config 和 frozen runtime invariant。
+- 不改 endpoint、route URL、auth model、rate-limit values/keys/ordering/semantics、request/response schema、audit、service call、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 新增 `src/modules/admin/admin-manual-route-rate-limit-config.ts`。
+- 导出 `ADMIN_MANUAL_ROUTE_RATE_LIMIT_DEFAULTS`：`windowMs: 5_000`、`maxRequestsPerWindow: 3`、`staleKeyTtlMs: 60_000`、`maxEntries: 5_000`。
+- 导出 `ADMIN_MANUAL_ROUTE_AUTHORIZED_RATE_LIMIT_CONFIG`：复用默认配置并将 `maxRequestsPerWindow` 保持为既有 authorized-route value `30`。
+- `POST /api/admin/supplier-connector-sessions/reconcile-completion` 和 `POST /api/admin/supplier-accounts/refresh-health` 改用 shared config，移除重复本地常量。
+- 新增 `tests/unit/admin-manual-route-rate-limit-config.test.ts` 直接覆盖 shared constants。
+
+验证：
+
+- RED：development subagent 先运行 `npm test -- tests/unit/admin-manual-route-rate-limit-config.test.ts`，因 shared module 不存在失败。
+- Targeted tests：`npm test -- tests/unit/admin-manual-route-rate-limit-config.test.ts tests/integration/api-admin-reconcile-completion-route.test.ts tests/integration/api-admin-refresh-health-route.test.ts` 通过，19 tests。
+- `npm test` 通过，43 files / 328 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Development 由 subagent 完成；主窗口仅做 manager/orchestrator 验收。
+- Code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Security review 通过，无 CRITICAL/HIGH/MEDIUM，确认 auth/preflight ordering、denial path DB/connector allocation、limiter values/keys/semantics 和 token/log leak surface 未回退。
+- TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
 
 建议优先级：
 
-1. 可继续做 admin manual trigger shared utilities consolidation，但需保持 endpoint 行为不变。
+1. 可继续做 tests-only hardening 或 behavior-preserving admin manual trigger shared utilities consolidation，但需保持 endpoint 行为不变。
 2. 如果继续做其它 admin operation endpoint，需要先明确批准 scope。
 3. 暂不建议直接做 streaming；先补 supplier account 运维闭环和安全触发入口。
 

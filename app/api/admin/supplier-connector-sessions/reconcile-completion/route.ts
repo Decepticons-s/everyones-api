@@ -8,6 +8,10 @@ import {
 } from '@/modules/admin/admin-manual-completion-reconcile-handler'
 import { createAdminManualInMemorySlidingWindowRateLimiter } from '@/modules/admin/admin-manual-in-memory-sliding-window-rate-limiter'
 import { createAdminManualReconcileRateLimiter } from '@/modules/admin/admin-manual-reconcile-rate-limiter'
+import {
+  ADMIN_MANUAL_ROUTE_AUTHORIZED_RATE_LIMIT_CONFIG,
+  ADMIN_MANUAL_ROUTE_RATE_LIMIT_DEFAULTS,
+} from '@/modules/admin/admin-manual-route-rate-limit-config'
 import { createAdminManualRouteAuditHooks } from '@/modules/admin/admin-manual-route-audit-log'
 import { parseAdminBearerAuthorization } from '@/modules/admin/admin-route-guard'
 import { createCLIProxySidecarConnector } from '@/modules/connector/cliproxy-sidecar-connector'
@@ -16,34 +20,20 @@ import { createDatabasePool, withDatabaseClient } from '@/modules/database/postg
 import { createSupplierRepository } from '@/modules/suppliers/supplier-repository'
 import { createSupplierService } from '@/modules/suppliers/supplier-service'
 
-const RATE_LIMIT_WINDOW_MS = 5_000
-const RATE_LIMIT_MAX_REQUESTS_PER_WINDOW = 3
-const ROUTE_RATE_LIMIT_MAX_REQUESTS_PER_WINDOW = 30
-const RATE_LIMIT_STALE_KEY_TTL_MS = 60_000
-const RATE_LIMIT_MAX_ENTRIES = 5_000
 const AUTH_FAILURE_RATE_LIMIT_KEY = 'auth_failure'
 const INVALID_AUTHORIZED_ROUTE_RATE_LIMIT_KEY = 'invalid_authorized_route'
 
-const adminManualReconcileRateLimiter = createAdminManualReconcileRateLimiter({
-  windowMs: RATE_LIMIT_WINDOW_MS,
-  maxRequestsPerWindow: RATE_LIMIT_MAX_REQUESTS_PER_WINDOW,
-  staleKeyTtlMs: RATE_LIMIT_STALE_KEY_TTL_MS,
-  maxEntries: RATE_LIMIT_MAX_ENTRIES,
-})
+const adminManualReconcileRateLimiter = createAdminManualReconcileRateLimiter(
+  ADMIN_MANUAL_ROUTE_RATE_LIMIT_DEFAULTS,
+)
 
-const adminManualReconcileAuthFailureRateLimiter = createAdminManualInMemorySlidingWindowRateLimiter({
-  windowMs: RATE_LIMIT_WINDOW_MS,
-  maxRequestsPerWindow: RATE_LIMIT_MAX_REQUESTS_PER_WINDOW,
-  staleKeyTtlMs: RATE_LIMIT_STALE_KEY_TTL_MS,
-  maxEntries: RATE_LIMIT_MAX_ENTRIES,
-})
+const adminManualReconcileAuthFailureRateLimiter = createAdminManualInMemorySlidingWindowRateLimiter(
+  ADMIN_MANUAL_ROUTE_RATE_LIMIT_DEFAULTS,
+)
 
-const adminManualReconcileAuthorizedRouteRateLimiter = createAdminManualInMemorySlidingWindowRateLimiter({
-  windowMs: RATE_LIMIT_WINDOW_MS,
-  maxRequestsPerWindow: ROUTE_RATE_LIMIT_MAX_REQUESTS_PER_WINDOW,
-  staleKeyTtlMs: RATE_LIMIT_STALE_KEY_TTL_MS,
-  maxEntries: RATE_LIMIT_MAX_ENTRIES,
-})
+const adminManualReconcileAuthorizedRouteRateLimiter = createAdminManualInMemorySlidingWindowRateLimiter(
+  ADMIN_MANUAL_ROUTE_AUTHORIZED_RATE_LIMIT_CONFIG,
+)
 
 const adminManualCompletionReconcileRouteAuditHooks = createAdminManualRouteAuditHooks('targetConnectorSessionId')
 

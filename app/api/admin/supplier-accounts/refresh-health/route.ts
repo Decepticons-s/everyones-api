@@ -6,6 +6,9 @@ import {
   preflightAdminManualHealthRefreshRequest,
 } from '@/modules/admin/admin-manual-health-refresh-handler'
 import { createAdminManualHealthRefreshRateLimiter } from '@/modules/admin/admin-manual-health-refresh-rate-limiter'
+import {
+  ADMIN_MANUAL_ROUTE_RATE_LIMIT_DEFAULTS,
+} from '@/modules/admin/admin-manual-route-rate-limit-config'
 import { createAdminManualRouteAuditHooks } from '@/modules/admin/admin-manual-route-audit-log'
 import { createCLIProxySidecarConnector } from '@/modules/connector/cliproxy-sidecar-connector'
 import { createUnavailableSupplierConnector } from '@/modules/connector/unavailable-supplier-connector'
@@ -13,17 +16,9 @@ import { createDatabasePool, withDatabaseClient } from '@/modules/database/postg
 import { createSupplierRepository } from '@/modules/suppliers/supplier-repository'
 import { createSupplierService } from '@/modules/suppliers/supplier-service'
 
-const RATE_LIMIT_WINDOW_MS = 5_000
-const RATE_LIMIT_MAX_REQUESTS_PER_WINDOW = 3
-const RATE_LIMIT_STALE_KEY_TTL_MS = 60_000
-const RATE_LIMIT_MAX_ENTRIES = 5_000
-
-const adminManualHealthRefreshRateLimiter = createAdminManualHealthRefreshRateLimiter({
-  windowMs: RATE_LIMIT_WINDOW_MS,
-  maxRequestsPerWindow: RATE_LIMIT_MAX_REQUESTS_PER_WINDOW,
-  staleKeyTtlMs: RATE_LIMIT_STALE_KEY_TTL_MS,
-  maxEntries: RATE_LIMIT_MAX_ENTRIES,
-})
+const adminManualHealthRefreshRateLimiter = createAdminManualHealthRefreshRateLimiter(
+  ADMIN_MANUAL_ROUTE_RATE_LIMIT_DEFAULTS,
+)
 
 const adminManualHealthRefreshRouteAuditHooks = createAdminManualRouteAuditHooks('targetSupplierAccountId')
 
