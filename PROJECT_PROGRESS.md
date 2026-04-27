@@ -1583,6 +1583,41 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 41. Admin reconcile failure audit canonical result test
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Tests-only hardening。
+- 加强 `POST /api/admin/supplier-connector-sessions/reconcile-completion` unexpected service failure path 的 audit result canonical semantics 和 pool cleanup 覆盖。
+- 保持现有 endpoint behavior、response contract 和 runtime code 不变。
+- 不改 production code、endpoint、route URL、auth model、rate-limit thresholds/keys/semantics、audit implementation、service call、request/response schema、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 更新 `tests/integration/api-admin-reconcile-completion-route.test.ts`。
+- Failure audit metadata 类型和 guard 现在只接受 canonical `result: failed`，不再接受 legacy/fallback `failure`。
+- Failure path audit collection 只收集 `admin_manual_completion_reconcile` + `failed` entries。
+- 保留 strict failure audit schema、safe error code、canonical target connector session id 和 sensitive leak checks。
+- Failure path 注入 dedicated `pool.end` mock，并断言 `pool.end()` 调用一次，锁定异常路径资源释放。
+- 本切片未修改 runtime code。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/api-admin-reconcile-completion-route.test.ts` 通过，11 tests。
+- `npm test` 通过，44 files / 344 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Planning 由 planner/code-architect subagents 完成；主窗口选择更小的 tests-only completion reconcile failure audit parity slice。
+- Development 由 tdd-guide subagent 完成；结果为 GREEN-on-current-runtime，无需生产代码变更。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

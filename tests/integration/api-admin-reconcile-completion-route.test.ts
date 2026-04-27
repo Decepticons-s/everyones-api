@@ -221,7 +221,7 @@ const FORBIDDEN_SUCCESS_AUDIT_EXACT_VALUES = [
 ] as const
 
 type ServiceFailureRouteAuditMetadata = Readonly<{
-  result: 'failed' | 'failure'
+  result: 'failed'
   errorCode: typeof EXPECTED_SERVICE_FAILURE_ERROR_CODE
   targetConnectorSessionId?: string
 }>
@@ -420,7 +420,7 @@ const isServiceFailureRouteAuditEntry = (value: unknown): value is ServiceFailur
     return false
   }
 
-  const hasKnownResult = value.metadata.result === 'failed' || value.metadata.result === 'failure'
+  const hasKnownResult = value.metadata.result === 'failed'
   const hasKnownErrorCode = value.metadata.errorCode === EXPECTED_SERVICE_FAILURE_ERROR_CODE
 
   if (!hasKnownResult || !hasKnownErrorCode) {
@@ -844,6 +844,11 @@ describe('admin reconcile completion API route', () => {
       ),
     )
 
+    const poolEnd = vi.fn(async () => undefined)
+    mocks.createDatabasePool.mockReturnValue({
+      end: poolEnd,
+    })
+
     const stdoutWrite = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
     const request = new NextRequest('http://localhost/api/admin/supplier-connector-sessions/reconcile-completion', {
       method: 'POST',
@@ -880,10 +885,11 @@ describe('admin reconcile completion API route', () => {
         .map((callArgs) => callArgs.map((arg) => String(arg)).join(''))
         .join('')
 
-      const serviceFailureRouteAuditEntries = [
-        ...collectAuditEntriesByEventAndResult(stdoutOutput, EXPECTED_SERVICE_FAILURE_AUDIT_EVENT, 'failed'),
-        ...collectAuditEntriesByEventAndResult(stdoutOutput, EXPECTED_SERVICE_FAILURE_AUDIT_EVENT, 'failure'),
-      ]
+      const serviceFailureRouteAuditEntries = collectAuditEntriesByEventAndResult(
+        stdoutOutput,
+        EXPECTED_SERVICE_FAILURE_AUDIT_EVENT,
+        'failed',
+      )
 
       expect(serviceFailureRouteAuditEntries.length).toBeGreaterThan(0)
 
@@ -903,6 +909,7 @@ describe('admin reconcile completion API route', () => {
 
       expect(mocks.reconcileConnectionCompletionBySessionId).toHaveBeenCalledTimes(1)
       expect(mocks.reconcileConnectionCompletionBySessionId).toHaveBeenCalledWith({ connectorSessionId: '40000000-0000-0000-0000-000000000001' })
+      expect(poolEnd).toHaveBeenCalledTimes(1)
     } finally {
       stdoutWrite.mockRestore()
     }
