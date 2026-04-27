@@ -143,18 +143,20 @@ describe('CLIProxy sidecar connector', () => {
 
     type RefreshHealthRequest = Parameters<(typeof connector)['refreshHealth']>[0]
 
-    const refreshRequestWithExtras: RefreshHealthRequest & {
-      encryptedCredentialRef: string
-      bearerToken: string
-      accessToken: string
-    } = {
+    const refreshRequestWithExtras: Readonly<
+      RefreshHealthRequest & {
+        encryptedCredentialRef: string
+        bearerToken: string
+        accessToken: string
+      }
+    > = Object.freeze({
       supplierAccountId: 'supplier-account-1',
       connectorAccountRef: 'connector-account-1',
       provider: 'openai',
       encryptedCredentialRef: 'kms://credential-ref-should-not-send',
       bearerToken: 'request-bearer-should-not-send',
       accessToken: 'access-token-should-not-send',
-    }
+    })
 
     await connector.refreshHealth(refreshRequestWithExtras)
 
@@ -171,6 +173,14 @@ describe('CLIProxy sidecar connector', () => {
     expect(sentBody).not.toHaveProperty('encryptedCredentialRef')
     expect(sentBody).not.toHaveProperty('bearerToken')
     expect(sentBody).not.toHaveProperty('accessToken')
+    expect(refreshRequestWithExtras).toEqual({
+      supplierAccountId: 'supplier-account-1',
+      connectorAccountRef: 'connector-account-1',
+      provider: 'openai',
+      encryptedCredentialRef: 'kms://credential-ref-should-not-send',
+      bearerToken: 'request-bearer-should-not-send',
+      accessToken: 'access-token-should-not-send',
+    })
   })
 
   test('defaults refresh health supportedModels to a frozen empty array when omitted', async () => {
@@ -381,7 +391,7 @@ describe('CLIProxy sidecar connector', () => {
     })
   })
 
-  test('sends configured bearer token as an authorization header', async () => {
+  test('sends configured bearer token as an authorization header for startConnection', async () => {
     const fetchMock = vi.fn(async () =>
       createJsonResponse({
         authorizationUrl: 'https://connect.example.com/oauth/start?state=abc',
@@ -390,7 +400,7 @@ describe('CLIProxy sidecar connector', () => {
       }),
     )
     const connector = createCLIProxySidecarConnector({
-      config: Object.freeze({ ...sidecarConfig, bearerToken: 'sidecar-secret-token' }),
+      config: Object.freeze({ ...sidecarConfig, bearerToken: 'synthetic-sidecar-token-01' }),
       fetch: fetchMock,
     })
 
@@ -399,9 +409,35 @@ describe('CLIProxy sidecar connector', () => {
     expect(fetchMock).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({
-        headers: expect.objectContaining({ authorization: 'Bearer sidecar-secret-token' }),
+        headers: expect.objectContaining({
+          accept: 'application/json',
+          'content-type': 'application/json',
+          authorization: 'Bearer synthetic-sidecar-token-01',
+        }),
       }),
     )
+  })
+
+  test('does not send authorization header for startConnection when bearer token is missing', async () => {
+    const fetchMock = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>(async () =>
+      createJsonResponse({
+        authorizationUrl: 'https://connect.example.com/oauth/start?state=abc',
+        connectorSessionRef: 'sidecar-session-1',
+        expiresAt: '2099-01-01T00:15:00.000Z',
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
+
+    await connector.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })
+
+    const call = fetchMock.mock.calls[0]
+    expect(call).toBeDefined()
+    const [, init] = call
+    const headers = new Headers(init?.headers)
+
+    expect(headers.get('accept')).toBe('application/json')
+    expect(headers.get('content-type')).toBe('application/json')
+    expect(headers.get('authorization')).toBeNull()
   })
 
   test('completes a sidecar connection and normalizes the result shape', async () => {
@@ -447,7 +483,7 @@ describe('CLIProxy sidecar connector', () => {
       }),
     )
     const connector = createCLIProxySidecarConnector({
-      config: Object.freeze({ ...sidecarConfig, bearerToken: 'sidecar-secret-token' }),
+      config: Object.freeze({ ...sidecarConfig, bearerToken: 'synthetic-sidecar-token-02' }),
       fetch: fetchMock,
     })
 
@@ -456,9 +492,36 @@ describe('CLIProxy sidecar connector', () => {
     expect(fetchMock).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({
-        headers: expect.objectContaining({ authorization: 'Bearer sidecar-secret-token' }),
+        headers: expect.objectContaining({
+          accept: 'application/json',
+          'content-type': 'application/json',
+          authorization: 'Bearer synthetic-sidecar-token-02',
+        }),
       }),
     )
+  })
+
+  test('does not send authorization header for completion requests when bearer token is missing', async () => {
+    const fetchMock = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>(async () =>
+      createJsonResponse({
+        connectorAccountRef: 'sidecar-account-1',
+        encryptedCredentialRef: 'kms://credential-ref-1',
+        accountLabel: 'Production OpenAI',
+        connectedAt: '2026-04-25T00:00:00.000Z',
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
+
+    await connector.completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'sidecar-session-1' })
+
+    const call = fetchMock.mock.calls[0]
+    expect(call).toBeDefined()
+    const [, init] = call
+    const headers = new Headers(init?.headers)
+
+    expect(headers.get('accept')).toBe('application/json')
+    expect(headers.get('content-type')).toBe('application/json')
+    expect(headers.get('authorization')).toBeNull()
   })
 
   test('sends configured bearer token for refresh health requests', async () => {
@@ -473,7 +536,7 @@ describe('CLIProxy sidecar connector', () => {
       }),
     )
     const connector = createCLIProxySidecarConnector({
-      config: Object.freeze({ ...sidecarConfig, bearerToken: 'sidecar-secret-token' }),
+      config: Object.freeze({ ...sidecarConfig, bearerToken: 'synthetic-sidecar-token-03' }),
       fetch: fetchMock,
     })
 
@@ -482,9 +545,38 @@ describe('CLIProxy sidecar connector', () => {
     expect(fetchMock).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({
-        headers: expect.objectContaining({ authorization: 'Bearer sidecar-secret-token' }),
+        headers: expect.objectContaining({
+          accept: 'application/json',
+          'content-type': 'application/json',
+          authorization: 'Bearer synthetic-sidecar-token-03',
+        }),
       }),
     )
+  })
+
+  test('does not send authorization header for refresh health requests when bearer token is missing', async () => {
+    const fetchMock = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>(async () =>
+      createJsonResponse({
+        status: 'checked',
+        healthState: 'healthy',
+        supportedModels: ['gpt-5.5'],
+        checkedAt: '2026-04-25T00:01:00.000Z',
+        lastTokenRefreshAt: null,
+        cooldownUntil: null,
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
+
+    await connector.refreshHealth({ supplierAccountId: 'supplier-account-1', connectorAccountRef: 'connector-account-1', provider: 'openai' })
+
+    const call = fetchMock.mock.calls[0]
+    expect(call).toBeDefined()
+    const [, init] = call
+    const headers = new Headers(init?.headers)
+
+    expect(headers.get('accept')).toBe('application/json')
+    expect(headers.get('content-type')).toBe('application/json')
+    expect(headers.get('authorization')).toBeNull()
   })
 
   test('sends only approved completion request fields even when caller-owned request object includes extra fields', async () => {

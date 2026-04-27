@@ -3515,6 +3515,36 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 106. CLIProxy sidecar connector bearer header contract
+
+本轮 scope：
+
+- 文件：`tests/unit/cliproxy-sidecar-connector.test.ts`
+- 目标：加固 CLIProxy sidecar connector 的 bearer header contract 与 request body minimization/immutability。
+
+完成回报：
+
+- `startConnection`、`completeConnection`、`refreshHealth` 均新增 configured `bearerToken` 场景，确认发送 `Authorization: Bearer <token>` 且保留 JSON request headers。
+- 同三类操作新增 missing bearer token 场景，使用 `Headers` normalization 断言不发送 `authorization` header，避免 unsafe `HeadersInit` cast。
+- 强化 `refreshHealth` request safety：冻结 caller-owned request，确认只发送 approved body fields，且不 mutate caller-owned request。
+- Runtime 无需修改：现有 CLIProxy sidecar connector 已满足 bearer header 与 body minimization contract。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/api-admin-reconcile-completion-route.test.ts tests/unit/config.test.ts tests/unit/cliproxy-sidecar-connector.test.ts` 通过，3 files / 124 tests。
+- `npm test` 通过，47 files / 464 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 未观察到：现有 connector runtime 已满足 bearer header/body minimization contract；新增测试作为 regression guard。
+- Final TypeScript review 初次发现 `RequestInit.headers` unsafe cast HIGH；已由 subagent 改为 `new Headers(init?.headers)` + `headers.get(...)` 断言并重新验证。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
