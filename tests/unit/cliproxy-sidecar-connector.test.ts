@@ -112,6 +112,22 @@ describe('CLIProxy sidecar connector', () => {
     ).toThrow('cliproxy_sidecar_config_invalid')
   })
 
+  test.each([
+    ['zero', 0],
+    ['negative', -1],
+    ['non-integer', 1.5],
+    ['NaN', Number.NaN],
+    ['infinity', Number.POSITIVE_INFINITY],
+    ['exceeds platform timer max', 2_147_483_648],
+  ])('rejects direct sidecar config with invalid timeoutMs: %s', (_name, timeoutMs) => {
+    expect(() =>
+      createCLIProxySidecarConnector({
+        config: Object.freeze({ ...sidecarConfig, timeoutMs }),
+        fetch: vi.fn(),
+      }),
+    ).toThrow('cliproxy_sidecar_config_invalid')
+  })
+
   test('refreshes sidecar supplier health and normalizes the result shape', async () => {
     const fetchMock = vi.fn(async () =>
       createJsonResponse({

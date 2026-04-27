@@ -54,6 +54,7 @@ const completeBusinessFailureSchema = z.strictObject({
 })
 
 const maxResponseBodyBytes = 64 * 1024
+const maxPlatformTimeoutMs = 2_147_483_647
 const startPath = '/supplier-connections/start'
 const completePath = '/supplier-connections/complete'
 const refreshHealthPath = '/supplier-accounts/refresh-health'
@@ -309,10 +310,18 @@ function parseAuthorizationUrl(authorizationUrl: string): URL {
 function normalizeConfig(config: CLIProxySidecarConfig): CLIProxySidecarConfig {
   return Object.freeze({
     baseUrl: normalizeBaseUrl(config.baseUrl),
-    timeoutMs: config.timeoutMs,
+    timeoutMs: normalizeTimeoutMs(config.timeoutMs),
     authorizationUrlAllowlist: Object.freeze(config.authorizationUrlAllowlist.map((entry) => normalizeAllowlistEntry(entry))),
     ...(config.bearerToken ? { bearerToken: config.bearerToken } : {}),
   })
+}
+
+function normalizeTimeoutMs(timeoutMs: number): number {
+  if (!Number.isInteger(timeoutMs) || !Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > maxPlatformTimeoutMs) {
+    throw new Error('cliproxy_sidecar_config_invalid')
+  }
+
+  return timeoutMs
 }
 
 function normalizeBaseUrl(baseUrl: string): string {
