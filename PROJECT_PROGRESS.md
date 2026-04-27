@@ -723,13 +723,45 @@ Review/debug 结论：
 - TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready to commit。
 - Security review 对本切片通过，无 CRITICAL/HIGH，确认 tests-only change 无新 attack surface；指出 existing `next`/`postcss` moderate audit issue、`.claude/scheduled_tasks.lock` metadata、security lint plugin gap 均非本切片引入。
 
+### 17. Shared admin manual safe account response schema
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Behavior-preserving refactor plus direct tests。
+- 抽取 admin manual completion reconcile / health refresh handlers 重复的 safe supplier account response schema。
+- 新增 shared schema 直接单元测试，覆盖 safe account view、unexpected sensitive fields stripping 和 invalid shape rejection。
+- 不改 endpoint、route、auth model、handler request validation、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 新增 `src/modules/admin/admin-manual-safe-account-response.ts`。
+- 导出 `adminManualSafeSupplierAccountViewSchema`、`adminManualSafeSupplierAccountSuccessDataSchema` 和 `AdminManualSafeSupplierAccountSuccessData`。
+- `admin-manual-completion-reconcile-handler` 和 `admin-manual-health-refresh-handler` 改用 shared schema，移除重复 safe account schema 定义。
+- 新增 `tests/unit/admin-manual-safe-account-response.test.ts` 直接覆盖 shared redaction allowlist。
+
+验证：
+
+- RED：`npm test -- tests/unit/admin-manual-safe-account-response.test.ts` 先因 shared module 不存在失败。
+- Targeted tests：`npm test -- tests/unit/admin-manual-safe-account-response.test.ts tests/unit/admin-manual-completion-reconcile-handler.test.ts tests/unit/admin-manual-health-refresh-handler.test.ts` 通过，29 tests。
+- `npm test` 通过，36 files / 290 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready。
+- Security review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready。
+- TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
 
 建议优先级：
 
-1. 后续可做 admin manual trigger shared utilities consolidation，但需小心保持 endpoint 行为不变。
+1. 后续可继续做 admin manual trigger shared utilities consolidation，但需小心保持 endpoint 行为不变。
 2. 如果继续做其它 admin operation endpoint，需要先明确批准 scope。
 3. 暂不建议直接做 streaming；先补 supplier account 运维闭环和安全触发入口。
 
@@ -737,4 +769,4 @@ Deferred risks：
 
 - Admin manual trigger rate limiter 当前为 in-memory per-process，不是 distributed limiter；多实例部署或严格全局限流需要 Redis/shared limiter 或 gateway-level control。
 
-注意：`.gitignore` 仍有会话前既有工作区修改，`.claude/scheduled_tasks.lock` 未跟踪；二者都不属于已提交切片，后续提交前需继续排除。
+注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`package.json` autopilot scripts 和 `scripts/claude-autopilot-*`/`scripts/autopilot-bin/` 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。

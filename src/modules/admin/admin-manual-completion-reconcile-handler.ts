@@ -1,49 +1,16 @@
 import { z } from 'zod'
 import { NextResponse, type NextRequest } from 'next/server'
 
+import {
+  adminManualSafeSupplierAccountSuccessDataSchema,
+  type AdminManualSafeSupplierAccountSuccessData,
+} from '@/modules/admin/admin-manual-safe-account-response'
 import { verifyAdminRouteAuthorization } from '@/modules/admin/admin-route-guard'
-
-const supplierAccountStatuses = [
-  'pending_connection',
-  'connected',
-  'health_checking',
-  'active',
-  'cooldown',
-  'disabled',
-  'revoked',
-  'error',
-] as const
-
-const connectorHealthStates = ['unknown', 'healthy', 'degraded', 'unhealthy', 'cooldown'] as const
-
-const connectorTypes = ['cliproxy_sidecar'] as const
 
 const connectorSessionIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const requestBodySchema = z.strictObject({
   connectorSessionId: z.string().regex(connectorSessionIdPattern),
-})
-
-const safeSupplierAccountViewSchema = z.object({
-  id: z.string().min(1),
-  supplierUserId: z.string().min(1),
-  provider: z.literal('openai'),
-  accountLabel: z.string().min(1),
-  connectorType: z.enum(connectorTypes),
-  status: z.enum(supplierAccountStatuses),
-  healthState: z.enum(connectorHealthStates),
-  lastHealthCheckAt: z.string().datetime({ offset: true }).nullable(),
-  lastTokenRefreshAt: z.string().datetime({ offset: true }).nullable(),
-  cooldownUntil: z.string().datetime({ offset: true }).nullable(),
-  failureCountRecent: z.number().int(),
-  latencyEwmaMs: z.number().nullable(),
-  createdAt: z.string().datetime({ offset: true }),
-  updatedAt: z.string().datetime({ offset: true }),
-  disabledAt: z.string().datetime({ offset: true }).nullable(),
-})
-
-const safeSuccessDataSchema = z.object({
-  account: safeSupplierAccountViewSchema,
 })
 
 type ManualCompletionReconcileErrorCode =
@@ -54,7 +21,7 @@ type ManualCompletionReconcileErrorCode =
   | 'supplier_connector_session_not_found'
   | 'invalid_supplier_status_transition'
 
-type ManualCompletionReconcileSuccessData = z.infer<typeof safeSuccessDataSchema>
+type ManualCompletionReconcileSuccessData = AdminManualSafeSupplierAccountSuccessData
 
 type ManualCompletionReconcileSuccessResponse = Readonly<{
   success: true
@@ -144,7 +111,7 @@ export function createAdminManualCompletionReconcileHandler(dependencies: Manual
         connectorSessionId: requestBody.connectorSessionId,
       })
 
-      const safeData = safeSuccessDataSchema.parse(result)
+      const safeData = adminManualSafeSupplierAccountSuccessDataSchema.parse(result)
 
       await emitAuditEvent(dependencies, {
         action: 'admin_manual_completion_reconcile',
