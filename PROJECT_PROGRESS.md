@@ -501,7 +501,7 @@ Review/debug 结论：
 
 ### 10. Supplier/account operations test hardening
 
-状态：review 通过，待提交
+状态：已提交，commit `348a171 test: harden supplier operations invariants`
 
 批准 scope：
 
@@ -541,10 +541,9 @@ Review/debug 结论：
 
 建议优先级：
 
-1. 提交第 10 切片，排除 `.gitignore` 和 `.claude/scheduled_tasks.lock`。
-2. 后续可做 admin manual trigger shared utilities consolidation，但需小心保持 endpoint 行为不变。
-3. 如果继续做其它 admin operation endpoint，需要先明确批准 scope。
-4. 暂不建议直接做 streaming；先补 supplier account 运维闭环和安全触发入口。
+1. 后续可做 admin manual trigger shared utilities consolidation，但需小心保持 endpoint 行为不变。
+2. 如果继续做其它 admin operation endpoint，需要先明确批准 scope。
+3. 暂不建议直接做 streaming；先补 supplier account 运维闭环和安全触发入口。
 
 Deferred risks：
 
