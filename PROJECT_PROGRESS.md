@@ -2152,6 +2152,37 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 59. Mock connector completion idempotency contract coverage
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Supplier connector contract tests-only parity/safety coverage。
+- 覆盖 mock connector `completeConnection(...)` 在同一 supplier scope 下按 `connectorSessionRef` deterministic/idempotent，且 serialized contract output 不泄漏 secrets。
+- 保持 runtime source behavior、connector public API、endpoint behavior、schema/data migration、streaming runtime、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `tests/integration/supplier-connector-contract.test.ts`。
+- 新增 repeated `completeConnection(...)` contract test，限定 same `supplierUserId`、provider、`connectorSessionRef` scope。
+- 复用 `assertNoSerializedSecretLeak(...)` 检查 repeated completion aggregate serialization。
+- Review 曾指出跨 supplierUserId idempotency assertion 可能正常化 cross-tenant replay；已移除 cross-caller equality expectation。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/supplier-service.test.ts tests/integration/supplier-connector-contract.test.ts tests/unit/cliproxy-sidecar-connector.test.ts` 通过，99 tests。
+- `npm test` 通过，45 files / 379 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，主窗口统一验收。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

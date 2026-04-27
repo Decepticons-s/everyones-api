@@ -60,6 +60,27 @@ describe('mock supplier connector contract', () => {
     expect(repeatedCompletion).toEqual(firstCompletion)
   })
 
+  test('returns the same logical completion for repeated calls with the same supplier scope and serializes safely', async () => {
+    const connector = createMockSupplierConnector()
+    const connectorSessionRef = 'mock-session:idempotent-serialized-1'
+
+    const firstCompletion = await connector.completeConnection({
+      supplierUserId: 'supplier-1',
+      provider: 'openai',
+      connectorSessionRef,
+    })
+    const repeatedCompletion = await connector.completeConnection({
+      supplierUserId: 'supplier-1',
+      provider: 'openai',
+      connectorSessionRef,
+    })
+
+    expect(repeatedCompletion).toEqual(firstCompletion)
+
+    const serialized = JSON.stringify({ firstCompletion, repeatedCompletion })
+    assertNoSerializedSecretLeak(serialized)
+  })
+
   test('normalizes mocked streaming lifecycle events for request-attempt finalization', async () => {
     const connector = createMockSupplierConnector({
       streamEvents: [
