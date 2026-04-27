@@ -235,6 +235,55 @@ describe('CLIProxy sidecar connector', () => {
       expect(result.safeMessage).toContain('token=[redacted]')
       expect(result.safeMessage).not.toContain('abc123')
     })
+
+    test('omits safeMessage when sidecar returns whitespace-only message', async () => {
+      const fetchMock = vi.fn(async () =>
+        createJsonResponse({
+          status: 'checked',
+          healthState: 'healthy',
+          supportedModels: ['gpt-5.5'],
+          checkedAt: '2026-04-25T00:01:00.000Z',
+          lastTokenRefreshAt: null,
+          cooldownUntil: null,
+          safeMessage: '   \n\t   ',
+        }),
+      )
+      const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
+
+      const result = await connector.refreshHealth({ supplierAccountId: 'supplier-account-1', connectorAccountRef: 'connector-account-1', provider: 'openai' })
+
+      expect(result.status).toBe('checked')
+      if (result.status !== 'checked') {
+        throw new Error('Expected checked refresh health result')
+      }
+
+      expect(result).not.toHaveProperty('safeMessage')
+    })
+
+    test('trims surrounding whitespace from scrubbed safeMessage and keeps redaction', async () => {
+      const fetchMock = vi.fn(async () =>
+        createJsonResponse({
+          status: 'checked',
+          healthState: 'degraded',
+          supportedModels: ['gpt-5.5'],
+          checkedAt: '2026-04-25T00:01:00.000Z',
+          lastTokenRefreshAt: null,
+          cooldownUntil: null,
+          safeMessage: '   token=abc123   ',
+        }),
+      )
+      const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
+
+      const result = await connector.refreshHealth({ supplierAccountId: 'supplier-account-1', connectorAccountRef: 'connector-account-1', provider: 'openai' })
+
+      expect(result.status).toBe('checked')
+      if (result.status !== 'checked') {
+        throw new Error('Expected checked refresh health result')
+      }
+
+      expect(result.safeMessage).toBe('token=[redacted]')
+      expect(result.safeMessage).not.toContain('abc123')
+    })
   })
 
   test('sends only approved refresh health request fields even when extra fields are supplied', async () => {

@@ -4021,18 +4021,37 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 123. CLIProxy sidecar whitespace safeMessage normalization
+
+本轮 scope：
+
+- 文件：`src/modules/connector/cliproxy-sidecar-connector.ts`
+- 文件：`tests/unit/cliproxy-sidecar-connector.test.ts`
+- 目标：让 CLIProxy sidecar `refreshHealth(...)` 对 whitespace-only 或带外围空白的 `safeMessage` 做一致 normalization。
+
+完成回报：
+
+- `refreshHealth(...)` 现在对 sidecar `safeMessage` 先执行 `scrubSafeConnectorMessage(...)`，再 `trim()`。
+- Whitespace-only `safeMessage` 不再出现在 connector output 中。
+- 带外围空白且包含 token-like 内容的 `safeMessage` 会保留 redaction 后的 trimmed message。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/config.test.ts tests/unit/connector-boundary.test.ts` 通过，3 files / 152 tests。
+- `npm test` 通过，47 files / 519 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：whitespace-only `safeMessage` 初次未 omit，scrubbed message 初次未 trim。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-选择下一个 supplier/account operations slice。
-
-建议优先级：
-
-1. 继续按 manager-only 流程选择下一个最小 supplier connector / supplier account operations 小切片；如可安全并行，优先 parallel dev fan-out。
-2. 优先 security/consistency、adapter parity/test coverage、API contract/docs alignment；如果涉及 public/admin endpoint 权限边界或 schema/data migration，需要先暂停确认。
-3. 暂不建议直接做 streaming runtime；先补 supplier account 运维闭环和安全触发入口。
-
-Deferred risks：
-
-- Admin manual trigger rate limiter 当前为 in-memory per-process，不是 distributed limiter；多实例部署或严格全局限流需要 Redis/shared limiter 或 gateway-level control。
+继续串行提交本轮已验证 slices：authorization allowlist default-port canonicalization，然后 connector boundary non-plain object fail-closed。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。

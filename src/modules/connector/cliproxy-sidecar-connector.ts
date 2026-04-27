@@ -181,6 +181,7 @@ async function refreshHealth(
 
     const body = await readBoundedResponseBody(response)
     const parsedBody = refreshHealthResponseSchema.parse(JSON.parse(body))
+    const normalizedSafeMessage = parsedBody.safeMessage ? scrubSafeConnectorMessage(parsedBody.safeMessage).trim() : ''
 
     return Object.freeze({
       status: 'checked' as const,
@@ -189,7 +190,7 @@ async function refreshHealth(
       checkedAt: parsedBody.checkedAt,
       lastTokenRefreshAt: parsedBody.lastTokenRefreshAt,
       cooldownUntil: parsedBody.cooldownUntil,
-      ...(parsedBody.safeMessage ? { safeMessage: scrubSafeConnectorMessage(parsedBody.safeMessage) } : {}),
+      ...(normalizedSafeMessage ? { safeMessage: normalizedSafeMessage } : {}),
     })
   } catch {
     throw new Error('cliproxy_sidecar_refresh_health_failed')
