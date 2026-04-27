@@ -99,14 +99,30 @@ function findKnownErrorMessage(error: unknown, knownMessages: readonly string[])
     }
 
     if (currentError instanceof AggregateError) {
-      const nestedErrors = Array.from(currentError.errors)
+      const nestedErrors = readAggregateErrorsSafely(currentError)
       queuedErrors.push(...nestedErrors)
     }
 
-    queuedErrors.push(currentError.cause)
+    queuedErrors.push(readCauseSafely(currentError))
   }
 
   return null
+}
+
+function readAggregateErrorsSafely(error: AggregateError): unknown[] {
+  try {
+    return Array.from(error.errors)
+  } catch {
+    return []
+  }
+}
+
+function readCauseSafely(error: Error): unknown {
+  try {
+    return error.cause
+  } catch {
+    return undefined
+  }
 }
 
 function createMappedServiceError<ErrorCode extends string>(

@@ -105,9 +105,9 @@ describe('admin manual service error mapping', () => {
   })
 
   test('maps unknown raw and token-like inputs to generic connector operation failures across Error shapes', () => {
-    const unknownError = new Error('sidecar response body: {"token":"sk-live-secret"}')
+    const unknownError = new Error('sidecar response body: {"token":"synthetic-test-token-live-sentinel"}')
     const unknownCauseError = new Error('top-level unknown', {
-      cause: new Error('Bearer sk-prod-secret leaked from supplier'),
+      cause: new Error('Bearer synthetic-test-token-prod-sentinel leaked from supplier'),
     })
     const unknownAggregateError = new AggregateError([
       new Error('x-api-key=super-secret'),
@@ -202,6 +202,52 @@ describe('admin manual service error mapping', () => {
       error: 'supplier_account_not_found',
     })
   }, 200)
+
+  test('falls back safely when AggregateError internals throw while traversing nested failures', () => {
+    const aggregateError = new AggregateError([new Error('supplier_account_not_found')], 'wrapper')
+
+    Object.defineProperty(aggregateError, 'errors', {
+      get() {
+        throw new Error('connector token leaked while reading errors')
+      },
+      configurable: true,
+    })
+
+    expect(() => mapAdminManualCompletionReconcileServiceError(aggregateError)).not.toThrow()
+    expect(() => mapAdminManualHealthRefreshServiceError(aggregateError)).not.toThrow()
+
+    expect(mapAdminManualCompletionReconcileServiceError(aggregateError)).toEqual({
+      status: 502,
+      error: 'supplier_connector_operation_failed',
+    })
+    expect(mapAdminManualHealthRefreshServiceError(aggregateError)).toEqual({
+      status: 502,
+      error: 'supplier_connector_operation_failed',
+    })
+  })
+
+  test('falls back safely when nested cause access throws', () => {
+    const rootError = new Error('unknown wrapper')
+
+    Object.defineProperty(rootError, 'cause', {
+      get() {
+        throw new Error('credentials=secret should not leak')
+      },
+      configurable: true,
+    })
+
+    expect(() => mapAdminManualCompletionReconcileServiceError(rootError)).not.toThrow()
+    expect(() => mapAdminManualHealthRefreshServiceError(rootError)).not.toThrow()
+
+    expect(mapAdminManualCompletionReconcileServiceError(rootError)).toEqual({
+      status: 502,
+      error: 'supplier_connector_operation_failed',
+    })
+    expect(mapAdminManualHealthRefreshServiceError(rootError)).toEqual({
+      status: 502,
+      error: 'supplier_connector_operation_failed',
+    })
+  })
 
   test('returns frozen mapping results', () => {
     expect(Object.isFrozen(mapAdminManualCompletionReconcileServiceError(new Error('raw sidecar body')))).toBe(true)

@@ -3055,6 +3055,52 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 88. Admin manual service error mapping safe traversal
+
+本轮 scope：
+
+- 文件：`src/modules/admin/admin-manual-service-error-mapping.ts`
+- 文件：`tests/unit/admin-manual-service-error-mapping.test.ts`
+- 目标：加固 admin manual service error mapping 对 nested `cause` / `AggregateError.errors` 的安全遍历，避免 hostile accessors 中断 mapping 或泄漏 connector internals。
+
+完成回报：
+
+- 新增 `AggregateError.errors` getter throwing 覆盖，断言 completion reconcile 与 health refresh error mapping 均不 throw。
+- 新增 nested `cause` getter throwing 覆盖，断言 mapper 返回 generic `supplier_connector_operation_failed` fallback。
+- Runtime 增加 safe readers：读取 `AggregateError.errors` 与 `Error.cause` 时 fail closed，无法读取时跳过 nested traversal。
+- 替换 provider-like token fixtures 为 synthetic sentinel，降低 secret-scanner/DLP 噪音。
+
+### 89. CLIProxy adapter empty/null/malformed body contract parity
+
+本轮 scope：
+
+- 文件：`tests/unit/cliproxy-sidecar-connector.test.ts`
+- 目标：补齐 CLIProxy sidecar adapter 对 empty/null/malformed response bodies 的 fail-closed contract parity 覆盖。
+
+完成回报：
+
+- 新增 completion business failure empty body / null body / malformed payload 覆盖，断言 classify 为 `ConnectorCompletionUnknownError`。
+- 扩展 `startConnection(...)` 2xx malformed response table，覆盖 empty 与 null body fail-closed。
+- 扩展 `refreshHealth(...)` 2xx malformed response table，覆盖 empty 与 null body fail-closed。
+- Runtime 无需修改：现有 CLIProxy adapter 已满足新增 contract parity tests。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/admin-manual-service-error-mapping.test.ts tests/unit/cliproxy-sidecar-connector.test.ts` 通过，2 files / 90 tests。
+- `npm test` 通过，47 files / 435 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮为 manager-only parallel fan-out；两个 slices 由 dev/TDD subagents 完成，主窗口统一验收。
+- Admin error mapping slice 观察到 RED before GREEN：throwing `errors` / `cause` accessors 初始会中断 traversal，safe readers 修复后通过。
+- CLIProxy adapter slice 未观察到 RED：现有 adapter 已满足 empty/null/malformed body fail-closed contract。
+- 初轮 security review MEDIUM：测试中存在 provider-like `sk-live` / `sk-prod` fixture；已由 subagent 替换为 synthetic sentinel 并复审通过。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
