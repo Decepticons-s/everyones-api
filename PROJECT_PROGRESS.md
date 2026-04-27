@@ -2669,6 +2669,37 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 75. Mock supplier connector account-operation request immutability coverage
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Mock supplier connector tests-only account-operation caller-owned request immutability coverage。
+- 覆盖 `startConnection(...)`、`completeConnection(...)`、`refreshHealth(...)` 不 mutate caller-owned request objects，同时继续验证 repeated outputs fresh/frozen。
+- 保持 runtime source behavior、connector public API、endpoint behavior、endpoint permission boundary、schema/data migration、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `tests/unit/mock-supplier-connector.test.ts`。
+- 将 repeated account operations test 扩展为 request immutability assertion：调用前 snapshot request objects，调用后断言 request objects 未变化。
+- 保留既有 fresh object / frozen output / supportedModels frozen and distinct assertions。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/supplier-service.test.ts tests/unit/mock-supplier-connector.test.ts` 通过，110 tests。
+- `npm test` 通过，46 files / 405 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，主窗口统一验收。
+- RED before GREEN 未观察到：新增/强化测试首次通过，说明现有 mock account operations 不 mutate caller-owned requests。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

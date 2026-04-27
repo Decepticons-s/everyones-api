@@ -121,20 +121,24 @@ describe('createMockSupplierConnector account-operation parity', () => {
     expect(Object.isFrozen(emittedEvents[0])).toBe(true)
   })
 
-  test('returns new immutable objects for repeated account operations', async () => {
+  test('returns fresh frozen outputs and does not mutate caller-owned account-operation requests', async () => {
     // Arrange
     const connector = createMockSupplierConnector({ connectionNonce: 'nonce-repeat' })
-    const startRequest = Object.freeze({ supplierUserId: 'supplier-user-1', provider: 'openai' as const })
-    const completeRequest = Object.freeze({
+    const startRequest = { supplierUserId: 'supplier-user-1', provider: 'openai' as const }
+    const completeRequest = {
       supplierUserId: 'supplier-user-1',
       provider: 'openai' as const,
       connectorSessionRef: 'session-repeat',
-    })
-    const healthRequest = Object.freeze({
+    }
+    const healthRequest = {
       supplierAccountId: 'supplier-account-1',
       connectorAccountRef: 'connector-account-1',
       provider: 'openai' as const,
-    })
+    }
+
+    const startRequestBefore = { ...startRequest }
+    const completeRequestBefore = { ...completeRequest }
+    const healthRequestBefore = { ...healthRequest }
 
     // Act
     const firstStart = await connector.startConnection(startRequest)
@@ -145,6 +149,10 @@ describe('createMockSupplierConnector account-operation parity', () => {
     const secondHealth = await connector.refreshHealth(healthRequest)
 
     // Assert
+    expect(startRequest).toEqual(startRequestBefore)
+    expect(completeRequest).toEqual(completeRequestBefore)
+    expect(healthRequest).toEqual(healthRequestBefore)
+
     expect(firstStart).toEqual(secondStart)
     expect(firstStart).not.toBe(secondStart)
     expect(Object.isFrozen(firstStart)).toBe(true)
