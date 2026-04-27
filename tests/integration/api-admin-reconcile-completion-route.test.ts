@@ -304,6 +304,22 @@ const hasExactKeys = (value: Record<string, unknown>, requiredKeys: readonly str
   return requiredKeys.every((requiredKey) => Object.prototype.hasOwnProperty.call(value, requiredKey))
 }
 
+const assertStdoutOutputIsSanitized = (
+  stdoutOutput: string,
+  forbiddenSubstrings: readonly string[],
+  forbiddenExactValues: readonly string[] = [],
+): void => {
+  for (const exactValue of forbiddenExactValues) {
+    expect(stdoutOutput).not.toContain(exactValue)
+  }
+
+  const lowerCasedStdoutOutput = stdoutOutput.toLowerCase()
+
+  for (const forbiddenSubstring of forbiddenSubstrings) {
+    expect(lowerCasedStdoutOutput).not.toContain(forbiddenSubstring.toLowerCase())
+  }
+}
+
 const isUnauthorizedRouteAuditEntry = (value: unknown): value is UnauthorizedRouteAuditEntry => {
   if (!isObjectRecord(value) || !hasRequiredKeys(value, REQUIRED_ROUTE_AUDIT_ENTRY_KEYS)) {
     return false
@@ -531,6 +547,7 @@ describe('admin reconcile completion API route', () => {
       expect(safeUnauthorizedRouteAuditEntries).toHaveLength(unauthorizedRouteAuditEntries.length)
       expect(safeUnauthorizedRouteAuditEntries.some(isExpectedUnauthorizedRouteAuditEntry)).toBe(true)
       assertEntriesDoNotContainSubstrings(safeUnauthorizedRouteAuditEntries, FORBIDDEN_UNAUTHORIZED_AUDIT_SUBSTRINGS)
+      assertStdoutOutputIsSanitized(stdoutOutput, FORBIDDEN_UNAUTHORIZED_AUDIT_SUBSTRINGS, ['expected-token'])
 
       expect(mocks.createDatabasePool).not.toHaveBeenCalled()
       expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
@@ -575,6 +592,7 @@ describe('admin reconcile completion API route', () => {
       expect(safeUnauthorizedRouteAuditEntries).toHaveLength(unauthorizedRouteAuditEntries.length)
       expect(safeUnauthorizedRouteAuditEntries.some(isExpectedUnauthorizedRouteAuditEntry)).toBe(true)
       assertEntriesDoNotContainSubstrings(safeUnauthorizedRouteAuditEntries, FORBIDDEN_UNAUTHORIZED_AUDIT_SUBSTRINGS)
+      assertStdoutOutputIsSanitized(stdoutOutput, FORBIDDEN_UNAUTHORIZED_AUDIT_SUBSTRINGS, ['expected-token'])
 
       expect(mocks.createDatabasePool).not.toHaveBeenCalled()
       expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
@@ -672,6 +690,11 @@ describe('admin reconcile completion API route', () => {
       expect(safeInvalidRequestRouteAuditEntries).toHaveLength(invalidRequestRouteAuditEntries.length)
       assertEntriesDoNotContainSubstrings(safeInvalidRequestRouteAuditEntries, FORBIDDEN_INVALID_REQUEST_AUDIT_SUBSTRINGS)
       assertEntriesDoNotContainExactValues(safeInvalidRequestRouteAuditEntries, FORBIDDEN_INVALID_REQUEST_AUDIT_EXACT_VALUES)
+      assertStdoutOutputIsSanitized(
+        stdoutOutput,
+        FORBIDDEN_INVALID_REQUEST_AUDIT_SUBSTRINGS,
+        FORBIDDEN_INVALID_REQUEST_AUDIT_EXACT_VALUES,
+      )
 
       expect(mocks.createDatabasePool).not.toHaveBeenCalled()
       expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
@@ -771,6 +794,7 @@ describe('admin reconcile completion API route', () => {
       const safeRateLimitedRouteAuditEntries = rateLimitedRouteAuditEntries.filter(isRateLimitedRouteAuditEntry)
       expect(safeRateLimitedRouteAuditEntries).toHaveLength(rateLimitedRouteAuditEntries.length)
       assertEntriesDoNotContainSubstrings(safeRateLimitedRouteAuditEntries, FORBIDDEN_RATE_LIMITED_AUDIT_SUBSTRINGS)
+      assertStdoutOutputIsSanitized(stdoutOutput, FORBIDDEN_RATE_LIMITED_AUDIT_SUBSTRINGS, ['expected-token'])
 
       expect(mocks.createDatabasePool).not.toHaveBeenCalled()
       expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
@@ -910,14 +934,11 @@ describe('admin reconcile completion API route', () => {
       assertEntriesDoNotContainSubstrings(safeServiceFailureRouteAuditEntries, FORBIDDEN_SERVICE_FAILURE_AUDIT_SUBSTRINGS)
       assertEntriesDoNotContainExactValues(safeServiceFailureRouteAuditEntries, FORBIDDEN_SERVICE_FAILURE_AUDIT_EXACT_VALUES)
 
-      for (const exactValue of FORBIDDEN_SERVICE_FAILURE_AUDIT_EXACT_VALUES) {
-        expect(stdoutOutput).not.toContain(exactValue)
-      }
-
-      const lowerCasedStdoutOutput = stdoutOutput.toLowerCase()
-      for (const forbiddenSubstring of FORBIDDEN_SERVICE_FAILURE_AUDIT_SUBSTRINGS) {
-        expect(lowerCasedStdoutOutput).not.toContain(forbiddenSubstring)
-      }
+      assertStdoutOutputIsSanitized(
+        stdoutOutput,
+        FORBIDDEN_SERVICE_FAILURE_AUDIT_SUBSTRINGS,
+        FORBIDDEN_SERVICE_FAILURE_AUDIT_EXACT_VALUES,
+      )
 
       expect(mocks.reconcileConnectionCompletionBySessionId).toHaveBeenCalledTimes(1)
       expect(mocks.reconcileConnectionCompletionBySessionId).toHaveBeenCalledWith({ connectorSessionId: '40000000-0000-0000-0000-000000000001' })
@@ -1038,6 +1059,16 @@ describe('admin reconcile completion API route', () => {
         },
         error: null,
       })
+      expect(isObjectRecord(body)).toBe(true)
+      if (!isObjectRecord(body)) {
+        throw new Error('Expected route response body to be an object record')
+      }
+      expect(hasExactKeys(body, ['success', 'data', 'error'])).toBe(true)
+      expect(isObjectRecord(body.data)).toBe(true)
+      if (!isObjectRecord(body.data)) {
+        throw new Error('Expected route response data to be an object record')
+      }
+      expect(hasExactKeys(body.data, ['account'])).toBe(true)
 
       const serialized = JSON.stringify(body)
       expect(serialized).not.toContain('connectorAccountRef')
@@ -1064,14 +1095,7 @@ describe('admin reconcile completion API route', () => {
       })
       expect(matchingSuccessEntries.length).toBeGreaterThan(0)
 
-      for (const exactValue of FORBIDDEN_SUCCESS_AUDIT_EXACT_VALUES) {
-        expect(stdoutOutput).not.toContain(exactValue)
-      }
-
-      const lowerCasedStdoutOutput = stdoutOutput.toLowerCase()
-      for (const forbiddenSubstring of FORBIDDEN_SUCCESS_AUDIT_SUBSTRINGS) {
-        expect(lowerCasedStdoutOutput).not.toContain(forbiddenSubstring)
-      }
+      assertStdoutOutputIsSanitized(stdoutOutput, FORBIDDEN_SUCCESS_AUDIT_SUBSTRINGS, FORBIDDEN_SUCCESS_AUDIT_EXACT_VALUES)
 
       expect(mocks.createDatabasePool).toHaveBeenCalledTimes(1)
       expect(mocks.withDatabaseClient).toHaveBeenCalledTimes(1)

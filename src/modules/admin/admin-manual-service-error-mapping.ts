@@ -20,6 +20,7 @@ export function mapAdminManualCompletionReconcileServiceError(
     'supplier_connector_session_not_found',
     'invalid_supplier_status_transition',
     'supplier_connector_operation_failed',
+    'supplier_cleanup_operation_failed',
   ])
 
   if (matchedMessage === 'supplier_connector_session_not_found') {
@@ -44,6 +45,7 @@ export function mapAdminManualHealthRefreshServiceError(
     'supplier_account_not_found',
     'invalid_supplier_status_transition',
     'supplier_connector_operation_failed',
+    'supplier_cleanup_operation_failed',
   ])
 
   if (matchedMessage === 'supplier_account_not_found') {
@@ -68,7 +70,7 @@ function mapSharedAdminManualServiceError(
     return createMappedServiceError(409, 'invalid_supplier_status_transition')
   }
 
-  if (message === 'supplier_connector_operation_failed') {
+  if (message === 'supplier_connector_operation_failed' || message === 'supplier_cleanup_operation_failed') {
     return createMappedServiceError(502, 'supplier_connector_operation_failed')
   }
 

@@ -3233,6 +3233,53 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 96. Admin reconcile-completion success envelope and stdout sanitization guard
+
+本轮 scope：
+
+- 文件：`tests/integration/api-admin-reconcile-completion-route.test.ts`
+- 目标：加固 admin reconcile-completion success response contract 与 audit redaction 测试，避免额外 envelope keys 或非 audit-entry stdout 泄露造成 false confidence。
+
+完成回报：
+
+- Success route test 现在断言 root keys 精确为 `success` / `data` / `error`，并断言 nested `data` keys 精确为 `account`。
+- 新增 `assertStdoutOutputIsSanitized(...)` helper，统一断言完整 captured stdout 不包含 forbidden substrings / exact values。
+- 将完整 stdout sanitization 覆盖应用到 unauthorized、missing token env、invalid request、rate-limited、service failure、success audit 场景。
+- 修复 security review MEDIUM：不再只检查 filtered audit entries，避免其它 stdout 行泄露敏感值时测试仍通过。
+- Runtime 无需修改：现有 route response 与 audit logging 已满足加固后的安全 contract。
+
+### 97. Admin manual service-error cleanup mapping parity
+
+本轮 scope：
+
+- 文件：`src/modules/admin/admin-manual-service-error-mapping.ts`
+- 文件：`tests/unit/admin-manual-service-error-mapping.test.ts`
+- 目标：确保 `supplier_cleanup_operation_failed` 在 admin manual completion reconcile / health refresh error mapping 中保持 safe generic 502 contract。
+
+完成回报：
+
+- `supplier_cleanup_operation_failed` 现在纳入 completion reconcile 与 health refresh known-message traversal。
+- 该错误统一映射为 `{ status: 502, error: 'supplier_connector_operation_failed' }`，避免向 admin API response 暴露 cleanup 内部细节。
+- 新增 top-level cleanup failure 覆盖，确认其优先于 nested known causes 映射为 generic 502。
+- 新增 nested `AggregateError` tree 覆盖，确认深层 cleanup failure 也映射为 generic 502。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/api-admin-reconcile-completion-route.test.ts tests/unit/admin-manual-service-error-mapping.test.ts` 通过，2 files / 29 tests。
+- `npm test` 通过，47 files / 449 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮为 manager-only parallel fan-out；两个 slices 由 dev/TDD subagents 完成，security MEDIUM 修复也由 subagent 完成，主窗口统一验收。
+- Reconcile success envelope slice 未观察到 RED：现有 runtime 已满足 exact-shape contract；测试加固为 regression guard。
+- Cleanup mapping slice 观察到 RED before GREEN：top-level cleanup failure 初始会被 nested known cause 覆盖，加入 cleanup mapping 后通过。
+- 初轮 security review MEDIUM（只检查 filtered audit entries、未检查完整 stdout）已由 subagent 修复，并经 targeted/full/typecheck/lint 与最终复审确认关闭。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

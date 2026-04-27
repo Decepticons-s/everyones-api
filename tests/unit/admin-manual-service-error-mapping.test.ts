@@ -42,6 +42,44 @@ describe('admin manual service error mapping', () => {
     })
   })
 
+  test('maps supplier cleanup operation failures to the same generic 502 contract when present at top-level with nested known causes', () => {
+    const completionError = new Error('supplier_cleanup_operation_failed', {
+      cause: new Error('supplier_connector_session_not_found'),
+    })
+    const healthError = new Error('supplier_cleanup_operation_failed', {
+      cause: new Error('supplier_account_not_found'),
+    })
+
+    expect(mapAdminManualCompletionReconcileServiceError(completionError)).toEqual({
+      status: 502,
+      error: 'supplier_connector_operation_failed',
+    })
+    expect(mapAdminManualHealthRefreshServiceError(healthError)).toEqual({
+      status: 502,
+      error: 'supplier_connector_operation_failed',
+    })
+  })
+
+  test('maps nested supplier cleanup operation failures from AggregateError trees to the same generic 502 contract', () => {
+    const completionError = new AggregateError([
+      new Error('raw sidecar body'),
+      new AggregateError([new Error('supplier_cleanup_operation_failed')]),
+    ])
+    const healthError = new AggregateError([
+      new Error('raw sidecar body'),
+      new AggregateError([new Error('supplier_cleanup_operation_failed')]),
+    ])
+
+    expect(mapAdminManualCompletionReconcileServiceError(completionError)).toEqual({
+      status: 502,
+      error: 'supplier_connector_operation_failed',
+    })
+    expect(mapAdminManualHealthRefreshServiceError(healthError)).toEqual({
+      status: 502,
+      error: 'supplier_connector_operation_failed',
+    })
+  })
+
   test('maps AggregateError inner known errors for completion reconcile', () => {
     const aggregateError = new AggregateError([
       new Error('raw sidecar body'),
