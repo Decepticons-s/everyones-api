@@ -1782,6 +1782,39 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 47. Admin health refresh missing auth rate limiter short-circuit test
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Tests-only hardening。
+- 加强 admin manual health refresh handler 在 missing authorization path 的 short-circuit 覆盖。
+- 保持现有 handler behavior、endpoint behavior、response contract 和 runtime code 不变。
+- 不改 production code、endpoint、route URL、auth model、rate-limit thresholds/keys/semantics、audit implementation、service call、request/response schema、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 更新 `tests/unit/admin-manual-health-refresh-handler.test.ts`。
+- 新增 `does not invoke rate limiter when authorization is missing`。
+- 断言 missing auth 返回 401 unauthorized envelope。
+- 断言 missing auth 不调用 `shouldAllowManualHealthRefreshRequest(...)`，且不调用 `refreshHealthByAccountId(...)`。
+- 本切片未修改 runtime code。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/admin-manual-health-refresh-handler.test.ts` 通过，17 tests。
+- `npm test` 通过，45 files / 355 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，baseline targeted tests 16/16，通过后新增测试为 GREEN-on-current-runtime。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

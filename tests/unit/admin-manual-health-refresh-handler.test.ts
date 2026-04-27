@@ -84,6 +84,24 @@ describe('admin manual health refresh handler', () => {
     )
   })
 
+  test('does not invoke rate limiter when authorization is missing', async () => {
+    const refreshHealthByAccountId = vi.fn()
+    const shouldAllowManualHealthRefreshRequest = vi.fn().mockResolvedValue(true)
+    const handler = createAdminManualHealthRefreshHandler({
+      adminTriggerToken: 'expected-token',
+      refreshHealthByAccountId,
+      shouldAllowManualHealthRefreshRequest,
+    })
+
+    const response = await handler(createRequest(JSON.stringify({ supplierAccountId: '40000000-0000-0000-0000-000000000001' })))
+    const body = await response.json()
+
+    expect(response.status).toBe(401)
+    expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
+    expect(shouldAllowManualHealthRefreshRequest).not.toHaveBeenCalled()
+    expect(refreshHealthByAccountId).not.toHaveBeenCalled()
+  })
+
   test('returns invalid_request and does not call supplier service when body is malformed JSON', async () => {
     const refreshHealthByAccountId = vi.fn()
     const handler = createAdminManualHealthRefreshHandler({
