@@ -1357,6 +1357,42 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 35. Admin health refresh invalid-request audit schema test
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Tests-only hardening。
+- 对齐 `POST /api/admin/supplier-accounts/refresh-health` authorized `invalid_request` denial path 与 completion reconcile route 的 audit schema / sanitization / no-allocation 覆盖。
+- 复用 test-only audit helper，保持现有 endpoint behavior、response contract 和 runtime code 不变。
+- 不改 production code、endpoint、route URL、auth model、rate-limit thresholds/keys/semantics、audit implementation、service call、request/response schema、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 更新 `tests/integration/api-admin-refresh-health-route.test.ts`。
+- Unknown body keys 的 `invalid_request` test 现在捕获 denied request stdout，要求 matching `admin_manual_health_refresh` audit entries 存在、strict exact-key entry/metadata shape、`level: warn`、`timestamp` string、metadata `result/errorCode: invalid_request`，并允许当前 contract 下 canonical UUID-like `targetSupplierAccountId`。
+- 对 matching invalid_request audit entries 执行 forbidden substring 检查，并额外断言不包含诱饵敏感值 `sensitive-ref`、`sensitive-credential`、`expected-token`。
+- Denied request 断言不创建 DB pool/client、不创建 unavailable/CLIProxy connector、不调用 `refreshHealthByAccountId(...)`。
+- Unauthorized/rate_limited audit helper usage 也迁移到 shared test helper，但保留 strict exact-key audit shape。
+- 本切片未修改 runtime code。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/api-admin-refresh-health-route.test.ts` 通过，7 tests。
+- `npm test` 通过，43 files / 335 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Planning 由 planner/code-architect subagents 完成；主窗口选择 tests-only health refresh invalid_request audit/no-allocation parity slice。
+- Development 和 review-finding fix 由 subagents 完成；主窗口仅做 manager/orchestrator 验收。
+- Initial code review 发现 MEDIUM：audit-entry shape guard 从 exact-key 被放宽为 required-key。已恢复 health route denial audit strict exact-key validation。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
