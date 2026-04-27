@@ -1469,6 +1469,44 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 38. Admin completion reconcile success audit schema test
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Tests-only hardening。
+- 加强 `POST /api/admin/supplier-connector-sessions/reconcile-completion` successful authorized path 的 audit schema、sanitization、single service-call 和 resource cleanup 覆盖。
+- 保持现有 endpoint behavior、response contract 和 runtime code 不变。
+- 不改 production code、endpoint、route URL、auth model、rate-limit thresholds/keys/semantics、audit implementation、service call、request/response schema、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 更新 `tests/integration/api-admin-reconcile-completion-route.test.ts`。
+- Existing success test 现在捕获 stdout，要求 matching `admin_manual_completion_reconcile` `succeeded` audit entries 存在。
+- Success audit entry 使用 strict exact-key allowlist：top-level keys 为 `level/event/metadata/timestamp`，metadata keys 只能是 `result/targetConnectorSessionId`，不允许 success audit 携带 `errorCode`。
+- 断言 `level: info`、`timestamp` string、`metadata.result: succeeded`、`targetConnectorSessionId` 为 canonical UUID-like 且包含当前请求 id。
+- 对 matching audit entries 和 full captured stdout 执行 forbidden substring / exact sensitive value 检查，覆盖 auth/token/api-key/secret/password/session/cookie/connector/credential/stack/cause/request-body 变体，但允许目标 session id。
+- 断言 success path 只调用一次 `reconcileConnectionCompletionBySessionId(...)`，且参数只包含 internal `connectorSessionId`。
+- 断言 route success path 创建一次 DB pool/client 和 unavailable connector、不创建 CLIProxy connector，并调用 `pool.end()` 一次释放资源。
+- 本切片未修改 runtime code。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/api-admin-reconcile-completion-route.test.ts` 通过，11 tests。
+- `npm test` 通过，43 files / 337 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Planning 由 planner/code-architect subagents 完成；主窗口选择 tests-only completion reconcile success audit hardening slice。
+- Development 和 review-finding fixes 由 subagents 完成；主窗口仅做 manager/orchestrator 验收。
+- Initial code/security/TypeScript reviews 发现 MEDIUM：success metadata 允许 `errorCode` 过宽、success audit denylist 比其它路径窄、success resource/service-call invariants 不完整。已收紧为 exact success metadata keys、扩展 denylist，并补 DB/connector/pool cleanup assertions。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

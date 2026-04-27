@@ -189,6 +189,36 @@ const FORBIDDEN_INVALID_REQUEST_AUDIT_EXACT_VALUES = ['sensitive-ref', 'sensitiv
 
 const EXPECTED_SERVICE_FAILURE_AUDIT_EVENT = 'admin_manual_completion_reconcile' as const
 const EXPECTED_SERVICE_FAILURE_ERROR_CODE = 'supplier_connector_operation_failed' as const
+const EXPECTED_SUCCESS_AUDIT_EVENT = 'admin_manual_completion_reconcile' as const
+
+const FORBIDDEN_SUCCESS_AUDIT_SUBSTRINGS = [
+  'auth',
+  'authorization',
+  'bearer',
+  'token',
+  'apikey',
+  'api-key',
+  'api_key',
+  'secret',
+  'password',
+  'sessiontoken',
+  'session-token',
+  'session_token',
+  'set-cookie',
+  'setcookie',
+  'connectorref',
+  'connectoraccountref',
+  'credential',
+  'stack',
+  'cause',
+  'requestbody',
+] as const
+
+const FORBIDDEN_SUCCESS_AUDIT_EXACT_VALUES = [
+  'expected-token',
+  'Bearer expected-token',
+  'should-never-leak',
+] as const
 
 type ServiceFailureRouteAuditMetadata = Readonly<{
   result: 'failed' | 'failure'
@@ -200,6 +230,20 @@ type ServiceFailureRouteAuditEntry = Readonly<{
   level: 'error'
   event: typeof EXPECTED_SERVICE_FAILURE_AUDIT_EVENT
   metadata: ServiceFailureRouteAuditMetadata
+  timestamp: string
+}>
+
+type SuccessRouteAuditMetadataWithoutErrorCode = Readonly<{
+  result: 'succeeded'
+  targetConnectorSessionId: string
+}>
+
+type SuccessRouteAuditMetadata = SuccessRouteAuditMetadataWithoutErrorCode
+
+type SuccessRouteAuditEntry = Readonly<{
+  level: 'info'
+  event: typeof EXPECTED_SUCCESS_AUDIT_EVENT
+  metadata: SuccessRouteAuditMetadata
   timestamp: string
 }>
 
@@ -246,6 +290,7 @@ const FORBIDDEN_SERVICE_FAILURE_AUDIT_EXACT_VALUES = [
 const REQUIRED_ROUTE_AUDIT_ENTRY_KEYS = ['level', 'event', 'metadata', 'timestamp'] as const
 const REQUIRED_ERROR_METADATA_KEYS = ['result', 'errorCode'] as const
 const REQUIRED_TARGET_CONNECTOR_SESSION_METADATA_KEYS = ['result', 'targetConnectorSessionId', 'errorCode'] as const
+const REQUIRED_SUCCESS_METADATA_KEYS = ['result', 'targetConnectorSessionId'] as const
 
 const hasExactKeys = (value: Record<string, unknown>, requiredKeys: readonly string[]): boolean => {
   const valueKeys = Object.keys(value)
@@ -387,6 +432,31 @@ const isServiceFailureRouteAuditEntry = (value: unknown): value is ServiceFailur
   }
 
   return true
+}
+
+const isSuccessRouteAuditEntry = (value: unknown): value is SuccessRouteAuditEntry => {
+  if (!isObjectRecord(value) || !hasExactKeys(value, REQUIRED_ROUTE_AUDIT_ENTRY_KEYS)) {
+    return false
+  }
+
+  if (value.level !== 'info' || value.event !== EXPECTED_SUCCESS_AUDIT_EVENT || typeof value.timestamp !== 'string') {
+    return false
+  }
+
+  if (!isObjectRecord(value.metadata)) {
+    return false
+  }
+
+  const hasExpectedShape = hasExactKeys(value.metadata, REQUIRED_SUCCESS_METADATA_KEYS)
+
+  if (!hasExpectedShape) {
+    return false
+  }
+
+  const hasKnownResult = value.metadata.result === 'succeeded'
+  const hasCanonicalTargetConnectorSessionId = isCanonicalUuidLikeString(value.metadata.targetConnectorSessionId)
+
+  return hasKnownResult && hasCanonicalTargetConnectorSessionId
 }
 
 describe('admin reconcile completion API route', () => {
@@ -838,7 +908,7 @@ describe('admin reconcile completion API route', () => {
     }
   })
 
-  test('returns safe success envelope when authorization and payload are valid', async () => {
+  test('returns safe success envelope and emits sanitized success audit schema when authorization and payload are valid', async () => {
     mocks.reconcileConnectionCompletionBySessionId.mockResolvedValue({
       account: {
         id: 'supplier-account-1',
@@ -860,33 +930,81 @@ describe('admin reconcile completion API route', () => {
       connectorAccountRef: 'should-never-leak',
     })
 
+    const poolEnd = vi.fn(async () => undefined)
+    mocks.createDatabasePool.mockReturnValue({
+      end: poolEnd,
+    })
+
+    const connectorSessionId = '40000000-0000-0000-0000-000000000001'
+    const stdoutWrite = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+
     const request = new NextRequest('http://localhost/api/admin/supplier-connector-sessions/reconcile-completion', {
       method: 'POST',
       headers: {
         authorization: 'Bearer expected-token',
         'content-type': 'application/json',
       },
-      body: JSON.stringify({ connectorSessionId: '40000000-0000-0000-0000-000000000001' }),
+      body: JSON.stringify({ connectorSessionId }),
     })
 
-    const response = await POST(request)
-    const body = await response.json()
+    try {
+      const response = await POST(request)
+      const body = await response.json()
 
-    expect(response.status).toBe(200)
-    expect(body).toMatchObject({
-      success: true,
-      data: {
-        account: {
-          id: 'supplier-account-1',
+      expect(response.status).toBe(200)
+      expect(body).toMatchObject({
+        success: true,
+        data: {
+          account: {
+            id: 'supplier-account-1',
+          },
         },
-      },
-      error: null,
-    })
+        error: null,
+      })
 
-    const serialized = JSON.stringify(body)
-    expect(serialized).not.toContain('connectorAccountRef')
-    expect(serialized).not.toContain('should-never-leak')
+      const serialized = JSON.stringify(body)
+      expect(serialized).not.toContain('connectorAccountRef')
+      expect(serialized).not.toContain('should-never-leak')
 
-    expect(mocks.reconcileConnectionCompletionBySessionId).toHaveBeenCalledWith({ connectorSessionId: '40000000-0000-0000-0000-000000000001' })
+      const stdoutOutput = stdoutWrite.mock.calls
+        .map((callArgs) => callArgs.map((arg) => String(arg)).join(''))
+        .join('')
+
+      const successRouteAuditEntries = collectAuditEntriesByEventAndResult(
+        stdoutOutput,
+        EXPECTED_SUCCESS_AUDIT_EVENT,
+        'succeeded',
+      )
+      expect(successRouteAuditEntries.length).toBeGreaterThan(0)
+
+      const safeSuccessRouteAuditEntries = successRouteAuditEntries.filter(isSuccessRouteAuditEntry)
+      expect(safeSuccessRouteAuditEntries).toHaveLength(successRouteAuditEntries.length)
+      assertEntriesDoNotContainSubstrings(safeSuccessRouteAuditEntries, FORBIDDEN_SUCCESS_AUDIT_SUBSTRINGS)
+      assertEntriesDoNotContainExactValues(safeSuccessRouteAuditEntries, FORBIDDEN_SUCCESS_AUDIT_EXACT_VALUES)
+
+      const matchingSuccessEntries = safeSuccessRouteAuditEntries.filter((entry) => {
+        return hasExactKeys(entry.metadata, REQUIRED_SUCCESS_METADATA_KEYS) && entry.metadata.targetConnectorSessionId === connectorSessionId
+      })
+      expect(matchingSuccessEntries.length).toBeGreaterThan(0)
+
+      for (const exactValue of FORBIDDEN_SUCCESS_AUDIT_EXACT_VALUES) {
+        expect(stdoutOutput).not.toContain(exactValue)
+      }
+
+      const lowerCasedStdoutOutput = stdoutOutput.toLowerCase()
+      for (const forbiddenSubstring of FORBIDDEN_SUCCESS_AUDIT_SUBSTRINGS) {
+        expect(lowerCasedStdoutOutput).not.toContain(forbiddenSubstring)
+      }
+
+      expect(mocks.createDatabasePool).toHaveBeenCalledTimes(1)
+      expect(mocks.withDatabaseClient).toHaveBeenCalledTimes(1)
+      expect(mocks.createUnavailableSupplierConnector).toHaveBeenCalledTimes(1)
+      expect(mocks.createCLIProxySidecarConnector).not.toHaveBeenCalled()
+      expect(mocks.reconcileConnectionCompletionBySessionId).toHaveBeenCalledTimes(1)
+      expect(mocks.reconcileConnectionCompletionBySessionId).toHaveBeenCalledWith({ connectorSessionId })
+      expect(poolEnd).toHaveBeenCalledTimes(1)
+    } finally {
+      stdoutWrite.mockRestore()
+    }
   })
 })
