@@ -695,7 +695,7 @@ Review/debug 结论：
 
 ### 16. Shared admin manual sliding-window limiter tests
 
-状态：review 通过，待提交
+状态：已提交，commit `74ed30a test: cover admin sliding window limiter`
 
 批准 scope：
 
