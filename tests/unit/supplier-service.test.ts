@@ -149,6 +149,29 @@ function createConnector(overrides: Partial<SupplierConnector> = Object.freeze({
   })
 }
 
+function serializeRejectionForRedactionAssertions(rejection: unknown): string {
+  if (rejection instanceof Error) {
+    const rejectionWithCause = rejection as Error & { cause?: unknown }
+    const enumerableProps = Object.fromEntries(Object.entries(rejection).sort(([left], [right]) => left.localeCompare(right)))
+
+    return JSON.stringify({
+      ...enumerableProps,
+      name: rejection.name,
+      message: rejection.message,
+      stack: rejection.stack,
+      ...(rejectionWithCause.cause === undefined ? Object.freeze({}) : { cause: rejectionWithCause.cause }),
+    })
+  }
+
+  if (rejection && typeof rejection === 'object') {
+    return JSON.stringify(
+      Object.fromEntries(Object.entries(rejection as Record<string, unknown>).sort(([left], [right]) => left.localeCompare(right))),
+    )
+  }
+
+  return JSON.stringify(rejection)
+}
+
 describe('supplier service', () => {
   test('session-id reconcile request only accepts the internal session id', () => {
     const request = { connectorSessionId: '40000000-0000-0000-0000-000000000001' } satisfies ReconcileConnectionCompletionBySessionIdRequest
@@ -483,7 +506,7 @@ describe('supplier service', () => {
   })
 
   test('completeConnection returns a safe account view without leaking connector-private refs', async () => {
-    const rawCredentialValue = "sk-live-raw-secret-🔥-';DROP TABLE credentials;"
+    const rawCredentialValue = "fake-test-credential-not-a-real-secret-🔥-';DROP TABLE credentials;"
     const privateConnectorAccountRef = 'private-sidecar-account-ref-42'
     const privateConnectorSessionRef = 'private-connector-session-ref-42'
     const privateConnectorSessionId = '40000000-0000-0000-0000-000000000042'
@@ -928,7 +951,7 @@ describe('supplier service', () => {
     expect(serialized).not.toContain(kmsBait)
   })
 
-  test('manual refresh does not call connector when account is missing', async () => {
+  test('manual refresh does not call connector when account is missing and returns safe generic failure', async () => {
     let refreshHealthCallCount = 0
     const service = createSupplierService({
       repository: createRepository({
@@ -942,15 +965,32 @@ describe('supplier service', () => {
       }),
     })
 
-    await expect(service.refreshHealthByAccountId({ supplierAccountId: 'missing-account' })).rejects.toThrow('supplier_account_not_found')
+    const rejection = await service
+      .refreshHealthByAccountId({ supplierAccountId: 'missing-account' })
+      .then(() => null)
+      .catch((error: unknown) => error)
+
+    expect(rejection).not.toBeNull()
+    expect(rejection).toMatchObject({ message: 'supplier_account_not_found' })
     expect(refreshHealthCallCount).toBe(0)
+
+    const serialized = serializeRejectionForRedactionAssertions(rejection)
+    expect(serialized).not.toMatch(/connectorAccountRef|encryptedCredentialRef|cliproxy|kms:\/\//)
   })
 
-  test('manual refresh does not call connector when account status is not refreshable', async () => {
+  test('manual refresh does not call connector for non-refreshable account and returns safe generic failure', async () => {
     let refreshHealthCallCount = 0
+    const privateConnectorAccountRef = 'cliproxy-private-ref-disabled-1'
+    const privateCredentialRef = "kms://private-credential-disabled-1-🔥-';DROP TABLE creds;"
     const service = createSupplierService({
       repository: createRepository({
-        findSupplierAccountById: async () => Object.freeze({ ...baseSupplierAccount, status: 'disabled' }),
+        findSupplierAccountById: async () =>
+          Object.freeze({
+            ...baseSupplierAccount,
+            status: 'disabled',
+            connectorAccountRef: privateConnectorAccountRef,
+            encryptedCredentialRef: privateCredentialRef,
+          }),
       }),
       connector: createConnector({
         refreshHealth: async () => {
@@ -960,8 +1000,19 @@ describe('supplier service', () => {
       }),
     })
 
-    await expect(service.refreshHealthByAccountId({ supplierAccountId: 'supplier-account-1' })).rejects.toThrow('invalid_supplier_status_transition')
+    const rejection = await service
+      .refreshHealthByAccountId({ supplierAccountId: 'supplier-account-1' })
+      .then(() => null)
+      .catch((error: unknown) => error)
+
+    expect(rejection).not.toBeNull()
+    expect(rejection).toMatchObject({ message: 'invalid_supplier_status_transition' })
     expect(refreshHealthCallCount).toBe(0)
+
+    const serialized = serializeRejectionForRedactionAssertions(rejection)
+    expect(serialized).not.toMatch(/connectorAccountRef|encryptedCredentialRef|cliproxy|kms:\/\//)
+    expect(serialized).not.toContain(privateConnectorAccountRef)
+    expect(serialized).not.toContain(privateCredentialRef)
   })
 
   test('manual refresh redacts connector errors and marks safe failure state', async () => {

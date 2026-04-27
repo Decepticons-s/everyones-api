@@ -2700,6 +2700,39 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 76. Supplier manual refresh connector-call guard redaction coverage
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Supplier service tests-only manual health refresh connector-call guard and safe failure coverage。
+- 覆盖 `SupplierService.refreshHealthByAccountId(...)` 在 account missing / non-refreshable state 时不调用 connector，并保持 failure surface 不泄漏 connector refs/credential refs。
+- 保持 runtime source behavior、connector public API、endpoint behavior、endpoint permission boundary、schema/data migration、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `tests/unit/supplier-service.test.ts`。
+- 强化 missing account manual refresh test：捕获 rejection，断言 connector 未调用，error message 为 `supplier_account_not_found`，serialized error 不含 connector/credential refs。
+- 强化 disabled account manual refresh test：在 repository record 中放入 private connector/credential refs，断言 connector 未调用，error message 为 `invalid_supplier_status_transition`，serialized error 不含 private values。
+- 新增 `serializeRejectionForRedactionAssertions(...)` test helper，显式包含 Error `name`、`message`、`stack`、`cause` 和 enumerable props，避免 redaction assertion 因 `JSON.stringify(Error)` 返回 `{}` 而误通过。
+- 将 realistic `sk-live`-looking test sentinel 替换为 clearly fake non-secret fixture，避免 secret scanner/DLP noise。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/supplier-service.test.ts tests/unit/mock-supplier-connector.test.ts` 通过，110 tests。
+- `npm test` 通过，46 files / 405 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，主窗口统一验收。
+- Initial review 发现 two MEDIUM：`JSON.stringify(Error)` redaction false-confidence 和 realistic secret-like fixture；均已由 subagents 最小修复。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
