@@ -3023,6 +3023,38 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 87. Connector safeMessage cookie alias redaction parity
+
+本轮 scope：
+
+- 文件：`src/modules/connector/connector-safety.ts`
+- 文件：`tests/unit/connector-safety.test.ts`
+- 目标：加固 `scrubSafeConnectorMessage(...)` 与 `redactConnectorSecrets(...)` 对 cookie header aliases 的 redaction parity。
+
+完成回报：
+
+- 新增 safeMessage cookie alias 覆盖：`Set-Cookie`、`setcookie`、`SetCookie`、`cookie`。
+- 新增 quoted colon syntax 覆盖，确保 JSON-like safeMessage 中的 cookie aliases 被 redacted。
+- 新增 diagnostic preservation 覆盖：`lastSetCookie`、`setcookieCount` 等非敏感诊断字段不被误 redacted。
+- 修复初轮 security review HIGH：结构化 metadata redaction 的 `secretKeyPattern` 现在覆盖 `set-cookie` / `setCookie` / `set_cookie` / `setcookie` aliases。
+- 修复初轮 security review MEDIUM：移除 `safeMessageSecretPattern` negative lookbehind，改为 prefix-capture boundary，降低 runtime compatibility 风险。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/connector-safety.test.ts` 通过，1 file / 15 tests。
+- `npm test` 通过，47 files / 426 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮为 manager-only 单 slice；dev/TDD subagent 完成实现，主窗口统一验收。
+- RED before GREEN 已观察到：新增 structured `set-cookie` metadata test 在实现前失败，修复后通过。
+- 初轮 security review 发现的 structured `set-cookie` leak HIGH 与 lookbehind compatibility MEDIUM 已由 subagent 修复并复审通过。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

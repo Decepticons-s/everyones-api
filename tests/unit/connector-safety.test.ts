@@ -38,6 +38,26 @@ describe('connector safety', () => {
     })
   })
 
+  test('redacts set-cookie aliases in structured metadata objects', () => {
+    expect(
+      redactConnectorSecrets({
+        headers: {
+          'set-cookie': 'fake_cookie_sentinel_struct_dash',
+          setCookie: 'fake_cookie_sentinel_struct_camel',
+          setcookie: 'fake_cookie_sentinel_struct_lower',
+          setcookieCount: 'safe-counter',
+        },
+      }),
+    ).toEqual({
+      headers: {
+        'set-cookie': '[redacted]',
+        setCookie: '[redacted]',
+        setcookie: '[redacted]',
+        setcookieCount: 'safe-counter',
+      },
+    })
+  })
+
   test('redacts targeted connector secret aliases without broad key matching', () => {
     expect(
       redactConnectorSecrets({
@@ -131,6 +151,30 @@ describe('connector safety', () => {
     const message = 'connector rejected token=raw-token-value,trace=safe-trace'
 
     expect(scrubSafeConnectorMessage(message)).toBe('connector rejected token=[redacted],trace=safe-trace')
+  })
+
+  test('redacts cookie header aliases in safe connector messages while preserving diagnostics', () => {
+    const message =
+      'Set-Cookie=fake_cookie_sentinel_1 setcookie=fake_cookie_sentinel_2 SetCookie=fake_cookie_sentinel_3 cookie=fake_cookie_sentinel_4 trace=safe-trace status=401'
+
+    expect(scrubSafeConnectorMessage(message)).toBe(
+      'Set-Cookie=[redacted] setcookie=[redacted] SetCookie=[redacted] cookie=[redacted] trace=safe-trace status=401',
+    )
+  })
+
+  test('redacts quoted cookie aliases with colon syntax and keeps safe fields', () => {
+    const message =
+      '{"set-cookie":"fake_cookie_sentinel_5", "SetCookie":"fake_cookie_sentinel_6", "event":"connector_error", "requestId":"req-safe-1"}'
+
+    expect(scrubSafeConnectorMessage(message)).toBe(
+      '{"set-cookie"=[redacted], "SetCookie"=[redacted], "event":"connector_error", "requestId":"req-safe-1"}',
+    )
+  })
+
+  test('does not redact non-sensitive diagnostic keys that only end with cookie aliases', () => {
+    const message = 'lastSetCookie=2 trace=safe-trace setcookieCount=3'
+
+    expect(scrubSafeConnectorMessage(message)).toBe('lastSetCookie=2 trace=safe-trace setcookieCount=3')
   })
 
   test('redacts connector-private reference keys in raw connector messages', () => {
