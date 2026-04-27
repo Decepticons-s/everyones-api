@@ -658,6 +658,41 @@ Review/debug 结论：
 - TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：工作区仍有 unrelated `.gitignore` 和 `.claude/scheduled_tasks.lock`，需保持不提交。
 - Security review 对本切片通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：`.claude/scheduled_tasks.lock` metadata 不应提交，security lint plugin gap 仍为 tooling risk；existing `next`/`postcss` moderate audit issue 非本切片引入。
 
+### 15. Admin manual in-memory sliding-window limiter consolidation
+
+状态：review 通过，待提交
+
+批准 scope：
+
+- Behavior-preserving refactor only。
+- 抽取 admin manual reconcile / health refresh rate limiter 重复 in-memory sliding-window mechanics。
+- 不改 endpoint、route、auth model、handler、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 新增 `src/modules/admin/admin-manual-in-memory-sliding-window-rate-limiter.ts`，集中实现 `shouldAllowByKey`、`reset`、`getEntryCount`、`hasEntry`。
+- `src/modules/admin/admin-manual-reconcile-rate-limiter.ts` 保持 public API 不变，改为按 `connectorSessionId` 委托 shared limiter。
+- `src/modules/admin/admin-manual-health-refresh-rate-limiter.ts` 保持 public API 不变，改为按 `supplierAccountId` 委托 shared limiter。
+- 保留 stale-key eviction、max-entry bound、oldest-key eviction only on new-key insert、existing-key update 不驱逐 unrelated key、sliding-window filtering、deny path 更新 `lastSeenAt` 且不追加当前 timestamp。
+- Review MEDIUM 修复：shared factory 内部也调用 `assertValidAdminManualRateLimiterConfiguration(...)`，防止未来直接调用绕过校验；wrapper 级 validation 保持不变。
+- 测试文件无需修改；既有 limiter tests 保护行为。
+
+验证：
+
+- Baseline pre-change targeted limiter tests 通过，33 tests。
+- Post-change `npm test -- tests/unit/admin-manual-reconcile-rate-limiter.test.ts tests/unit/admin-manual-health-refresh-rate-limiter.test.ts tests/unit/admin-manual-rate-limiter-config.test.ts` 通过，33 tests。
+- 修复 MEDIUM 后 targeted limiter tests 再次通过，33 tests。
+- `npm test` 通过，34 files / 279 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Initial code review 发现 MEDIUM：shared factory exported 且自身不校验 config，已修复。
+- Final code re-review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：`.claude/scheduled_tasks.lock` 需保持不提交。
+- Final security re-review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：security scan tooling gap 和 local lock metadata 均非本切片引入。
+- Final TypeScript re-review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：wrapper 与 shared factory 双重校验是 harmless redundancy，ready to commit。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

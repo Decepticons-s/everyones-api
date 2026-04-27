@@ -1,20 +1,15 @@
+import { assertValidAdminManualRateLimiterConfiguration } from './admin-manual-rate-limiter-config'
 import {
-  assertValidAdminManualRateLimiterConfiguration,
-  type AdminManualRateLimiterConfiguration,
-} from './admin-manual-rate-limiter-config'
+  createAdminManualInMemorySlidingWindowRateLimiter,
+  type AdminManualInMemorySlidingWindowRateLimiterDependencies,
+} from './admin-manual-in-memory-sliding-window-rate-limiter'
 
 export type AdminManualHealthRefreshRateLimiterRequest = Readonly<{
   supplierAccountId: string
 }>
 
-type AdminManualHealthRefreshRateLimiterEntry = Readonly<{
-  timestamps: readonly number[]
-  lastSeenAt: number
-}>
-
-type AdminManualHealthRefreshRateLimiterDependencies = Readonly<{
-  now?: () => number
-}> & AdminManualRateLimiterConfiguration
+type AdminManualHealthRefreshRateLimiterDependencies =
+  AdminManualInMemorySlidingWindowRateLimiterDependencies
 
 export type AdminManualHealthRefreshRateLimiter = Readonly<{
   shouldAllow: (request: AdminManualHealthRefreshRateLimiterRequest) => boolean
@@ -28,84 +23,15 @@ export function createAdminManualHealthRefreshRateLimiter(
 ): AdminManualHealthRefreshRateLimiter {
   assertValidAdminManualRateLimiterConfiguration(dependencies)
 
-  const now = dependencies.now ?? Date.now
-  const state = new Map<string, AdminManualHealthRefreshRateLimiterEntry>()
+  const limiter = createAdminManualInMemorySlidingWindowRateLimiter(dependencies)
 
   return Object.freeze({
-    shouldAllow: (request) => {
-      const currentTime = now()
-      evictStaleEntries(state, currentTime, dependencies.staleKeyTtlMs)
-
-      const existing = state.get(request.supplierAccountId)
-
-      if (!existing && state.size >= dependencies.maxEntries) {
-        ensureCapacity(state, dependencies.maxEntries)
-      }
-
-      const windowStart = currentTime - dependencies.windowMs
-      const recent = (existing?.timestamps ?? []).filter((timestamp) => timestamp >= windowStart)
-
-      if (recent.length >= dependencies.maxRequestsPerWindow) {
-        state.set(
-          request.supplierAccountId,
-          Object.freeze({
-            timestamps: Object.freeze([...recent]),
-            lastSeenAt: currentTime,
-          }),
-        )
-
-        return false
-      }
-
-      state.set(
-        request.supplierAccountId,
-        Object.freeze({
-          timestamps: Object.freeze([...recent, currentTime]),
-          lastSeenAt: currentTime,
-        }),
-      )
-
-      return true
+    shouldAllow: (request): boolean => limiter.shouldAllowByKey(request.supplierAccountId),
+    reset: (): void => {
+      limiter.reset()
     },
-    reset: () => {
-      state.clear()
-    },
-    getEntryCount: () => state.size,
-    hasEntry: (supplierAccountId) => state.has(supplierAccountId),
+    getEntryCount: (): number => limiter.getEntryCount(),
+    hasEntry: (supplierAccountId): boolean => limiter.hasEntry(supplierAccountId),
   })
-}
-
-function evictStaleEntries(
-  state: Map<string, AdminManualHealthRefreshRateLimiterEntry>,
-  currentTime: number,
-  staleKeyTtlMs: number,
-): void {
-  const staleBefore = currentTime - staleKeyTtlMs
-
-  for (const [key, entry] of state.entries()) {
-    if (entry.lastSeenAt < staleBefore) {
-      state.delete(key)
-    }
-  }
-}
-
-function ensureCapacity(state: Map<string, AdminManualHealthRefreshRateLimiterEntry>, maxEntries: number): void {
-  if (state.size < maxEntries) {
-    return
-  }
-
-  let oldestKey: string | undefined
-  let oldestLastSeenAt = Number.POSITIVE_INFINITY
-
-  for (const [key, entry] of state.entries()) {
-    if (entry.lastSeenAt < oldestLastSeenAt) {
-      oldestLastSeenAt = entry.lastSeenAt
-      oldestKey = key
-    }
-  }
-
-  if (oldestKey) {
-    state.delete(oldestKey)
-  }
 }
 
