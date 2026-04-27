@@ -13,6 +13,10 @@ import {
   type AdminManualSuccessResponse,
 } from '@/modules/admin/admin-manual-response-envelope'
 import {
+  createAdminManualUuidRequestBodySchema,
+  parseAdminManualJsonRequestBody,
+} from '@/modules/admin/admin-manual-request-body'
+import {
   adminManualSafeSupplierAccountSuccessDataSchema,
   type AdminManualSafeSupplierAccountSuccessData,
 } from '@/modules/admin/admin-manual-safe-account-response'
@@ -22,11 +26,7 @@ import {
 } from '@/modules/admin/admin-manual-service-error-mapping'
 import { verifyAdminRouteAuthorization } from '@/modules/admin/admin-route-guard'
 
-const connectorSessionIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
-const requestBodySchema = z.strictObject({
-  connectorSessionId: z.string().regex(connectorSessionIdPattern),
-})
+const requestBodySchema = createAdminManualUuidRequestBodySchema('connectorSessionId')
 
 type ManualCompletionReconcileErrorCode =
   | 'unauthorized'
@@ -135,18 +135,7 @@ export function createAdminManualCompletionReconcileHandler(dependencies: Manual
 async function parseRequestBody(
   request: NextRequest,
 ): Promise<Readonly<{ ok: true; value: ManualCompletionReconcileRequest }> | Readonly<{ ok: false }>> {
-  try {
-    const rawBody: unknown = await request.json()
-    const parsedBody = requestBodySchema.safeParse(rawBody)
-
-    if (!parsedBody.success) {
-      return Object.freeze({ ok: false })
-    }
-
-    return Object.freeze({ ok: true, value: parsedBody.data })
-  } catch {
-    return Object.freeze({ ok: false })
-  }
+  return await parseAdminManualJsonRequestBody(request, requestBodySchema)
 }
 
 function mapServiceError(error: unknown): Readonly<{ status: number; error: ManualCompletionReconcileErrorCode }> {

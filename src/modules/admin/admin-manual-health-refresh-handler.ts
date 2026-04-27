@@ -13,6 +13,10 @@ import {
   type AdminManualSuccessResponse,
 } from '@/modules/admin/admin-manual-response-envelope'
 import {
+  createAdminManualUuidRequestBodySchema,
+  parseAdminManualJsonRequestBody,
+} from '@/modules/admin/admin-manual-request-body'
+import {
   adminManualSafeSupplierAccountSuccessDataSchema,
   type AdminManualSafeSupplierAccountSuccessData,
 } from '@/modules/admin/admin-manual-safe-account-response'
@@ -22,11 +26,7 @@ import {
 } from '@/modules/admin/admin-manual-service-error-mapping'
 import { verifyAdminRouteAuthorization } from '@/modules/admin/admin-route-guard'
 
-const supplierAccountIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
-const requestBodySchema = z.strictObject({
-  supplierAccountId: z.string().regex(supplierAccountIdPattern),
-})
+const requestBodySchema = createAdminManualUuidRequestBodySchema('supplierAccountId')
 
 type ManualHealthRefreshErrorCode =
   | 'unauthorized'
@@ -159,18 +159,7 @@ export function createAdminManualHealthRefreshHandler(dependencies: ManualHealth
 async function parseRequestBody(
   request: NextRequest,
 ): Promise<Readonly<{ ok: true; value: ManualHealthRefreshRequest }> | Readonly<{ ok: false }>> {
-  try {
-    const rawBody: unknown = await request.json()
-    const parsedBody = requestBodySchema.safeParse(rawBody)
-
-    if (!parsedBody.success) {
-      return Object.freeze({ ok: false })
-    }
-
-    return Object.freeze({ ok: true, value: parsedBody.data })
-  } catch {
-    return Object.freeze({ ok: false })
-  }
+  return await parseAdminManualJsonRequestBody(request, requestBodySchema)
 }
 
 function mapServiceError(error: unknown): Readonly<{ status: number; error: ManualHealthRefreshErrorCode }> {

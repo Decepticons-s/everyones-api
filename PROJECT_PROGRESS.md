@@ -864,6 +864,42 @@ Review/debug 结论：
 - Security review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，确认 auth、rate-limit、audit、redaction 行为未弱化。
 - TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready。
 
+### 21. Shared admin manual request body parser
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Behavior-preserving refactor plus direct tests。
+- 抽取 admin manual completion reconcile / health refresh handlers 重复的 strict JSON request body parsing 和 UUID field schema。
+- 新增 shared parser 直接单元测试，覆盖 strict unknown-key rejection、malformed JSON、UUID validation 和 async Zod schema support。
+- 不改 endpoint、route、auth model、rate-limit、audit、service call、response schema、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 新增 `src/modules/admin/admin-manual-request-body.ts`。
+- 导出 `createAdminManualUuidRequestBodySchema(...)` 和 `parseAdminManualJsonRequestBody(...)`。
+- `admin-manual-completion-reconcile-handler` 和 `admin-manual-health-refresh-handler` 改用 shared parser，移除重复本地 JSON parse/schema validation 逻辑。
+- Parser 使用 `safeParseAsync(...)`，避免 exported generic schema contract 与 async Zod schema 行为不一致。
+- 新增 `tests/unit/admin-manual-request-body.test.ts` 直接覆盖 shared parser。
+
+验证：
+
+- RED：`npm test -- tests/unit/admin-manual-request-body.test.ts` 先因 shared module 不存在失败。
+- Targeted tests：`npm test -- tests/unit/admin-manual-request-body.test.ts tests/unit/admin-manual-completion-reconcile-handler.test.ts tests/unit/admin-manual-health-refresh-handler.test.ts` 通过，32 tests。
+- `npm test` 通过，40 files / 309 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Initial code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Initial security review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：`.claude/scheduled_tasks.lock` 需保持不提交。
+- Initial TypeScript review 发现 HIGH：generic parser 使用 sync `safeParse(...)` 不支持 async schema；发现 MEDIUM：helper public signature 暴露 `z.core.$strict`。Dev 已改为 `safeParseAsync(...)` 并移除 public `z.core.$strict` annotation，同时补 async schema 回归测试。
+- Final code re-review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final security re-review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：`.claude/scheduled_tasks.lock` commit hygiene，需保持不提交。
+- Final TypeScript re-review 确认 previous HIGH/MEDIUM resolved，无 CRITICAL/HIGH/MEDIUM/LOW。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
