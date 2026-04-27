@@ -185,6 +185,32 @@ describe('supplier service', () => {
     expect(Object.keys(request)).toEqual(['supplierAccountId'])
   })
 
+  test.each(['', '   ', 'not-a-uuid', '40000000-0000-0000-0000-000000000001 '])(
+    'manual refresh fails fast with supplier_account_not_found for malformed account id %s',
+    async (supplierAccountId) => {
+      let findSupplierAccountByIdCallCount = 0
+      let refreshHealthCallCount = 0
+      const service = createSupplierService({
+        repository: createRepository({
+          findSupplierAccountById: async () => {
+            findSupplierAccountByIdCallCount += 1
+            throw new Error('repository_should_not_be_called')
+          },
+        }),
+        connector: createConnector({
+          refreshHealth: async () => {
+            refreshHealthCallCount += 1
+            throw new Error('connector_should_not_be_called')
+          },
+        }),
+      })
+
+      await expect(service.refreshHealthByAccountId({ supplierAccountId })).rejects.toThrow('supplier_account_not_found')
+      expect(findSupplierAccountByIdCallCount).toBe(0)
+      expect(refreshHealthCallCount).toBe(0)
+    },
+  )
+
   test('allows the expected connection and health-check status path', () => {
     expect(() => assertSupplierStatusTransition('pending_connection', 'connected')).not.toThrow()
     expect(() => assertSupplierStatusTransition('connected', 'health_checking')).not.toThrow()
@@ -1097,7 +1123,7 @@ describe('supplier service', () => {
       }),
     })
 
-    const result = await service.refreshHealthByAccountId({ supplierAccountId: 'supplier-account-1' })
+    const result = await service.refreshHealthByAccountId({ supplierAccountId: '40000000-0000-0000-0000-000000000001' })
     const serialized = JSON.stringify(result)
 
     expect(result).toMatchObject({
@@ -1105,6 +1131,56 @@ describe('supplier service', () => {
       safeMessage: 'token=[redacted] api_key=[redacted] connector_account_ref=[redacted]',
     })
     expect(serialized).not.toMatch(/raw123|abc|private/)
+  })
+
+  test('omits safeMessage when sanitized refreshHealth message is whitespace only', async () => {
+    const service = createSupplierService({
+      repository: createRepository(),
+      connector: createConnector({
+        refreshHealth: async () =>
+          Object.freeze({
+            status: 'checked' as const,
+            healthState: 'healthy' as const,
+            supportedModels: Object.freeze(['gpt-5.5']),
+            checkedAt: '2026-04-25T00:00:00.000Z',
+            lastTokenRefreshAt: null,
+            cooldownUntil: null,
+            safeMessage: '   ',
+          }),
+      }),
+    })
+
+    const result = await service.refreshHealth({ supplierUserId: 'supplier-user-1', supplierAccountId: 'supplier-account-1' })
+
+    expect(result).not.toHaveProperty('safeMessage')
+  })
+
+  test('omits safeMessage when sanitized refreshHealthByAccountId message is whitespace only', async () => {
+    const service = createSupplierService({
+      repository: createRepository({
+        findSupplierAccountById: async () =>
+          Object.freeze({
+            ...baseSupplierAccount,
+            id: '40000000-0000-0000-0000-000000000001',
+          }),
+      }),
+      connector: createConnector({
+        refreshHealth: async () =>
+          Object.freeze({
+            status: 'checked' as const,
+            healthState: 'healthy' as const,
+            supportedModels: Object.freeze(['gpt-5.5']),
+            checkedAt: '2026-04-25T00:00:00.000Z',
+            lastTokenRefreshAt: null,
+            cooldownUntil: null,
+            safeMessage: '   ',
+          }),
+      }),
+    })
+
+    const result = await service.refreshHealthByAccountId({ supplierAccountId: '40000000-0000-0000-0000-000000000001' })
+
+    expect(result).not.toHaveProperty('safeMessage')
   })
 
   test('manual refresh derives connector inputs from repository and returns safe account view', async () => {
@@ -1136,7 +1212,7 @@ describe('supplier service', () => {
       }),
     })
 
-    const result = await service.refreshHealthByAccountId({ supplierAccountId: 'supplier-account-1' })
+    const result = await service.refreshHealthByAccountId({ supplierAccountId: '40000000-0000-0000-0000-000000000001' })
 
     expect(refreshRequest).toEqual({
       supplierAccountId: 'supplier-account-1',
@@ -1176,8 +1252,8 @@ describe('supplier service', () => {
       }),
     })
 
-    const first = await service.refreshHealthByAccountId({ supplierAccountId: 'supplier-account-1' })
-    const second = await service.refreshHealthByAccountId({ supplierAccountId: 'supplier-account-1' })
+    const first = await service.refreshHealthByAccountId({ supplierAccountId: '40000000-0000-0000-0000-000000000001' })
+    const second = await service.refreshHealthByAccountId({ supplierAccountId: '40000000-0000-0000-0000-000000000001' })
 
     mutableInternalLedger.remaining = 0
 
@@ -1242,7 +1318,7 @@ describe('supplier service', () => {
       }),
     })
 
-    const result = await service.refreshHealthByAccountId({ supplierAccountId: 'supplier-account-1' })
+    const result = await service.refreshHealthByAccountId({ supplierAccountId: '40000000-0000-0000-0000-000000000001' })
     const serialized = JSON.stringify(result.account)
 
     expect(result.account).toMatchObject({ id: 'supplier-account-1', healthState: 'healthy', status: 'active' })
@@ -1308,7 +1384,7 @@ describe('supplier service', () => {
     })
 
     const rejection = await service
-      .refreshHealthByAccountId({ supplierAccountId: 'supplier-account-1' })
+      .refreshHealthByAccountId({ supplierAccountId: '40000000-0000-0000-0000-000000000001' })
       .then(() => null)
       .catch((error: unknown) => error)
 
@@ -1338,8 +1414,8 @@ describe('supplier service', () => {
       }),
     })
 
-    await expect(service.refreshHealthByAccountId({ supplierAccountId: 'supplier-account-1' })).rejects.toThrow('supplier_connector_operation_failed')
-    await expect(service.refreshHealthByAccountId({ supplierAccountId: 'supplier-account-1' })).rejects.not.toThrow(/raw-secret|raw-ref|token|connector_account_ref/)
+    await expect(service.refreshHealthByAccountId({ supplierAccountId: '40000000-0000-0000-0000-000000000001' })).rejects.toThrow('supplier_connector_operation_failed')
+    await expect(service.refreshHealthByAccountId({ supplierAccountId: '40000000-0000-0000-0000-000000000001' })).rejects.not.toThrow(/raw-secret|raw-ref|token|connector_account_ref/)
     expect(updatedStatuses).toEqual(['error', 'error'])
   })
 
@@ -1385,7 +1461,7 @@ describe('supplier service', () => {
       }),
     })
 
-    const refresh = service.refreshHealthByAccountId({ supplierAccountId: 'supplier-account-1' })
+    const refresh = service.refreshHealthByAccountId({ supplierAccountId: '40000000-0000-0000-0000-000000000001' })
 
     await expect(refresh).rejects.toThrow('supplier_connector_operation_failed')
     await expect(refresh).rejects.not.toThrow(/raw-secret|raw-ref|token|connectorAccountRef|sidecar unavailable|🔥/)

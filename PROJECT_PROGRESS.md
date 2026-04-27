@@ -4197,15 +4197,46 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 129. Supplier manual refresh ID and safeMessage normalization
+
+本轮 scope：
+
+- 文件：`src/modules/suppliers/supplier-service.ts`
+- 文件：`tests/unit/supplier-service.test.ts`
+- 目标：让 manual supplier health refresh 在 malformed internal account id 输入时 fail fast，且 user/manual refresh 都省略 whitespace-only sanitized `safeMessage`。
+
+完成回报：
+
+- `refreshHealthByAccountId(...)` 现在先用 UUID-shaped guard 校验 lookup id；`''`、空白、非 UUID、尾随空格 UUID 均抛出通用 `supplier_account_not_found`。
+- malformed id 在 repository/connector 前 fail fast，避免不必要 DB lookup 和 connector side effect。
+- `toRefreshHealthView(...)` 现在通过 `normalizeSafeMessage(...)` 统一 scrub，并在 scrub 后为空白时省略 `safeMessage`。
+- 更新 tests 覆盖 malformed id 不调用 repository/connector，以及 `refreshHealth(...)` 和 `refreshHealthByAccountId(...)` whitespace-only `safeMessage` omission。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/supplier-service.test.ts tests/unit/cliproxy-sidecar-connector.test.ts` 通过，2 files / 168 tests。
+- `npm test` 通过，47 files / 534 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：malformed id 初始会到达 repository；whitespace-only `safeMessage` 初始未统一省略。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-选择下一个 supplier/account operations slice。
+继续提交本轮剩余 scoped supplier connector/account operations slice：CLIProxy sidecar bearer token CR/LF validation。
 
 建议优先级：
 
-1. 继续按 manager-only 流程选择下一个最小 supplier connector / supplier account operations 小切片；如可安全并行，优先 parallel dev fan-out。
-2. 优先 security/consistency、adapter parity/test coverage、API contract/docs alignment；如果涉及 public/admin endpoint 权限边界或 schema/data migration，需要先暂停确认。
-3. 暂不建议直接做 streaming runtime；先补 supplier account 运维闭环和安全触发入口。
+1. 先按本轮已验证 diff 记录并提交剩余 CLIProxy sidecar config 小切片。
+2. 提交完成后再选择下一个最小 supplier connector / supplier account operations 小切片；如可安全并行，优先 parallel dev fan-out。
+3. 优先 security/consistency、adapter parity/test coverage、API contract/docs alignment；如果涉及 public/admin endpoint 权限边界或 schema/data migration，需要先暂停确认。
+4. 暂不建议直接做 streaming runtime；先补 supplier account 运维闭环和安全触发入口。
 
 Deferred risks：
 

@@ -149,6 +149,7 @@ export function createSupplierService(dependencies: SupplierServiceDependencies)
       return refreshed.health
     },
     refreshHealthByAccountId: async (request) => {
+      assertValidSupplierAccountIdForLookup(request.supplierAccountId)
       const account = await dependencies.repository.findSupplierAccountById(request.supplierAccountId)
 
       if (!account) {
@@ -364,6 +365,12 @@ function assertValidConnectorSessionId(connectorSessionId: string): void {
   }
 }
 
+function assertValidSupplierAccountIdForLookup(supplierAccountId: string): void {
+  if (!uuidPattern.test(supplierAccountId)) {
+    throw new Error('supplier_account_not_found')
+  }
+}
+
 export function assertSupplierStatusTransition(from: SupplierAccountStatus, to: SupplierAccountStatus): void {
   if (!allowedTransitions[from].includes(to)) {
     throw new Error('invalid_supplier_status_transition')
@@ -402,7 +409,7 @@ function toStartedConnectionView(result: StartedConnectionResult): StartedConnec
 }
 
 function toRefreshHealthView(result: Extract<RefreshHealthResult, { status: 'checked' }>): Extract<RefreshHealthResult, { status: 'checked' }> {
-  const safeMessage = result.safeMessage ? scrubSafeConnectorMessage(result.safeMessage) : undefined
+  const safeMessage = normalizeSafeMessage(result.safeMessage)
 
   return Object.freeze({
     status: result.status,
@@ -413,6 +420,20 @@ function toRefreshHealthView(result: Extract<RefreshHealthResult, { status: 'che
     cooldownUntil: result.cooldownUntil,
     ...(safeMessage ? { safeMessage } : {}),
   })
+}
+
+function normalizeSafeMessage(rawSafeMessage: string | undefined): string | undefined {
+  if (!rawSafeMessage) {
+    return undefined
+  }
+
+  const sanitizedSafeMessage = scrubSafeConnectorMessage(rawSafeMessage)
+
+  if (sanitizedSafeMessage.trim().length === 0) {
+    return undefined
+  }
+
+  return sanitizedSafeMessage
 }
 
 function getStatusForHealth(healthState: ConnectorHealthState): SupplierAccountStatus {
