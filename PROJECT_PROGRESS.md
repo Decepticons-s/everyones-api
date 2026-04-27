@@ -3369,6 +3369,35 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 101. Admin refresh-health exact CLIProxy config forwarding identity
+
+本轮 scope：
+
+- 文件：`tests/integration/api-admin-refresh-health-route.test.ts`
+- 目标：加固 admin refresh-health route 的 CLIProxy sidecar config forwarding 测试，补齐 allowlist identity 断言。
+
+完成回报：
+
+- Refresh-health route 现在使用 frozen `cliproxySidecarConfig` 与 frozen `authorizationUrlAllowlist` fixture。
+- 新增 `createCLIProxySidecarConnector` call args 断言，确认 `{ config: cliproxySidecarConfig }` 结构和值保持一致。
+- 新增 `.config`、`authorizationUrlAllowlist`、首个 allowlist entry 的 object identity 断言，防止 config clone/transform drift。
+- Runtime 无需修改：现有 route 已满足 exact config forwarding contract。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/api-admin-refresh-health-route.test.ts tests/unit/admin-manual-health-refresh-handler.test.ts tests/unit/admin-manual-completion-reconcile-handler.test.ts tests/unit/admin-manual-service-error-mapping.test.ts` 通过，4 files / 66 tests。
+- `npm test` 通过，47 files / 456 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 未观察到：现有 runtime 已满足 stricter config identity assertions；新增测试作为 regression guard。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

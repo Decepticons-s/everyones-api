@@ -610,14 +610,21 @@ describe('admin refresh health API route', () => {
   })
 
   test('forwards exact CLIProxy sidecar config (including authorizationUrlAllowlist) and preserves safe success behavior', async () => {
-    const cliproxySidecarConfig = {
+    const firstAuthorizationUrlAllowlistEntry = Object.freeze({
+      url: 'https://auth.openai.com/oauth/token',
+    })
+    const secondAuthorizationUrlAllowlistEntry = Object.freeze({
+      url: 'https://login.example.com/oauth/token',
+    })
+    const authorizationUrlAllowlist = Object.freeze([
+      firstAuthorizationUrlAllowlistEntry,
+      secondAuthorizationUrlAllowlistEntry,
+    ])
+    const cliproxySidecarConfig = Object.freeze({
       baseUrl: 'http://127.0.0.1:9000',
       timeoutMs: 5_000,
-      authorizationUrlAllowlist: Object.freeze([
-        'https://auth.openai.com/oauth/token',
-        'https://login.example.com/oauth/token',
-      ]),
-    }
+      authorizationUrlAllowlist,
+    })
 
     mocks.loadConfig.mockReturnValue({
       databaseUrl: 'postgres://test',
@@ -662,7 +669,19 @@ describe('admin refresh health API route', () => {
       expect(mocks.createDatabasePool).toHaveBeenCalledTimes(1)
       expect(mocks.withDatabaseClient).toHaveBeenCalledTimes(1)
       expect(mocks.createCLIProxySidecarConnector).toHaveBeenCalledTimes(1)
-      expect(mocks.createCLIProxySidecarConnector.mock.calls[0]?.[0]?.config).toBe(cliproxySidecarConfig)
+
+      const cliproxySidecarConnectorCallArgs = mocks.createCLIProxySidecarConnector.mock.calls[0]?.[0]
+      expect(cliproxySidecarConnectorCallArgs).toEqual({ config: cliproxySidecarConfig })
+      expect(cliproxySidecarConnectorCallArgs?.config).toBe(cliproxySidecarConfig)
+      expect(cliproxySidecarConnectorCallArgs?.config.authorizationUrlAllowlist).toEqual(authorizationUrlAllowlist)
+      expect(cliproxySidecarConnectorCallArgs?.config.authorizationUrlAllowlist).toBe(authorizationUrlAllowlist)
+      expect(cliproxySidecarConnectorCallArgs?.config.authorizationUrlAllowlist[0]).toEqual(
+        firstAuthorizationUrlAllowlistEntry,
+      )
+      expect(cliproxySidecarConnectorCallArgs?.config.authorizationUrlAllowlist[0]).toBe(
+        firstAuthorizationUrlAllowlistEntry,
+      )
+
       expect(mocks.createUnavailableSupplierConnector).not.toHaveBeenCalled()
       expect(poolEnd).toHaveBeenCalledTimes(1)
     } finally {
