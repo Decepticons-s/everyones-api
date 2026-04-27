@@ -1131,6 +1131,80 @@ describe('CLIProxy sidecar connector', () => {
     })
   })
 
+  test.each([
+    ['allowlist includes explicit 80 and response omits port', 'http://connect.example.com/oauth/start?state=abc', '80'],
+    ['allowlist omits port and response includes explicit 80', 'http://connect.example.com:80/oauth/start?state=abc', undefined],
+  ])('accepts equivalent default http port when %s', async (_name, authorizationUrl, allowlistPort) => {
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({
+        ...sidecarConfig,
+        authorizationUrlAllowlist: Object.freeze([
+          Object.freeze({
+            protocol: 'http:' as const,
+            hostname: 'connect.example.com',
+            ...(allowlistPort ? { port: allowlistPort } : {}),
+            pathPrefix: '/oauth',
+          }),
+        ]),
+      }),
+      fetch: vi.fn(async () =>
+        createJsonResponse({
+          authorizationUrl,
+          connectorSessionRef: 'sidecar-session-1',
+          expiresAt: '2099-01-01T00:15:00.000Z',
+        }),
+      ),
+    })
+
+    await expect(connector.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })).resolves.toMatchObject({
+      authorizationUrl,
+    })
+  })
+
+  test('enforces protocol parity even when host and path match an allowlist entry', async () => {
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({
+        ...sidecarConfig,
+        authorizationUrlAllowlist: Object.freeze([
+          Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth' }),
+        ]),
+      }),
+      fetch: vi.fn(async () =>
+        createJsonResponse({
+          authorizationUrl: 'http://connect.example.com/oauth/start?state=abc',
+          connectorSessionRef: 'sidecar-session-1',
+          expiresAt: '2099-01-01T00:15:00.000Z',
+        }),
+      ),
+    })
+
+    await expect(connector.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })).rejects.toThrow('cliproxy_sidecar_start_failed')
+  })
+
+  test.each([
+    ['debug path', 'https://connect.example.com/debug'],
+    ['management path', 'https://connect.example.com/management'],
+    ['metrics path', 'https://connect.example.com/metrics'],
+  ])('keeps blocked public paths denied under broad allowlist for %s', async (_name, authorizationUrl) => {
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({
+        ...sidecarConfig,
+        authorizationUrlAllowlist: Object.freeze([
+          Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/' }),
+        ]),
+      }),
+      fetch: vi.fn(async () =>
+        createJsonResponse({
+          authorizationUrl,
+          connectorSessionRef: 'sidecar-session-1',
+          expiresAt: '2099-01-01T00:15:00.000Z',
+        }),
+      ),
+    })
+
+    await expect(connector.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })).rejects.toThrow('cliproxy_sidecar_start_failed')
+  })
+
   test('fails closed when authorization URL allowlist is empty', async () => {
     const connector = createCLIProxySidecarConnector({
       config: Object.freeze({

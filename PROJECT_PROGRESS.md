@@ -3187,6 +3187,52 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 94. CLIProxy authorization URL allowlist edge-case parity
+
+本轮 scope：
+
+- 文件：`tests/unit/cliproxy-sidecar-connector.test.ts`
+- 目标：补齐 CLIProxy `startConnection(...)` authorization URL allowlist 的安全边界回归覆盖。
+
+完成回报：
+
+- 新增 default HTTP port equivalence 覆盖：allowlist 显式 `:80` 与 response 省略 port、以及 allowlist 省略 port 与 response 显式 `:80` 均保持一致处理。
+- 新增 strict protocol parity 覆盖：host/path 匹配但 `https:` allowlist 不接受 `http:` authorization URL。
+- 新增 broad allowlist fail-closed 覆盖：`pathPrefix: '/'` 下仍拒绝 `/debug`、`/management`、`/metrics` 等 blocked public paths。
+- Runtime 无需修改：现有 CLIProxy connector 已满足新增 allowlist invariants。
+
+### 95. Admin refresh-health success envelope exact-shape guard
+
+本轮 scope：
+
+- 文件：`tests/integration/helpers/admin-refresh-health-route-test-helpers.ts`
+- 文件：`tests/integration/helpers/admin-refresh-health-route-test-helpers.test.ts`
+- 目标：加固 admin refresh-health success response helper，确保 safe success envelope 与 nested `data` shape 精确，避免额外 root/data keys 造成 false confidence。
+
+完成回报：
+
+- 新增 helper regression test：`assertSuccessResponseEnvelopeAndRedaction` 会拒绝带额外 root key（如 `meta`）的 success envelope。
+- `assertSuccessResponseEnvelopeAndRedaction` 现在断言 root keys 精确为 `success` / `data` / `error`，并断言 `data` keys 精确为 `account`。
+- 修复 TypeScript review MEDIUM：用 guard-based narrowing 替代 expect-after-cast narrowing，避免 unchecked casts 掩盖 narrowing drift。
+- 保留既有 redaction/content assertions，不改变 route runtime 或权限/schema 边界。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/cliproxy-sidecar-connector.test.ts tests/integration/api-admin-refresh-health-route.test.ts tests/integration/helpers/admin-refresh-health-route-test-helpers.test.ts` 通过，3 files / 102 tests。
+- `npm test` 通过，47 files / 447 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮为 manager-only parallel fan-out；两个 slices 由 dev/TDD subagents 完成，主窗口统一验收。
+- CLIProxy allowlist slice 未观察到 RED：现有 connector 已满足新增 default-port/protocol/blocked-path invariants。
+- Admin refresh-health helper slice 观察到 RED before GREEN：extra envelope key regression test 初始未 throw，helper exact-shape guard 修复后通过。
+- 初轮 TypeScript review MEDIUM（expect-based narrowing 后 unchecked cast）已由 subagent 修复，并经 targeted/full/typecheck/lint 与最终复审确认关闭。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

@@ -537,6 +537,21 @@ const assertOutputHasNoCaseInsensitiveSubstringLeaks = (output: string, forbidde
 }
 
 export const assertSuccessResponseEnvelopeAndRedaction = (body: unknown): void => {
+  expect(isAuditObjectRecord(body)).toBe(true)
+  if (!isAuditObjectRecord(body)) {
+    throw new Error('Expected success response body to be an object')
+  }
+
+  expect(hasExactKeys(body, ['success', 'data', 'error'])).toBe(true)
+  expect(body.success).toBe(true)
+  expect(body.error).toBeNull()
+  expect(isAuditObjectRecord(body.data)).toBe(true)
+  if (!isAuditObjectRecord(body.data)) {
+    throw new Error('Expected success response data to be an object')
+  }
+
+  expect(hasExactKeys(body.data, ['account'])).toBe(true)
+
   expect(body).toMatchObject({
     success: true,
     data: {

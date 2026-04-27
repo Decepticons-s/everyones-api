@@ -226,6 +226,26 @@ describe('admin-refresh-health-route-test-helpers', () => {
     }).toThrow()
   })
 
+  test('assertSuccessResponseEnvelopeAndRedaction rejects unexpected envelope keys', () => {
+    const extraRootKeyBody = {
+      success: true,
+      data: {
+        account: {
+          id: '40000000-0000-0000-0000-000000000101',
+          lastTokenRefreshAt: null,
+        },
+      },
+      error: null,
+      meta: {
+        traceId: 'not-allowed',
+      },
+    }
+
+    expect(() => {
+      assertSuccessResponseEnvelopeAndRedaction(extraRootKeyBody)
+    }).toThrow()
+  })
+
   test('stringifyCapturedOutput joins captured write calls in order', () => {
     const calls: ReadonlyArray<ReadonlyArray<unknown>> = [
       ['first', ' line'],
