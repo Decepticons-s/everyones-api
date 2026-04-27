@@ -2120,13 +2120,45 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；其 lint 环境缺失由主窗口 `npm run lint` 通过补足验证。
 
+### 58. Supplier account safe completion view coverage
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Supplier account operations tests-only safety coverage。
+- 覆盖 successful `completeConnection(...)` 返回的 account view 不泄漏 connector-private refs 或 raw credential values。
+- 保持 runtime source behavior、connector public API、endpoint behavior、schema/data migration、streaming runtime、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `tests/unit/supplier-service.test.ts`。
+- 新增 successful completion account view 断言，覆盖 serialized output 不包含 `connectorAccountRef`、`encryptedCredentialRef`、`connectorSessionRef`、`connectorSessionId`、completion reservation token、private connector account ref、raw credential value。
+- 使用 explicit forbidden token loop 替代 brittle large regex，保持测试可维护性。
+- 覆盖返回 account view frozen 且 repeated completion 返回 fresh object view。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/supplier-service.test.ts tests/integration/supplier-connector-contract.test.ts tests/unit/cliproxy-sidecar-connector.test.ts` 通过，99 tests。
+- `npm test` 通过，45 files / 379 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，主窗口统一验收。
+- Review 曾指出 raw secret regex brittle；已由 subagent 改为 token list assertions。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
 
 建议优先级：
 
-1. 继续按 manager-only 流程选择下一个最小 supplier connector / supplier account operations 小切片；如后续恢复加速，可切回 parallel dev fan-out。
+1. 继续按 manager-only 流程选择下一个最小 supplier connector / supplier account operations 小切片；如可安全并行，优先 parallel dev fan-out。
 2. 优先 security/consistency、adapter parity/test coverage、API contract/docs alignment；如果涉及 public/admin endpoint 权限边界或 schema/data migration，需要先暂停确认。
 3. 暂不建议直接做 streaming runtime；先补 supplier account 运维闭环和安全触发入口。
 

@@ -482,6 +482,90 @@ describe('supplier service', () => {
     expect(JSON.stringify(reconciled.account)).not.toMatch(/secret-sidecar-account-by-id|kms:\/\/secret-credential-by-id|connectorAccountRef|encryptedCredentialRef|derived-connector-session-ref-1/)
   })
 
+  test('completeConnection returns a safe account view without leaking connector-private refs', async () => {
+    const rawCredentialValue = "sk-live-raw-secret-🔥-';DROP TABLE credentials;"
+    const privateConnectorAccountRef = 'private-sidecar-account-ref-42'
+    const privateConnectorSessionRef = 'private-connector-session-ref-42'
+    const privateConnectorSessionId = '40000000-0000-0000-0000-000000000042'
+    const service = createSupplierService({
+      repository: createRepository({
+        reserveConnectorSession: async () =>
+          Object.freeze({
+            id: privateConnectorSessionId,
+            supplierUserId: 'supplier-user-1',
+            provider: 'openai' as const,
+            connectorType: 'mock' as const,
+            connectorSessionRef: privateConnectorSessionRef,
+            authorizationUrl: 'http://localhost:3010/mock/cliproxy/connect/openai',
+            status: 'completing' as const,
+            expiresAt: '2099-01-01T00:00:00.000Z',
+            createdAt: '2026-04-25T00:00:00.000Z',
+            updatedAt: '2026-04-25T00:00:00.000Z',
+            completionReservationToken: 'completion-reservation-token-42',
+            completionReservedUntil: null,
+            completedAt: null,
+          }),
+        finalizeConnection: async (input) =>
+          Object.freeze({
+            ...baseSupplierAccount,
+            connectorSessionId: input.connectorSessionId,
+            connectorAccountRef: input.account.connectorAccountRef,
+            encryptedCredentialRef: input.account.encryptedCredentialRef,
+            accountLabel: 'Safe completeConnection account',
+          }),
+      }),
+      connector: createConnector({
+        completeConnection: async () =>
+          Object.freeze({
+            status: 'connected' as const,
+            provider: 'openai' as const,
+            connectorType: 'cliproxy_sidecar' as const,
+            connectorAccountRef: privateConnectorAccountRef,
+            encryptedCredentialRef: rawCredentialValue,
+            accountLabel: 'Safe completeConnection account',
+            connectedAt: '2026-04-25T00:00:00.000Z',
+          }),
+      }),
+    })
+
+    const first = await service.completeConnection({
+      supplierUserId: 'supplier-user-1',
+      provider: 'openai',
+      connectorSessionRef: privateConnectorSessionRef,
+    })
+    const second = await service.completeConnection({
+      supplierUserId: 'supplier-user-1',
+      provider: 'openai',
+      connectorSessionRef: privateConnectorSessionRef,
+    })
+
+    const serialized = JSON.stringify(first.account)
+
+    expect(first.account).toMatchObject({
+      id: 'supplier-account-1',
+      supplierUserId: 'supplier-user-1',
+      accountLabel: 'Safe completeConnection account',
+      connectorType: 'cliproxy_sidecar',
+      status: 'connected',
+    })
+    const forbiddenTokens = [
+      'connectorAccountRef',
+      'encryptedCredentialRef',
+      'connectorSessionRef',
+      'connectorSessionId',
+      'completionReservationToken',
+      privateConnectorAccountRef,
+      privateConnectorSessionRef,
+      rawCredentialValue,
+    ]
+
+    for (const forbiddenToken of forbiddenTokens) {
+      expect(serialized).not.toContain(forbiddenToken)
+    }
+    expect(Object.isFrozen(first.account)).toBe(true)
+    expect(first.account).not.toBe(second.account)
+  })
+
   test.each(['not-a-session-id', '', '   ', '40000000-0000-0000-0000-000000000001 '])(
     'does not query repository or call connector completion for malformed session id %s',
     async (connectorSessionId) => {
