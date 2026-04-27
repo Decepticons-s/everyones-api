@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto'
 
 import { assertConnectorResultHasNoFinancialTruth } from '@/modules/connector/connector-boundary'
-import { assertSafeConnectorAuthorizationUrl, type ConnectorAuthorizationUrlPolicy } from '@/modules/connector/connector-safety'
+import {
+  assertSafeConnectorAuthorizationUrl,
+  scrubSafeConnectorMessage,
+  type ConnectorAuthorizationUrlPolicy,
+} from '@/modules/connector/connector-safety'
 import { ConnectorCompletionUnknownError } from '@/modules/connector/supplier-connector'
 import type {
   ConnectorHealthState,
@@ -35,13 +39,18 @@ export type ReconcileConnectionCompletionBySessionIdRequest = Readonly<{
   connectorSessionId: string
 }>
 
+export type RefreshHealthByAccountIdResult = Readonly<{
+  account: SupplierAccountView
+  safeMessage?: string
+}>
+
 export type SupplierService = Readonly<{
   startConnection: (request: StartConnectionRequest) => Promise<StartedConnectionResult>
   completeConnection: (request: CompleteSupplierConnectionRequest) => Promise<Readonly<{ account: SupplierAccountView }>>
   reconcileConnectionCompletion: (request: CompleteSupplierConnectionRequest) => Promise<Readonly<{ account: SupplierAccountView }>>
   reconcileConnectionCompletionBySessionId: (request: ReconcileConnectionCompletionBySessionIdRequest) => Promise<Readonly<{ account: SupplierAccountView }>>
   refreshHealth: (request: RefreshSupplierHealthRequest) => Promise<Extract<RefreshHealthResult, { status: 'checked' }>>
-  refreshHealthByAccountId: (request: RefreshHealthByAccountIdRequest) => Promise<Readonly<{ account: SupplierAccountView }>>
+  refreshHealthByAccountId: (request: RefreshHealthByAccountIdRequest) => Promise<RefreshHealthByAccountIdResult>
   listAccountViews: (supplierUserId: string) => Promise<readonly SupplierAccountView[]>
 }>
 
@@ -148,7 +157,10 @@ export function createSupplierService(dependencies: SupplierServiceDependencies)
 
       const refreshed = await refreshAccountHealth(dependencies.repository, dependencies.connector, account)
 
-      return Object.freeze({ account: refreshed.account })
+      return Object.freeze({
+        account: refreshed.account,
+        ...(refreshed.health.safeMessage ? { safeMessage: refreshed.health.safeMessage } : {}),
+      })
     },
     listAccountViews: async (supplierUserId) => {
       const accounts = await dependencies.repository.listSupplierAccountsByUserId(supplierUserId)
@@ -390,6 +402,8 @@ function toStartedConnectionView(result: StartedConnectionResult): StartedConnec
 }
 
 function toRefreshHealthView(result: Extract<RefreshHealthResult, { status: 'checked' }>): Extract<RefreshHealthResult, { status: 'checked' }> {
+  const safeMessage = result.safeMessage ? scrubSafeConnectorMessage(result.safeMessage) : undefined
+
   return Object.freeze({
     status: result.status,
     healthState: result.healthState,
@@ -397,7 +411,7 @@ function toRefreshHealthView(result: Extract<RefreshHealthResult, { status: 'che
     checkedAt: result.checkedAt,
     lastTokenRefreshAt: result.lastTokenRefreshAt,
     cooldownUntil: result.cooldownUntil,
-    ...(result.safeMessage ? { safeMessage: result.safeMessage } : {}),
+    ...(safeMessage ? { safeMessage } : {}),
   })
 }
 

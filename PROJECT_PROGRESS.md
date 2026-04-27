@@ -4108,15 +4108,45 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 126. Supplier refresh safeMessage sanitization parity
+
+本轮 scope：
+
+- 文件：`src/modules/suppliers/supplier-service.ts`
+- 文件：`tests/unit/supplier-service.test.ts`
+- 目标：让 user-scoped 与 manager/manual supplier health refresh 路径都在 service boundary 返回 redacted `safeMessage`，避免 connector token/API key/private ref 泄漏。
+
+完成回报：
+
+- `toRefreshHealthView(...)` 现在统一调用 `scrubSafeConnectorMessage(...)`，`refreshHealth(...)` 和 `refreshHealthByAccountId(...)` 共用 sanitized result。
+- `refreshHealthByAccountId(...)` 的 public return type 新增 `RefreshHealthByAccountIdResult`，显式包含 optional sanitized `safeMessage`。
+- 新增/强化 tests 覆盖 user-scoped refresh 与 manual refresh 均返回 redacted `safeMessage`，且 serialized response 不包含 raw token、API key、connector account ref。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/supplier-service.test.ts tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/connector-boundary.test.ts` 通过，3 files / 175 tests。
+- `npm test` 通过，47 files / 527 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagents 完成，主窗口统一验收。
+- RED 已观察到：manual refresh 初始未返回 sanitized `safeMessage`；final security review 又发现 user-scoped `refreshHealth` 也需要 service-level scrub。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-选择下一个 supplier/account operations slice。
+继续提交本轮剩余 scoped supplier connector/account operations slices：CLIProxy sidecar JSON content-type fail-closed、connector boundary accessor descriptor fail-closed。
 
 建议优先级：
 
-1. 继续按 manager-only 流程选择下一个最小 supplier connector / supplier account operations 小切片；如可安全并行，优先 parallel dev fan-out。
-2. 优先 security/consistency、adapter parity/test coverage、API contract/docs alignment；如果涉及 public/admin endpoint 权限边界或 schema/data migration，需要先暂停确认。
-3. 暂不建议直接做 streaming runtime；先补 supplier account 运维闭环和安全触发入口。
+1. 先按本轮已验证 diff 串行记录并提交剩余两个小切片。
+2. 提交完成后再选择下一个最小 supplier connector / supplier account operations 小切片；如可安全并行，优先 parallel dev fan-out。
+3. 优先 security/consistency、adapter parity/test coverage、API contract/docs alignment；如果涉及 public/admin endpoint 权限边界或 schema/data migration，需要先暂停确认。
+4. 暂不建议直接做 streaming runtime；先补 supplier account 运维闭环和安全触发入口。
 
 Deferred risks：
 

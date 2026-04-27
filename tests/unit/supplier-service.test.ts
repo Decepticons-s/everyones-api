@@ -1001,7 +1001,7 @@ describe('supplier service', () => {
     ])
   })
 
-  test('refreshHealth returns safe immutable checked result for user-scoped request', async () => {
+  test('refreshHealth returns redacted safeMessage and safe immutable checked result for user-scoped request', async () => {
     const privateConnectorAccountRef = 'sidecar://account/private-health-ref-1'
     const privateCredentialRef = 'kms://credential/private-health-ref-1'
     const rawSupportedModels = ['gpt-5.5', 'gpt-4.1-mini']
@@ -1020,7 +1020,7 @@ describe('supplier service', () => {
             checkedAt: '2026-04-25T00:10:00.000Z',
             lastTokenRefreshAt: '2026-04-25T00:09:00.000Z',
             cooldownUntil: null,
-            safeMessage: 'Service is degraded but available.',
+            safeMessage: 'token=raw-token-123 api_key=raw-key-abc connector_account_ref=private-ref-xyz',
           })
         },
       }),
@@ -1045,7 +1045,7 @@ describe('supplier service', () => {
       checkedAt: '2026-04-25T00:10:00.000Z',
       lastTokenRefreshAt: '2026-04-25T00:09:00.000Z',
       cooldownUntil: null,
-      safeMessage: 'Service is degraded but available.',
+      safeMessage: 'token=[redacted] api_key=[redacted] connector_account_ref=[redacted]',
     })
     expect(Object.isFrozen(result)).toBe(true)
     expect(Object.isFrozen(result.supportedModels)).toBe(true)
@@ -1060,11 +1060,51 @@ describe('supplier service', () => {
       privateCredentialRef,
       'cliproxy-internal-account-1',
       'kms://',
+      'raw-token-123',
+      'raw-key-abc',
+      'private-ref-xyz',
     ]
 
     for (const forbiddenToken of forbiddenTokens) {
       expect(serialized).not.toContain(forbiddenToken)
     }
+  })
+
+  test('manual refresh returns redacted safeMessage for checked connector result', async () => {
+    const service = createSupplierService({
+      repository: createRepository({
+        updateSupplierHealth: async (input) =>
+          Object.freeze({
+            ...baseSupplierAccount,
+            status: input.status,
+            healthState: input.healthState,
+            lastHealthCheckAt: input.checkedAt,
+            lastTokenRefreshAt: input.lastTokenRefreshAt,
+            cooldownUntil: input.cooldownUntil,
+          }),
+      }),
+      connector: createConnector({
+        refreshHealth: async () =>
+          Object.freeze({
+            status: 'checked' as const,
+            healthState: 'degraded' as const,
+            supportedModels: Object.freeze(['gpt-5.5']),
+            checkedAt: '2026-04-25T00:01:00.000Z',
+            lastTokenRefreshAt: '2026-04-25T00:01:00.000Z',
+            cooldownUntil: null,
+            safeMessage: 'token=raw123 api_key=abc connector_account_ref=private',
+          }),
+      }),
+    })
+
+    const result = await service.refreshHealthByAccountId({ supplierAccountId: 'supplier-account-1' })
+    const serialized = JSON.stringify(result)
+
+    expect(result).toMatchObject({
+      account: { id: 'supplier-account-1', healthState: 'degraded', status: 'active' },
+      safeMessage: 'token=[redacted] api_key=[redacted] connector_account_ref=[redacted]',
+    })
+    expect(serialized).not.toMatch(/raw123|abc|private/)
   })
 
   test('manual refresh derives connector inputs from repository and returns safe account view', async () => {
