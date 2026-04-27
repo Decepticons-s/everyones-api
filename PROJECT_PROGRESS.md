@@ -3339,6 +3339,36 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 100. Admin refresh-health request-size boundary parity
+
+本轮 scope：
+
+- 文件：`tests/integration/api-admin-refresh-health-route.test.ts`
+- 目标：补齐 admin refresh-health route 的 request-size boundary coverage，确保 oversized/mismatched request body 在 route 层 fail closed。
+
+完成回报：
+
+- 新增 oversized declared `content-length` 覆盖：返回 `400 invalid_request`，不分配 DB/connector，不调用 `refreshHealthByAccountId`。
+- 新增 declared/actual `content-length` mismatch 覆盖：返回 `400 invalid_request`，不分配资源。
+- 新增 missing `content-length` 但 actual body oversized 覆盖：返回 `400 invalid_request`，不分配资源。
+- 抽出 invalid-request audit assertion helper，复用既有 sanitized audit checks，并保持未知 body key 测试覆盖。
+- Runtime 无需修改：现有 route 已满足新增 request-size fail-closed regression guards。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/api-admin-reconcile-completion-route.test.ts tests/integration/api-admin-refresh-health-route.test.ts` 通过，2 files / 24 tests。
+- `npm test` 通过，47 files / 454 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 未观察到：现有 runtime 已满足 request-size boundary invariants；新增测试作为 regression guards。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

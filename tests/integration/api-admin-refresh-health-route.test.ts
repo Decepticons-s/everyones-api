@@ -29,6 +29,46 @@ import {
   SUCCESS_REFRESH_HEALTH_SERVICE_RESULT,
 } from './helpers/admin-refresh-health-route-test-helpers'
 
+const MAX_REQUEST_BODY_BYTES = 65_536
+const OVERSIZED_BODY_BYTES = MAX_REQUEST_BODY_BYTES + 1
+const VALID_SUPPLIER_ACCOUNT_ID = '40000000-0000-0000-0000-000000000001'
+
+const getByteLength = (value: string): number => {
+  return new TextEncoder().encode(value).length
+}
+
+const createOversizedValidJsonBody = (): string => {
+  const payload = JSON.stringify({ supplierAccountId: VALID_SUPPLIER_ACCOUNT_ID })
+  const paddingBytes = Math.max(1, OVERSIZED_BODY_BYTES - getByteLength(payload))
+
+  return `${' '.repeat(paddingBytes)}${payload}`
+}
+
+const assertSanitizedInvalidRequestAudit = (stdoutOutput: string): void => {
+  const invalidRequestRouteAuditEntries = collectAuditEntriesByEventAndResult(
+    stdoutOutput,
+    EXPECTED_INVALID_REQUEST_AUDIT_EVENT,
+    'invalid_request',
+  )
+  expect(invalidRequestRouteAuditEntries.length).toBeGreaterThan(0)
+
+  const safeInvalidRequestRouteAuditEntries = invalidRequestRouteAuditEntries.filter(isInvalidRequestRouteAuditEntry)
+  expect(safeInvalidRequestRouteAuditEntries).toHaveLength(invalidRequestRouteAuditEntries.length)
+  assertEntriesDoNotContainSubstrings(safeInvalidRequestRouteAuditEntries, FORBIDDEN_INVALID_REQUEST_AUDIT_SUBSTRINGS)
+  assertEntriesDoNotContainExactValues(safeInvalidRequestRouteAuditEntries, FORBIDDEN_INVALID_REQUEST_AUDIT_EXACT_VALUES)
+
+  for (const invalidRequestRouteAuditEntry of safeInvalidRequestRouteAuditEntries) {
+    expect(invalidRequestRouteAuditEntry.level).toBe('warn')
+    expect(typeof invalidRequestRouteAuditEntry.timestamp).toBe('string')
+    expect(invalidRequestRouteAuditEntry.metadata.result).toBe('invalid_request')
+    expect(invalidRequestRouteAuditEntry.metadata.errorCode).toBe('invalid_request')
+
+    if ('targetSupplierAccountId' in invalidRequestRouteAuditEntry.metadata) {
+      expect(isCanonicalUuidLikeString(invalidRequestRouteAuditEntry.metadata.targetSupplierAccountId)).toBe(true)
+    }
+  }
+}
+
 const mocks = vi.hoisted(() => ({
   refreshHealthByAccountId: vi.fn(),
   createDatabasePool: vi.fn(),
@@ -213,6 +253,105 @@ describe('admin refresh health API route', () => {
     expect(mocks.refreshHealthByAccountId).not.toHaveBeenCalled()
   })
 
+  test('returns invalid_request for oversized declared content-length, emits sanitized audit, and does not allocate resources', async () => {
+    const stdoutWrite = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+
+    const request = new NextRequest('http://localhost/api/admin/supplier-accounts/refresh-health', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer expected-token',
+        'content-type': 'application/json',
+        'content-length': String(OVERSIZED_BODY_BYTES),
+      },
+      body: JSON.stringify({ supplierAccountId: VALID_SUPPLIER_ACCOUNT_ID }),
+    })
+
+    try {
+      const response = await POST(request)
+      const body = await response.json()
+
+      expect(response.status).toBe(400)
+      expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
+
+      const stdoutOutput = stringifyCapturedOutput(stdoutWrite.mock.calls)
+      assertSanitizedInvalidRequestAudit(stdoutOutput)
+
+      expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+      expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
+      expect(mocks.createUnavailableSupplierConnector).not.toHaveBeenCalled()
+      expect(mocks.createCLIProxySidecarConnector).not.toHaveBeenCalled()
+      expect(mocks.refreshHealthByAccountId).not.toHaveBeenCalled()
+    } finally {
+      stdoutWrite.mockRestore()
+    }
+  })
+
+  test('returns invalid_request for declared and actual content-length mismatch, emits sanitized audit, and does not allocate resources', async () => {
+    const stdoutWrite = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+
+    const bodyPayload = JSON.stringify({ supplierAccountId: VALID_SUPPLIER_ACCOUNT_ID })
+    const request = new NextRequest('http://localhost/api/admin/supplier-accounts/refresh-health', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer expected-token',
+        'content-type': 'application/json',
+        'content-length': String(getByteLength(bodyPayload) - 1),
+      },
+      body: bodyPayload,
+    })
+
+    try {
+      const response = await POST(request)
+      const body = await response.json()
+
+      expect(response.status).toBe(400)
+      expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
+
+      const stdoutOutput = stringifyCapturedOutput(stdoutWrite.mock.calls)
+      assertSanitizedInvalidRequestAudit(stdoutOutput)
+
+      expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+      expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
+      expect(mocks.createUnavailableSupplierConnector).not.toHaveBeenCalled()
+      expect(mocks.createCLIProxySidecarConnector).not.toHaveBeenCalled()
+      expect(mocks.refreshHealthByAccountId).not.toHaveBeenCalled()
+    } finally {
+      stdoutWrite.mockRestore()
+    }
+  })
+
+  test('returns invalid_request for oversized body without content-length, emits sanitized audit, and does not allocate resources', async () => {
+    const stdoutWrite = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+
+    const request = new NextRequest('http://localhost/api/admin/supplier-accounts/refresh-health', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer expected-token',
+        'content-type': 'application/json',
+      },
+      body: createOversizedValidJsonBody(),
+    })
+
+    try {
+      const response = await POST(request)
+      const body = await response.json()
+
+      expect(response.status).toBe(400)
+      expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
+
+      const stdoutOutput = stringifyCapturedOutput(stdoutWrite.mock.calls)
+      assertSanitizedInvalidRequestAudit(stdoutOutput)
+
+      expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+      expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
+      expect(mocks.createUnavailableSupplierConnector).not.toHaveBeenCalled()
+      expect(mocks.createCLIProxySidecarConnector).not.toHaveBeenCalled()
+      expect(mocks.refreshHealthByAccountId).not.toHaveBeenCalled()
+    } finally {
+      stdoutWrite.mockRestore()
+    }
+  })
+
   test('returns invalid_request for unknown body keys, emits sanitized audit, and does not allocate resources', async () => {
     const stdoutWrite = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
 
@@ -238,32 +377,8 @@ describe('admin refresh health API route', () => {
       expect(response.status).toBe(400)
       expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
 
-      const stdoutOutput = stdoutWrite.mock.calls
-        .map((callArgs) => callArgs.map((arg) => String(arg)).join(''))
-        .join('')
-
-      const invalidRequestRouteAuditEntries = collectAuditEntriesByEventAndResult(
-        stdoutOutput,
-        EXPECTED_INVALID_REQUEST_AUDIT_EVENT,
-        'invalid_request',
-      )
-      expect(invalidRequestRouteAuditEntries.length).toBeGreaterThan(0)
-
-      const safeInvalidRequestRouteAuditEntries = invalidRequestRouteAuditEntries.filter(isInvalidRequestRouteAuditEntry)
-      expect(safeInvalidRequestRouteAuditEntries).toHaveLength(invalidRequestRouteAuditEntries.length)
-      assertEntriesDoNotContainSubstrings(safeInvalidRequestRouteAuditEntries, FORBIDDEN_INVALID_REQUEST_AUDIT_SUBSTRINGS)
-      assertEntriesDoNotContainExactValues(safeInvalidRequestRouteAuditEntries, FORBIDDEN_INVALID_REQUEST_AUDIT_EXACT_VALUES)
-
-      for (const invalidRequestRouteAuditEntry of safeInvalidRequestRouteAuditEntries) {
-        expect(invalidRequestRouteAuditEntry.level).toBe('warn')
-        expect(typeof invalidRequestRouteAuditEntry.timestamp).toBe('string')
-        expect(invalidRequestRouteAuditEntry.metadata.result).toBe('invalid_request')
-        expect(invalidRequestRouteAuditEntry.metadata.errorCode).toBe('invalid_request')
-
-        if ('targetSupplierAccountId' in invalidRequestRouteAuditEntry.metadata) {
-          expect(isCanonicalUuidLikeString(invalidRequestRouteAuditEntry.metadata.targetSupplierAccountId)).toBe(true)
-        }
-      }
+      const stdoutOutput = stringifyCapturedOutput(stdoutWrite.mock.calls)
+      assertSanitizedInvalidRequestAudit(stdoutOutput)
 
       expect(mocks.createDatabasePool).not.toHaveBeenCalled()
       expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
