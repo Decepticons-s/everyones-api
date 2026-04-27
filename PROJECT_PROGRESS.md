@@ -1750,6 +1750,38 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 46. Admin manual audit failure empty metadata test
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Tests-only hardening。
+- 加强 admin manual audit event helper 对 audit failure fallback payload 的 optional metadata omission 覆盖。
+- 保持现有 audit behavior、endpoint behavior、response contract 和 runtime code 不变。
+- 不改 production code、endpoint、route URL、auth model、rate-limit thresholds/keys/semantics、audit implementation、service call、request/response schema、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 更新 `tests/unit/admin-manual-audit-event.test.ts`。
+- 新增 `omits empty optional metadata in audit failure payload`。
+- 覆盖当 `targetConnectorSessionId`、`targetSupplierAccountId` 和 `errorCode` 为空字符串时，audit failure hook payload 只保留 safe required fields。
+- 本切片未修改 runtime code。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/admin-manual-audit-event.test.ts` 通过，6 tests。
+- `npm test` 通过，45 files / 355 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，baseline targeted tests 5/5，通过后新增测试为 GREEN-on-current-runtime。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

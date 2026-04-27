@@ -61,6 +61,28 @@ describe('admin manual audit event', () => {
     expect(JSON.stringify(onAuditFailure.mock.calls)).not.toContain('bearer-token-secret')
   })
 
+  test('omits empty optional metadata in audit failure payload', async () => {
+    const onAuditEvent = vi.fn().mockRejectedValue(new Error('audit sink failed'))
+    const onAuditFailure = vi.fn()
+
+    await emitAdminManualAuditEvent(
+      { onAuditEvent, onAuditFailure },
+      {
+        action: 'admin_manual_completion_reconcile',
+        result: 'failed',
+        targetConnectorSessionId: '',
+        targetSupplierAccountId: '',
+        errorCode: '',
+      },
+    )
+
+    expect(onAuditFailure).toHaveBeenCalledWith({
+      action: 'admin_manual_completion_reconcile',
+      failure: 'audit_hook_failed',
+      attemptedResult: 'failed',
+    })
+  })
+
   test('emits sanitized fallback telemetry when audit failure hook errors', async () => {
     const stderrWrite = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
     const onAuditEvent = vi.fn().mockRejectedValue(new Error('audit sink failed with raw-admin-token'))
