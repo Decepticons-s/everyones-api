@@ -342,6 +342,44 @@ describe('admin manual health refresh handler', () => {
     expect(serialized).not.toContain('sensitive-stack')
   })
 
+  test('maps nested supplier account not found errors from cause and aggregate trees to safe response code without leaking internals', async () => {
+    const refreshHealthByAccountId = vi.fn().mockRejectedValue(
+      new Error('upstream sidecar payload with token=synthetic-health-token', {
+        cause: new AggregateError([
+          new Error('connectorSessionRef=sensitive-session-ref'),
+          new Error('supplier_account_not_found'),
+          new Error('encryptedCredentialRef=sensitive-credential-ref'),
+        ]),
+      }),
+    )
+    const audit = vi.fn()
+    const handler = createAdminManualHealthRefreshHandler({
+      adminTriggerToken: 'expected-token',
+      refreshHealthByAccountId,
+      onAuditEvent: audit,
+    })
+
+    const response = await handler(createRequest(JSON.stringify({ supplierAccountId: '40000000-0000-0000-0000-000000000001' }), 'Bearer expected-token'))
+    const body = await response.json()
+
+    expect(response.status).toBe(404)
+    expect(body).toEqual({ success: false, data: null, error: 'supplier_account_not_found' })
+    expect(audit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'admin_manual_health_refresh',
+        result: 'failed',
+        errorCode: 'supplier_account_not_found',
+      }),
+    )
+
+    const serialized = JSON.stringify(body)
+    expect(serialized).not.toContain('synthetic-health-token')
+    expect(serialized).not.toContain('sensitive-session-ref')
+    expect(serialized).not.toContain('sensitive-credential-ref')
+    expect(serialized).not.toContain('connectorSessionRef')
+    expect(serialized).not.toContain('encryptedCredentialRef')
+  })
+
   test('maps supplier account not found error to safe response code', async () => {
     const refreshHealthByAccountId = vi.fn().mockRejectedValue(new Error('supplier_account_not_found'))
     const audit = vi.fn()

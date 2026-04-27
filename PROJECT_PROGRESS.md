@@ -3280,6 +3280,36 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 98. Admin manual handler nested service-error safe envelope parity
+
+本轮 scope：
+
+- 文件：`tests/unit/admin-manual-health-refresh-handler.test.ts`
+- 文件：`tests/unit/admin-manual-completion-reconcile-handler.test.ts`
+- 目标：在 handler 层补齐 nested `Error.cause` / `AggregateError` service failure 的 safe error envelope 回归覆盖。
+
+完成回报：
+
+- Health refresh handler 新增 nested service error 覆盖：从 cause + aggregate tree 中识别 `supplier_account_not_found`，返回 `404` 与 `{ success: false, data: null, error: 'supplier_account_not_found' }`。
+- Completion reconcile handler 新增 nested service error 覆盖：从 cause + aggregate tree 中识别 `supplier_connector_session_not_found`，返回 `404` 与 `{ success: false, data: null, error: 'supplier_connector_session_not_found' }`。
+- 两个 handler 测试均断言 serialized response 不泄露 synthetic token/ref/credential-like strings 或敏感字段名。
+- Runtime 无需修改：现有 handler + mapping behavior 已满足新增 regression guards。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/admin-manual-health-refresh-handler.test.ts tests/unit/admin-manual-completion-reconcile-handler.test.ts tests/unit/admin-manual-service-error-mapping.test.ts` 通过，3 files / 52 tests。
+- `npm test` 通过，47 files / 451 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮为 manager-only single slice；dev/TDD subagent 完成测试加固，主窗口统一验收。
+- RED 未观察到：现有 runtime 已满足 nested service-error safe envelope contract；新增测试作为 regression guards。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

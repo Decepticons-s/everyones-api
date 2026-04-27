@@ -324,6 +324,44 @@ describe('admin manual completion reconcile handler', () => {
     expect(serialized).not.toContain('sensitive-stack')
   })
 
+  test('maps nested connector session not found errors from cause and aggregate trees to safe response code without leaking internals', async () => {
+    const reconcileConnectionCompletionBySessionId = vi.fn().mockRejectedValue(
+      new Error('upstream sidecar body with bearer=synthetic-completion-token', {
+        cause: new AggregateError([
+          new Error('connectorAccountRef=sensitive-account-ref'),
+          new Error('supplier_connector_session_not_found'),
+          new Error('encryptedCredentialRef=sensitive-credential-ref'),
+        ]),
+      }),
+    )
+    const audit = vi.fn()
+    const handler = createAdminManualCompletionReconcileHandler({
+      adminTriggerToken: 'expected-token',
+      reconcileConnectionCompletionBySessionId,
+      onAuditEvent: audit,
+    })
+
+    const response = await handler(createRequest(JSON.stringify({ connectorSessionId: '40000000-0000-0000-0000-000000000001' }), 'Bearer expected-token'))
+    const body = await response.json()
+
+    expect(response.status).toBe(404)
+    expect(body).toEqual({ success: false, data: null, error: 'supplier_connector_session_not_found' })
+    expect(audit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'admin_manual_completion_reconcile',
+        result: 'failed',
+        errorCode: 'supplier_connector_session_not_found',
+      }),
+    )
+
+    const serialized = JSON.stringify(body)
+    expect(serialized).not.toContain('synthetic-completion-token')
+    expect(serialized).not.toContain('sensitive-account-ref')
+    expect(serialized).not.toContain('sensitive-credential-ref')
+    expect(serialized).not.toContain('connectorAccountRef')
+    expect(serialized).not.toContain('encryptedCredentialRef')
+  })
+
   test('maps supplier service not found error to safe response code', async () => {
     const reconcileConnectionCompletionBySessionId = vi.fn().mockRejectedValue(new Error('supplier_connector_session_not_found'))
     const audit = vi.fn()
