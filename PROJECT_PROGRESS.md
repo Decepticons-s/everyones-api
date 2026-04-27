@@ -2183,6 +2183,37 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 60. CLIProxy completeConnection request body parity coverage
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- CLIProxy sidecar connector tests-only adapter parity/security coverage。
+- 覆盖 `completeConnection(...)` 在 bearer token 配置前后保持 JSON request body shape，同时注入 expected JSON headers 和 authorization header。
+- 保持 runtime source behavior、connector public API、endpoint behavior、schema/data migration、streaming runtime、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `tests/unit/cliproxy-sidecar-connector.test.ts`。
+- 新增 focused `completeConnection(...)` request parity test：无 bearer 和有 bearer 情况都保持 parsed JSON body shape。
+- 断言 JSON headers 仍包含 `accept: application/json` 和 `content-type: application/json`，bearer config 只增加 expected `authorization` header。
+- Review 曾指出初版 table-driven test 过度重复、raw JSON string equality brittle、mock calls double-cast 绕过类型安全；已由 subagent 收敛为 focused test，改用 parsed object assertion 和 typed `vi.fn`。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/supplier-service.test.ts tests/integration/supplier-connector-contract.test.ts tests/unit/cliproxy-sidecar-connector.test.ts` 通过，99 tests。
+- `npm test` 通过，45 files / 379 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，主窗口统一验收。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

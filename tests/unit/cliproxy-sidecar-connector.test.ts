@@ -326,6 +326,54 @@ describe('CLIProxy sidecar connector', () => {
     )
   })
 
+  test('preserves completeConnection JSON body shape with and without bearer configuration', async () => {
+    const completionRequest = Object.freeze({
+      supplierUserId: 'supplier-user-1',
+      provider: 'openai' as const,
+      connectorSessionRef: 'sidecar-session-1',
+    })
+    const responseFactory = (): Response =>
+      createJsonResponse({
+        connectorAccountRef: 'sidecar-account-1',
+        encryptedCredentialRef: 'kms://credential-ref-1',
+        accountLabel: 'Production OpenAI',
+        connectedAt: '2026-04-25T00:00:00.000Z',
+      })
+
+    const fetchWithoutBearer = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>(async () => responseFactory())
+    const connectorWithoutBearer = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchWithoutBearer })
+
+    await connectorWithoutBearer.completeConnection(completionRequest)
+
+    const withoutBearerCall = fetchWithoutBearer.mock.calls.at(0)
+    expect(withoutBearerCall).toBeDefined()
+    const withoutBearerInit = withoutBearerCall?.[1]
+    expect(withoutBearerInit).toBeDefined()
+    expect(withoutBearerInit?.headers).toEqual(expect.objectContaining({ accept: 'application/json', 'content-type': 'application/json' }))
+    expect(JSON.parse(String(withoutBearerInit?.body))).toEqual(completionRequest)
+
+    const fetchWithBearer = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>(async () => responseFactory())
+    const connectorWithBearer = createCLIProxySidecarConnector({
+      config: Object.freeze({ ...sidecarConfig, bearerToken: 'sidecar-secret-token' }),
+      fetch: fetchWithBearer,
+    })
+
+    await connectorWithBearer.completeConnection(completionRequest)
+
+    const withBearerCall = fetchWithBearer.mock.calls.at(0)
+    expect(withBearerCall).toBeDefined()
+    const withBearerInit = withBearerCall?.[1]
+    expect(withBearerInit).toBeDefined()
+    expect(withBearerInit?.headers).toEqual(
+      expect.objectContaining({
+        accept: 'application/json',
+        'content-type': 'application/json',
+        authorization: 'Bearer sidecar-secret-token',
+      }),
+    )
+    expect(JSON.parse(String(withBearerInit?.body))).toEqual(completionRequest)
+  })
+
   test.each([
     ['structured business failure', async () => createJsonResponse({ status: 'failed', reason: 'completion_not_completed' }, 409)],
   ])('fails closed for explicit completion business failure %s', async (_name, responseFactory) => {
