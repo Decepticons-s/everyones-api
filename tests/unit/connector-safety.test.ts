@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'vitest'
 
-import { assertPublicSidecarPath, assertSafeConnectorAuthorizationUrl, redactConnectorSecrets } from '@/modules/connector/connector-safety'
+import {
+  assertPublicSidecarPath,
+  assertSafeConnectorAuthorizationUrl,
+  redactConnectorSecrets,
+  scrubSafeConnectorMessage,
+} from '@/modules/connector/connector-safety'
 
 describe('connector safety', () => {
   test('redacts raw connector secrets recursively without mutating input', () => {
@@ -101,6 +106,39 @@ describe('connector safety', () => {
     expect(() => assertSafeConnectorAuthorizationUrl('https://connect.example.com/oauth', policy)).not.toThrow()
     expect(() => assertSafeConnectorAuthorizationUrl('http://localhost:3010/oauth', policy)).toThrow(
       'supplier_connector_authorization_url_not_allowed',
+    )
+  })
+
+  test('redacts URL query secret values while preserving key names and safe params', () => {
+    const message =
+      'redirect=https://example.test/cb?access_token=tok_fake_123&api_key=key_fake_456&state=safe-state&scope=openid'
+
+    expect(scrubSafeConnectorMessage(message)).toBe(
+      'redirect=https://example.test/cb?access_token=[redacted]&api_key=[redacted]&state=safe-state&scope=openid',
+    )
+  })
+
+  test('redacts log fragment URL secret values for token and authorization params', () => {
+    const message =
+      'failed callback url=https://example.test/cb?token=token_fake_123&authorization=Bearer%20auth_fake_456&trace=trace-safe'
+
+    expect(scrubSafeConnectorMessage(message)).toBe(
+      'failed callback url=https://example.test/cb?token=[redacted]&authorization=[redacted]&trace=trace-safe',
+    )
+  })
+
+  test('preserves comma-delimited safe fields when redacting token values', () => {
+    const message = 'connector rejected token=raw-token-value,trace=safe-trace'
+
+    expect(scrubSafeConnectorMessage(message)).toBe('connector rejected token=[redacted],trace=safe-trace')
+  })
+
+  test('redacts connector-private reference keys in raw connector messages', () => {
+    const message =
+      'connectorAccountRef=sidecar-account-private-1 encryptedCredentialRef=kms://credential-private-1 credentialRef=credential-private-1 trace=safe-trace'
+
+    expect(scrubSafeConnectorMessage(message)).toBe(
+      'connectorAccountRef=[redacted] encryptedCredentialRef=[redacted] credentialRef=[redacted] trace=safe-trace',
     )
   })
 })

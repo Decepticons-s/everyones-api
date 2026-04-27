@@ -3,7 +3,7 @@ const secretKeyPattern = /^(accessToken|access_token|refreshToken|refresh_token|
 const blockedPublicSidecarPrefixes = Object.freeze(['/api/management', '/management', '/dashboard', '/debug', '/metrics'])
 const localAuthorizationHosts: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 const maxPathDecodeSteps = 5
-const safeMessageSecretPattern = /("?(?:accessToken|access_token|refreshToken|refresh_token|clientSecret|client_secret|idToken|id_token|token|secret|apiKey|api(?:_|-)key|xApiKey|x(?:_|-)api(?:_|-)key|authorizationHeader|authorization|cookie)"?)\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|Bearer\s+[^\s,]+|[^\s",]+)/gi
+const safeMessageSecretPattern = /("?(?:accessToken|access_token|refreshToken|refresh_token|clientSecret|client_secret|idToken|id_token|token|secret|apiKey|api(?:_|-)key|xApiKey|x(?:_|-)api(?:_|-)key|authorizationHeader|authorization|cookie|connectorAccountRef|encryptedCredentialRef|credentialRef)"?)\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|Bearer\s+[^\s,]+|[^\s",&]+)/gi
 
 export type ConnectorAuthorizationUrlPolicy = Readonly<{
   allowedHttpsHosts: readonly string[]

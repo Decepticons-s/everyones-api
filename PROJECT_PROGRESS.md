@@ -2975,6 +2975,54 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 85. Connector safeMessage URL/query redaction parity
+
+本轮 scope：
+
+- 文件：`src/modules/connector/connector-safety.ts`
+- 文件：`tests/unit/connector-safety.test.ts`
+- 目标：加固 `scrubSafeConnectorMessage(...)` 对 URL/query-style secrets 和 connector-private refs 的 redaction parity。
+
+完成回报：
+
+- 新增 URL query secret redaction 覆盖：`access_token`、`api_key`、`token`、`authorization`。
+- 保持 readable diagnostics：secret key names 与 safe query params（如 `state`、`scope`、`trace`）保留。
+- 修复初轮 review finding：secret value capture 同时在 `&` 与 `,` 边界停止，避免 comma-delimited logs over-redaction。
+- 扩展 safe message redaction key set：`connectorAccountRef`、`encryptedCredentialRef`、`credentialRef`。
+- 替换一个 `sk-` 风格测试 fixture 为明显 fake sentinel，避免 secret scanner/DLP 噪音。
+
+### 86. Supplier account view fresh frozen snapshot guard
+
+本轮 scope：
+
+- 文件：`tests/unit/supplier-service.test.ts`
+- 目标：补齐 `listAccountViews(...)` defensive-copy/freeze regression guard，确保 returned public views 不被 caller mutation 影响后续 calls。
+
+完成回报：
+
+- 新增 listAccountViews fresh frozen snapshots test。
+- 断言返回 list 与 view objects 均 frozen。
+- 断言 `Reflect.set(...)` mutation attempt 失败，且不会污染后续 `listAccountViews(...)` call。
+- 断言重复调用返回 fresh list/object identity。
+- 修复 TypeScript review HIGH：移除将 public view cast 成 `SupplierAccountRecord` 的 unsafe cast，使用 inferred public view element type。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/connector-safety.test.ts tests/unit/supplier-service.test.ts` 通过，2 files / 59 tests。
+- `npm test` 通过，47 files / 422 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮为 manager-only parallel fan-out；两个 slices 由 dev/TDD subagents 完成，主窗口统一验收。
+- Connector redaction slice 观察到 RED before GREEN：URL query redaction 初始 truncation/边界行为不满足新增测试，随后最小 regex 修复通过。
+- Account view snapshot slice 未观察到 RED：现有 service 已满足 fresh/frozen snapshot invariant，无 runtime 修改。
+- 初轮 code/security/typescript review findings 已由 subagents 修复，包括 connector-private ref redaction、comma-delimited over-redaction、`sk-` fixture、unsafe public-view cast。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

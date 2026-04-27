@@ -425,7 +425,7 @@ describe('supplier service', () => {
       connector: createConnector({
         startConnection: async () => {
           throw new Error(
-            "connector_start_failed connectorAccountRef=sidecar-private-ref-start-2 encryptedCredentialRef=kms://credential-private-start-2 rawCredential=sk-private-start-2",
+            "connector_start_failed connectorAccountRef=sidecar-private-ref-start-2 encryptedCredentialRef=kms://credential-private-start-2 rawCredential=fake-credential-sentinel-start-2",
           )
         },
       }),
@@ -440,7 +440,9 @@ describe('supplier service', () => {
     expect(rejection).toMatchObject({ message: 'supplier_connector_operation_failed' })
 
     const serialized = serializeRejectionForRedactionAssertions(rejection)
-    expect(serialized).not.toMatch(/connectorAccountRef|encryptedCredentialRef|sidecar-private-ref-start-2|kms:\/\/credential-private-start-2|sk-private-start-2/)
+    expect(serialized).not.toMatch(
+      /connectorAccountRef|encryptedCredentialRef|sidecar-private-ref-start-2|kms:\/\/credential-private-start-2|fake-credential-sentinel-start-2/,
+    )
   })
 
   test('marks reserved connector session failed when connector completion definitively fails', async () => {
@@ -1611,6 +1613,36 @@ describe('supplier service', () => {
       expect(firstSerialized).not.toContain(forbiddenToken)
       expect(secondSerialized).not.toContain(forbiddenToken)
     }
+  })
+
+  test('listAccountViews returns fresh frozen snapshots and mutation attempts cannot bleed into later calls', async () => {
+    const service = createSupplierService({
+      repository: createRepository({
+        listSupplierAccountsByUserId: async () => [baseSupplierAccount],
+      }),
+      connector: createConnector(),
+    })
+
+    const firstViews = await service.listAccountViews('supplier-user-1')
+
+    expect(firstViews).toHaveLength(1)
+    expect(Object.isFrozen(firstViews)).toBe(true)
+    expect(Object.isFrozen(firstViews[0])).toBe(true)
+
+    const firstView = firstViews[0]
+    const setLabelResult = Reflect.set(firstView, 'accountLabel', 'tampered-label')
+
+    expect(setLabelResult).toBe(false)
+    expect(firstViews[0].accountLabel).toBe('Primary authorized account')
+
+    const secondViews = await service.listAccountViews('supplier-user-1')
+
+    expect(secondViews).toHaveLength(1)
+    expect(secondViews).not.toBe(firstViews)
+    expect(secondViews[0]).not.toBe(firstViews[0])
+    expect(Object.isFrozen(secondViews)).toBe(true)
+    expect(Object.isFrozen(secondViews[0])).toBe(true)
+    expect(secondViews[0].accountLabel).toBe('Primary authorized account')
   })
 
   test('returns supplier account views without internal connector or credential references', () => {
