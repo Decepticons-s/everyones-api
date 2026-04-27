@@ -800,6 +800,38 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready。
 
+### 19. Shared admin manual response envelope helper
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Behavior-preserving refactor plus direct tests。
+- 抽取 admin manual completion reconcile / health refresh handlers 重复的 success/failure response envelope builder。
+- 新增 shared helper 直接单元测试，覆盖 success envelope、failure envelope 和 frozen response invariant。
+- 不改 endpoint、route、auth model、request/response schema、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 新增 `src/modules/admin/admin-manual-response-envelope.ts`。
+- 导出 `AdminManualSuccessResponse`、`AdminManualFailureResponse`、`createAdminManualSuccessResponse(...)` 和 `createAdminManualFailureResponse(...)`。
+- `admin-manual-completion-reconcile-handler` 和 `admin-manual-health-refresh-handler` 改用 shared envelope helper，移除重复 response object construction。
+- 新增 `tests/unit/admin-manual-response-envelope.test.ts` 直接覆盖 shared helper。
+
+验证：
+
+- RED：`npm test -- tests/unit/admin-manual-response-envelope.test.ts` 先因 shared module 不存在失败。
+- Targeted tests：`npm test -- tests/unit/admin-manual-response-envelope.test.ts tests/unit/admin-manual-completion-reconcile-handler.test.ts tests/unit/admin-manual-health-refresh-handler.test.ts` 通过，28 tests。
+- `npm test` 通过，38 files / 297 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Code review 通过，无 CRITICAL/HIGH/MEDIUM，ready。
+- Security review 通过，无 CRITICAL/HIGH/MEDIUM，确认 auth、rate-limit、audit、redaction 行为未弱化。
+- TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM，ready。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

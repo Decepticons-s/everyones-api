@@ -7,6 +7,12 @@ import {
   type AdminManualAuditEvent,
 } from '@/modules/admin/admin-manual-audit-event'
 import {
+  createAdminManualFailureResponse,
+  createAdminManualSuccessResponse,
+  type AdminManualFailureResponse,
+  type AdminManualSuccessResponse,
+} from '@/modules/admin/admin-manual-response-envelope'
+import {
   adminManualSafeSupplierAccountSuccessDataSchema,
   type AdminManualSafeSupplierAccountSuccessData,
 } from '@/modules/admin/admin-manual-safe-account-response'
@@ -28,17 +34,9 @@ type ManualHealthRefreshErrorCode =
 
 type ManualHealthRefreshSuccessData = AdminManualSafeSupplierAccountSuccessData
 
-type ManualHealthRefreshSuccessResponse = Readonly<{
-  success: true
-  data: ManualHealthRefreshSuccessData
-  error: null
-}>
+type ManualHealthRefreshSuccessResponse = AdminManualSuccessResponse<ManualHealthRefreshSuccessData>
 
-type ManualHealthRefreshErrorResponse = Readonly<{
-  success: false
-  data: null
-  error: ManualHealthRefreshErrorCode
-}>
+type ManualHealthRefreshErrorResponse = AdminManualFailureResponse<ManualHealthRefreshErrorCode>
 
 export type ManualHealthRefreshRequest = z.infer<typeof requestBodySchema>
 
@@ -192,19 +190,11 @@ function mapServiceError(error: unknown): Readonly<{ status: number; error: Manu
 }
 
 function createSuccessResponse(data: ManualHealthRefreshSuccessData): ManualHealthRefreshSuccessResponse {
-  return Object.freeze({
-    success: true,
-    data,
-    error: null,
-  })
+  return createAdminManualSuccessResponse(data)
 }
 
 function createFailureResponse(error: ManualHealthRefreshErrorCode): ManualHealthRefreshErrorResponse {
-  return Object.freeze({
-    success: false,
-    data: null,
-    error,
-  })
+  return createAdminManualFailureResponse(error)
 }
 
 async function emitAuditEvent(dependencies: ManualHealthRefreshAuditDependencies, event: ManualHealthRefreshAuditEvent): Promise<void> {

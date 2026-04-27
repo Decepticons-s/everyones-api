@@ -7,6 +7,12 @@ import {
   type AdminManualAuditEvent,
 } from '@/modules/admin/admin-manual-audit-event'
 import {
+  createAdminManualFailureResponse,
+  createAdminManualSuccessResponse,
+  type AdminManualFailureResponse,
+  type AdminManualSuccessResponse,
+} from '@/modules/admin/admin-manual-response-envelope'
+import {
   adminManualSafeSupplierAccountSuccessDataSchema,
   type AdminManualSafeSupplierAccountSuccessData,
 } from '@/modules/admin/admin-manual-safe-account-response'
@@ -28,17 +34,9 @@ type ManualCompletionReconcileErrorCode =
 
 type ManualCompletionReconcileSuccessData = AdminManualSafeSupplierAccountSuccessData
 
-type ManualCompletionReconcileSuccessResponse = Readonly<{
-  success: true
-  data: ManualCompletionReconcileSuccessData
-  error: null
-}>
+type ManualCompletionReconcileSuccessResponse = AdminManualSuccessResponse<ManualCompletionReconcileSuccessData>
 
-type ManualCompletionReconcileErrorResponse = Readonly<{
-  success: false
-  data: null
-  error: ManualCompletionReconcileErrorCode
-}>
+type ManualCompletionReconcileErrorResponse = AdminManualFailureResponse<ManualCompletionReconcileErrorCode>
 
 type ManualCompletionReconcileRequest = z.infer<typeof requestBodySchema>
 
@@ -168,19 +166,11 @@ function mapServiceError(error: unknown): Readonly<{ status: number; error: Manu
 }
 
 function createSuccessResponse(data: ManualCompletionReconcileSuccessData): ManualCompletionReconcileSuccessResponse {
-  return Object.freeze({
-    success: true,
-    data,
-    error: null,
-  })
+  return createAdminManualSuccessResponse(data)
 }
 
 function createFailureResponse(error: ManualCompletionReconcileErrorCode): ManualCompletionReconcileErrorResponse {
-  return Object.freeze({
-    success: false,
-    data: null,
-    error,
-  })
+  return createAdminManualFailureResponse(error)
 }
 
 async function emitAuditEvent(
