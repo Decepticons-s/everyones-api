@@ -434,14 +434,81 @@ Review/debug 结论：
 - Final focused security review 通过，无 CRITICAL/HIGH/MEDIUM，ready to commit。
 - Final focused TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM，ready to commit。
 
+### 9. Manual health refresh admin endpoint
+
+状态：review 通过，待提交
+
+批准 scope：
+
+- 新增 `POST /api/admin/supplier-accounts/refresh-health`。
+- 使用已提交的 `verifyAdminRouteAuthorization` guard。
+- `ADMIN_TRIGGER_TOKEN` 在 route wiring 中读取；missing/blank/mismatch/missing Bearer 均 fail-closed 为 `401 unauthorized`。
+- Auth、strict body validation 和 rate-limit preflight 必须发生在 DB pool/client/service/connector construction 前。
+- Request body strict validation，只接受 `{ supplierAccountId }`，并要求 UUID 格式。
+- Unauthorized / invalid / rate-limited request 不得调用 supplier service 或 connector。
+- 通过 preflight 后只调用 `refreshHealthByAccountId({ supplierAccountId })`。
+- Success response 必须通过 runtime safe allowlist/schema 重建，只返回 `{ account: SupplierAccountView }`。
+- Error response 使用 safe envelope，不泄露 connector refs、credential refs、sidecar body、bearer/admin tokens、raw stack/cause 或 cleanup internals。
+- 增加 minimal local bounded rate limiter 和 redacted audit hook。
+
+本切片不做：
+
+- 不新增 manual completion reconcile endpoint 变更。
+- 不做 scheduler/job framework。
+- 不做 supplier dashboard/UI。
+- 不做 streaming。
+- 不做 cleanup/revoke endpoint。
+- 不做 payment、deployment、push/PR。
+- 不做 broad refactor。
+
+完成回报：
+
+- 新增 route：`app/api/admin/supplier-accounts/refresh-health/route.ts`。
+- 新增 testable handler：`src/modules/admin/admin-manual-health-refresh-handler.ts`。
+- 新增 bounded local limiter：`src/modules/admin/admin-manual-health-refresh-rate-limiter.ts`。
+- Route 先执行 preflight，preflight 包含 auth、strict JSON/body validation 和 rate-limit，全部通过后才创建 DB pool/client/service graph 和 connector。
+- Handler strict-parse request，invalid JSON、missing field、invalid type、unknown keys、invalid UUID 均返回 `400 invalid_request`。
+- Rate limit 返回 `429 rate_limited`，且不调用 service。
+- Success response 使用 safe Zod schema allowlist，drop service output 中任何 extra/sensitive fields。
+- Audit callback 覆盖 unauthorized、invalid request、rate-limited、success、failure；audit hook failure 会发出 sanitized `onAuditFailure` signal 且不影响请求路径。
+- Rate limiter 使用 bounded mutable `Map`，支持 stale-key eviction、max entries cap、oldest-key eviction，并校验 runtime config positive finite integer invariants。
+
+测试新增覆盖：
+
+- Unit handler 覆盖 missing auth、missing env token、malformed body、unknown keys、invalid UUID、rate-limited、success safe response、adversarial service output redaction、service error mapping、audit events、audit failure sanitized signal。
+- Unit limiter 覆盖 invalid config matrix、deny after threshold、stale-key eviction、max-entry cap/oldest eviction、existing-key update at capacity does not evict unrelated keys。
+- Integration route 覆盖 missing auth、missing env token fail-closed、malformed JSON、unknown key、invalid UUID、actual route-level rate limit、happy path success、success redaction，并验证 invalid/rate-limited preflight failure 不分配 DB/connector。
+
+验证：
+
+- Targeted health endpoint tests 通过，32 tests。
+- `npm test` 通过，33 files / 253 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+- `npm run test:coverage` 通过，statements 94.87%、branches 87.61%、functions 95.02%、lines 94.88%。
+
+Review/debug 结论：
+
+- Initial code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Initial security review 无 CRITICAL/HIGH；发现 2 个 MEDIUM：invalid/rate-limited authorized request 仍会先分配 DB/connector，以及 in-memory limiter 非 distributed 的 production residual risk；LOW 为 CSRF/browser misuse hardening 和 security scanner 环境限制。
+- Initial TypeScript review 无 CRITICAL/HIGH；发现 1 个 MEDIUM：rate limiter runtime config 缺少 invariant validation。
+- Dev 已做最小修复：preflight-before-DB/connector allocation，并为 limiter config 增加 fail-fast runtime validation；distributed limiter 保持 deferred production/deployment risk，不引入 Redis/external deps。
+- Final code re-review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：route 中 audit logging dependency construction 重复，可后续清理。
+- Final security re-review 通过，无 CRITICAL/HIGH/MEDIUM，确认 previous MEDIUM resolved，ready to commit。
+- Final TypeScript re-review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：exported factory 可加显式 return type，ready to commit。
+
 ## 当前下一步
 
-选择是否进入 manual health refresh admin endpoint slice。
+提交第 9 切片；提交后选择下一个 supplier/account operations slice。
 
 建议优先级：
 
-1. 在已建立 admin guard/handler pattern 基础上，实现 manual health refresh admin endpoint。
-2. 该 slice 仍属于 admin endpoint 权限边界，需要先明确批准 scope 后再实现。
+1. 提交第 9 切片，排除 `.gitignore` 和 `.claude/scheduled_tasks.lock`。
+2. 后续选择非 endpoint 的运维闭环小切片，或在明确批准后继续其它 admin operation endpoint。
 3. 暂不建议直接做 streaming；先补 supplier account 运维闭环和安全触发入口。
+
+Deferred risks：
+
+- Admin manual trigger rate limiter 当前为 in-memory per-process，不是 distributed limiter；多实例部署或严格全局限流需要 Redis/shared limiter 或 gateway-level control。
 
 注意：`.gitignore` 仍有会话前既有工作区修改，`.claude/scheduled_tasks.lock` 未跟踪；二者都不属于已提交切片，后续提交前需继续排除。
