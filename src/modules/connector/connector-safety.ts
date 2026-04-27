@@ -1,5 +1,5 @@
 const redactedValue = '[redacted]'
-const secretKeyPattern = /^(accessToken|refreshToken|authorization|cookie|apiKey|token|secret)$/i
+const secretKeyPattern = /^(accessToken|access_token|refreshToken|authorization|authorizationHeader|cookie|apiKey|api_key|x-api-key|x_api_key|idToken|clientSecret|token|secret)$/i
 const blockedPublicSidecarPrefixes = Object.freeze(['/api/management', '/management', '/dashboard', '/debug', '/metrics'])
 const localAuthorizationHosts: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 const maxPathDecodeSteps = 5

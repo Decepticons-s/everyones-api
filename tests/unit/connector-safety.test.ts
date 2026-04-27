@@ -26,6 +26,31 @@ describe('connector safety', () => {
     expect(redactConnectorSecrets([{ apiKey: 'raw-api-key' }, undefined])).toEqual([{ apiKey: '[redacted]' }, null])
   })
 
+  test('redacts api key aliases consistently', () => {
+    expect(redactConnectorSecrets({ api_key: 'raw-api-key', 'x-api-key': 'raw-header-key' })).toEqual({
+      api_key: '[redacted]',
+      'x-api-key': '[redacted]',
+    })
+  })
+
+  test('redacts targeted connector secret aliases without broad key matching', () => {
+    expect(
+      redactConnectorSecrets({
+        authorizationHeader: 'Bearer raw-token',
+        clientSecret: 'raw-client-secret',
+        access_token: 'raw-access-token',
+        idToken: 'raw-id-token',
+        tokenizationStatus: 'safe-value',
+      }),
+    ).toEqual({
+      authorizationHeader: '[redacted]',
+      clientSecret: '[redacted]',
+      access_token: '[redacted]',
+      idToken: '[redacted]',
+      tokenizationStatus: 'safe-value',
+    })
+  })
+
   test('blocks public exposure of CLIProxyAPI management endpoints', () => {
     expect(() => assertPublicSidecarPath('/v1/chat/completions')).not.toThrow()
     expect(() => assertPublicSidecarPath('/api/management/oauth/callback')).toThrow('cliproxy_management_endpoint_not_public')

@@ -14,11 +14,55 @@ describe('supplier connector boundary', () => {
     })
   })
 
+  test('keeps unavailable connector contract parity across unsupported operations', async () => {
+    const connector: SupplierConnector = createUnavailableSupplierConnector()
+
+    await expect(
+      connector.completeConnection({ supplierUserId: 'supplier-1', provider: 'openai', connectorSessionRef: 'session-1' }),
+    ).resolves.toEqual({
+      status: 'unavailable',
+      reason: 'supplier_connector_not_configured',
+    })
+
+    await expect(
+      connector.refreshHealth({ supplierAccountId: 'supplier-account-1', connectorAccountRef: 'account-1', provider: 'openai' }),
+    ).resolves.toEqual({
+      status: 'unavailable',
+      reason: 'supplier_connector_not_configured',
+    })
+
+    const streamEvents: unknown[] = []
+    for await (const event of connector.executeStreamingRequest({
+      supplierAccountId: 'supplier-account-1',
+      connectorAccountRef: 'account-1',
+      provider: 'openai',
+      model: 'gpt-4o-mini',
+      messages: [{ role: 'user', content: 'hello' }],
+      stream: true,
+    })) {
+      streamEvents.push(event)
+    }
+
+    expect(streamEvents).toEqual([])
+  })
+
   test('rejects connector results that try to carry marketplace financial truth', () => {
     expect(() => assertConnectorResultHasNoFinancialTruth({ connectorAccountRef: 'account-1', amount: 10 })).toThrow(
       'connector_result_contains_marketplace_financial_truth',
     )
     expect(() => assertConnectorResultHasNoFinancialTruth({ connectorAccountRef: 'account-1', ledgerEntryId: 'ledger-1' })).toThrow(
+      'connector_result_contains_marketplace_financial_truth',
+    )
+    expect(() => assertConnectorResultHasNoFinancialTruth({ connectorAccountRef: 'account-1', buyerDebit: 10 })).toThrow(
+      'connector_result_contains_marketplace_financial_truth',
+    )
+    expect(() => assertConnectorResultHasNoFinancialTruth({ connectorAccountRef: 'account-1', supplierCredit: 8 })).toThrow(
+      'connector_result_contains_marketplace_financial_truth',
+    )
+    expect(() => assertConnectorResultHasNoFinancialTruth({ connectorAccountRef: 'account-1', platformFee: 2 })).toThrow(
+      'connector_result_contains_marketplace_financial_truth',
+    )
+    expect(() => assertConnectorResultHasNoFinancialTruth({ connectorAccountRef: 'account-1', walletBalance: 20 })).toThrow(
       'connector_result_contains_marketplace_financial_truth',
     )
     expect(() => assertConnectorResultHasNoFinancialTruth({ connectorAccountRef: 'account-1', status: 'checked' })).not.toThrow()

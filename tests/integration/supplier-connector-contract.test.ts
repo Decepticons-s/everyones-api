@@ -2,6 +2,9 @@ import { describe, expect, test } from 'vitest'
 
 import { createMockSupplierConnector } from '@/modules/connector/mock-supplier-connector'
 
+const leakedSecretKeyNamePattern = /accessToken|refreshToken|authorizationHeader|cookie|apiKey/i
+const leakedSecretValuePattern = /\b(?:token|secret|api(?:_|-)key|authorization)\s*=\s*[^\s",]+/i
+
 async function collectEvents<T>(events: AsyncIterable<T>): Promise<readonly T[]> {
   const collectedEvents: T[] = []
 
@@ -10,6 +13,11 @@ async function collectEvents<T>(events: AsyncIterable<T>): Promise<readonly T[]>
   }
 
   return collectedEvents
+}
+
+function assertNoSerializedSecretLeak(serialized: string): void {
+  expect(serialized).not.toMatch(leakedSecretKeyNamePattern)
+  expect(serialized).not.toMatch(leakedSecretValuePattern)
 }
 
 describe('mock supplier connector contract', () => {
@@ -25,7 +33,7 @@ describe('mock supplier connector contract', () => {
       provider: 'openai',
       authorizationUrl: 'http://localhost:3010/mock/cliproxy/connect/openai',
     })
-    expect(serialized).not.toMatch(/accessToken|refreshToken|authorizationHeader|cookie|apiKey/i)
+    assertNoSerializedSecretLeak(serialized)
   })
 
   test('keeps completion idempotent by connector session reference for safe reconcile', async () => {
@@ -66,6 +74,41 @@ describe('mock supplier connector contract', () => {
     expect(events.map((event) => event.type)).toEqual(['first_token', 'chunk', 'usage_received', 'completed'])
   })
 
+  test('flags secret-looking serialized streaming payloads under benign keys', async () => {
+    const events = [
+      {
+        type: 'upstream_failed',
+        occurredAt: '2026-04-25T00:00:00.000Z',
+        retryable: true,
+        afterFirstToken: false,
+        failureCode: 'upstream_bootstrap_failed',
+        safeMessage: 'diagnostic: token=raw-stream-secret',
+      },
+    ]
+    const serialized = JSON.stringify(events)
+
+    expect(() => assertNoSerializedSecretLeak(serialized)).toThrow()
+  })
+
+  test('returns deterministic lifecycle events across repeated streaming attempts', async () => {
+    const connector = createMockSupplierConnector()
+
+    const request = {
+      supplierAccountId: 'supplier-account-1',
+      connectorAccountRef: 'mock-account-1',
+      provider: 'openai' as const,
+      model: 'gpt-5.5',
+      messages: [{ role: 'user' as const, content: 'Hello' }],
+      stream: true as const,
+    }
+
+    const firstAttemptEvents = await collectEvents(connector.executeStreamingRequest(request))
+    const secondAttemptEvents = await collectEvents(connector.executeStreamingRequest(request))
+
+    expect(firstAttemptEvents).toEqual(secondAttemptEvents)
+    expect(firstAttemptEvents.map((event) => event.type)).toEqual(['first_token', 'completed'])
+  })
+
   test('marks pre-first-token failures as retryable without billing fields', async () => {
     const connector = createMockSupplierConnector({
       streamEvents: [
@@ -103,5 +146,6 @@ describe('mock supplier connector contract', () => {
       },
     ])
     expect(serialized).not.toMatch(/buyerDebit|supplierCredit|platformFee|wallet|ledger/i)
+    assertNoSerializedSecretLeak(serialized)
   })
 })

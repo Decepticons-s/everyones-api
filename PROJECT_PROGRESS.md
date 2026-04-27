@@ -1815,18 +1815,110 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 48. Connector secret alias redaction hardening
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Security/consistency hardening。
+- 扩展 connector secret redaction 对常见 alias key 的覆盖。
+- 保持 connector public API、endpoint behavior、schema/data migration、streaming runtime、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `src/modules/connector/connector-safety.ts`。
+- 将 `api_key`、`x-api-key`、`x_api_key`、`authorizationHeader`、`clientSecret`、`access_token`、`idToken` 纳入 exact secret-key redaction。
+- 更新 `tests/unit/connector-safety.test.ts`，覆盖新增 alias，并锁定 `tokenizationStatus` 这类非 secret key 不被 broad matching 误伤。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/connector-safety.test.ts tests/unit/connector-boundary.test.ts tests/integration/supplier-connector-contract.test.ts` 通过，16 tests。
+- `npm test` 通过，45 files / 360 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 在 worktree 中完成，后续 security MEDIUM finding 由 subagent 修复。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
+### 49. Unavailable connector boundary parity coverage
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Tests-only adapter parity hardening。
+- 加强 unavailable supplier connector 在 unsupported operations 上的 contract parity 覆盖。
+- 保持 runtime code、connector API、endpoint behavior、schema/data migration、streaming implementation、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `tests/unit/connector-boundary.test.ts`。
+- 覆盖 unavailable connector 的 `completeConnection(...)`、`refreshHealth(...)` 均返回 `supplier_connector_not_configured` unavailable result。
+- 覆盖 unavailable connector 的 streaming request 返回空 event stream。
+- 扩展 financial-truth boundary examples，覆盖 `buyerDebit`、`supplierCredit`、`platformFee`、`walletBalance`。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/connector-safety.test.ts tests/unit/connector-boundary.test.ts tests/integration/supplier-connector-contract.test.ts` 通过，16 tests。
+- `npm test` 通过，45 files / 360 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 在 worktree 中完成，后续 security MEDIUM finding 由 subagent 修复。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
+### 50. Supplier connector contract streaming leak assertions
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Tests-only contract hardening。
+- 加强 mock supplier connector streaming contract 对 deterministic lifecycle 和 serialized secret leakage 的覆盖。
+- 保持 runtime code、connector API、endpoint behavior、schema/data migration、streaming implementation、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `tests/integration/supplier-connector-contract.test.ts`。
+- 新增 repeated streaming attempts deterministic lifecycle 覆盖，锁定 repeated stream 返回一致 event sequence。
+- 将 serialized secret leak assertion 抽成测试内 helper，同时检查 secret key names 和 `token=...` / `secret=...` / `api_key=...` / `authorization=...` 这类 value leaks。
+- 新增 helper 自测，证明 benign key 下的 secret-looking payload 会被测试捕获。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/connector-safety.test.ts tests/unit/connector-boundary.test.ts tests/integration/supplier-connector-contract.test.ts` 通过，16 tests。
+- `npm test` 通过，45 files / 360 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 在 worktree 中完成，typecheck 阻塞由 subagent 修复为 `stream: true as const`，后续 security MEDIUM finding 由 subagent 修复。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
 
 建议优先级：
 
-1. 可继续做 tests-only hardening 或 behavior-preserving admin manual trigger shared utilities consolidation，但需保持 endpoint 行为不变。
-2. 如果继续做其它 admin operation endpoint，需要先明确批准 scope。
-3. 暂不建议直接做 streaming；先补 supplier account 运维闭环和安全触发入口。
+1. 继续按 parallel dev fan-out 选择 2–3 个低冲突 supplier connector / supplier account operations 小切片。
+2. 优先 security/consistency、adapter parity/test coverage、API contract/docs alignment；如果涉及 public/admin endpoint 权限边界或 schema/data migration，需要先暂停确认。
+3. 暂不建议直接做 streaming runtime；先补 supplier account 运维闭环和安全触发入口。
 
 Deferred risks：
 
 - Admin manual trigger rate limiter 当前为 in-memory per-process，不是 distributed limiter；多实例部署或严格全局限流需要 Redis/shared limiter 或 gateway-level control。
 
-注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
+注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
