@@ -3634,9 +3634,40 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 110. Connector safety hyphenated secret alias redaction
+
+本轮 scope：
+
+- 文件：`src/modules/connector/connector-safety.ts`
+- 文件：`tests/unit/connector-safety.test.ts`
+- 目标：补齐 connector safety 对 hyphenated secret aliases 的 redaction parity，覆盖 safe message 与 structured metadata 两条路径。
+
+完成回报：
+
+- `scrubSafeConnectorMessage(...)` 现在 redacts `client-secret`、`refresh-token`、`id-token` 等 hyphenated aliases，包含 quoted 与 unquoted message forms。
+- `redactConnectorSecrets(...)` 的 structured object redaction 也覆盖同一组 hyphenated secret keys，避免 metadata 泄漏。
+- Secret alias 来源被集中到 shared frozen alias arrays，并用 escaped alternation 生成 regex，降低 quoted/unquoted matcher 漂移风险。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/config.test.ts tests/unit/connector-safety.test.ts` 通过，2 files / 41 tests。
+- `npm test` 通过，47 files / 471 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：hyphenated safe-message aliases 与 structured object aliases 初次未完整 redacted。
+- 初次 security review 发现 structured object hyphenated aliases 泄漏 HIGH；已由 subagent 最小修复并复验。
+- 初次 TypeScript review 发现 safe-message regex alias duplication drift risk MEDIUM；已由 subagent 集中 alias source 并复验。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续提交本轮 connector safety hyphenated secret alias redaction slice。
+选择下一个 supplier/account operations slice。
 
 建议优先级：
 

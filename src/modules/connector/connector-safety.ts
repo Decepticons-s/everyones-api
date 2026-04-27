@@ -1,9 +1,41 @@
 const redactedValue = '[redacted]'
-const secretKeyPattern = /^(accessToken|access_token|refreshToken|refresh_token|authorization|authorizationHeader|cookie|setCookie|set-cookie|set_cookie|apiKey|api_key|xApiKey|x-api-key|x_api_key|idToken|id_token|clientSecret|client_secret|token|secret)$/i
+const connectorSecretAliases = Object.freeze([
+  'accessToken',
+  'access_token',
+  'refreshToken',
+  'refresh_token',
+  'refresh-token',
+  'authorization',
+  'authorizationHeader',
+  'cookie',
+  'setCookie',
+  'set-cookie',
+  'set_cookie',
+  'apiKey',
+  'api_key',
+  'xApiKey',
+  'x-api-key',
+  'x_api_key',
+  'idToken',
+  'id_token',
+  'id-token',
+  'clientSecret',
+  'client_secret',
+  'client-secret',
+  'token',
+  'secret',
+])
+const safeMessageOnlySecretAliases = Object.freeze(['api-key', 'connectorAccountRef', 'encryptedCredentialRef', 'credentialRef'])
+
+const secretKeyPattern = new RegExp(`^(?:${buildAliasAlternation(connectorSecretAliases)})$`, 'i')
 const blockedPublicSidecarPrefixes = Object.freeze(['/api/management', '/management', '/dashboard', '/debug', '/metrics'])
 const localAuthorizationHosts: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 const maxPathDecodeSteps = 5
-const safeMessageSecretPattern = /(^|[^A-Za-z0-9_])((?:"(?:accessToken|access_token|refreshToken|refresh_token|clientSecret|client_secret|idToken|id_token|token|secret|apiKey|api(?:_|-)key|xApiKey|x(?:_|-)api(?:_|-)key|authorizationHeader|authorization|cookie|setCookie|set(?:_|-)cookie|connectorAccountRef|encryptedCredentialRef|credentialRef)")|(?:accessToken|access_token|refreshToken|refresh_token|clientSecret|client_secret|idToken|id_token|token|secret|apiKey|api(?:_|-)key|xApiKey|x(?:_|-)api(?:_|-)key|authorizationHeader|authorization|cookie|setCookie|set(?:_|-)cookie|connectorAccountRef|encryptedCredentialRef|credentialRef))(?![A-Za-z0-9_])\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|Bearer\s+[^\s,]+|[^\s",&]+)/gi
+const safeMessageSecretAliases = Object.freeze([...connectorSecretAliases, ...safeMessageOnlySecretAliases])
+const safeMessageSecretPattern = new RegExp(
+  `(^|[^A-Za-z0-9_])((?:"(?:${buildAliasAlternation(safeMessageSecretAliases)})")|(?:${buildAliasAlternation(safeMessageSecretAliases)}))(?![A-Za-z0-9_])\\s*[:=]\\s*(?:"[^"\\r\\n]*"|'[^'\\r\\n]*'|Bearer\\s+[^\\s,]+|[^\\s",&]+)`,
+  'gi',
+)
 
 export type ConnectorAuthorizationUrlPolicy = Readonly<{
   allowedHttpsHosts: readonly string[]
@@ -107,4 +139,12 @@ function decodePathname(pathname: string): string {
   } catch {
     throw new Error('cliproxy_management_endpoint_not_public')
   }
+}
+
+function buildAliasAlternation(aliases: readonly string[]): string {
+  return aliases.map((alias) => escapeRegex(alias)).join('|')
+}
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }

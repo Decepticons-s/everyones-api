@@ -64,20 +64,26 @@ describe('connector safety', () => {
         authorizationHeader: 'Bearer raw-token',
         clientSecret: 'raw-client-secret',
         client_secret: 'raw-client-secret-snake',
+        'client-secret': 'raw-client-secret-hyphen',
         access_token: 'raw-access-token',
         refresh_token: 'raw-refresh-token-snake',
+        'refresh-token': 'raw-refresh-token-hyphen',
         idToken: 'raw-id-token',
         id_token: 'raw-id-token-snake',
+        'id-token': 'raw-id-token-hyphen',
         tokenizationStatus: 'safe-value',
       }),
     ).toEqual({
       authorizationHeader: '[redacted]',
       clientSecret: '[redacted]',
       client_secret: '[redacted]',
+      'client-secret': '[redacted]',
       access_token: '[redacted]',
       refresh_token: '[redacted]',
+      'refresh-token': '[redacted]',
       idToken: '[redacted]',
       id_token: '[redacted]',
+      'id-token': '[redacted]',
       tokenizationStatus: 'safe-value',
     })
   })
@@ -183,6 +189,24 @@ describe('connector safety', () => {
 
     expect(scrubSafeConnectorMessage(message)).toBe(
       'connectorAccountRef=[redacted] encryptedCredentialRef=[redacted] credentialRef=[redacted] trace=safe-trace',
+    )
+  })
+
+  test('redacts hyphenated secret aliases while preserving safe diagnostics', () => {
+    const message =
+      'connector failed client-secret=client_secret_fake refresh-token=refresh_token_fake id-token=id_token_fake trace=safe-trace status=401'
+
+    expect(scrubSafeConnectorMessage(message)).toBe(
+      'connector failed client-secret=[redacted] refresh-token=[redacted] id-token=[redacted] trace=safe-trace status=401',
+    )
+  })
+
+  test('redacts quoted hyphenated secret aliases without over-redacting safe fields', () => {
+    const message =
+      '{"client-secret":"client_secret_fake","refresh-token":"refresh_token_fake","id-token":"id_token_fake","trace":"safe-trace","status":401}'
+
+    expect(scrubSafeConnectorMessage(message)).toBe(
+      '{"client-secret"=[redacted],"refresh-token"=[redacted],"id-token"=[redacted],"trace":"safe-trace","status":401}',
     )
   })
 })
