@@ -102,7 +102,7 @@ async function startConnection(fetchImplementation: typeof fetch, config: CLIPro
     }
 
     const body = await readBoundedResponseBody(response)
-    const parsedBody = startResponseSchema.parse(JSON.parse(body))
+    const parsedBody = startResponseSchema.parse(parseJsonResponseBody(response, body))
     assertAllowedAuthorizationUrl(parsedBody.authorizationUrl, config.authorizationUrlAllowlist)
 
     return Object.freeze({
@@ -180,7 +180,7 @@ async function refreshHealth(
     }
 
     const body = await readBoundedResponseBody(response)
-    const parsedBody = refreshHealthResponseSchema.parse(JSON.parse(body))
+    const parsedBody = refreshHealthResponseSchema.parse(parseJsonResponseBody(response, body))
     const normalizedSafeMessage = parsedBody.safeMessage ? scrubSafeConnectorMessage(parsedBody.safeMessage).trim() : ''
 
     return Object.freeze({
@@ -205,7 +205,7 @@ async function parseCompletedConnectionResponse(
 ): Promise<Extract<CompleteConnectionResult, { status: 'connected' }>> {
   try {
     const body = await readBoundedResponseBody(response)
-    const parsedBody = completeResponseSchema.parse(JSON.parse(body))
+    const parsedBody = completeResponseSchema.parse(parseJsonResponseBody(response, body))
 
     return Object.freeze({
       status: 'connected' as const,
@@ -224,7 +224,7 @@ async function parseCompletedConnectionResponse(
 async function assertExplicitCompleteBusinessFailure(response: Response): Promise<void> {
   try {
     const body = await readBoundedResponseBody(response)
-    completeBusinessFailureSchema.parse(JSON.parse(body))
+    completeBusinessFailureSchema.parse(parseJsonResponseBody(response, body))
   } catch {
     throw new ConnectorCompletionUnknownError()
   }
@@ -238,6 +238,20 @@ function createHeaders(config: CLIProxySidecarConfig): HeadersInit {
     accept: 'application/json',
     ...(bearerToken ? { authorization: `Bearer ${bearerToken}` } : {}),
   })
+}
+
+function parseJsonResponseBody(response: Response, body: string): unknown {
+  assertJsonContentType(response)
+  return JSON.parse(body)
+}
+
+function assertJsonContentType(response: Response): void {
+  const contentType = response.headers.get('content-type')?.trim().toLowerCase() ?? ''
+  const isValidJsonContentType = /^application\/json(?:\s*;.*)?$/.test(contentType)
+
+  if (!isValidJsonContentType) {
+    throw new Error('cliproxy_sidecar_response_invalid_content_type')
+  }
 }
 
 async function readBoundedResponseBody(response: Response): Promise<string> {

@@ -4137,13 +4137,43 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 127. CLIProxy sidecar JSON content-type fail-closed
+
+本轮 scope：
+
+- 文件：`src/modules/connector/cliproxy-sidecar-connector.ts`
+- 文件：`tests/unit/cliproxy-sidecar-connector.test.ts`
+- 目标：让 CLIProxy sidecar 2xx response 在 JSON parse 前先验证 `content-type`，避免 valid JSON body 搭配 non-JSON media type 被接受。
+
+完成回报：
+
+- 新增 `parseJsonResponseBody(response, body)`，所有 start/complete/refresh sidecar JSON parse path 先调用 `assertJsonContentType(...)`。
+- `assertJsonContentType(...)` 只接受 `application/json` 或 `application/json;...`，拒绝 `text/plain` 与 `application/jsonp`。
+- 新增 tests 覆盖 start/complete/refresh 的 `text/plain` 2xx JSON body fail closed，并覆盖 `application/jsonp` regression。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/supplier-service.test.ts tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/connector-boundary.test.ts` 通过，3 files / 175 tests。
+- `npm test` 通过，47 files / 527 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagents 完成，主窗口统一验收。
+- RED 已观察到：valid JSON body with `text/plain` content-type 初始被接受。
+- 初次 review MEDIUM 指出 `startsWith('application/json')` 会误收 `application/jsonp`；已修复为严格 media type gate。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续提交本轮剩余 scoped supplier connector/account operations slices：CLIProxy sidecar JSON content-type fail-closed、connector boundary accessor descriptor fail-closed。
+继续提交本轮剩余 scoped supplier connector/account operations slice：connector boundary accessor descriptor fail-closed。
 
 建议优先级：
 
-1. 先按本轮已验证 diff 串行记录并提交剩余两个小切片。
+1. 先按本轮已验证 diff 记录并提交剩余 connector boundary 小切片。
 2. 提交完成后再选择下一个最小 supplier connector / supplier account operations 小切片；如可安全并行，优先 parallel dev fan-out。
 3. 优先 security/consistency、adapter parity/test coverage、API contract/docs alignment；如果涉及 public/admin endpoint 权限边界或 schema/data migration，需要先暂停确认。
 4. 暂不建议直接做 streaming runtime；先补 supplier account 运维闭环和安全触发入口。
