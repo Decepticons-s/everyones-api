@@ -564,6 +564,37 @@ Review/debug 结论：
 - Security review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：同样提醒 commit scope hygiene。
 - TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready to commit。
 
+### 12. Admin manual reconcile rate limiter config validation
+
+状态：review 通过，待提交
+
+批准 scope：
+
+- 非 endpoint、非 auth boundary consistency hardening slice。
+- 为 `admin-manual-reconcile-rate-limiter` 补齐 runtime config validation，与 health refresh limiter 保持一致。
+- 不改 endpoint、route、auth model、handler、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或 broad refactor。
+
+完成回报：
+
+- `src/modules/admin/admin-manual-reconcile-rate-limiter.ts` 在 factory 入口增加 fail-fast config validation。
+- `windowMs`、`maxRequestsPerWindow`、`staleKeyTtlMs`、`maxEntries` 必须是 positive finite integer，否则抛出 generic `invalid_rate_limiter_configuration`。
+- `tests/unit/admin-manual-reconcile-rate-limiter.test.ts` 增加 invalid config matrix，与 health refresh limiter 覆盖一致。
+- RED：新增测试先失败，8 个 invalid config case 均显示 expected function to throw。
+- GREEN：实现最小 validation 后 targeted tests 通过。
+
+验证：
+
+- `npm test -- tests/unit/admin-manual-reconcile-rate-limiter.test.ts tests/unit/admin-manual-health-refresh-rate-limiter.test.ts` 通过，24 tests。
+- `npm test` 通过，33 files / 270 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready to commit。
+- TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready to commit。
+- Security review 对本切片通过，无 CRITICAL/HIGH，确认 change-set security ready；指出 repo-wide MEDIUM：`postcss <8.5.10` via `next` dependency advisory、`eslint-plugin-security` 未安装导致 security lint coverage gap，均非本切片引入，记录为 deferred risk。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

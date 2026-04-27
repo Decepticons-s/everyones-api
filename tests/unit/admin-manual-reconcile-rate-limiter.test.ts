@@ -3,6 +3,27 @@ import { describe, expect, test } from 'vitest'
 import { createAdminManualReconcileRateLimiter } from '@/modules/admin/admin-manual-reconcile-rate-limiter'
 
 describe('admin manual reconcile rate limiter', () => {
+  test.each([
+    { overrides: { windowMs: 0 }, field: 'windowMs' },
+    { overrides: { windowMs: Number.NaN }, field: 'windowMs' },
+    { overrides: { staleKeyTtlMs: 0 }, field: 'staleKeyTtlMs' },
+    { overrides: { staleKeyTtlMs: Number.POSITIVE_INFINITY }, field: 'staleKeyTtlMs' },
+    { overrides: { maxEntries: 0 }, field: 'maxEntries' },
+    { overrides: { maxEntries: 1.5 }, field: 'maxEntries' },
+    { overrides: { maxRequestsPerWindow: 0 }, field: 'maxRequestsPerWindow' },
+    { overrides: { maxRequestsPerWindow: -1 }, field: 'maxRequestsPerWindow' },
+  ])('throws when configuration is invalid for $field', ({ overrides }) => {
+    expect(() =>
+      createAdminManualReconcileRateLimiter({
+        windowMs: 5_000,
+        maxRequestsPerWindow: 3,
+        staleKeyTtlMs: 60_000,
+        maxEntries: 5_000,
+        ...overrides,
+      }),
+    ).toThrow('invalid_rate_limiter_configuration')
+  })
+
   test('denies request after max requests within the configured window', () => {
     let now = 1_000
     const limiter = createAdminManualReconcileRateLimiter({
