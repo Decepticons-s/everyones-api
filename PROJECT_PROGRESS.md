@@ -4167,16 +4167,45 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 128. Connector boundary accessor descriptor fail-closed
+
+本轮 scope：
+
+- 文件：`src/modules/connector/connector-boundary.ts`
+- 文件：`tests/unit/connector-boundary.test.ts`
+- 目标：让 connector boundary traversal 在读取 untrusted connector payload property value 前拒绝 accessor descriptors，避免 getter side effects 或 getter-hidden forbidden data。
+
+完成回报：
+
+- `assertAllowedConnectorKeys(...)` 现在先通过 `Object.getOwnPropertyDescriptors(...)` 取得 descriptors，再拒绝任何 getter/setter accessor。
+- Arrays 改为遍历 enumerable data descriptors；plain/null-prototype objects 继续执行 key allowlist 与 nested traversal。
+- 新增 fail-closed helper 复用既有 `connector_result_contains_marketplace_financial_truth` error，prototype/descriptor 读取异常也统一 fail closed。
+- 新增 tests 覆盖 throwing getters、getter-returned nested marketplace-like truth，以及 getter side-effect counter 不会被调用。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/supplier-service.test.ts tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/connector-boundary.test.ts` 通过，3 files / 175 tests。
+- `npm test` 通过，47 files / 527 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagents 完成，主窗口统一验收。
+- RED 已观察到：throwing getter 初始泄漏原始 `upstream_getter_failed`；初次 review 进一步指出 getter side effects 应在 value access 前 fail closed。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续提交本轮剩余 scoped supplier connector/account operations slice：connector boundary accessor descriptor fail-closed。
+选择下一个 supplier/account operations slice。
 
 建议优先级：
 
-1. 先按本轮已验证 diff 记录并提交剩余 connector boundary 小切片。
-2. 提交完成后再选择下一个最小 supplier connector / supplier account operations 小切片；如可安全并行，优先 parallel dev fan-out。
-3. 优先 security/consistency、adapter parity/test coverage、API contract/docs alignment；如果涉及 public/admin endpoint 权限边界或 schema/data migration，需要先暂停确认。
-4. 暂不建议直接做 streaming runtime；先补 supplier account 运维闭环和安全触发入口。
+1. 继续按 manager-only 流程选择下一个最小 supplier connector / supplier account operations 小切片；如可安全并行，优先 parallel dev fan-out。
+2. 优先 security/consistency、adapter parity/test coverage、API contract/docs alignment；如果涉及 public/admin endpoint 权限边界或 schema/data migration，需要先暂停确认。
+3. 暂不建议直接做 streaming runtime；先补 supplier account 运维闭环和安全触发入口。
 
 Deferred risks：
 

@@ -37,6 +37,7 @@ const allowedConnectorResultKeys = Object.freeze([
 ] as const)
 
 const allowedConnectorResultKeySet: ReadonlySet<string> = new Set(allowedConnectorResultKeys)
+const CONNECTOR_BOUNDARY_ERROR = 'connector_result_contains_marketplace_financial_truth'
 
 export function assertConnectorResultHasNoFinancialTruth(value: unknown): void {
   assertAllowedConnectorKeys(value)
@@ -59,28 +60,63 @@ function assertAllowedConnectorKeys(value: unknown): void {
 
     visitedObjects.add(currentValue)
 
+    const ownPropertyDescriptors = getOwnPropertyDescriptorsOrThrow(currentValue)
+    assertNoAccessorDescriptors(ownPropertyDescriptors)
+
     if (Array.isArray(currentValue)) {
-      for (const item of currentValue) {
-        valuesToVisit.push(item)
+      for (const [key, descriptor] of Object.entries(ownPropertyDescriptors)) {
+        if (!descriptor.enumerable || key === 'length') {
+          continue
+        }
+
+        valuesToVisit.push(descriptor.value)
       }
       continue
     }
 
     if (!isPlainObject(currentValue)) {
-      throw new Error('connector_result_contains_marketplace_financial_truth')
+      throwConnectorBoundaryError()
     }
 
-    for (const [key, entryValue] of Object.entries(currentValue)) {
-      if (!allowedConnectorResultKeySet.has(key)) {
-        throw new Error('connector_result_contains_marketplace_financial_truth')
+    for (const [key, descriptor] of Object.entries(ownPropertyDescriptors)) {
+      if (!descriptor.enumerable) {
+        continue
       }
 
-      valuesToVisit.push(entryValue)
+      if (!allowedConnectorResultKeySet.has(key)) {
+        throwConnectorBoundaryError()
+      }
+
+      valuesToVisit.push(descriptor.value)
+    }
+  }
+}
+
+function getOwnPropertyDescriptorsOrThrow(value: object): PropertyDescriptorMap {
+  try {
+    return Object.getOwnPropertyDescriptors(value)
+  } catch {
+    throwConnectorBoundaryError()
+  }
+}
+
+function assertNoAccessorDescriptors(descriptors: PropertyDescriptorMap): void {
+  for (const descriptor of Object.values(descriptors)) {
+    if (descriptor.get || descriptor.set) {
+      throwConnectorBoundaryError()
     }
   }
 }
 
 function isPlainObject(value: object): boolean {
-  const prototype = Object.getPrototypeOf(value)
-  return prototype === Object.prototype || prototype === null
+  try {
+    const prototype = Object.getPrototypeOf(value)
+    return prototype === Object.prototype || prototype === null
+  } catch {
+    throwConnectorBoundaryError()
+  }
+}
+
+function throwConnectorBoundaryError(): never {
+  throw new Error(CONNECTOR_BOUNDARY_ERROR)
 }

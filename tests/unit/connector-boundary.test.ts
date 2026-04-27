@@ -208,6 +208,61 @@ describe('supplier connector boundary', () => {
     }
   })
 
+  test('fails closed when allowed-looking properties are throwing getters', () => {
+    const payload = {
+      connectorAccountRef: 'account-1',
+      get status() {
+        throw new Error('upstream_getter_failed')
+      },
+    }
+
+    expect(() => assertConnectorResultHasNoFinancialTruth(payload)).toThrow(
+      'connector_result_contains_marketplace_financial_truth',
+    )
+  })
+
+  test('fails closed when allowed-looking getters return nested marketplace-like financial truth', () => {
+    const payload = {
+      connectorAccountRef: 'account-1',
+      get usage() {
+        return {
+          messages: [
+            {
+              role: 'assistant',
+              content: 'ok',
+              amount: 10,
+            },
+          ],
+        }
+      },
+    }
+
+    expect(() => assertConnectorResultHasNoFinancialTruth(payload)).toThrow(
+      'connector_result_contains_marketplace_financial_truth',
+    )
+  })
+
+  test('fails closed without invoking getter side effects on connector payload', () => {
+    let getterInvocationCount = 0
+    const payload: { connectorAccountRef: string; status?: string } = {
+      connectorAccountRef: 'account-1',
+    }
+
+    Object.defineProperty(payload, 'status', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        getterInvocationCount += 1
+        return 'checked'
+      },
+    })
+
+    expect(() => assertConnectorResultHasNoFinancialTruth(payload)).toThrow(
+      'connector_result_contains_marketplace_financial_truth',
+    )
+    expect(getterInvocationCount).toBe(0)
+  })
+
   test('allows nested arrays in connector payload when no forbidden financial keys are present', () => {
     const payload = {
       connectorAccountRef: 'account-1',
