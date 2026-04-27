@@ -83,6 +83,53 @@ const FORBIDDEN_UNAUTHORIZED_AUDIT_SUBSTRINGS = [
   'connectorsessionid',
 ] as const
 
+const EXPECTED_RATE_LIMITED_AUDIT_EVENT = 'admin_manual_completion_reconcile' as const
+
+type RateLimitedRouteAuditMetadataWithoutTarget = Readonly<{
+  result: 'rate_limited'
+  errorCode: 'rate_limited'
+}>
+
+type RateLimitedRouteAuditMetadataWithTarget = Readonly<{
+  result: 'rate_limited'
+  targetConnectorSessionId: string
+  errorCode: 'rate_limited'
+}>
+
+type RateLimitedRouteAuditMetadata =
+  | RateLimitedRouteAuditMetadataWithoutTarget
+  | RateLimitedRouteAuditMetadataWithTarget
+
+type RateLimitedRouteAuditEntry = Readonly<{
+  level: 'warn'
+  event: typeof EXPECTED_RATE_LIMITED_AUDIT_EVENT
+  metadata: RateLimitedRouteAuditMetadata
+  timestamp: string
+}>
+
+const FORBIDDEN_RATE_LIMITED_AUDIT_SUBSTRINGS = [
+  'expected-token',
+  'authorization',
+  'bearer',
+  'token',
+  'apikey',
+  'api-key',
+  'api_key',
+  'secret',
+  'password',
+  'sessiontoken',
+  'session-token',
+  'session_token',
+  'set-cookie',
+  'setcookie',
+  'connectorref',
+  'connectoraccountref',
+  'credential',
+  'stack',
+  'cause',
+  'requestbody',
+] as const
+
 const isObjectRecord = (value: unknown): value is Record<string, unknown> => {
   return typeof value === 'object' && value !== null
 }
@@ -153,6 +200,97 @@ const collectUnauthorizedRouteAuditEntries = (stdoutOutput: string): ReadonlyArr
         return []
       }
     })
+}
+
+const isRateLimitedEventForAdminManualCompletionReconcile = (value: unknown): boolean => {
+  if (!isObjectRecord(value)) {
+    return false
+  }
+
+  if (value.event !== EXPECTED_RATE_LIMITED_AUDIT_EVENT) {
+    return false
+  }
+
+  if (!isObjectRecord(value.metadata)) {
+    return false
+  }
+
+  return value.metadata.result === 'rate_limited'
+}
+
+const isRateLimitedRouteAuditMetadata = (value: unknown): value is RateLimitedRouteAuditMetadata => {
+  if (!isObjectRecord(value)) {
+    return false
+  }
+
+  const hasWithoutTargetShape =
+    hasExactKeys(value, ['result', 'errorCode']) &&
+    value.result === 'rate_limited' &&
+    value.errorCode === 'rate_limited'
+
+  if (hasWithoutTargetShape) {
+    return true
+  }
+
+  const hasWithTargetShape =
+    hasExactKeys(value, ['result', 'targetConnectorSessionId', 'errorCode']) &&
+    value.result === 'rate_limited' &&
+    typeof value.targetConnectorSessionId === 'string' &&
+    value.targetConnectorSessionId.length > 0 &&
+    value.errorCode === 'rate_limited'
+
+  return hasWithTargetShape
+}
+
+const isRateLimitedRouteAuditEntry = (value: unknown): value is RateLimitedRouteAuditEntry => {
+  if (!isObjectRecord(value)) {
+    return false
+  }
+
+  if (!hasExactKeys(value, ['level', 'event', 'metadata', 'timestamp'])) {
+    return false
+  }
+
+  if (value.level !== 'warn') {
+    return false
+  }
+
+  if (value.event !== EXPECTED_RATE_LIMITED_AUDIT_EVENT) {
+    return false
+  }
+
+  if (typeof value.timestamp !== 'string') {
+    return false
+  }
+
+  return isRateLimitedRouteAuditMetadata(value.metadata)
+}
+
+const collectRateLimitedRouteAuditEntries = (stdoutOutput: string): ReadonlyArray<unknown> => {
+  return stdoutOutput
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .flatMap((line) => {
+      try {
+        const parsed: unknown = JSON.parse(line)
+        return isRateLimitedEventForAdminManualCompletionReconcile(parsed) ? [parsed] : []
+      } catch {
+        return []
+      }
+    })
+}
+
+const assertAllRateLimitedRouteAuditEntriesAreSanitized = (
+  entries: ReadonlyArray<RateLimitedRouteAuditEntry>,
+): void => {
+  const normalizedEntries = entries.map((entry) => JSON.stringify(entry).toLowerCase())
+
+  for (const normalizedEntry of normalizedEntries) {
+    for (const forbiddenSubstring of FORBIDDEN_RATE_LIMITED_AUDIT_SUBSTRINGS) {
+      expect(normalizedEntry).not.toContain(forbiddenSubstring)
+    }
+  }
 }
 
 const isExpectedUnauthorizedRouteAuditEntry = (entry: UnauthorizedRouteAuditEntry): boolean => {
@@ -362,7 +500,7 @@ describe('admin reconcile completion API route', () => {
     expect(mocks.reconcileConnectionCompletionBySessionId).not.toHaveBeenCalled()
   })
 
-  test('returns rate_limited before DB allocation after exceeding authorized route limit', async () => {
+  test('returns rate_limited before DB allocation after exceeding authorized route limit and emits sanitized audit', async () => {
     mocks.reconcileConnectionCompletionBySessionId.mockResolvedValue({
       account: {
         id: 'supplier-account-1',
@@ -399,17 +537,42 @@ describe('admin reconcile completion API route', () => {
       expect(response.status).toBe(200)
     }
 
+    expect(mocks.reconcileConnectionCompletionBySessionId).toHaveBeenCalledTimes(30)
+
     mocks.createDatabasePool.mockClear()
     mocks.withDatabaseClient.mockClear()
+    mocks.createUnavailableSupplierConnector.mockClear()
+    mocks.createCLIProxySidecarConnector.mockClear()
+    mocks.reconcileConnectionCompletionBySessionId.mockClear()
 
-    const limitedResponse = await POST(buildRequest(31))
-    const limitedBody = await limitedResponse.json()
+    const stdoutWrite = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
 
-    expect(limitedResponse.status).toBe(429)
-    expect(limitedBody).toEqual({ success: false, data: null, error: 'rate_limited' })
-    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
-    expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
-    expect(mocks.reconcileConnectionCompletionBySessionId).toHaveBeenCalledTimes(30)
+    try {
+      const limitedResponse = await POST(buildRequest(31))
+      const limitedBody = await limitedResponse.json()
+
+      expect(limitedResponse.status).toBe(429)
+      expect(limitedBody).toEqual({ success: false, data: null, error: 'rate_limited' })
+
+      const stdoutOutput = stdoutWrite.mock.calls
+        .map((callArgs) => callArgs.map((arg) => String(arg)).join(''))
+        .join('')
+
+      const rateLimitedRouteAuditEntries = collectRateLimitedRouteAuditEntries(stdoutOutput)
+      expect(rateLimitedRouteAuditEntries.length).toBeGreaterThan(0)
+
+      const safeRateLimitedRouteAuditEntries = rateLimitedRouteAuditEntries.filter(isRateLimitedRouteAuditEntry)
+      expect(safeRateLimitedRouteAuditEntries).toHaveLength(rateLimitedRouteAuditEntries.length)
+      assertAllRateLimitedRouteAuditEntriesAreSanitized(safeRateLimitedRouteAuditEntries)
+
+      expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+      expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
+      expect(mocks.createUnavailableSupplierConnector).not.toHaveBeenCalled()
+      expect(mocks.createCLIProxySidecarConnector).not.toHaveBeenCalled()
+      expect(mocks.reconcileConnectionCompletionBySessionId).not.toHaveBeenCalled()
+    } finally {
+      stdoutWrite.mockRestore()
+    }
   })
 
   test('returns rate_limited after exceeding allowed requests for the same connectorSessionId', async () => {

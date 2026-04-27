@@ -1251,6 +1251,43 @@ Review/debug 结论：
 - Security review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：stdout spy 是 global，parallelized runs 可能有轻微 test reliability/noise；timestamp 只校验 string 而非 strict ISO。
 - TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
 
+### 32. Admin completion reconcile rate-limited audit schema test
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Tests-only hardening。
+- 加强 `POST /api/admin/supplier-connector-sessions/reconcile-completion` authorized route-level `rate_limited` denial path 的 audit schema / sanitization assertions。
+- 锁住 `429 rate_limited` response、sanitized audit emission、no DB allocation、no connector allocation 和 no service call invariant。
+- 不改 production code、endpoint、route URL、auth model、rate-limit thresholds/keys/semantics、audit implementation、service call、request/response schema、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 更新 `tests/integration/api-admin-reconcile-completion-route.test.ts`。
+- Existing authorized route-limit test 现在只在 denied request 上捕获 stdout，并在 denied request 前清空 DB/client/connector/service mock call counts。
+- Rate-limited audit JSON parsing 使用 `unknown` + sound type guards，要求 exact top-level keys、`level: warn`、route event、`timestamp` string，并接受当前 contract 下的 metadata：`result/errorCode` 或 `result/targetConnectorSessionId/errorCode`。
+- 对捕获到的所有 `admin_manual_completion_reconcile` `rate_limited` audit entries 执行 safe-schema 和 forbidden substring 检查，保留 `targetConnectorSessionId` 作为该 denial audit 的允许 contract field。
+- Forbidden substrings 覆盖 auth/token/connector/credential/stack/cause/request body，以及 apikey/api-key/api_key、secret、password、sessiontoken/session-token/session_token、set-cookie/setcookie 等敏感变体。
+- Denied request 断言不创建 DB pool/client、不创建 unavailable/CLIProxy connector、不调用 `reconcileConnectionCompletionBySessionId(...)`。
+- 本切片是 test-hardening GREEN on current production behavior，未修改 runtime code。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/api-admin-reconcile-completion-route.test.ts` 通过，9 tests。
+- `npm test` 通过，43 files / 334 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Planning 由 planner/code-architect subagents 完成；主窗口选择 tests-only completion reconcile rate-limited audit/no-allocation parity slice。
+- Development 由 subagent 完成；主窗口仅做 manager/orchestrator 验收。
+- Initial security review 发现 MEDIUM：rate-limited audit denylist 缺少 apikey/secret/password/sessiontoken/set-cookie 等敏感变体。Dev 已扩展 forbidden substrings 并重新验证。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：exact-key audit schema 未来可能对 harmless audit enrichment 变 brittle；本 slice 以 strict log contract 为目标，暂不改。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：substring denylist 仍可能漏掉编码/非常规泄漏形态，但 strict schema 已降低风险。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：newline-delimited stdout JSON parsing 若 logger fragment chunks 可能有低概率 test brittleness。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
