@@ -214,6 +214,35 @@ describe('environment config', () => {
     },
   )
 
+  test('canonicalizes explicit default HTTPS allowlist port to omitted port', () => {
+    const config = loadConfig({
+      ...sidecarEnv,
+      CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: 'https://connect.example.com:443/oauth',
+    })
+
+    expect(config.cliproxySidecar?.authorizationUrlAllowlist[0]).toEqual({
+      protocol: 'https:',
+      hostname: 'connect.example.com',
+      pathPrefix: '/oauth',
+    })
+    expect(config.cliproxySidecar?.authorizationUrlAllowlist[0]?.port).toBeUndefined()
+  })
+
+  test('canonicalizes explicit default local HTTP allowlist port to omitted port outside production', () => {
+    const config = loadConfig({
+      ...sidecarEnv,
+      NODE_ENV: 'development',
+      CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: 'http://localhost:80/connect',
+    })
+
+    expect(config.cliproxySidecar?.authorizationUrlAllowlist[0]).toEqual({
+      protocol: 'http:',
+      hostname: 'localhost',
+      pathPrefix: '/connect',
+    })
+    expect(config.cliproxySidecar?.authorizationUrlAllowlist[0]?.port).toBeUndefined()
+  })
+
   test('fails fast when non-production authorization URL allowlist includes non-local HTTP', () => {
     expect(() =>
       loadConfig({

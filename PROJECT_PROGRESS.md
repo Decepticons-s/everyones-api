@@ -4050,8 +4050,37 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 124. CLIProxy authorization allowlist default-port canonicalization
+
+本轮 scope：
+
+- 文件：`src/config/env.ts`
+- 文件：`tests/unit/config.test.ts`
+- 目标：让 env `CLIPROXY_AUTHORIZATION_URL_ALLOWLIST` parser 与 direct sidecar allowlist normalization 在默认端口 canonicalization 上保持一致。
+
+完成回报：
+
+- `parseAuthorizationUrlAllowlistEntry(...)` 现在通过 `canonicalizeDefaultPort(...)` 省略 `https:443` 与 `http:80`。
+- 新增 tests 覆盖 `https://connect.example.com:443/oauth` 和 non-production `http://localhost:80/connect` 输出均不带 `port`。
+- 既有 URL parser 已实际 canonicalize 默认端口；本 slice 将该行为显式化并锁定 regression coverage。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/config.test.ts tests/unit/connector-boundary.test.ts` 通过，3 files / 152 tests。
+- `npm test` 通过，47 files / 519 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 未观察到：当前 URL parser 已有效省略 explicit default ports。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续串行提交本轮已验证 slices：authorization allowlist default-port canonicalization，然后 connector boundary non-plain object fail-closed。
+继续串行提交本轮已验证 slice：connector boundary non-plain object fail-closed。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。

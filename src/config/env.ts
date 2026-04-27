@@ -131,12 +131,26 @@ function parseAuthorizationUrlAllowlistEntry(entry: string, nodeEnv: ParsedEnv['
     throw new Error('cliproxy authorization URL allowlist entry path is blocked')
   }
 
+  const canonicalPort = canonicalizeDefaultPort(parsedUrl.protocol, parsedUrl.port)
+
   return Object.freeze({
     protocol: parsedUrl.protocol,
     hostname: parsedUrl.hostname.toLowerCase(),
-    ...(parsedUrl.port ? { port: parsedUrl.port } : {}),
+    ...(canonicalPort ? { port: canonicalPort } : {}),
     pathPrefix,
   })
+}
+
+function canonicalizeDefaultPort(protocol: string, port: string): string {
+  if (!port) {
+    return ''
+  }
+
+  if ((protocol === 'https:' && port === '443') || (protocol === 'http:' && port === '80')) {
+    return ''
+  }
+
+  return port
 }
 
 function isBlockedAuthorizationPathPrefix(pathPrefix: string): boolean {
