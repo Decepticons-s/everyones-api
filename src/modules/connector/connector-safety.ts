@@ -44,6 +44,10 @@ const safeMessageSecretPattern = new RegExp(
   `(^|[^A-Za-z0-9_-])((?:"(?:${buildAliasAlternation(safeMessageSecretAliases)})")|(?:${buildAliasAlternation(safeMessageSecretAliases)}))(?![A-Za-z0-9_-])\\s*[:=]\\s*(?:"[^"\\r\\n]*"|'[^'\\r\\n]*'|Bearer\\s+[^\\s,]+|[^\\s",&]+)`,
   'gi',
 )
+const safeMessageEncodedUrlSecretPattern = new RegExp(
+  `(^|%26|%3[fF]|%23)(${buildAliasAlternation(safeMessageSecretAliases)})(?![A-Za-z0-9_-])(%3[dD]).*?(?=%26|%23|\\s|$)`,
+  'gi',
+)
 
 export type ConnectorAuthorizationUrlPolicy = Readonly<{
   allowedHttpsHosts: readonly string[]
@@ -93,7 +97,9 @@ export function assertSafeConnectorAuthorizationUrl(authorizationUrl: string, po
 }
 
 export function scrubSafeConnectorMessage(message: string): string {
-  return message.replace(safeMessageSecretPattern, '$1$2=[redacted]')
+  const redactedPlainMessage = message.replace(safeMessageSecretPattern, '$1$2=[redacted]')
+
+  return redactedPlainMessage.replace(safeMessageEncodedUrlSecretPattern, '$1$2$3[redacted]')
 }
 
 function parseConnectorAuthorizationUrl(authorizationUrl: string): URL {

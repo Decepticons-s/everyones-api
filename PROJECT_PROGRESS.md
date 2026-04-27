@@ -3754,9 +3754,39 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 114. Connector safety encoded URL secret redaction
+
+本轮 scope：
+
+- 文件：`src/modules/connector/connector-safety.ts`
+- 文件：`tests/unit/connector-safety.test.ts`
+- 目标：补齐 safe connector message 对 URL query/fragment secret forms 的 redaction，覆盖 mixed-case aliases 与 URL-encoded separators。
+
+完成回报：
+
+- `scrubSafeConnectorMessage(...)` 现在额外 redacts encoded URL key/value forms，例如 `%3FAccess_Token%3D...`。
+- 保留 plain text secret matcher，并通过第二个 encoded URL matcher 做组合 redaction，避免扩大普通诊断字段误伤面。
+- 新增测试覆盖 fragment secret、encoded query secret，以及 `tokenizationStatus`/`access_token_missing` 等 safe diagnostics 不被误 redacted。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/connector-safety.test.ts tests/unit/mock-supplier-connector.test.ts tests/unit/cliproxy-sidecar-connector.test.ts` 通过，3 files / 124 tests。
+- `npm test` 通过，47 files / 493 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：encoded query form `Access_Token%3D...` 初次未 redacted。
+- GREEN：最小 encoded URL matcher 后 targeted tests 与全量 checks 均通过。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-选择下一个 supplier/account operations slice。
+继续提交本轮剩余 supplier/account operations slices。
 
 建议优先级：
 

@@ -153,6 +153,30 @@ describe('connector safety', () => {
     )
   })
 
+  test('redacts mixed-case secret aliases in URL fragments', () => {
+    const message = 'callback=https://example.test/cb#Refresh_Token=refresh_fake_123&state=safe-state'
+
+    expect(scrubSafeConnectorMessage(message)).toBe('callback=https://example.test/cb#Refresh_Token=[redacted]&state=safe-state')
+  })
+
+  test('redacts secret pairs when query separators are URL-encoded', () => {
+    const message =
+      'redirect=https%3A%2F%2Fexample.test%2Fcb%3FAccess_Token%3Dtok_fake_123%26state%3Dsafe-state%26scope%3Dopenid'
+
+    expect(scrubSafeConnectorMessage(message)).toBe(
+      'redirect=https%3A%2F%2Fexample.test%2Fcb%3FAccess_Token%3D[redacted]%26state%3Dsafe-state%26scope%3Dopenid',
+    )
+  })
+
+  test('does not over-redact safe diagnostics with encoded separators', () => {
+    const message =
+      'diag=https%3A%2F%2Fexample.test%2Fcb%3FtokenizationStatus%3Dok%26reason%3Daccess_token_missing trace=safe-trace'
+
+    expect(scrubSafeConnectorMessage(message)).toBe(
+      'diag=https%3A%2F%2Fexample.test%2Fcb%3FtokenizationStatus%3Dok%26reason%3Daccess_token_missing trace=safe-trace',
+    )
+  })
+
   test('preserves comma-delimited safe fields when redacting token values', () => {
     const message = 'connector rejected token=raw-token-value,trace=safe-trace'
 
