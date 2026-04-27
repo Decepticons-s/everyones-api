@@ -689,6 +689,51 @@ describe('CLIProxy sidecar connector', () => {
     ).rejects.not.toThrow(/sidecar-secret-token|raw-body-secret/)
   })
 
+  test.each([
+    ['non-2xx token-like raw response', async () => createTextResponse({ status: 500, body: 'token=raw-secret connectorAccountRef=acct-ref-raw' })],
+    ['invalid json response', async () => createTextResponse({ status: 200, body: '{"token":"raw-secret"', headers: { 'content-type': 'application/json' } })],
+    [
+      'schema mismatch response',
+      async () =>
+        createJsonResponse({
+          status: 'checked',
+          healthState: 'healthy',
+          supportedModels: ['gpt-5.5'],
+          checkedAt: '2026-04-25T00:01:00.000Z',
+          lastTokenRefreshAt: null,
+          connectorAccountRef: 'acct-ref-raw',
+          token: 'raw-secret',
+        }),
+    ],
+  ])('keeps refresh health adapter failures generic and scrubbed for %s', async (_name, responseFactory) => {
+    const fetchMock = vi.fn(responseFactory)
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({ ...sidecarConfig, bearerToken: 'sidecar-secret-token' }),
+      fetch: fetchMock,
+    })
+
+    const capturedError = await connector
+      .refreshHealth({ supplierAccountId: 'supplier-account-1', connectorAccountRef: 'connector-account-1', provider: 'openai' })
+      .then(() => null)
+      .catch((error: unknown) => error)
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(capturedError).toBeInstanceOf(Error)
+
+    const thrownError = capturedError as Error
+    expect(thrownError.message).toBe('cliproxy_sidecar_refresh_health_failed')
+
+    const serializedError = JSON.stringify({
+      name: thrownError.name,
+      message: thrownError.message,
+      stack: thrownError.stack,
+      cause: 'cause' in thrownError ? (thrownError as Error & { cause?: unknown }).cause : undefined,
+      ...Object.fromEntries(Object.entries(thrownError as Error & Record<string, unknown>)),
+    })
+
+    expect(serializedError).not.toMatch(/raw-secret|acct-ref-raw|connector-account-1|sidecar-secret-token|token=|connectorAccountRef=|kms:\/\//)
+  })
+
   test('does not retry refresh health when sidecar fails', async () => {
     const fetchMock = vi.fn(async () => createTextResponse({ status: 500, body: 'internal_error' }))
     const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })

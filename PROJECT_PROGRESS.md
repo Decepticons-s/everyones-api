@@ -2471,6 +2471,39 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 69. CLIProxy refreshHealth failure no-leak coverage
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- CLIProxy sidecar connector tests-only refresh health failure/no-leak coverage。
+- 覆盖 `refreshHealth(...)` 对 non-2xx raw response、invalid JSON response、schema mismatch response 均抛出 generic failure，且 error surface 不泄漏 token/account refs/raw secret-like content。
+- 保持 runtime source behavior、connector public API、endpoint behavior、endpoint permission boundary、schema/data migration、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `tests/unit/cliproxy-sidecar-connector.test.ts`。
+- 新增 `refreshHealth(...)` failure/no-leak table coverage：non-2xx token-like raw response、invalid JSON response、schema mismatch response。
+- 断言 thrown message 精确为 `cliproxy_sidecar_refresh_health_failed`。
+- 断言 serialized thrown error 不包含 `raw-secret`、raw account ref、request connector account ref、sidecar bearer token、token-like key/value、`connectorAccountRef=` 或 `kms://`。
+- 断言失败路径不 retry，`fetch` 只调用一次。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/supplier-service.test.ts tests/unit/cliproxy-sidecar-connector.test.ts` 通过，98 tests。
+- `npm test` 通过，46 files / 397 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，主窗口统一验收。
+- RED before GREEN 未观察到：新增测试首次运行即通过，说明现有 behavior 已满足 generic/no-leak 约束。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
