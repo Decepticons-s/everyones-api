@@ -862,6 +862,30 @@ describe('CLIProxy sidecar connector', () => {
           cooldownUntil: null,
         }),
     ],
+    [
+      'invalid lastTokenRefreshAt timestamp format',
+      async () =>
+        createJsonResponse({
+          status: 'checked',
+          healthState: 'healthy',
+          supportedModels: ['gpt-5.5'],
+          checkedAt: '2026-04-25T00:01:00.000Z',
+          lastTokenRefreshAt: 'not-a-timestamp',
+          cooldownUntil: null,
+        }),
+    ],
+    [
+      'invalid cooldownUntil timestamp format',
+      async () =>
+        createJsonResponse({
+          status: 'checked',
+          healthState: 'healthy',
+          supportedModels: ['gpt-5.5'],
+          checkedAt: '2026-04-25T00:01:00.000Z',
+          lastTokenRefreshAt: null,
+          cooldownUntil: 'not-a-timestamp',
+        }),
+    ],
   ])('rejects malformed refresh health schema shape for %s', async (_name, responseFactory) => {
     const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: vi.fn(responseFactory) })
 

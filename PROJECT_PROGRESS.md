@@ -2929,6 +2929,52 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 83. CLIProxy refreshHealth timestamp schema hardening
+
+本轮 scope：
+
+- 文件：`tests/unit/cliproxy-sidecar-connector.test.ts`
+- 目标：补齐 CLIProxy sidecar `refreshHealth` response schema 的 timestamp validation 覆盖，确保 adapter 对 malformed health timestamp fail closed。
+
+完成回报：
+
+- 在 malformed refresh-health schema table 中新增 `lastTokenRefreshAt: 'not-a-timestamp'` case。
+- 新增 `cooldownUntil: 'not-a-timestamp'` case。
+- 保持 tests-only slice；现有实现已拒绝 malformed timestamp，无需 runtime 修改。
+
+### 84. Supplier user-scoped refresh failure ordering/redaction coverage
+
+本轮 scope：
+
+- 文件：`tests/unit/supplier-service.test.ts`
+- 目标：加固 supplier user-scoped `refreshHealth` 在 connector throw/unavailable 时的 generic failure、redaction 和 safe health-update ordering 覆盖。
+
+完成回报：
+
+- 新增 `test.each(['throws', 'unavailable'])` 覆盖 connector throw 与 unavailable 两类失败路径。
+- 断言 lifecycle ordering 保持为：mark active → connector refresh → update `health_checking` to `error`。
+- 断言 error update 保留先前 `lastTokenRefreshAt` / `cooldownUntil`，且返回 generic `supplier_connector_operation_failed`。
+- 加固 serialized rejection redaction：不泄漏 `connectorAccountRef`、`encryptedCredentialRef`、private sidecar ref、`kms://` credential ref 或 fake credential sentinel。
+- 修复 review finding：thrown error 使用同一个 `privateEncryptedCredentialRef` sentinel，避免 false-confidence redaction assertion。
+- 修复 TypeScript review finding：`updateInputs` typing 从 `SupplierRepository['updateSupplierHealth']` input 派生，避免宽泛 `string` 状态字段。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/supplier-service.test.ts` 通过，2 files / 115 tests。
+- `npm test` 通过，47 files / 417 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮为 manager-only parallel fan-out；两个 tests-only slices 由 dev/TDD subagents 完成，主窗口统一验收。
+- RED before GREEN 未观察到：新增覆盖在现有实现上已通过，说明当前 adapter/service 已满足这些 invariants。
+- 初轮 code review 的 redaction false-confidence MEDIUM 已由 subagent 修复并复审通过。
+- 初轮 TypeScript review 的 broad string typing MEDIUM 已由 subagent 修复并复审通过。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

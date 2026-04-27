@@ -1267,6 +1267,104 @@ describe('supplier service', () => {
     expect(updatedStatuses).toEqual(['error'])
   })
 
+  test.each(['throws', 'unavailable'] as const)(
+    'user-scoped refreshHealth keeps failure generic/redacted and preserves safe health-update ordering when connector %s',
+    async (failureMode) => {
+      const privateConnectorAccountRef = 'sidecar://private/user-scope-health-ref-2'
+      const privateEncryptedCredentialRef = "kms://private/user-scope-credential-ref-2-🔥-';DROP TABLE creds;"
+      const previousLastTokenRefreshAt = '2026-04-25T00:02:00.000Z'
+      const previousCooldownUntil = '2026-04-25T00:15:00.000Z'
+      const lifecycleEvents: string[] = []
+      type UpdateSupplierHealthInput = Parameters<SupplierRepository['updateSupplierHealth']>[0]
+      const updateInputs: Array<
+        Pick<UpdateSupplierHealthInput, 'id' | 'expectedStatus' | 'status' | 'healthState' | 'lastTokenRefreshAt' | 'cooldownUntil'>
+      > = []
+
+      const service = createSupplierService({
+        repository: createRepository({
+          findSupplierAccountById: async () =>
+            Object.freeze({
+              ...baseSupplierAccount,
+              status: 'active',
+              connectorAccountRef: privateConnectorAccountRef,
+              encryptedCredentialRef: privateEncryptedCredentialRef,
+              lastTokenRefreshAt: previousLastTokenRefreshAt,
+              cooldownUntil: previousCooldownUntil,
+            }),
+          markSupplierHealthChecking: async (supplierAccountId, expectedStatus) => {
+            lifecycleEvents.push(`mark:${supplierAccountId}:${expectedStatus}`)
+            return Object.freeze({
+              ...baseSupplierAccount,
+              status: 'health_checking',
+              connectorAccountRef: privateConnectorAccountRef,
+              encryptedCredentialRef: privateEncryptedCredentialRef,
+              lastTokenRefreshAt: previousLastTokenRefreshAt,
+              cooldownUntil: previousCooldownUntil,
+            })
+          },
+          updateSupplierHealth: async (input) => {
+            lifecycleEvents.push(`update:${input.id}:${input.expectedStatus}:${input.status}`)
+            updateInputs.push({
+              id: input.id,
+              expectedStatus: input.expectedStatus,
+              status: input.status,
+              healthState: input.healthState,
+              lastTokenRefreshAt: input.lastTokenRefreshAt,
+              cooldownUntil: input.cooldownUntil,
+            })
+            return baseSupplierAccount
+          },
+        }),
+        connector: createConnector({
+          refreshHealth: async () => {
+            lifecycleEvents.push('connector:refreshHealth')
+
+            if (failureMode === 'unavailable') {
+              return Object.freeze({
+                status: 'unavailable' as const,
+                reason: 'supplier_connector_not_configured',
+              })
+            }
+
+            throw new Error(
+              `connector_refresh_failed connectorAccountRef=${privateConnectorAccountRef} encryptedCredentialRef=${privateEncryptedCredentialRef} rawCredential=fake-credential-sentinel-user-scope-2`,
+            )
+          },
+        }),
+      })
+
+      const rejection = await service
+        .refreshHealth({ supplierUserId: 'supplier-user-1', supplierAccountId: 'supplier-account-1' })
+        .then(() => null)
+        .catch((error: unknown) => error)
+
+      expect(rejection).not.toBeNull()
+      expect(rejection).toMatchObject({ message: 'supplier_connector_operation_failed' })
+      expect(lifecycleEvents).toEqual([
+        'mark:supplier-account-1:active',
+        'connector:refreshHealth',
+        'update:supplier-account-1:health_checking:error',
+      ])
+      expect(updateInputs).toEqual([
+        {
+          id: 'supplier-account-1',
+          expectedStatus: 'health_checking',
+          status: 'error',
+          healthState: 'unhealthy',
+          lastTokenRefreshAt: previousLastTokenRefreshAt,
+          cooldownUntil: previousCooldownUntil,
+        },
+      ])
+
+      const serialized = serializeRejectionForRedactionAssertions(rejection)
+      expect(serialized).not.toMatch(
+        /connectorAccountRef|encryptedCredentialRef|sidecar:\/\/private\/user-scope-health-ref-2|kms:\/\/private\/user-scope-credential-ref-2|fake-credential-sentinel-user-scope-2|kms:\/\//,
+      )
+      expect(serialized).not.toContain(privateConnectorAccountRef)
+      expect(serialized).not.toContain(privateEncryptedCredentialRef)
+    },
+  )
+
   test('marks supplier account error when health connector returns invalid payload', async () => {
     const updatedStatuses: string[] = []
     const service = createSupplierService({
