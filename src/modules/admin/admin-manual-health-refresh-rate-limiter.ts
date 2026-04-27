@@ -1,3 +1,8 @@
+import {
+  assertValidAdminManualRateLimiterConfiguration,
+  type AdminManualRateLimiterConfiguration,
+} from './admin-manual-rate-limiter-config'
+
 export type AdminManualHealthRefreshRateLimiterRequest = Readonly<{
   supplierAccountId: string
 }>
@@ -9,11 +14,7 @@ type AdminManualHealthRefreshRateLimiterEntry = Readonly<{
 
 type AdminManualHealthRefreshRateLimiterDependencies = Readonly<{
   now?: () => number
-  windowMs: number
-  maxRequestsPerWindow: number
-  staleKeyTtlMs: number
-  maxEntries: number
-}>
+}> & AdminManualRateLimiterConfiguration
 
 export type AdminManualHealthRefreshRateLimiter = Readonly<{
   shouldAllow: (request: AdminManualHealthRefreshRateLimiterRequest) => boolean
@@ -25,7 +26,7 @@ export type AdminManualHealthRefreshRateLimiter = Readonly<{
 export function createAdminManualHealthRefreshRateLimiter(
   dependencies: AdminManualHealthRefreshRateLimiterDependencies,
 ): AdminManualHealthRefreshRateLimiter {
-  assertValidRateLimiterConfiguration(dependencies)
+  assertValidAdminManualRateLimiterConfiguration(dependencies)
 
   const now = dependencies.now ?? Date.now
   const state = new Map<string, AdminManualHealthRefreshRateLimiterEntry>()
@@ -108,24 +109,3 @@ function ensureCapacity(state: Map<string, AdminManualHealthRefreshRateLimiterEn
   }
 }
 
-function assertValidRateLimiterConfiguration(dependencies: AdminManualHealthRefreshRateLimiterDependencies): void {
-  if (!isPositiveFiniteInteger(dependencies.windowMs)) {
-    throw new Error('invalid_rate_limiter_configuration')
-  }
-
-  if (!isPositiveFiniteInteger(dependencies.maxRequestsPerWindow)) {
-    throw new Error('invalid_rate_limiter_configuration')
-  }
-
-  if (!isPositiveFiniteInteger(dependencies.staleKeyTtlMs)) {
-    throw new Error('invalid_rate_limiter_configuration')
-  }
-
-  if (!isPositiveFiniteInteger(dependencies.maxEntries)) {
-    throw new Error('invalid_rate_limiter_configuration')
-  }
-}
-
-function isPositiveFiniteInteger(value: number): boolean {
-  return Number.isFinite(value) && Number.isInteger(value) && value > 0
-}

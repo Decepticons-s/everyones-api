@@ -1,3 +1,8 @@
+import {
+  assertValidAdminManualRateLimiterConfiguration,
+  type AdminManualRateLimiterConfiguration,
+} from './admin-manual-rate-limiter-config'
+
 export type AdminManualReconcileRateLimiterRequest = Readonly<{
   connectorSessionId: string
 }>
@@ -9,11 +14,7 @@ type AdminManualReconcileRateLimiterEntry = Readonly<{
 
 type AdminManualReconcileRateLimiterDependencies = Readonly<{
   now?: () => number
-  windowMs: number
-  maxRequestsPerWindow: number
-  staleKeyTtlMs: number
-  maxEntries: number
-}>
+}> & AdminManualRateLimiterConfiguration
 
 export type AdminManualReconcileRateLimiter = Readonly<{
   shouldAllow: (request: AdminManualReconcileRateLimiterRequest) => boolean
@@ -25,7 +26,7 @@ export type AdminManualReconcileRateLimiter = Readonly<{
 export function createAdminManualReconcileRateLimiter(
   dependencies: AdminManualReconcileRateLimiterDependencies,
 ): AdminManualReconcileRateLimiter {
-  assertValidRateLimiterConfiguration(dependencies)
+  assertValidAdminManualRateLimiterConfiguration(dependencies)
 
   const now = dependencies.now ?? Date.now
   const state = new Map<string, AdminManualReconcileRateLimiterEntry>()
@@ -101,24 +102,3 @@ function ensureCapacity(state: Map<string, AdminManualReconcileRateLimiterEntry>
   }
 }
 
-function assertValidRateLimiterConfiguration(dependencies: AdminManualReconcileRateLimiterDependencies): void {
-  if (!isPositiveFiniteInteger(dependencies.windowMs)) {
-    throw new Error('invalid_rate_limiter_configuration')
-  }
-
-  if (!isPositiveFiniteInteger(dependencies.maxRequestsPerWindow)) {
-    throw new Error('invalid_rate_limiter_configuration')
-  }
-
-  if (!isPositiveFiniteInteger(dependencies.staleKeyTtlMs)) {
-    throw new Error('invalid_rate_limiter_configuration')
-  }
-
-  if (!isPositiveFiniteInteger(dependencies.maxEntries)) {
-    throw new Error('invalid_rate_limiter_configuration')
-  }
-}
-
-function isPositiveFiniteInteger(value: number): boolean {
-  return Number.isFinite(value) && Number.isInteger(value) && value > 0
-}

@@ -595,6 +595,37 @@ Review/debug 结论：
 - TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready to commit。
 - Security review 对本切片通过，无 CRITICAL/HIGH，确认 change-set security ready；指出 repo-wide MEDIUM：`postcss <8.5.10` via `next` dependency advisory、`eslint-plugin-security` 未安装导致 security lint coverage gap，均非本切片引入，记录为 deferred risk。
 
+### 13. Admin manual rate limiter config validation consolidation
+
+状态：review 通过，待提交
+
+批准 scope：
+
+- Behavior-preserving refactor only。
+- 抽取 admin manual reconcile / health refresh rate limiter 重复 config validation。
+- 不改 endpoint、route、auth model、handler、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 新增 `src/modules/admin/admin-manual-rate-limiter-config.ts`，导出 `AdminManualRateLimiterConfiguration` 和 `assertValidAdminManualRateLimiterConfiguration(...)`。
+- `src/modules/admin/admin-manual-reconcile-rate-limiter.ts` 改为使用 shared validator，移除本地重复 validation helpers。
+- `src/modules/admin/admin-manual-health-refresh-rate-limiter.ts` 改为使用 shared validator，移除本地重复 validation helpers。
+- 测试文件无需修改；既有 limiter invalid config tests 保护行为。
+
+验证：
+
+- Baseline pre-change targeted limiter tests 通过，24 tests。
+- Post-change `npm test -- tests/unit/admin-manual-reconcile-rate-limiter.test.ts tests/unit/admin-manual-health-refresh-rate-limiter.test.ts` 通过，24 tests。
+- `npm test` 通过，33 files / 270 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Code review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：`.gitignore` 不属于本切片，需保持不提交。
+- Security review 对本切片通过，无 CRITICAL/HIGH，确认 behavior-preserving refactor 保留相同 validation 规则和 generic error；指出 repo baseline MEDIUM `postcss <8.5.10` via `next` 以及 LOW `.claude/scheduled_tasks.lock`/security lint plugin gap，均非本切片引入。
+- TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready to commit。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
