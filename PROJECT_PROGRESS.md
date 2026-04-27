@@ -3457,6 +3457,36 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 104. Admin reconcile-completion request-size boundary parity
+
+本轮 scope：
+
+- 文件：`tests/integration/api-admin-reconcile-completion-route.test.ts`
+- 目标：补齐 admin reconcile-completion route 的 request-size boundary parity，确保 invalid request fail-closed 且不提前分配 DB/connector/service 资源。
+
+完成回报：
+
+- 新增 oversized declared `content-length`、declared/actual `content-length` mismatch、无 `content-length` oversized body 三类边界测试。
+- 所有新增 invalid request 场景均断言 `400` safe envelope：`{ success: false, data: null, error: 'invalid_request' }`。
+- 新增/强化 no-allocation 断言，确认 invalid request 不调用 DB pool/client、unavailable connector、CLIProxy sidecar connector 或 reconcile service。
+- 新增 sanitized invalid-request audit 断言，确认 audit output 不泄漏 token/ref/credential 等敏感值。
+- Runtime 无需修改：现有 route 已满足 request-size fail-closed contract。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/api-admin-reconcile-completion-route.test.ts tests/unit/config.test.ts tests/unit/cliproxy-sidecar-connector.test.ts` 通过，3 files / 124 tests。
+- `npm test` 通过，47 files / 464 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 未观察到：现有 runtime 已满足 reconcile request-size boundary contract；新增测试作为 regression guard。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 初次发现 headers mock cast HIGH，但该 finding 属于并行 slice C 的测试修复；修复后 final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
