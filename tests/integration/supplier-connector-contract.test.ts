@@ -208,4 +208,104 @@ describe('mock supplier connector contract', () => {
     expect(serialized).not.toMatch(/buyerDebit|supplierCredit|platformFee|wallet|ledger/i)
     assertNoSerializedSecretLeak(serialized)
   })
+
+  test('enforces start/complete/refresh keyset parity and secret-safe payloads across mock and sidecar adapters', async () => {
+    const sharedSupplierUserId = 'supplier-user-1'
+    const sharedSessionRef = 'connector-session-1'
+    const sharedSupplierAccountId = 'supplier-account-1'
+    const sharedConnectorAccountRef = 'connector-account-1'
+
+    const mockConnector = createMockSupplierConnector()
+    const sidecarConnector = createCLIProxySidecarConnector({
+      config: sidecarConfig,
+      fetch: vi.fn(async (input) => {
+        const requestUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+        if (requestUrl.endsWith('/supplier-connections/start')) {
+          return createJsonResponse({
+            authorizationUrl: 'https://connect.example.com/oauth/openai/start',
+            connectorSessionRef: 'sidecar-session-1',
+            expiresAt: '2026-04-25T01:00:00.000Z',
+          })
+        }
+
+        if (requestUrl.endsWith('/supplier-connections/complete')) {
+          return createJsonResponse({
+            connectorAccountRef: 'sidecar-account-1',
+            encryptedCredentialRef: 'enc-ref-1',
+            accountLabel: 'Sidecar authorized account',
+            connectedAt: '2026-04-25T01:01:00.000Z',
+          })
+        }
+
+        if (requestUrl.endsWith('/supplier-accounts/refresh-health')) {
+          return createJsonResponse({
+            status: 'checked',
+            healthState: 'healthy',
+            supportedModels: ['gpt-5.5'],
+            checkedAt: '2026-04-25T01:02:00.000Z',
+            lastTokenRefreshAt: '2026-04-25T01:02:00.000Z',
+            cooldownUntil: null,
+          })
+        }
+
+        return createJsonResponse({ error: 'unexpected_route' }, 404)
+      }),
+    })
+
+    const adapterResults = [
+      {
+        adapterName: 'mock',
+        startResult: await mockConnector.startConnection({ supplierUserId: sharedSupplierUserId, provider: 'openai' }),
+        completeResult: await mockConnector.completeConnection({
+          supplierUserId: sharedSupplierUserId,
+          provider: 'openai',
+          connectorSessionRef: sharedSessionRef,
+        }),
+        refreshResult: await mockConnector.refreshHealth({
+          supplierAccountId: sharedSupplierAccountId,
+          connectorAccountRef: sharedConnectorAccountRef,
+          provider: 'openai',
+        }),
+      },
+      {
+        adapterName: 'sidecar',
+        startResult: await sidecarConnector.startConnection({ supplierUserId: sharedSupplierUserId, provider: 'openai' }),
+        completeResult: await sidecarConnector.completeConnection({
+          supplierUserId: sharedSupplierUserId,
+          provider: 'openai',
+          connectorSessionRef: sharedSessionRef,
+        }),
+        refreshResult: await sidecarConnector.refreshHealth({
+          supplierAccountId: sharedSupplierAccountId,
+          connectorAccountRef: sharedConnectorAccountRef,
+          provider: 'openai',
+        }),
+      },
+    ] as const
+
+    const expectedOperationKeys = Object.freeze({
+      startResult: ['authorizationUrl', 'connectorSessionRef', 'connectorType', 'expiresAt', 'provider', 'status'],
+      completeResult: ['accountLabel', 'connectedAt', 'connectorAccountRef', 'connectorType', 'encryptedCredentialRef', 'provider', 'status'],
+      refreshResult: ['checkedAt', 'cooldownUntil', 'healthState', 'lastTokenRefreshAt', 'status', 'supportedModels'],
+    } as const)
+    const operationChecks = Object.freeze([
+      ['startResult', expectedOperationKeys.startResult],
+      ['completeResult', expectedOperationKeys.completeResult],
+      ['refreshResult', expectedOperationKeys.refreshResult],
+    ] as const)
+
+    for (const adapterResult of adapterResults) {
+      for (const [operationName, expectedKeys] of operationChecks) {
+        const result = adapterResult[operationName]
+        const serialized = JSON.stringify(result)
+
+        expect(Object.keys(result).sort(), `${adapterResult.adapterName} ${operationName} keyset`).toEqual(expectedKeys)
+        assertNoSerializedSecretLeak(serialized)
+      }
+
+      expect(JSON.stringify(adapterResult.refreshResult), `${adapterResult.adapterName} refresh omits request account ids`).not.toContain(sharedSupplierAccountId)
+      expect(JSON.stringify(adapterResult.refreshResult), `${adapterResult.adapterName} refresh omits request connector refs`).not.toContain(sharedConnectorAccountRef)
+    }
+  })
 })

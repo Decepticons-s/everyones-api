@@ -3902,8 +3902,48 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 119. Cross-adapter account-operation contract parity
+
+本轮 scope：
+
+- 文件：`tests/integration/supplier-connector-contract.test.ts`
+- 目标：补齐 mock 与 CLIProxy sidecar adapters 在 account operation contract 上的 keyset parity 与 secret-safe payload regression coverage。
+
+完成回报：
+
+- 新增 integration contract matrix，覆盖 mock/sidecar 的 `startConnection(...)`、`completeConnection(...)` 与 `refreshHealth(...)`。
+- 测试验证三个 operation result keysets 保持一致，并对 serialized payload 执行 secret leak guard。
+- `refreshHealth(...)` 结果额外验证不回显 request supplier account id 或 connector account ref。
+- TypeScript review 后将 operation iteration 从 `Object.entries(...)` + key cast 改为 typed tuple，避免 string-to-key assertion 弱化类型安全。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/supplier-service.test.ts tests/integration/supplier-connector-contract.test.ts tests/unit/unavailable-supplier-connector.test.ts` 通过，4 files / 160 tests。
+- `npm test` 通过，47 files / 501 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：初版 secret-pattern assertion 对 mock connector session echo 过于宽泛；随后收敛到实际 account-operation parity/safety contract。
+- TypeScript review 初次发现 `Object.entries(...)` + string-to-key assertion；已由修复 subagent 改成 typed tuple 并复验。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续串行提交本轮已验证 slice：cross-adapter account-operation contract parity。
+选择下一个 supplier/account operations slice。
+
+建议优先级：
+
+1. 继续按 manager-only 流程选择下一个最小 supplier connector / supplier account operations 小切片；如可安全并行，优先 parallel dev fan-out。
+2. 优先 security/consistency、adapter parity/test coverage、API contract/docs alignment；如果涉及 public/admin endpoint 权限边界或 schema/data migration，需要先暂停确认。
+3. 暂不建议直接做 streaming runtime；先补 supplier account 运维闭环和安全触发入口。
+
+Deferred risks：
+
+- Admin manual trigger rate limiter 当前为 in-memory per-process，不是 distributed limiter；多实例部署或严格全局限流需要 Redis/shared limiter 或 gateway-level control。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
