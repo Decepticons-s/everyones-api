@@ -1315,15 +1315,54 @@ describe('supplier service', () => {
     })
   })
 
-  test('rejects health refresh for accounts owned by another supplier', async () => {
-    const service = createSupplierService({
-      repository: createRepository(),
-      connector: createConnector(),
+  test('rejects user-scoped health refresh for cross-tenant accounts without side effects or secret leakage', async () => {
+    let connectorRefreshCallCount = 0
+    let markHealthCheckingCallCount = 0
+    let updateHealthCallCount = 0
+    const crossTenantConnectorAccountRef = 'sidecar://cross-tenant/account/ref-1'
+    const crossTenantEncryptedCredentialRef = "kms://cross-tenant/credential/ref-1-🔥-';DROP TABLE creds;"
+    const crossTenantAccount = Object.freeze({
+      ...baseSupplierAccount,
+      supplierUserId: 'other-supplier-user-1',
+      connectorAccountRef: crossTenantConnectorAccountRef,
+      encryptedCredentialRef: crossTenantEncryptedCredentialRef,
     })
 
-    await expect(service.refreshHealth({ supplierUserId: 'supplier-user-2', supplierAccountId: 'supplier-account-1' })).rejects.toThrow(
-      'supplier_account_not_found',
-    )
+    const service = createSupplierService({
+      repository: createRepository({
+        findSupplierAccountById: async () => crossTenantAccount,
+        markSupplierHealthChecking: async () => {
+          markHealthCheckingCallCount += 1
+          throw new Error('markSupplierHealthChecking_should_not_be_called')
+        },
+        updateSupplierHealth: async () => {
+          updateHealthCallCount += 1
+          throw new Error('updateSupplierHealth_should_not_be_called')
+        },
+      }),
+      connector: createConnector({
+        refreshHealth: async () => {
+          connectorRefreshCallCount += 1
+          throw new Error('refreshHealth_should_not_be_called')
+        },
+      }),
+    })
+
+    const rejection = await service
+      .refreshHealth({ supplierUserId: 'supplier-user-1', supplierAccountId: 'supplier-account-1' })
+      .then(() => null)
+      .catch((error: unknown) => error)
+
+    expect(rejection).not.toBeNull()
+    expect(rejection).toMatchObject({ message: 'supplier_account_not_found' })
+    expect(connectorRefreshCallCount).toBe(0)
+    expect(markHealthCheckingCallCount).toBe(0)
+    expect(updateHealthCallCount).toBe(0)
+
+    const serialized = serializeRejectionForRedactionAssertions(rejection)
+    expect(serialized).not.toMatch(/connectorAccountRef|encryptedCredentialRef|sidecar:\/\/cross-tenant\/account\/ref-1|kms:\/\/cross-tenant\/credential\/ref-1|kms:\/\//)
+    expect(serialized).not.toContain(crossTenantConnectorAccountRef)
+    expect(serialized).not.toContain(crossTenantEncryptedCredentialRef)
   })
 
   test('listAccountViews uses supplier user id and returns safe immutable views for multiple accounts', async () => {

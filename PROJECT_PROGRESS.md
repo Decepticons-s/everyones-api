@@ -2897,6 +2897,38 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 82. Supplier user-scoped refresh cross-tenant denial coverage
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Supplier service tests-only user-scoped health refresh tenant-boundary coverage。
+- 覆盖 `refreshHealth({ supplierUserId, supplierAccountId })` 在 account 属于其他 supplier user 时，返回 generic denial 且不触发 connector/repository side effects。
+- 保持 runtime source behavior、connector public API、endpoint behavior、endpoint permission boundary、schema/data migration、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `tests/unit/supplier-service.test.ts`。
+- 加固 cross-tenant ownership denial test：repository 返回含 private connector/credential refs 的 other-supplier account 时，service 仍以 `supplier_account_not_found` 拒绝。
+- 断言 `connector.refreshHealth(...)`、`repository.markSupplierHealthChecking(...)`、`repository.updateSupplierHealth(...)` 均未调用。
+- 断言 serialized rejection 不包含 `connectorAccountRef`、`encryptedCredentialRef`、private sidecar ref 或 `kms://` credential ref。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/supplier-service.test.ts` 通过，45 tests。
+- `npm test` 通过，47 files / 413 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮为 manager-only 单 slice；该 slice 由独立 dev/TDD agent 完成，主窗口统一验收。
+- RED before GREEN 未观察到：加固后的 test 首次通过，说明 existing service 已满足 cross-tenant no-side-effect denial invariant。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
