@@ -626,6 +626,38 @@ Review/debug 结论：
 - Security review 对本切片通过，无 CRITICAL/HIGH，确认 behavior-preserving refactor 保留相同 validation 规则和 generic error；指出 repo baseline MEDIUM `postcss <8.5.10` via `next` 以及 LOW `.claude/scheduled_tasks.lock`/security lint plugin gap，均非本切片引入。
 - TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready to commit。
 
+### 14. Shared admin manual rate limiter config utility tests
+
+状态：review 通过，待提交
+
+批准 scope：
+
+- Tests-only hardening slice。
+- 为 Slice 13 新增 shared config utility 补直接单元测试。
+- 不改生产代码、endpoint、route、auth model、handler、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或 broad refactor。
+
+完成回报：
+
+- 新增 `tests/unit/admin-manual-rate-limiter-config.test.ts`。
+- 覆盖 valid config 不抛错。
+- 覆盖 invalid config matrix：`windowMs` 0/NaN、`staleKeyTtlMs` 0/Infinity、`maxEntries` 0/1.5、`maxRequestsPerWindow` 0/-1。
+- 本切片无生产代码变更。
+
+验证：
+
+- RED：新增测试前 targeted command 显示 no test files found，确认测试文件尚不存在。
+- `npm test -- tests/unit/admin-manual-rate-limiter-config.test.ts` 通过，9 tests。
+- `npm test -- tests/unit/admin-manual-rate-limiter-config.test.ts tests/unit/admin-manual-reconcile-rate-limiter.test.ts tests/unit/admin-manual-health-refresh-rate-limiter.test.ts` 通过，33 tests。
+- `npm test` 通过，34 files / 279 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready to commit。
+- TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：工作区仍有 unrelated `.gitignore` 和 `.claude/scheduled_tasks.lock`，需保持不提交。
+- Security review 对本切片通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：`.claude/scheduled_tasks.lock` metadata 不应提交，security lint plugin gap 仍为 tooling risk；existing `next`/`postcss` moderate audit issue 非本切片引入。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
