@@ -566,7 +566,7 @@ Review/debug 结论：
 
 ### 12. Admin manual reconcile rate limiter config validation
 
-状态：review 通过，待提交
+状态：已提交，commit `c92b358 fix: validate reconcile limiter configuration`
 
 批准 scope：
 
