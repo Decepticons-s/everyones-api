@@ -1288,6 +1288,39 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：substring denylist 仍可能漏掉编码/非常规泄漏形态，但 strict schema 已降低风险。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：newline-delimited stdout JSON parsing 若 logger fragment chunks 可能有低概率 test brittleness。
 
+### 33. Admin health refresh rate-limited audit denylist parity
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Tests-only hardening。
+- 对齐 `POST /api/admin/supplier-accounts/refresh-health` authorized route-level `rate_limited` audit sanitization denylist 与 completion reconcile route 的敏感变体覆盖。
+- 仅扩展 forbidden substring assertions，保持现有 response、audit schema、no-allocation invariant 和 runtime behavior 不变。
+- 不改 production code、endpoint、route URL、auth model、rate-limit thresholds/keys/semantics、audit implementation、service call、request/response schema、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 更新 `tests/integration/api-admin-refresh-health-route.test.ts`。
+- `FORBIDDEN_RATE_LIMITED_AUDIT_SUBSTRINGS` 新增 apikey/api-key/api_key、secret、password、sessiontoken/session-token/session_token、set-cookie/setcookie 等敏感变体。
+- 保留当前 health refresh rate-limited audit contract 下允许的 `targetSupplierAccountId` metadata field；未把该 target field 加入 forbidden substring。
+- 本切片是 test-only parity hardening，未修改 runtime code。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/api-admin-refresh-health-route.test.ts` 通过，7 tests。
+- `npm test` 通过，43 files / 334 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Planning 由 planner/code-architect subagents 完成；主窗口选择比新增 denial path 更小的 tests-only denylist parity slice。
+- Development 由 subagent 完成；主窗口仅做 manager/orchestrator 验收。
+- Code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
