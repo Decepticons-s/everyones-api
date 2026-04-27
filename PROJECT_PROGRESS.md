@@ -693,6 +693,36 @@ Review/debug 结论：
 - Final security re-review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：security scan tooling gap 和 local lock metadata 均非本切片引入。
 - Final TypeScript re-review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：wrapper 与 shared factory 双重校验是 harmless redundancy，ready to commit。
 
+### 16. Shared admin manual sliding-window limiter tests
+
+状态：review 通过，待提交
+
+批准 scope：
+
+- Tests-only hardening slice。
+- 为 Slice 15 新增 shared sliding-window limiter 补直接单元测试。
+- 不改生产代码、endpoint、route、auth model、handler、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或 broad refactor。
+
+完成回报：
+
+- 新增 `tests/unit/admin-manual-in-memory-sliding-window-rate-limiter.test.ts`。
+- 覆盖 allow-until-deny、stale-key eviction、maxEntries oldest-key eviction、existing-key update at capacity 不驱逐 unrelated key、deny path 更新 `lastSeenAt` 且不追加 timestamp、`reset()`、`hasEntry()` / `getEntryCount()`、shared factory invalid config validation。
+- 本切片无生产代码变更。
+
+验证：
+
+- `npm test -- tests/unit/admin-manual-in-memory-sliding-window-rate-limiter.test.ts` 通过，8 tests。
+- `npm test -- tests/unit/admin-manual-in-memory-sliding-window-rate-limiter.test.ts tests/unit/admin-manual-reconcile-rate-limiter.test.ts tests/unit/admin-manual-health-refresh-rate-limiter.test.ts tests/unit/admin-manual-rate-limiter-config.test.ts` 通过，41 tests。
+- `npm test` 通过，35 files / 287 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Code review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：`.gitignore` 和 `.claude/scheduled_tasks.lock` 为 out-of-scope workspace noise，需保持不提交。
+- TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready to commit。
+- Security review 对本切片通过，无 CRITICAL/HIGH，确认 tests-only change 无新 attack surface；指出 existing `next`/`postcss` moderate audit issue、`.claude/scheduled_tasks.lock` metadata、security lint plugin gap 均非本切片引入。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
