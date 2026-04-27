@@ -436,7 +436,9 @@ Review/debug 结论：
 
 ### 9. Manual health refresh admin endpoint
 
-状态：review 通过，待提交
+状态：已提交
+
+Commit：`d2c4917 feat: add admin health refresh endpoint`
 
 批准 scope：
 
