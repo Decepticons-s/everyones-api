@@ -3545,6 +3545,35 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 107. Admin reconcile-completion CLIProxy bearer token forwarding parity
+
+本轮 scope：
+
+- 文件：`tests/integration/api-admin-reconcile-completion-route.test.ts`
+- 目标：补齐 admin reconcile-completion route 的 CLIProxy sidecar bearer token forwarding parity，并确认 token 不外泄。
+
+完成回报：
+
+- Reconcile-completion route config forwarding test 现在使用 synthetic `bearerToken` fixture：`synthetic-sidecar-bearer-token`。
+- 新增 `createCLIProxySidecarConnector` call args 断言，确认 exact `{ config: cliproxySidecarConfig }` 与 `.config.bearerToken` 原样透传。
+- 保留 `authorizationUrlAllowlist` identity 断言，并新增 response JSON、captured stdout audit output、captured stderr output 的 bearer token non-leak assertions。
+- Runtime 无需修改：现有 route 已满足 bearer token forwarding 与 redaction contract。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/api-admin-reconcile-completion-route.test.ts tests/unit/cliproxy-sidecar-connector.test.ts` 通过，2 files / 105 tests。
+- `npm test` 通过，47 files / 467 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 未观察到：现有 runtime 已满足 reconcile route bearer token forwarding contract；新增测试作为 regression guard。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

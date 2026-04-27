@@ -1114,7 +1114,8 @@ describe('admin reconcile completion API route', () => {
     }
   })
 
-  test('forwards exact CLIProxy sidecar config (including authorizationUrlAllowlist identity) when cliproxy config is present', async () => {
+  test('forwards exact CLIProxy sidecar config (including bearerToken and allowlist identity) without leaking token', async () => {
+    const syntheticSidecarBearerToken = 'synthetic-sidecar-bearer-token'
     const allowlistEntry = Object.freeze({
       protocol: 'http:' as const,
       hostname: 'localhost',
@@ -1127,6 +1128,7 @@ describe('admin reconcile completion API route', () => {
     const cliproxySidecarConfig = Object.freeze({
       baseUrl: 'http://localhost:3001',
       timeoutMs: 1_000,
+      bearerToken: syntheticSidecarBearerToken,
       authorizationUrlAllowlist,
     })
 
@@ -1158,6 +1160,9 @@ describe('admin reconcile completion API route', () => {
       },
     })
 
+    const stdoutWrite = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+    const stderrWrite = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+
     const request = new NextRequest('http://localhost/api/admin/supplier-connector-sessions/reconcile-completion', {
       method: 'POST',
       headers: {
@@ -1167,27 +1172,45 @@ describe('admin reconcile completion API route', () => {
       body: JSON.stringify({ connectorSessionId: '40000000-0000-0000-0000-000000000001' }),
     })
 
-    const response = await POST(request)
-    const body = await response.json()
+    try {
+      const response = await POST(request)
+      const body = await response.json()
 
-    expect(response.status).toBe(200)
-    expect(body).toMatchObject({ success: true, error: null })
-    expect(mocks.createCLIProxySidecarConnector).toHaveBeenCalledTimes(1)
+      expect(response.status).toBe(200)
+      expect(body).toMatchObject({ success: true, error: null })
+      expect(JSON.stringify(body)).not.toContain(syntheticSidecarBearerToken)
+      expect(mocks.createCLIProxySidecarConnector).toHaveBeenCalledTimes(1)
 
-    const createCLIProxySidecarConnectorArg = mocks.createCLIProxySidecarConnector.mock.calls[0]?.[0]
-    expect(createCLIProxySidecarConnectorArg?.config).toBe(cliproxySidecarConfig)
-    expect(createCLIProxySidecarConnectorArg?.config.authorizationUrlAllowlist).toBe(authorizationUrlAllowlist)
-    expect(createCLIProxySidecarConnectorArg?.config.authorizationUrlAllowlist[0]).toBe(allowlistEntry)
-    expect(createCLIProxySidecarConnectorArg?.config.authorizationUrlAllowlist).toEqual([
-      {
-        protocol: 'http:',
-        hostname: 'localhost',
-        port: '3001',
-        pathPrefix: '/oauth',
-      },
-    ])
+      const createCLIProxySidecarConnectorArg = mocks.createCLIProxySidecarConnector.mock.calls[0]?.[0]
+      expect(createCLIProxySidecarConnectorArg).toEqual({ config: cliproxySidecarConfig })
+      expect(createCLIProxySidecarConnectorArg?.config).toBe(cliproxySidecarConfig)
+      expect(createCLIProxySidecarConnectorArg?.config.bearerToken).toBe(syntheticSidecarBearerToken)
+      expect(createCLIProxySidecarConnectorArg?.config.authorizationUrlAllowlist).toBe(authorizationUrlAllowlist)
+      expect(createCLIProxySidecarConnectorArg?.config.authorizationUrlAllowlist[0]).toBe(allowlistEntry)
+      expect(createCLIProxySidecarConnectorArg?.config.authorizationUrlAllowlist).toEqual([
+        {
+          protocol: 'http:',
+          hostname: 'localhost',
+          port: '3001',
+          pathPrefix: '/oauth',
+        },
+      ])
 
-    expect(mocks.createUnavailableSupplierConnector).not.toHaveBeenCalled()
+      const stdoutOutput = stdoutWrite.mock.calls
+        .map((callArgs) => callArgs.map((arg) => String(arg)).join(''))
+        .join('')
+      expect(stdoutOutput).not.toContain(syntheticSidecarBearerToken)
+
+      const stderrOutput = stderrWrite.mock.calls
+        .map((callArgs) => callArgs.map((arg) => String(arg)).join(''))
+        .join('')
+      expect(stderrOutput).not.toContain(syntheticSidecarBearerToken)
+
+      expect(mocks.createUnavailableSupplierConnector).not.toHaveBeenCalled()
+    } finally {
+      stdoutWrite.mockRestore()
+      stderrWrite.mockRestore()
+    }
   })
 
   test('returns safe success envelope and emits sanitized success audit schema when authorization and payload are valid', async () => {
