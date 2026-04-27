@@ -348,11 +348,25 @@ function normalizeAllowlistEntry(entry: AuthorizationUrlAllowlistEntry): Authori
 
   assertPublicSidecarPath(normalizedPathPrefix)
 
+  const normalizedPort = normalizeAllowlistPort(entry.protocol, entry.port)
+
   return Object.freeze({
     protocol: entry.protocol,
     hostname: entry.hostname.trim().toLowerCase(),
-    ...(entry.port ? { port: entry.port } : {}),
+    ...(normalizedPort ? { port: normalizedPort } : {}),
     pathPrefix: normalizedPathPrefix.replace(/\/$/, '') || '/',
   })
+}
+
+function normalizeAllowlistPort(protocol: AuthorizationUrlAllowlistEntry['protocol'], port: AuthorizationUrlAllowlistEntry['port']): string | undefined {
+  if (!port) {
+    return undefined
+  }
+
+  if ((protocol === 'https:' && port === '443') || (protocol === 'http:' && port === '80')) {
+    return undefined
+  }
+
+  return port
 }
 

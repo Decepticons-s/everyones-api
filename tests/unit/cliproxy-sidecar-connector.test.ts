@@ -578,6 +578,54 @@ describe('CLIProxy sidecar connector', () => {
   })
 
   test.each([
+    ['allowlist includes explicit 443 and response omits port', 'https://connect.example.com/oauth/start?state=abc', '443'],
+    ['allowlist omits port and response includes explicit 443', 'https://connect.example.com:443/oauth/start?state=abc', undefined],
+  ])('accepts equivalent default https port when %s', async (_name, authorizationUrl, allowlistPort) => {
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({
+        ...sidecarConfig,
+        authorizationUrlAllowlist: Object.freeze([
+          Object.freeze({
+            protocol: 'https:' as const,
+            hostname: 'connect.example.com',
+            ...(allowlistPort ? { port: allowlistPort } : {}),
+            pathPrefix: '/oauth/',
+          }),
+        ]),
+      }),
+      fetch: vi.fn(async () =>
+        createJsonResponse({
+          authorizationUrl,
+          connectorSessionRef: 'sidecar-session-1',
+          expiresAt: '2099-01-01T00:15:00.000Z',
+        }),
+      ),
+    })
+
+    await expect(connector.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })).resolves.toMatchObject({
+      authorizationUrl,
+    })
+  })
+
+  test('fails closed when authorization URL allowlist is empty', async () => {
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({
+        ...sidecarConfig,
+        authorizationUrlAllowlist: Object.freeze([]),
+      }),
+      fetch: vi.fn(async () =>
+        createJsonResponse({
+          authorizationUrl: 'https://connect.example.com/oauth/start?state=abc',
+          connectorSessionRef: 'sidecar-session-1',
+          expiresAt: '2099-01-01T00:15:00.000Z',
+        }),
+      ),
+    })
+
+    await expect(connector.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })).rejects.toThrow('cliproxy_sidecar_start_failed')
+  })
+
+  test.each([
     ['malformed URL', 'not-a-url'],
     ['disallowed host', 'https://evil.example.com/oauth/start'],
     ['disallowed path', 'https://connect.example.com/dashboard'],

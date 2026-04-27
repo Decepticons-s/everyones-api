@@ -43,20 +43,35 @@ export function assertConnectorResultHasNoFinancialTruth(value: unknown): void {
 }
 
 function assertAllowedConnectorKeys(value: unknown): void {
-  if (Array.isArray(value)) {
-    value.forEach((item) => assertAllowedConnectorKeys(item))
-    return
-  }
+  const valuesToVisit: unknown[] = [value]
+  const visitedObjects = new Set<object>()
 
-  if (!value || typeof value !== 'object') {
-    return
-  }
+  while (valuesToVisit.length > 0) {
+    const currentValue = valuesToVisit.pop()
 
-  for (const [key, entryValue] of Object.entries(value)) {
-    if (!allowedConnectorResultKeySet.has(key)) {
-      throw new Error('connector_result_contains_marketplace_financial_truth')
+    if (!currentValue || typeof currentValue !== 'object') {
+      continue
     }
 
-    assertAllowedConnectorKeys(entryValue)
+    if (visitedObjects.has(currentValue)) {
+      continue
+    }
+
+    visitedObjects.add(currentValue)
+
+    if (Array.isArray(currentValue)) {
+      for (const item of currentValue) {
+        valuesToVisit.push(item)
+      }
+      continue
+    }
+
+    for (const [key, entryValue] of Object.entries(currentValue)) {
+      if (!allowedConnectorResultKeySet.has(key)) {
+        throw new Error('connector_result_contains_marketplace_financial_truth')
+      }
+
+      valuesToVisit.push(entryValue)
+    }
   }
 }

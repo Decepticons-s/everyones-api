@@ -16,12 +16,18 @@ export type AdminManualMappedServiceError<ErrorCode extends string> = Readonly<{
 export function mapAdminManualCompletionReconcileServiceError(
   error: unknown,
 ): AdminManualMappedServiceError<AdminManualCompletionReconcileServiceErrorCode> {
-  if (error instanceof Error) {
-    if (error.message === 'supplier_connector_session_not_found') {
-      return createMappedServiceError(404, 'supplier_connector_session_not_found')
-    }
+  const matchedMessage = findKnownErrorMessage(error, [
+    'supplier_connector_session_not_found',
+    'invalid_supplier_status_transition',
+    'supplier_connector_operation_failed',
+  ])
 
-    const sharedError = mapSharedAdminManualServiceError(error.message)
+  if (matchedMessage === 'supplier_connector_session_not_found') {
+    return createMappedServiceError(404, 'supplier_connector_session_not_found')
+  }
+
+  if (matchedMessage) {
+    const sharedError = mapSharedAdminManualServiceError(matchedMessage)
 
     if (sharedError) {
       return sharedError
@@ -34,12 +40,18 @@ export function mapAdminManualCompletionReconcileServiceError(
 export function mapAdminManualHealthRefreshServiceError(
   error: unknown,
 ): AdminManualMappedServiceError<AdminManualHealthRefreshServiceErrorCode> {
-  if (error instanceof Error) {
-    if (error.message === 'supplier_account_not_found') {
-      return createMappedServiceError(404, 'supplier_account_not_found')
-    }
+  const matchedMessage = findKnownErrorMessage(error, [
+    'supplier_account_not_found',
+    'invalid_supplier_status_transition',
+    'supplier_connector_operation_failed',
+  ])
 
-    const sharedError = mapSharedAdminManualServiceError(error.message)
+  if (matchedMessage === 'supplier_account_not_found') {
+    return createMappedServiceError(404, 'supplier_account_not_found')
+  }
+
+  if (matchedMessage) {
+    const sharedError = mapSharedAdminManualServiceError(matchedMessage)
 
     if (sharedError) {
       return sharedError
@@ -58,6 +70,31 @@ function mapSharedAdminManualServiceError(
 
   if (message === 'supplier_connector_operation_failed') {
     return createMappedServiceError(502, 'supplier_connector_operation_failed')
+  }
+
+  return null
+}
+
+function findKnownErrorMessage(error: unknown, knownMessages: readonly string[]): string | null {
+  const queuedErrors = [error]
+  let nextErrorIndex = 0
+
+  while (nextErrorIndex < queuedErrors.length) {
+    const currentError = queuedErrors[nextErrorIndex]
+    nextErrorIndex += 1
+
+    if (!(currentError instanceof Error)) {
+      continue
+    }
+
+    if (knownMessages.includes(currentError.message)) {
+      return currentError.message
+    }
+
+    if (currentError instanceof AggregateError) {
+      const nestedErrors = Array.from(currentError.errors)
+      queuedErrors.push(...nestedErrors)
+    }
   }
 
   return null

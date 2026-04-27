@@ -42,6 +42,33 @@ describe('admin manual service error mapping', () => {
     })
   })
 
+  test('maps AggregateError inner known errors for completion reconcile', () => {
+    const aggregateError = new AggregateError([
+      new Error('raw sidecar body'),
+      new Error('supplier_connector_session_not_found'),
+    ])
+
+    expect(mapAdminManualCompletionReconcileServiceError(aggregateError)).toEqual({
+      status: 404,
+      error: 'supplier_connector_session_not_found',
+    })
+  })
+
+  test('maps nested AggregateError inner known errors for health refresh', () => {
+    const aggregateError = new AggregateError([
+      new Error('raw sidecar body'),
+      new AggregateError([
+        new Error('another unknown error'),
+        new Error('supplier_account_not_found'),
+      ]),
+    ])
+
+    expect(mapAdminManualHealthRefreshServiceError(aggregateError)).toEqual({
+      status: 404,
+      error: 'supplier_account_not_found',
+    })
+  })
+
   test('maps unknown errors to generic connector operation failures', () => {
     expect(mapAdminManualCompletionReconcileServiceError(new Error('raw sidecar body'))).toEqual({
       status: 502,

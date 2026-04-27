@@ -1907,6 +1907,96 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 51. Admin manual AggregateError service mapping
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Admin manual service error mapping consistency hardening。
+- 支持从 `AggregateError` 中识别既有 known safe service error message。
+- 保持 endpoint behavior、route auth、response envelope、schema/data migration、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `src/modules/admin/admin-manual-service-error-mapping.ts`。
+- 新增 `findKnownErrorMessage(...)`，以 cursor-index queue 遍历 nested `AggregateError`，避免 `shift()` O(n²) 问题。
+- 更新 `tests/unit/admin-manual-service-error-mapping.test.ts`，覆盖 completion reconcile 和 health refresh 的 flat/nested AggregateError known-error mapping。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/admin-manual-service-error-mapping.test.ts tests/unit/connector-boundary.test.ts tests/unit/cliproxy-sidecar-connector.test.ts` 通过，65 tests。
+- `npm test` 通过，45 files / 367 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，TypeScript MEDIUM finding 由 subagent 修复。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
+### 52. Connector boundary iterative traversal hardening
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Connector boundary security/consistency hardening。
+- 防止 deep/cyclic connector result payload 在 financial-truth boundary 检查中触发 recursion overflow。
+- 保持 connector public API、endpoint behavior、schema/data migration、streaming runtime、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `src/modules/connector/connector-boundary.ts`。
+- 将 recursive traversal 改为 explicit stack + visited object set，保持 existing allowlist enforcement。
+- 更新 `tests/unit/connector-boundary.test.ts`，覆盖 12,000 层 nested allowed payload 和 cyclic allowed payload 不触发 recursion overflow。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/admin-manual-service-error-mapping.test.ts tests/unit/connector-boundary.test.ts tests/unit/cliproxy-sidecar-connector.test.ts` 通过，65 tests。
+- `npm test` 通过，45 files / 367 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 在 worktree 中完成，RED 覆盖 RangeError recursion overflow，GREEN 后合入主工作树。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
+### 53. CLIProxy allowlist default port parity
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- CLIProxy sidecar connector allowlist consistency hardening。
+- 让 default HTTP/HTTPS ports 在 allowlist entry 与 returned authorization URL 之间等价匹配。
+- 保持 connector public API、endpoint behavior、schema/data migration、streaming runtime、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `src/modules/connector/cliproxy-sidecar-connector.ts`。
+- 新增 allowlist port normalization：`https:443` 与 omitted port 等价，`http:80` 与 omitted port 等价。
+- 更新 `tests/unit/cliproxy-sidecar-connector.test.ts`，覆盖 explicit/omitted HTTPS 443 等价、trailing slash pathPrefix normalization，以及 empty allowlist fail-closed。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/admin-manual-service-error-mapping.test.ts tests/unit/connector-boundary.test.ts tests/unit/cliproxy-sidecar-connector.test.ts` 通过，65 tests。
+- `npm test` 通过，45 files / 367 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，RED 覆盖 explicit HTTPS 443 与 omitted port mismatch，GREEN 后合入主工作树。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

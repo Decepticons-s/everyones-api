@@ -67,4 +67,21 @@ describe('supplier connector boundary', () => {
     )
     expect(() => assertConnectorResultHasNoFinancialTruth({ connectorAccountRef: 'account-1', status: 'checked' })).not.toThrow()
   })
+
+  test('supports deeply nested allowed connector payloads without recursion overflow', () => {
+    let deepPayload: unknown = { status: 'checked' }
+
+    for (let index = 0; index < 12_000; index += 1) {
+      deepPayload = { usage: deepPayload }
+    }
+
+    expect(() => assertConnectorResultHasNoFinancialTruth(deepPayload)).not.toThrow()
+  })
+
+  test('supports cyclic allowed connector payloads without recursion overflow', () => {
+    const cyclicPayload: { status: string; usage?: unknown } = { status: 'checked' }
+    cyclicPayload.usage = cyclicPayload
+
+    expect(() => assertConnectorResultHasNoFinancialTruth(cyclicPayload)).not.toThrow()
+  })
 })
