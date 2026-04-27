@@ -434,6 +434,82 @@ describe('CLIProxy sidecar connector', () => {
     )
   })
 
+  test('sends only approved completion request fields even when caller-owned request object includes extra fields', async () => {
+    const fetchMock = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>(async () =>
+      createJsonResponse({
+        connectorAccountRef: 'sidecar-account-1',
+        encryptedCredentialRef: 'kms://credential-ref-1',
+        accountLabel: 'Production OpenAI',
+        connectedAt: '2026-04-25T00:00:00.000Z',
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
+
+    type CompletionRequest = Parameters<(typeof connector)['completeConnection']>[0]
+
+    const completionRequestWithExtras: CompletionRequest & {
+      connectorAccountRef: string
+      encryptedCredentialRef: string
+      accountLabel: string
+      accessToken: string
+      bearerToken: string
+      apiKey: string
+      clientSecret: string
+      completionReservationToken: string
+      completionReservedUntil: string
+      connectorSessionId: string
+      connectorSessionStatus: string
+      internalReservationId: string
+      createdAt: string
+      updatedAt: string
+    } = {
+      supplierUserId: 'supplier-user-1',
+      provider: 'openai',
+      connectorSessionRef: 'sidecar-session-1',
+      connectorAccountRef: 'sidecar-account-should-not-send',
+      encryptedCredentialRef: 'kms://credential-ref-should-not-send',
+      accountLabel: 'label-should-not-send',
+      accessToken: 'access-token-should-not-send',
+      bearerToken: 'bearer-token-should-not-send',
+      apiKey: 'api-key-should-not-send',
+      clientSecret: 'client-secret-should-not-send',
+      completionReservationToken: 'reservation-token-should-not-send',
+      completionReservedUntil: '2099-01-01T00:15:00.000Z',
+      connectorSessionId: 'connector-session-id-should-not-send',
+      connectorSessionStatus: 'pending',
+      internalReservationId: 'internal-reservation-id-should-not-send',
+      createdAt: '2026-04-25T00:00:00.000Z',
+      updatedAt: '2026-04-25T00:00:00.000Z',
+    }
+
+    await connector.completeConnection(completionRequestWithExtras)
+
+    const call = fetchMock.mock.calls.at(0)
+    expect(call).toBeDefined()
+    const init = call?.[1]
+    const sentBody = JSON.parse(String(init?.body)) as Record<string, unknown>
+
+    expect(sentBody).toEqual({
+      supplierUserId: 'supplier-user-1',
+      provider: 'openai',
+      connectorSessionRef: 'sidecar-session-1',
+    })
+    expect(sentBody).not.toHaveProperty('connectorAccountRef')
+    expect(sentBody).not.toHaveProperty('encryptedCredentialRef')
+    expect(sentBody).not.toHaveProperty('accountLabel')
+    expect(sentBody).not.toHaveProperty('accessToken')
+    expect(sentBody).not.toHaveProperty('bearerToken')
+    expect(sentBody).not.toHaveProperty('apiKey')
+    expect(sentBody).not.toHaveProperty('clientSecret')
+    expect(sentBody).not.toHaveProperty('completionReservationToken')
+    expect(sentBody).not.toHaveProperty('completionReservedUntil')
+    expect(sentBody).not.toHaveProperty('connectorSessionId')
+    expect(sentBody).not.toHaveProperty('connectorSessionStatus')
+    expect(sentBody).not.toHaveProperty('internalReservationId')
+    expect(sentBody).not.toHaveProperty('createdAt')
+    expect(sentBody).not.toHaveProperty('updatedAt')
+  })
+
   test('preserves completeConnection JSON body shape with and without bearer configuration', async () => {
     const completionRequest = Object.freeze({
       supplierUserId: 'supplier-user-1',

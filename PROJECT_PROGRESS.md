@@ -2733,6 +2733,37 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 77. CLIProxy completeConnection request minimization coverage
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- CLIProxy sidecar connector tests-only completeConnection request minimization coverage。
+- 覆盖 `completeConnection(...)` 即使 caller-owned request object 含 extra credential/token/internal metadata fields，也只向 sidecar 发送 approved completion request fields。
+- 保持 runtime source behavior、connector public API、endpoint behavior、endpoint permission boundary、schema/data migration、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `tests/unit/cliproxy-sidecar-connector.test.ts`。
+- 新增 completeConnection request minimization test：构造类型安全的 request intersection，额外包含 connector account/credential/account label、token/secret-like fields、reservation/session/internal DB metadata fields。
+- 断言 sidecar request body 精确等于 `supplierUserId`、`provider`、`connectorSessionRef`，并显式断言 extra fields 未发送。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/cliproxy-sidecar-connector.test.ts` 通过，65 tests。
+- `npm test` 通过，46 files / 406 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮为 manager-only 单 slice；该 slice 由独立 dev/TDD agent 完成，主窗口统一验收。
+- RED before GREEN 未观察到：新增 test 首次通过，说明现有 adapter 已只发送 approved completion fields。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
