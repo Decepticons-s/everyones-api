@@ -764,6 +764,72 @@ describe('supplier service', () => {
     ])
   })
 
+  test('refreshHealth returns safe immutable checked result for user-scoped request', async () => {
+    const privateConnectorAccountRef = 'sidecar://account/private-health-ref-1'
+    const privateCredentialRef = 'kms://credential/private-health-ref-1'
+    const rawSupportedModels = ['gpt-5.5', 'gpt-4.1-mini']
+    const refreshRequests: Array<Parameters<SupplierConnector['refreshHealth']>[0]> = []
+
+    const service = createSupplierService({
+      repository: createRepository(),
+      connector: createConnector({
+        refreshHealth: async (request) => {
+          refreshRequests.push(request)
+
+          return Object.freeze({
+            status: 'checked' as const,
+            healthState: 'degraded' as const,
+            supportedModels: rawSupportedModels,
+            checkedAt: '2026-04-25T00:10:00.000Z',
+            lastTokenRefreshAt: '2026-04-25T00:09:00.000Z',
+            cooldownUntil: null,
+            safeMessage: 'Service is degraded but available.',
+          })
+        },
+      }),
+    })
+
+    const result = await service.refreshHealth({ supplierUserId: 'supplier-user-1', supplierAccountId: 'supplier-account-1' })
+    const serialized = JSON.stringify(result)
+
+    rawSupportedModels.push('model-added-after-response')
+
+    expect(refreshRequests).toEqual([
+      {
+        supplierAccountId: 'supplier-account-1',
+        connectorAccountRef: 'cliproxy-internal-account-1',
+        provider: 'openai',
+      },
+    ])
+    expect(result).toMatchObject({
+      status: 'checked',
+      healthState: 'degraded',
+      supportedModels: ['gpt-5.5', 'gpt-4.1-mini'],
+      checkedAt: '2026-04-25T00:10:00.000Z',
+      lastTokenRefreshAt: '2026-04-25T00:09:00.000Z',
+      cooldownUntil: null,
+      safeMessage: 'Service is degraded but available.',
+    })
+    expect(Object.isFrozen(result)).toBe(true)
+    expect(Object.isFrozen(result.supportedModels)).toBe(true)
+    expect(result.supportedModels).not.toBe(rawSupportedModels)
+    expect(result.supportedModels).toEqual(['gpt-5.5', 'gpt-4.1-mini'])
+
+    const forbiddenTokens = [
+      'connectorAccountRef',
+      'encryptedCredentialRef',
+      'credentialRef',
+      privateConnectorAccountRef,
+      privateCredentialRef,
+      'cliproxy-internal-account-1',
+      'kms://',
+    ]
+
+    for (const forbiddenToken of forbiddenTokens) {
+      expect(serialized).not.toContain(forbiddenToken)
+    }
+  })
+
   test('manual refresh derives connector inputs from repository and returns safe account view', async () => {
     let refreshRequest: Parameters<SupplierConnector['refreshHealth']>[0] | null = null
     const service = createSupplierService({

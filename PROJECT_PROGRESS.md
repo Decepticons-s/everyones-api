@@ -2407,6 +2407,39 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 67. SupplierService refreshHealth safe checked-result coverage
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Supplier service tests-only user-scoped refresh health checked-result safety coverage。
+- 覆盖 `SupplierService.refreshHealth(...)` 返回 safe immutable checked result，copy/freeze `supportedModels`，保留安全公开字段，并避免序列化泄漏 connector-private refs / credential refs。
+- 保持 runtime source behavior、connector public API、endpoint behavior、endpoint permission boundary、schema/data migration、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `tests/unit/supplier-service.test.ts`。
+- 新增 user-scoped `refreshHealth(...)` checked-result test。
+- 覆盖 connector refresh request 从 repository 派生 safe connector inputs，且 returned result 为 frozen object。
+- 覆盖 returned `supportedModels` copy/freeze 后不受 connector fixture array 后续 mutation 影响。
+- 断言 serialized result 不包含 `connectorAccountRef`、`encryptedCredentialRef`、`credentialRef`、raw connector refs 或 `kms://` credential values。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/mock-supplier-connector.test.ts tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/supplier-service.test.ts` 通过，99 tests。
+- `npm test` 通过，46 files / 394 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，主窗口统一验收。
+- RED before GREEN 未观察到：新增测试首次运行即通过，说明现有行为已满足约束。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
