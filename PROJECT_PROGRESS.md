@@ -1074,6 +1074,41 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 27. Admin health refresh route unauthorized audit test
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Tests-only hardening。
+- 加强 `POST /api/admin/supplier-accounts/refresh-health` integration test 对 missing authorization denial path 的覆盖。
+- 锁住 unauthorized response、sanitized audit emission、no DB allocation、no connector allocation 和 no service call invariant。
+- 不改 production code、endpoint、route URL、auth model、rate-limit、audit implementation、service call、request/response schema、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 更新 `tests/integration/api-admin-refresh-health-route.test.ts`。
+- Missing authorization test 现在捕获 stdout structured audit line，解析 route-scoped `admin_manual_health_refresh` audit entry，并断言 `metadata.result` / `errorCode` 为 `unauthorized`。
+- Leak checks 只针对匹配到的 route audit entry，使用 lowercase normalized serialization，避免 unrelated stdout noise 造成假阳性/假阴性。
+- Missing authorization 和 missing `ADMIN_TRIGGER_TOKEN` denial paths 均断言不创建 DB pool/client、不创建 unavailable/CLIProxy connector、不调用 `refreshHealthByAccountId(...)`。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/api-admin-refresh-health-route.test.ts` 通过，7 tests。
+- `npm test` 通过，43 files / 334 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Planning 由 planner/code-architect subagents 完成；主窗口选择 tests-only route audit/no-allocation regression slice。
+- Development 由 subagent 完成；主窗口仅做 manager/orchestrator 验收。
+- Initial code/security/typescript reviews 发现 MEDIUM：audit leak checks 大小写/范围不够严、positive audit assertion 过松、stdout chunking/global noise 可能造成 false positive/flakiness。Dev 已改为聚合 stdout chunks、解析 JSON lines、过滤 route audit entry，并将 leak checks scope 到 route entry。
+- Final security review 发现 MEDIUM：missing `ADMIN_TRIGGER_TOKEN` unauthorized branch 未断言 connector allocation。Dev 已补 no connector allocation assertions。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

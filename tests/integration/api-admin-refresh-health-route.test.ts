@@ -70,7 +70,8 @@ describe('admin refresh health API route', () => {
     resetAdminManualHealthRefreshRateLimitStateForTests()
   })
 
-  test('returns unauthorized for missing authorization and does not allocate DB resources', async () => {
+  test('returns unauthorized for missing authorization, emits sanitized audit, and does not allocate resources', async () => {
+    const stdoutWrite = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
     const request = new NextRequest('http://localhost/api/admin/supplier-accounts/refresh-health', {
       method: 'POST',
       headers: {
@@ -79,14 +80,62 @@ describe('admin refresh health API route', () => {
       body: JSON.stringify({ supplierAccountId: '40000000-0000-0000-0000-000000000001' }),
     })
 
-    const response = await POST(request)
-    const body = await response.json()
+    try {
+      const response = await POST(request)
+      const body = await response.json()
 
-    expect(response.status).toBe(401)
-    expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
-    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
-    expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
-    expect(mocks.refreshHealthByAccountId).not.toHaveBeenCalled()
+      expect(response.status).toBe(401)
+      expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
+
+      const stdoutOutput = stdoutWrite.mock.calls
+        .map((callArgs) => callArgs.map((arg) => String(arg)).join(''))
+        .join('')
+
+      const routeAuditEntries = stdoutOutput
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0)
+        .flatMap((line) => {
+          try {
+            const parsed = JSON.parse(line) as Readonly<{
+              event?: string
+              metadata?: Readonly<{
+                result?: string
+                errorCode?: string
+              }>
+            }>
+
+            return parsed.event === 'admin_manual_health_refresh' ? [parsed] : []
+          } catch {
+            return []
+          }
+        })
+
+      expect(routeAuditEntries).toHaveLength(1)
+      expect(routeAuditEntries[0]).toMatchObject({
+        event: 'admin_manual_health_refresh',
+        metadata: {
+          result: 'unauthorized',
+          errorCode: 'unauthorized',
+        },
+      })
+
+      const normalizedRouteAuditEntry = JSON.stringify(routeAuditEntries[0]).toLowerCase()
+      expect(normalizedRouteAuditEntry).not.toContain('expected-token')
+      expect(normalizedRouteAuditEntry).not.toContain('authorization')
+      expect(normalizedRouteAuditEntry).not.toContain('bearer')
+      expect(normalizedRouteAuditEntry).not.toContain('token')
+      expect(normalizedRouteAuditEntry).not.toContain('connectoraccountref')
+      expect(normalizedRouteAuditEntry).not.toContain('credential')
+
+      expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+      expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
+      expect(mocks.createUnavailableSupplierConnector).not.toHaveBeenCalled()
+      expect(mocks.createCLIProxySidecarConnector).not.toHaveBeenCalled()
+      expect(mocks.refreshHealthByAccountId).not.toHaveBeenCalled()
+    } finally {
+      stdoutWrite.mockRestore()
+    }
   })
 
   test('returns unauthorized when ADMIN_TRIGGER_TOKEN is missing and does not allocate DB resources', async () => {
@@ -108,6 +157,8 @@ describe('admin refresh health API route', () => {
     expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
     expect(mocks.createDatabasePool).not.toHaveBeenCalled()
     expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
+    expect(mocks.createUnavailableSupplierConnector).not.toHaveBeenCalled()
+    expect(mocks.createCLIProxySidecarConnector).not.toHaveBeenCalled()
     expect(mocks.refreshHealthByAccountId).not.toHaveBeenCalled()
   })
 
