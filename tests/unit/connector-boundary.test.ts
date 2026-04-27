@@ -244,6 +244,21 @@ describe('supplier connector boundary', () => {
     expect(() => assertConnectorResultHasNoFinancialTruth(deepPayload)).not.toThrow()
   })
 
+  test('fails closed when allowed-looking keys contain non-plain object instances', () => {
+    const nonPlainPayloads = [
+      { connectorAccountRef: 'account-1', occurredAt: new Date('2026-01-01T00:00:00.000Z') },
+      { connectorAccountRef: 'account-1', authorizationUrl: new URL('https://example.com/connect') },
+      { connectorAccountRef: 'account-1', usage: new Map([['status', 'checked']]) },
+      { connectorAccountRef: 'account-1', safeMessage: new Error('upstream failed') },
+    ] as const
+
+    for (const payload of nonPlainPayloads) {
+      expect(() => assertConnectorResultHasNoFinancialTruth(payload)).toThrow(
+        'connector_result_contains_marketplace_financial_truth',
+      )
+    }
+  })
+
   test('supports cyclic allowed connector payloads without recursion overflow', () => {
     const cyclicPayload: { status: string; usage?: unknown } = { status: 'checked' }
     cyclicPayload.usage = cyclicPayload

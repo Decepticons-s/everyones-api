@@ -66,6 +66,10 @@ function assertAllowedConnectorKeys(value: unknown): void {
       continue
     }
 
+    if (!isPlainObject(currentValue)) {
+      throw new Error('connector_result_contains_marketplace_financial_truth')
+    }
+
     for (const [key, entryValue] of Object.entries(currentValue)) {
       if (!allowedConnectorResultKeySet.has(key)) {
         throw new Error('connector_result_contains_marketplace_financial_truth')
@@ -74,4 +78,9 @@ function assertAllowedConnectorKeys(value: unknown): void {
       valuesToVisit.push(entryValue)
     }
   }
+}
+
+function isPlainObject(value: object): boolean {
+  const prototype = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
 }
