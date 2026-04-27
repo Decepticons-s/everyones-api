@@ -499,15 +499,52 @@ Review/debug 结论：
 - Final security re-review 通过，无 CRITICAL/HIGH/MEDIUM，确认 previous MEDIUM resolved，ready to commit。
 - Final TypeScript re-review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：exported factory 可加显式 return type，ready to commit。
 
+### 10. Supplier/account operations test hardening
+
+状态：review 通过，待提交
+
+批准 scope：
+
+- Tests-only hardening slice。
+- 只补充既有 supplier connector/account/admin guard 行为测试。
+- 不新增 endpoint。
+- 不改 auth model。
+- 不做 schema/data migration。
+- 不做 scheduler、dashboard、streaming、cleanup/revoke、payment、deployment 或 broad refactor。
+- 不改生产代码，除非测试暴露不触发暂停条件的真实小 bug。
+
+完成回报：
+
+- `tests/unit/cliproxy-sidecar-connector.test.ts` 增加 `refreshHealth(...)` malformed schema shapes、303 redirect-like response 和 redaction/generic error hardening tests。
+- `tests/unit/supplier-service.test.ts` 扩展 `reconcileConnectionCompletionBySessionId(...)` malformed id coverage，覆盖 non-UUID、empty、whitespace-only、UUID trailing whitespace，确认不会调用 repository reserve 或 connector completion，且返回 safe `supplier_connector_session_not_found`。
+- `tests/unit/admin-route-guard.test.ts` 增加 configured token trim 和 Authorization header whitespace normalization invariants。
+- 本切片无生产代码变更。
+
+验证：
+
+- Targeted hardening suites 通过，122 tests。
+- `npm test` 通过，33 files / 262 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+- `npm run test:coverage` 通过，statements 94.87%、branches 87.61%、functions 95.02%、lines 94.88%。
+- Modified unit suites 连续 3 次运行均通过。
+
+Review/debug 结论：
+
+- Code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW，ready to commit。
+- Security review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：部分 redaction assertions 主要检查 error message 而不是完整 structured error object，可后续增强。
+- TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：一个 test 中对同一 operation 调用两次可能有轻微 determinism/readability 风险，可后续清理。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
 
 建议优先级：
 
-1. 选择一个非 endpoint 的运维闭环小切片，例如整理 admin manual trigger shared utilities 或补充 supplier account operation observability/test hardening。
-2. 如果继续做其它 admin operation endpoint，需要先明确批准 scope。
-3. 暂不建议直接做 streaming；先补 supplier account 运维闭环和安全触发入口。
+1. 提交第 10 切片，排除 `.gitignore` 和 `.claude/scheduled_tasks.lock`。
+2. 后续可做 admin manual trigger shared utilities consolidation，但需小心保持 endpoint 行为不变。
+3. 如果继续做其它 admin operation endpoint，需要先明确批准 scope。
+4. 暂不建议直接做 streaming；先补 supplier account 运维闭环和安全触发入口。
 
 Deferred risks：
 

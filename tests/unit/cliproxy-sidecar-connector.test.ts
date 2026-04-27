@@ -427,6 +427,71 @@ describe('CLIProxy sidecar connector', () => {
     ).rejects.toThrow('cliproxy_sidecar_refresh_health_failed')
   })
 
+  test.each([
+    [
+      'invalid status value',
+      async () =>
+        createJsonResponse({
+          status: 'ok',
+          healthState: 'healthy',
+          supportedModels: ['gpt-5.5'],
+          checkedAt: '2026-04-25T00:01:00.000Z',
+          lastTokenRefreshAt: null,
+          cooldownUntil: null,
+        }),
+    ],
+    [
+      'invalid supported model item type',
+      async () =>
+        createJsonResponse({
+          status: 'checked',
+          healthState: 'healthy',
+          supportedModels: ['gpt-5.5', 123],
+          checkedAt: '2026-04-25T00:01:00.000Z',
+          lastTokenRefreshAt: null,
+          cooldownUntil: null,
+        }),
+    ],
+    [
+      'invalid timestamp format',
+      async () =>
+        createJsonResponse({
+          status: 'checked',
+          healthState: 'healthy',
+          supportedModels: ['gpt-5.5'],
+          checkedAt: 'not-a-timestamp',
+          lastTokenRefreshAt: null,
+          cooldownUntil: null,
+        }),
+    ],
+  ])('rejects malformed refresh health schema shape for %s', async (_name, responseFactory) => {
+    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: vi.fn(responseFactory) })
+
+    await expect(
+      connector.refreshHealth({ supplierAccountId: 'supplier-account-1', connectorAccountRef: 'connector-account-1', provider: 'openai' }),
+    ).rejects.toThrow('cliproxy_sidecar_refresh_health_failed')
+  })
+
+  test('keeps refresh health failures generic across redirect-like responses without leaking sensitive fields', async () => {
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({ ...sidecarConfig, bearerToken: 'sidecar-secret-token' }),
+      fetch: vi.fn(async () =>
+        createTextResponse({
+          status: 303,
+          body: 'connectorAccountRef=raw-connector-ref encryptedCredentialRef=kms://raw-credential-ref sidecar-secret-token',
+          headers: { location: 'https://evil.example.com/health?token=raw-secret' },
+        }),
+      ),
+    })
+
+    await expect(
+      connector.refreshHealth({ supplierAccountId: 'supplier-account-1', connectorAccountRef: 'connector-account-1', provider: 'openai' }),
+    ).rejects.toThrow('cliproxy_sidecar_refresh_health_failed')
+    await expect(
+      connector.refreshHealth({ supplierAccountId: 'supplier-account-1', connectorAccountRef: 'connector-account-1', provider: 'openai' }),
+    ).rejects.not.toThrow(/raw-connector-ref|raw-credential-ref|connector-account-1|sidecar-secret-token|raw-secret|kms:\/\//)
+  })
+
   test('fails closed when refresh health request times out', async () => {
     const fetchMock = vi.fn(
       (_input: string | URL | Request, init?: RequestInit) =>

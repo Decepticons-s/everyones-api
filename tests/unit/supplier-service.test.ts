@@ -482,30 +482,31 @@ describe('supplier service', () => {
     expect(JSON.stringify(reconciled.account)).not.toMatch(/secret-sidecar-account-by-id|kms:\/\/secret-credential-by-id|connectorAccountRef|encryptedCredentialRef|derived-connector-session-ref-1/)
   })
 
-  test('does not query repository or call connector completion for malformed session ids', async () => {
-    let reserveByIdCallCount = 0
-    let completeConnectionCallCount = 0
-    const service = createSupplierService({
-      repository: createRepository({
-        reserveUnknownConnectorSessionById: async () => {
-          reserveByIdCallCount += 1
-          throw new Error('repository_should_not_be_called')
-        },
-      }),
-      connector: createConnector({
-        completeConnection: async () => {
-          completeConnectionCallCount += 1
-          throw new Error('connector_should_not_be_called')
-        },
-      }),
-    })
+  test.each(['not-a-session-id', '', '   ', '40000000-0000-0000-0000-000000000001 '])(
+    'does not query repository or call connector completion for malformed session id %s',
+    async (connectorSessionId) => {
+      let reserveByIdCallCount = 0
+      let completeConnectionCallCount = 0
+      const service = createSupplierService({
+        repository: createRepository({
+          reserveUnknownConnectorSessionById: async () => {
+            reserveByIdCallCount += 1
+            throw new Error('repository_should_not_be_called')
+          },
+        }),
+        connector: createConnector({
+          completeConnection: async () => {
+            completeConnectionCallCount += 1
+            throw new Error('connector_should_not_be_called')
+          },
+        }),
+      })
 
-    await expect(service.reconcileConnectionCompletionBySessionId({ connectorSessionId: 'not-a-session-id' })).rejects.toThrow(
-      'supplier_connector_session_not_found',
-    )
-    expect(reserveByIdCallCount).toBe(0)
-    expect(completeConnectionCallCount).toBe(0)
-  })
+      await expect(service.reconcileConnectionCompletionBySessionId({ connectorSessionId })).rejects.toThrow('supplier_connector_session_not_found')
+      expect(reserveByIdCallCount).toBe(0)
+      expect(completeConnectionCallCount).toBe(0)
+    },
+  )
 
   test('does not call connector completion when session id is not reservable', async () => {
     let completeConnectionCallCount = 0

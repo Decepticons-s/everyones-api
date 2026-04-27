@@ -130,6 +130,28 @@ describe('admin route guard', () => {
     expect(result).toEqual({ ok: true })
   })
 
+  test('accepts configured token with surrounding whitespace after trim', () => {
+    // Act
+    const result = verifyAdminRouteAuthorization({
+      authorizationHeader: 'Bearer expected-token',
+      adminTriggerToken: '   expected-token   ',
+    })
+
+    // Assert
+    expect(result).toEqual({ ok: true })
+  })
+
+  test('accepts Authorization header with mixed whitespace around scheme and token', () => {
+    // Act
+    const result = verifyAdminRouteAuthorization({
+      authorizationHeader: '  Bearer\t expected-token  ',
+      adminTriggerToken: 'expected-token',
+    })
+
+    // Assert
+    expect(result).toEqual({ ok: true })
+  })
+
   test('accepts case-insensitive Bearer scheme', () => {
     // Act
     const result = verifyAdminRouteAuthorization({
