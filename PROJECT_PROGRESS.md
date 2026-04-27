@@ -935,6 +935,38 @@ Review/debug 结论：
 - Security review 通过，无 CRITICAL/HIGH/MEDIUM，确认 auth boundary、pre-DB DoS controls、token hashing、audit logs 和 request body bounds 无阻断问题。
 - TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 23. Shared admin manual preflight handler helper
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Behavior-preserving refactor plus direct tests。
+- 抽取 admin manual completion reconcile / health refresh handlers 重复的 preflight-then-execute wrapper orchestration。
+- 新增 shared helper 直接单元测试，覆盖 preflight failure short-circuit、success execute、preflight error propagation 和 execute error propagation。
+- 不改 endpoint、route、auth model、rate-limit、request/response schema、audit、service call、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 新增 `src/modules/admin/admin-manual-preflight-handler.ts`。
+- 导出 `AdminManualPreflightResult<Value>` 和 `createAdminManualPreflightHandler(...)`。
+- `createAdminManualCompletionReconcileHandler(...)` 和 `createAdminManualHealthRefreshHandler(...)` 改用 shared helper，移除重复 preflight failure branch / execute branch orchestration。
+- 新增 `tests/unit/admin-manual-preflight-handler.test.ts` 直接覆盖 helper contract。
+
+验证：
+
+- RED：`npm test -- tests/unit/admin-manual-preflight-handler.test.ts` 先因 shared module 不存在失败。
+- Targeted tests：`npm test -- tests/unit/admin-manual-preflight-handler.test.ts tests/unit/admin-manual-completion-reconcile-handler.test.ts tests/unit/admin-manual-health-refresh-handler.test.ts` 通过，30 tests。
+- `npm test` 通过，41 files / 322 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Security review 通过，无 CRITICAL/HIGH/MEDIUM，确认未改变 auth/denial/preflight-execute ordering。
+- TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

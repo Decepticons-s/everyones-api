@@ -6,6 +6,7 @@ import {
   type AdminManualAuditDependencies,
   type AdminManualAuditEvent,
 } from '@/modules/admin/admin-manual-audit-event'
+import { createAdminManualPreflightHandler } from '@/modules/admin/admin-manual-preflight-handler'
 import {
   createAdminManualFailureResponse,
   createAdminManualSuccessResponse,
@@ -145,15 +146,10 @@ export async function executeAdminManualHealthRefresh(
 }
 
 export function createAdminManualHealthRefreshHandler(dependencies: ManualHealthRefreshHandlerDependencies) {
-  return async function handleAdminManualHealthRefresh(request: NextRequest): Promise<NextResponse> {
-    const preflight = await preflightAdminManualHealthRefreshRequest(request, dependencies)
-
-    if (!preflight.ok) {
-      return preflight.response
-    }
-
-    return await executeAdminManualHealthRefresh(preflight.value, dependencies)
-  }
+  return createAdminManualPreflightHandler(
+    (request) => preflightAdminManualHealthRefreshRequest(request, dependencies),
+    (requestBody) => executeAdminManualHealthRefresh(requestBody, dependencies),
+  )
 }
 
 async function parseRequestBody(

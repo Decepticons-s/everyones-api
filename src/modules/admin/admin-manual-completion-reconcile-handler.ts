@@ -6,6 +6,7 @@ import {
   type AdminManualAuditDependencies,
   type AdminManualAuditEvent,
 } from '@/modules/admin/admin-manual-audit-event'
+import { createAdminManualPreflightHandler } from '@/modules/admin/admin-manual-preflight-handler'
 import {
   createAdminManualFailureResponse,
   createAdminManualSuccessResponse,
@@ -175,15 +176,10 @@ export async function executeAdminManualCompletionReconcile(
 }
 
 export function createAdminManualCompletionReconcileHandler(dependencies: ManualCompletionReconcileHandlerDependencies) {
-  return async function handleAdminManualCompletionReconcile(request: NextRequest): Promise<NextResponse> {
-    const preflight = await preflightAdminManualCompletionReconcileRequest(request, dependencies)
-
-    if (!preflight.ok) {
-      return preflight.response
-    }
-
-    return await executeAdminManualCompletionReconcile(preflight.value, dependencies)
-  }
+  return createAdminManualPreflightHandler(
+    (request) => preflightAdminManualCompletionReconcileRequest(request, dependencies),
+    (requestBody) => executeAdminManualCompletionReconcile(requestBody, dependencies),
+  )
 }
 
 async function parseRequestBody(
