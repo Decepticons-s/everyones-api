@@ -2603,6 +2603,39 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 73. Mock supplier connector stream event defensive-copy coverage
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Mock supplier connector minimal runtime/test slice for configured stream event defensive copying。
+- 覆盖 `createMockSupplierConnector({ streamEvents })` 在 connector 创建后不受 caller-owned array/object mutation 影响。
+- 保持 connector public API、endpoint behavior、endpoint permission boundary、schema/data migration、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `tests/unit/mock-supplier-connector.test.ts`。
+- 新增 `executeStreamingRequest(...)` configured stream events defensive-copy test：创建 connector 后修改原始 event object 并 push 新 event，断言 emitted events 仍为创建时 snapshot。
+- 更新 `src/modules/connector/mock-supplier-connector.ts`，在 connector 创建时 clone/freeze stream event array 与每个 event object。
+- 断言 emitted event object 不复用 caller-owned configured event object，且 emitted event object frozen。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/supplier-service.test.ts tests/unit/mock-supplier-connector.test.ts` 通过，109 tests。
+- `npm test` 通过，46 files / 404 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+- Scoped grep：`as never` 在本轮 scoped files 中无残留。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，主窗口统一验收。
+- RED before GREEN 已观察到：新增 defensive-copy test 初次失败，因为 post-construction mutation 会泄漏到 emitted stream events；实现 clone/freeze 后通过。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

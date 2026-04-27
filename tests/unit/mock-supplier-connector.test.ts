@@ -87,6 +87,40 @@ describe('createMockSupplierConnector account-operation parity', () => {
     expect(Object.isFrozen(checked.supportedModels)).toBe(true)
   })
 
+  test('executeStreamingRequest defensively copies configured stream events', async () => {
+    // Arrange
+    const configuredEvents = [
+      { type: 'first_token' as const, occurredAt: '2026-04-26T00:00:00.000Z', upstreamRequestId: 'upstream-1' },
+      { type: 'completed' as const, occurredAt: '2026-04-26T00:00:00.010Z' },
+    ]
+    const connector = createMockSupplierConnector({ streamEvents: configuredEvents })
+
+    configuredEvents[0].upstreamRequestId = 'tampered-after-create'
+    configuredEvents.push({ type: 'completed' as const, occurredAt: '2026-04-26T00:00:00.020Z' })
+
+    // Act
+    const emittedEvents: unknown[] = []
+    for await (const event of connector.executeStreamingRequest({
+      supplierAccountId: 'supplier-account-1',
+      connectorAccountRef: 'connector-account-1',
+      provider: 'openai',
+      model: 'gpt-5.5',
+      messages: Object.freeze([{ role: 'user' as const, content: 'hi' }]),
+      stream: true,
+    })) {
+      emittedEvents.push(event)
+    }
+
+    // Assert
+    expect(emittedEvents).toEqual([
+      { type: 'first_token', occurredAt: '2026-04-26T00:00:00.000Z', upstreamRequestId: 'upstream-1' },
+      { type: 'completed', occurredAt: '2026-04-26T00:00:00.010Z' },
+    ])
+    expect(emittedEvents).toHaveLength(2)
+    expect(emittedEvents[0]).not.toBe(configuredEvents[0])
+    expect(Object.isFrozen(emittedEvents[0])).toBe(true)
+  })
+
   test('returns new immutable objects for repeated account operations', async () => {
     // Arrange
     const connector = createMockSupplierConnector({ connectionNonce: 'nonce-repeat' })

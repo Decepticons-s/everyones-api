@@ -18,7 +18,13 @@ const defaultStreamEvents: readonly ConnectorStreamEvent[] = Object.freeze([
 ])
 
 export function createMockSupplierConnector(options: MockSupplierConnectorOptions = Object.freeze({})): SupplierConnector {
-  const streamEvents = options.streamEvents ?? defaultStreamEvents
+  const streamEvents = Object.freeze(
+    (options.streamEvents ?? defaultStreamEvents).map((event) =>
+      Object.freeze({
+        ...event,
+      }),
+    ),
+  )
   const connectionNonce = options.connectionNonce ?? 'default'
 
   return Object.freeze({
