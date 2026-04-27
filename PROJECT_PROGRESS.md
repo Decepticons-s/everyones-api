@@ -1684,6 +1684,40 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 44. Admin manual route rate limiter shared test cases
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Tests-only refactor / behavior-preserving consolidation。
+- 合并 admin manual health refresh 与 completion reconcile route rate limiter unit tests 中重复的配置校验、window limit、stale eviction、oldest eviction 和 capacity update cases。
+- 保持现有 runtime behavior、rate-limit thresholds/keys/semantics 和 production code 不变。
+- 不改 production code、endpoint、route URL、auth model、audit implementation、service call、request/response schema、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 新增 `tests/unit/helpers/admin-manual-rate-limiter-shared-cases.ts`。
+- 更新 `tests/unit/admin-manual-health-refresh-rate-limiter.test.ts` 使用 shared cases，并保留 supplier account id key fixtures。
+- 更新 `tests/unit/admin-manual-reconcile-rate-limiter.test.ts` 使用 shared cases，并保留 connector session id key fixtures。
+- Shared cases 继续覆盖 invalid configuration、max requests within window、stale key eviction、oldest active key eviction 和 updating existing key at max capacity。
+- 本切片未修改 runtime code。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/admin-manual-health-refresh-rate-limiter.test.ts tests/unit/admin-manual-reconcile-rate-limiter.test.ts` 通过，24 tests。
+- `npm test` 通过，45 files / 352 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，baseline targeted tests 与 refactor 后 targeted tests 均通过。
+- 主窗口做了极小格式修正，补齐两个 test file 尾部换行。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
