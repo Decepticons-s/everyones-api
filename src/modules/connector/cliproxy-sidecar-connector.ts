@@ -346,7 +346,8 @@ function isLocalHttpHostname(hostname: string): boolean {
 }
 
 function normalizeAllowlistEntry(entry: AuthorizationUrlAllowlistEntry): AuthorizationUrlAllowlistEntry {
-  const normalizedPathPrefix = entry.pathPrefix.startsWith('/') ? entry.pathPrefix : `/${entry.pathPrefix}`
+  const normalizedHostname = normalizeAllowlistHostname(entry.hostname)
+  const normalizedPathPrefix = normalizeAllowlistPathPrefix(entry.pathPrefix)
 
   assertPublicSidecarPath(normalizedPathPrefix)
 
@@ -354,21 +355,62 @@ function normalizeAllowlistEntry(entry: AuthorizationUrlAllowlistEntry): Authori
 
   return Object.freeze({
     protocol: entry.protocol,
-    hostname: entry.hostname.trim().toLowerCase(),
+    hostname: normalizedHostname,
     ...(normalizedPort ? { port: normalizedPort } : {}),
     pathPrefix: normalizedPathPrefix.replace(/\/$/, '') || '/',
   })
 }
 
+function normalizeAllowlistHostname(hostname: string): string {
+  const normalizedHostname = hostname.trim().toLowerCase()
+
+  if (!normalizedHostname) {
+    throw new Error('cliproxy_sidecar_config_invalid')
+  }
+
+  try {
+    const parsedHostname = new URL(`https://${normalizedHostname}`)
+
+    if (parsedHostname.hostname !== normalizedHostname || parsedHostname.port || parsedHostname.pathname !== '/') {
+      throw new Error('cliproxy_sidecar_config_invalid')
+    }
+  } catch {
+    throw new Error('cliproxy_sidecar_config_invalid')
+  }
+
+  return normalizedHostname
+}
+
+function normalizeAllowlistPathPrefix(pathPrefix: string): string {
+  const normalizedPathPrefix = pathPrefix.startsWith('/') ? pathPrefix : `/${pathPrefix}`
+
+  if (normalizedPathPrefix.includes('?') || normalizedPathPrefix.includes('#')) {
+    throw new Error('cliproxy_sidecar_config_invalid')
+  }
+
+  return normalizedPathPrefix
+}
+
 function normalizeAllowlistPort(protocol: AuthorizationUrlAllowlistEntry['protocol'], port: AuthorizationUrlAllowlistEntry['port']): string | undefined {
-  if (!port) {
+  const normalizedPort = port?.trim()
+
+  if (!normalizedPort) {
     return undefined
   }
 
-  if ((protocol === 'https:' && port === '443') || (protocol === 'http:' && port === '80')) {
+  if (!/^[1-9]\d{0,4}$/.test(normalizedPort)) {
+    throw new Error('cliproxy_sidecar_config_invalid')
+  }
+
+  const portNumber = Number(normalizedPort)
+  if (portNumber < 1 || portNumber > 65535) {
+    throw new Error('cliproxy_sidecar_config_invalid')
+  }
+
+  if ((protocol === 'https:' && portNumber === 443) || (protocol === 'http:' && portNumber === 80)) {
     return undefined
   }
 
-  return port
+  return normalizedPort
 }
 

@@ -3814,9 +3814,39 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 116. CLIProxy sidecar direct allowlist config validation
+
+本轮 scope：
+
+- 文件：`src/modules/connector/cliproxy-sidecar-connector.ts`
+- 文件：`tests/unit/cliproxy-sidecar-connector.test.ts`
+- 目标：收紧 direct CLIProxy sidecar connector config 的 `authorizationUrlAllowlist` normalization boundary，拒绝无效 hostname、port 与 path prefix forms。
+
+完成回报：
+
+- `normalizeAllowlistEntry(...)` 现在 fail-fast reject blank hostname、非法 hostname shape、non-numeric/out-of-range port，以及包含 query/hash 的 pathPrefix。
+- Port normalization 会 trim、检查 1..65535，并继续省略默认 `https:443` / `http:80`。
+- Hostname/pathPrefix normalization 保持 immutable output，不改变 env config 或 admin route 行为。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/connector-safety.test.ts tests/unit/mock-supplier-connector.test.ts tests/unit/cliproxy-sidecar-connector.test.ts` 通过，3 files / 124 tests。
+- `npm test` 通过，47 files / 493 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：blank hostname、non-numeric port、包含 query 的 pathPrefix 初次未被拒绝。
+- GREEN：最小 direct config boundary validation 后 targeted tests 与全量 checks 均通过。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续提交本轮剩余 CLIProxy sidecar config validation slice。
+选择下一个 supplier/account operations slice。
 
 建议优先级：
 

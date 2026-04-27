@@ -96,6 +96,22 @@ describe('CLIProxy sidecar connector', () => {
     ).toThrow('cliproxy_sidecar_config_invalid')
   })
 
+  test.each([
+    ['blank hostname', Object.freeze({ protocol: 'https:' as const, hostname: '   ', pathPrefix: '/oauth' })],
+    ['non-numeric port', Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', port: 'abc', pathPrefix: '/oauth' })],
+    ['path prefix includes query', Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth?next=1' })],
+  ])('rejects direct sidecar config with invalid authorization allowlist entry: %s', (_name, invalidEntry) => {
+    expect(() =>
+      createCLIProxySidecarConnector({
+        config: Object.freeze({
+          ...sidecarConfig,
+          authorizationUrlAllowlist: Object.freeze([invalidEntry]),
+        }),
+        fetch: vi.fn(),
+      }),
+    ).toThrow('cliproxy_sidecar_config_invalid')
+  })
+
   test('refreshes sidecar supplier health and normalizes the result shape', async () => {
     const fetchMock = vi.fn(async () =>
       createJsonResponse({
