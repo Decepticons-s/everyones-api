@@ -54,13 +54,37 @@ describe('admin manual request body parser', () => {
     expect(result).toEqual({ ok: false })
   })
 
-  test('rejects declared content length that does not match the actual body', async () => {
+  test('rejects declared content length that is smaller than the actual body', async () => {
     const schema = createAdminManualUuidRequestBodySchema('connectorSessionId')
     const body = JSON.stringify({ connectorSessionId: '40000000-0000-0000-0000-000000000001' })
 
     const result = await parseAdminManualJsonRequestBody(createRequest(body, { 'content-length': String(body.length - 1) }), schema)
+    const control = await parseAdminManualJsonRequestBody(createRequest(body, { 'content-length': String(body.length) }), schema)
 
     expect(result).toEqual({ ok: false })
+    expect(control).toEqual({ ok: true, value: { connectorSessionId: '40000000-0000-0000-0000-000000000001' } })
+  })
+
+  test('rejects declared content length that is larger than the actual body', async () => {
+    const schema = createAdminManualUuidRequestBodySchema('connectorSessionId')
+    const body = JSON.stringify({ connectorSessionId: '40000000-0000-0000-0000-000000000001' })
+
+    const result = await parseAdminManualJsonRequestBody(createRequest(body, { 'content-length': String(body.length + 1) }), schema)
+    const control = await parseAdminManualJsonRequestBody(createRequest(body, { 'content-length': String(body.length) }), schema)
+
+    expect(result).toEqual({ ok: false })
+    expect(control).toEqual({ ok: true, value: { connectorSessionId: '40000000-0000-0000-0000-000000000001' } })
+  })
+
+  test('rejects content-length zero when body is non-empty', async () => {
+    const schema = createAdminManualUuidRequestBodySchema('connectorSessionId')
+    const body = JSON.stringify({ connectorSessionId: '40000000-0000-0000-0000-000000000001' })
+
+    const result = await parseAdminManualJsonRequestBody(createRequest(body, { 'content-length': '0' }), schema)
+    const control = await parseAdminManualJsonRequestBody(createRequest(body), schema)
+
+    expect(result).toEqual({ ok: false })
+    expect(control).toEqual({ ok: true, value: { connectorSessionId: '40000000-0000-0000-0000-000000000001' } })
   })
 
   test('rejects declared content length based on string length when UTF-8 byte length is larger', async () => {
@@ -68,8 +92,13 @@ describe('admin manual request body parser', () => {
     const body = JSON.stringify('é')
 
     const result = await parseAdminManualJsonRequestBody(createRequest(body, { 'content-length': String(body.length) }), schema)
+    const control = await parseAdminManualJsonRequestBody(
+      createRequest(body, { 'content-length': String(Buffer.byteLength(body, 'utf8')) }),
+      schema,
+    )
 
     expect(result).toEqual({ ok: false })
+    expect(control).toEqual({ ok: true, value: 'é' })
   })
 
   test('rejects oversized actual content without a content-length header', async () => {
@@ -97,15 +126,40 @@ describe('admin manual request body parser', () => {
       createRequest(JSON.stringify({ connectorSessionId: '40000000-0000-0000-0000-000000000001', extra: 'not-allowed' })),
       schema,
     )
+    const control = await parseAdminManualJsonRequestBody(
+      createRequest(JSON.stringify({ connectorSessionId: '40000000-0000-0000-0000-000000000001' })),
+      schema,
+    )
+
+    expect(result).toEqual({ ok: false })
+    expect(control).toEqual({ ok: true, value: { connectorSessionId: '40000000-0000-0000-0000-000000000001' } })
+  })
+
+  test('rejects empty body for strict object schemas', async () => {
+    const schema = createAdminManualUuidRequestBodySchema('connectorSessionId')
+
+    const result = await parseAdminManualJsonRequestBody(createRequest('', { 'content-length': '0' }), schema)
 
     expect(result).toEqual({ ok: false })
   })
 
-  test('rejects missing, non-string, and non-UUID field values', async () => {
+  test('accepts uppercase UUID letters for UUID field values', async () => {
+    const schema = createAdminManualUuidRequestBodySchema('connectorSessionId')
+
+    const result = await parseAdminManualJsonRequestBody(
+      createRequest(JSON.stringify({ connectorSessionId: '40000000-0000-0000-0000-ABCDEFABCDEF' })),
+      schema,
+    )
+
+    expect(result).toEqual({ ok: true, value: { connectorSessionId: '40000000-0000-0000-0000-ABCDEFABCDEF' } })
+  })
+
+  test('rejects missing, non-string, wrong-case key, and non-UUID field values', async () => {
     const schema = createAdminManualUuidRequestBodySchema('connectorSessionId')
     const invalidBodies = [
       {},
       { connectorSessionId: 42 },
+      { ConnectorSessionId: '40000000-0000-0000-0000-000000000001' },
       { connectorSessionId: '' },
       { connectorSessionId: 'not-a-uuid' },
       { connectorSessionId: '40000000-0000-0000-0000-000000000001 ' },
@@ -114,8 +168,13 @@ describe('admin manual request body parser', () => {
     const results = await Promise.all(
       invalidBodies.map((body) => parseAdminManualJsonRequestBody(createRequest(JSON.stringify(body)), schema)),
     )
+    const control = await parseAdminManualJsonRequestBody(
+      createRequest(JSON.stringify({ connectorSessionId: '40000000-0000-0000-0000-000000000001' })),
+      schema,
+    )
 
     expect(results).toEqual(invalidBodies.map(() => ({ ok: false })))
+    expect(control).toEqual({ ok: true, value: { connectorSessionId: '40000000-0000-0000-0000-000000000001' } })
   })
 
   test('supports non-UUID schemas without changing parser behavior', async () => {

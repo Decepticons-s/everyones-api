@@ -2246,6 +2246,39 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 62. Admin manual request parser boundary coverage
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Admin manual JSON request body parser tests-only boundary coverage。
+- 覆盖 `content-length` mismatch、strict object schema empty body、uppercase UUID value、wrong-case key 和 invalid UUID field inputs。
+- 保持 runtime source behavior、endpoint permission boundary、schema/data migration、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `tests/unit/admin-manual-request-body.test.ts`。
+- 覆盖 declared content length 小于、大于、为 0、以及 UTF-8 byte length 大于 string length 时均返回 generic `{ ok: false }`。
+- 为 negative parser cases 增加 valid control，避免测试因非目标原因通过。
+- 覆盖 strict object schema 拒绝 empty body，同时 UUID field schema 接受 uppercase UUID letters。
+- 覆盖 missing、non-string、wrong-case key、empty、non-UUID 和 trailing-space UUID field values 均被拒绝。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/mock-supplier-connector.test.ts tests/unit/admin-manual-request-body.test.ts tests/unit/admin-manual-service-error-mapping.test.ts` 通过，35 tests。
+- `npm test` 通过，46 files / 390 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，主窗口统一验收。
+- Review 曾指出初版 negative tests 只断言 `{ ok: false }`，可能 pass for wrong reason；已由 subagent 增加 same-test valid controls。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
