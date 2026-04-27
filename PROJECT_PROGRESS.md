@@ -2279,6 +2279,38 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 63. Admin manual service error mapping generic raw-token coverage
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Admin manual service error mapping tests-only safety coverage。
+- 覆盖 unknown raw sidecar/token-like thrown values、nested known errors、non-Error thrown values 和 cyclic error structures 的 safe mapping behavior。
+- 保持 runtime source behavior、endpoint permission boundary、schema/data migration、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `tests/unit/admin-manual-service-error-mapping.test.ts`。
+- 覆盖 unknown raw/token-like `Error`、`cause`、`AggregateError`、string、plain object、number、null、undefined 均映射为 generic `supplier_connector_operation_failed`。
+- 覆盖 known service errors nested under mixed unknown causes/aggregates 时仍映射为对应 404 known error。
+- 覆盖 cyclic `cause` 和 aggregate structures 不 hang，并在可达 known health error 时仍返回 expected known mapping。
+- Review 曾指出初版 test name 使用 “redacts” 但断言实际验证 generic mapping；已重命名为准确的 mapping 行为描述。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/mock-supplier-connector.test.ts tests/unit/admin-manual-request-body.test.ts tests/unit/admin-manual-service-error-mapping.test.ts` 通过，35 tests。
+- `npm test` 通过，46 files / 390 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，主窗口统一验收。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

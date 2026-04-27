@@ -104,6 +104,105 @@ describe('admin manual service error mapping', () => {
     })
   })
 
+  test('maps unknown raw and token-like inputs to generic connector operation failures across Error shapes', () => {
+    const unknownError = new Error('sidecar response body: {"token":"sk-live-secret"}')
+    const unknownCauseError = new Error('top-level unknown', {
+      cause: new Error('Bearer sk-prod-secret leaked from supplier'),
+    })
+    const unknownAggregateError = new AggregateError([
+      new Error('x-api-key=super-secret'),
+      new Error('raw upstream body with oauth_token=abc123'),
+    ])
+
+    const thrownValues: unknown[] = [
+      unknownError,
+      unknownCauseError,
+      unknownAggregateError,
+      'Authorization: Bearer secret-token',
+      { message: 'supplier_account_not_found', token: 'secret' },
+      42,
+      null,
+      undefined,
+    ]
+
+    for (const thrownValue of thrownValues) {
+      expect(mapAdminManualCompletionReconcileServiceError(thrownValue)).toEqual({
+        status: 502,
+        error: 'supplier_connector_operation_failed',
+      })
+      expect(mapAdminManualHealthRefreshServiceError(thrownValue)).toEqual({
+        status: 502,
+        error: 'supplier_connector_operation_failed',
+      })
+    }
+  })
+
+  test('maps known errors correctly when nested under mixed unknown causes and aggregates', () => {
+    const completionError = new Error('raw sidecar body with token=abc', {
+      cause: new AggregateError([
+        new Error('Bearer sk-secret'),
+        new Error('supplier_connector_session_not_found'),
+      ]),
+    })
+
+    expect(mapAdminManualCompletionReconcileServiceError(completionError)).toEqual({
+      status: 404,
+      error: 'supplier_connector_session_not_found',
+    })
+
+    const healthError = new AggregateError(
+      [new Error('sidecar body credentials=secret')],
+      'aggregate unknown',
+      {
+        cause: new Error('noise', {
+          cause: new Error('supplier_account_not_found'),
+        }),
+      },
+    )
+
+    expect(mapAdminManualHealthRefreshServiceError(healthError)).toEqual({
+      status: 404,
+      error: 'supplier_account_not_found',
+    })
+  })
+
+  test('handles cyclic cause and aggregate structures without hanging', () => {
+    const first = new Error('first unknown')
+    const second = new Error('second unknown')
+
+    Object.defineProperty(first, 'cause', {
+      value: second,
+      configurable: true,
+    })
+    Object.defineProperty(second, 'cause', {
+      value: first,
+      configurable: true,
+    })
+
+    expect(mapAdminManualCompletionReconcileServiceError(first)).toEqual({
+      status: 502,
+      error: 'supplier_connector_operation_failed',
+    })
+
+    const knownHealthError = new Error('supplier_account_not_found')
+    const aggregate = new AggregateError([new Error('raw sidecar body'), knownHealthError], 'aggregate unknown')
+    const wrapper = new Error('wrapper unknown')
+
+    Object.defineProperty(wrapper, 'cause', {
+      value: aggregate,
+      configurable: true,
+    })
+    Object.defineProperty(aggregate, 'cause', {
+      value: wrapper,
+      configurable: true,
+    })
+
+    expect(mapAdminManualHealthRefreshServiceError(wrapper)).toEqual({
+      status: 404,
+      error: 'supplier_account_not_found',
+    })
+  }, 200)
+
   test('returns frozen mapping results', () => {
     expect(Object.isFrozen(mapAdminManualCompletionReconcileServiceError(new Error('raw sidecar body')))).toBe(true)
     expect(Object.isFrozen(mapAdminManualHealthRefreshServiceError(new Error('raw sidecar body')))).toBe(true)
