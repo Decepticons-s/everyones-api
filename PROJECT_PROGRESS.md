@@ -2764,6 +2764,70 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 78. Supplier account view projection internal-leakage coverage
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Supplier service tests-only account view projection safety coverage。
+- 覆盖 `listAccountViews(...)` 返回 fresh/frozen snapshots，且不会暴露 provider credential raw fields 或 repository-only internal metadata。
+- 保持 runtime source behavior、connector public API、endpoint behavior、endpoint permission boundary、schema/data migration、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `tests/unit/supplier-service.test.ts`。
+- 新增 `listAccountViews returns fresh frozen snapshots without leaking provider credential internals` 单测。
+- 使用 test-only extended type + `satisfies` 构造含 provider/internal extra fields 的 repository record，避免 unsafe assertion。
+- 使用 immutable source snapshots 验证多次 projection 返回 fresh frozen view arrays/items，且 serialized views 不含 provider credential/internal field names 或 fixture values。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/supplier-service.test.ts tests/unit/unavailable-supplier-connector.test.ts` 通过，44 tests。
+- `npm test` 通过，47 files / 409 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，主窗口统一验收。
+- Initial TypeScript review 发现 HIGH：test fixture 使用 unsafe assertion；已由 subagent 最小修复为 test-only type + `satisfies`。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
+### 79. Unavailable supplier connector account-operation parity coverage
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Unavailable supplier connector tests-only account-operation parity and safety coverage。
+- 覆盖 unavailable connector 的 `startConnection(...)`、`completeConnection(...)`、`refreshHealth(...)` 和 `executeStreamingRequest(...)` 安全行为。
+- 保持 runtime source behavior、connector public API、endpoint behavior、endpoint permission boundary、schema/data migration、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 新增 `tests/unit/unavailable-supplier-connector.test.ts`。
+- 覆盖 account operations 返回 frozen safe unavailable shape，只包含 `status` 和 `reason`。
+- 断言 caller-owned requests 不被 mutate，且 unavailable results/events 不泄漏 supplier/account/session/connector request internals。
+- 覆盖 unavailable streaming request 不 emit events，并保持 caller-owned streaming request 不变。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/supplier-service.test.ts tests/unit/unavailable-supplier-connector.test.ts` 通过，44 tests。
+- `npm test` 通过，47 files / 409 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，主窗口统一验收。
+- RED before GREEN 未观察到：新增 tests 首次通过，说明 existing unavailable connector 已满足 safe unavailable parity。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

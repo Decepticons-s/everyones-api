@@ -1272,6 +1272,77 @@ describe('supplier service', () => {
     }
   })
 
+  test('listAccountViews returns fresh frozen snapshots without leaking provider credential internals', async () => {
+    type SupplierAccountRecordWithProviderInternals = SupplierAccountRecord & {
+      providerCredentialRaw: string
+      providerAccessToken: string
+      providerRefreshToken: string
+      internalQuotaLedger: Readonly<{ remaining: number }>
+    }
+
+    const firstInternalQuotaLedger = Object.freeze({ remaining: 7 })
+    const firstSourceAccount = Object.freeze({
+      ...baseSupplierAccount,
+      id: 'supplier-account-mutable-1',
+      supplierUserId: 'supplier-user-mutable-1',
+      accountLabel: 'Mutable Source Account',
+      providerCredentialRaw: "fake-provider-credential-sentinel-🔥-';DROP TABLE providers;",
+      providerAccessToken: 'raw-provider-access-token',
+      providerRefreshToken: 'raw-provider-refresh-token',
+      internalQuotaLedger: firstInternalQuotaLedger,
+    } satisfies SupplierAccountRecordWithProviderInternals)
+
+    const secondInternalQuotaLedger = Object.freeze({ ...firstInternalQuotaLedger, remaining: 0 })
+    const secondSourceAccount = Object.freeze({
+      ...firstSourceAccount,
+      accountLabel: 'Mutated after first projection',
+      internalQuotaLedger: secondInternalQuotaLedger,
+    } satisfies SupplierAccountRecordWithProviderInternals)
+
+    let listCallCount = 0
+    const service = createSupplierService({
+      repository: createRepository({
+        listSupplierAccountsByUserId: async () => {
+          listCallCount += 1
+          return [listCallCount === 1 ? firstSourceAccount : secondSourceAccount]
+        },
+      }),
+      connector: createConnector(),
+    })
+
+    const firstViews = await service.listAccountViews('supplier-user-mutable-1')
+    const secondViews = await service.listAccountViews('supplier-user-mutable-1')
+
+    const firstSerialized = JSON.stringify(firstViews)
+    const secondSerialized = JSON.stringify(secondViews)
+
+    expect(firstViews).toHaveLength(1)
+    expect(secondViews).toHaveLength(1)
+    expect(firstViews[0].accountLabel).toBe('Mutable Source Account')
+    expect(secondViews[0].accountLabel).toBe('Mutated after first projection')
+    expect(firstViews[0]).not.toBe(secondViews[0])
+    expect(firstViews).not.toBe(secondViews)
+    expect(Object.isFrozen(firstViews)).toBe(true)
+    expect(Object.isFrozen(firstViews[0])).toBe(true)
+    expect(Object.isFrozen(secondViews)).toBe(true)
+    expect(Object.isFrozen(secondViews[0])).toBe(true)
+
+    const forbiddenTokens = [
+      'providerCredentialRaw',
+      'providerAccessToken',
+      'providerRefreshToken',
+      'internalQuotaLedger',
+      'fake-provider-credential-sentinel',
+      'raw-provider-access-token',
+      'raw-provider-refresh-token',
+    ]
+
+    for (const forbiddenToken of forbiddenTokens) {
+      expect(firstSerialized).not.toContain(forbiddenToken)
+      expect(secondSerialized).not.toContain(forbiddenToken)
+    }
+  })
+
   test('returns supplier account views without internal connector or credential references', () => {
     const view = toSupplierAccountView(baseSupplierAccount)
     const serialized = JSON.stringify(view)
