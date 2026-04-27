@@ -3874,8 +3874,36 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 118. Supplier manual refresh snapshot immutability regression
+
+本轮 scope：
+
+- 文件：`tests/unit/supplier-service.test.ts`
+- 目标：补齐 `refreshHealthByAccountId(...)` manual refresh safe account view 的 repeated-call snapshot immutability regression coverage。
+
+完成回报：
+
+- 新增测试验证 repeated manual refresh 返回 equal but distinct frozen response/account snapshots。
+- 测试覆盖 caller 后续 mutation repository 内部 `internalLedger` 不会泄漏到 returned safe account view。
+- 既有 runtime 已满足该安全 contract，本 slice 无生产代码变更。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/supplier-service.test.ts tests/integration/supplier-connector-contract.test.ts tests/unit/unavailable-supplier-connector.test.ts` 通过，4 files / 160 tests。
+- `npm test` 通过，47 files / 501 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 未观察到：现有 `refreshHealthByAccountId(...)` 行为已经满足 snapshot immutability 与 safe-view contract。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续串行提交本轮已验证 slices：supplier manual refresh snapshot immutability regression，然后 cross-adapter account-operation contract parity。
+继续串行提交本轮已验证 slice：cross-adapter account-operation contract parity。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。

@@ -1028,6 +1028,59 @@ describe('supplier service', () => {
     expect(JSON.stringify(result.account)).not.toMatch(/connectorAccountRef|encryptedCredentialRef|cliproxy-internal-account-1|kms:\/\//)
   })
 
+  test('manual refresh returns equal frozen account snapshots across repeated calls without leaking mutable internals', async () => {
+    const mutableInternalLedger = { remaining: 42 }
+
+    const service = createSupplierService({
+      repository: createRepository({
+        updateSupplierHealth: async (input) =>
+          Object.freeze({
+            ...baseSupplierAccount,
+            status: input.status,
+            healthState: input.healthState,
+            lastHealthCheckAt: input.checkedAt,
+            lastTokenRefreshAt: input.lastTokenRefreshAt,
+            cooldownUntil: input.cooldownUntil,
+            internalLedger: mutableInternalLedger,
+          } as SupplierAccountRecord),
+      }),
+      connector: createConnector({
+        refreshHealth: async () =>
+          Object.freeze({
+            status: 'checked' as const,
+            healthState: 'healthy' as const,
+            supportedModels: Object.freeze(['gpt-5.5']),
+            checkedAt: '2026-04-25T00:01:00.000Z',
+            lastTokenRefreshAt: '2026-04-25T00:01:00.000Z',
+            cooldownUntil: null,
+          }),
+      }),
+    })
+
+    const first = await service.refreshHealthByAccountId({ supplierAccountId: 'supplier-account-1' })
+    const second = await service.refreshHealthByAccountId({ supplierAccountId: 'supplier-account-1' })
+
+    mutableInternalLedger.remaining = 0
+
+    expect(first).toEqual(second)
+    expect(first).not.toBe(second)
+    expect(first.account).not.toBe(second.account)
+    expect(Object.isFrozen(first)).toBe(true)
+    expect(Object.isFrozen(first.account)).toBe(true)
+    expect(Object.isFrozen(second)).toBe(true)
+    expect(Object.isFrozen(second.account)).toBe(true)
+
+    const setLabelResult = Reflect.set(first.account, 'accountLabel', 'tampered-label')
+    expect(setLabelResult).toBe(false)
+    expect(first.account.accountLabel).toBe('Primary authorized account')
+    expect(second.account.accountLabel).toBe('Primary authorized account')
+
+    const serializedFirst = JSON.stringify(first.account)
+    const serializedSecond = JSON.stringify(second.account)
+    expect(serializedFirst).not.toContain('internalLedger')
+    expect(serializedSecond).not.toContain('internalLedger')
+  })
+
   test('manual refresh returns only safe account view fields against adversarial repository output', async () => {
     const rawConnectorAccountRef = 'sidecar://raw/account/ref-7'
     const rawEncryptedCredentialRef = "kms://raw/credential/ref-7-🔥-';DROP TABLE vault;"
