@@ -609,7 +609,8 @@ describe('admin refresh health API route', () => {
     }
   })
 
-  test('forwards exact CLIProxy sidecar config (including authorizationUrlAllowlist) and preserves safe success behavior', async () => {
+  test('forwards exact CLIProxy sidecar config (including bearerToken) and preserves safe success behavior', async () => {
+    const syntheticSidecarBearerToken = 'synthetic-sidecar-bearer-token'
     const firstAuthorizationUrlAllowlistEntry = Object.freeze({
       url: 'https://auth.openai.com/oauth/token',
     })
@@ -623,6 +624,7 @@ describe('admin refresh health API route', () => {
     const cliproxySidecarConfig = Object.freeze({
       baseUrl: 'http://127.0.0.1:9000',
       timeoutMs: 5_000,
+      bearerToken: syntheticSidecarBearerToken,
       authorizationUrlAllowlist,
     })
 
@@ -657,12 +659,15 @@ describe('admin refresh health API route', () => {
 
       expect(response.status).toBe(200)
       assertSuccessResponseEnvelopeAndRedaction(body)
+      expect(JSON.stringify(body)).not.toContain(syntheticSidecarBearerToken)
 
       const stdoutOutput = stringifyCapturedOutput(stdoutWrite.mock.calls)
       assertSingleSanitizedSuccessAuditEntry(stdoutOutput, supplierAccountId)
+      expect(stdoutOutput).not.toContain(syntheticSidecarBearerToken)
 
       const stderrOutput = stringifyCapturedOutput(stderrWrite.mock.calls)
       assertStderrHasNoSuccessLeaks(stderrOutput)
+      expect(stderrOutput).not.toContain(syntheticSidecarBearerToken)
 
       expect(mocks.refreshHealthByAccountId).toHaveBeenCalledTimes(1)
       expect(mocks.refreshHealthByAccountId).toHaveBeenCalledWith({ supplierAccountId })
@@ -673,6 +678,7 @@ describe('admin refresh health API route', () => {
       const cliproxySidecarConnectorCallArgs = mocks.createCLIProxySidecarConnector.mock.calls[0]?.[0]
       expect(cliproxySidecarConnectorCallArgs).toEqual({ config: cliproxySidecarConfig })
       expect(cliproxySidecarConnectorCallArgs?.config).toBe(cliproxySidecarConfig)
+      expect(cliproxySidecarConnectorCallArgs?.config.bearerToken).toBe(syntheticSidecarBearerToken)
       expect(cliproxySidecarConnectorCallArgs?.config.authorizationUrlAllowlist).toEqual(authorizationUrlAllowlist)
       expect(cliproxySidecarConnectorCallArgs?.config.authorizationUrlAllowlist).toBe(authorizationUrlAllowlist)
       expect(cliproxySidecarConnectorCallArgs?.config.authorizationUrlAllowlist[0]).toEqual(
