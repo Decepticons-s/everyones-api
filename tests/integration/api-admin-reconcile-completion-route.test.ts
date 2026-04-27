@@ -1,5 +1,13 @@
 import { NextRequest } from 'next/server'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
+import {
+  assertEntriesDoNotContainExactValues,
+  assertEntriesDoNotContainSubstrings,
+  collectAuditEntriesByEventAndResult,
+  hasRequiredKeys,
+  isObjectRecord,
+  isCanonicalUuidLikeString,
+} from './helpers/audit-log-test-helpers'
 
 const mocks = vi.hoisted(() => ({
   reconcileConnectionCompletionBySessionId: vi.fn(),
@@ -130,92 +138,73 @@ const FORBIDDEN_RATE_LIMITED_AUDIT_SUBSTRINGS = [
   'requestbody',
 ] as const
 
-const isObjectRecord = (value: unknown): value is Record<string, unknown> => {
-  return typeof value === 'object' && value !== null
-}
+const EXPECTED_INVALID_REQUEST_AUDIT_EVENT = 'admin_manual_completion_reconcile' as const
 
-const hasExactKeys = (value: Record<string, unknown>, expectedKeys: ReadonlyArray<string>): boolean => {
-  const actualKeys = Object.keys(value)
-  return actualKeys.length === expectedKeys.length && actualKeys.every((key) => expectedKeys.includes(key))
-}
+type InvalidRequestRouteAuditMetadataWithoutTarget = Readonly<{
+  result: 'invalid_request'
+  errorCode: 'invalid_request'
+}>
+
+type InvalidRequestRouteAuditMetadataWithTarget = Readonly<{
+  result: 'invalid_request'
+  targetConnectorSessionId: string
+  errorCode: 'invalid_request'
+}>
+
+type InvalidRequestRouteAuditMetadata =
+  | InvalidRequestRouteAuditMetadataWithoutTarget
+  | InvalidRequestRouteAuditMetadataWithTarget
+
+type InvalidRequestRouteAuditEntry = Readonly<{
+  level: 'warn'
+  event: typeof EXPECTED_INVALID_REQUEST_AUDIT_EVENT
+  metadata: InvalidRequestRouteAuditMetadata
+  timestamp: string
+}>
+
+const FORBIDDEN_INVALID_REQUEST_AUDIT_SUBSTRINGS = [
+  'auth',
+  'authorization',
+  'bearer',
+  'token',
+  'apikey',
+  'api-key',
+  'api_key',
+  'secret',
+  'password',
+  'sessiontoken',
+  'session-token',
+  'session_token',
+  'set-cookie',
+  'setcookie',
+  'connectorref',
+  'connectoraccountref',
+  'credential',
+  'stack',
+  'cause',
+  'requestbody',
+] as const
+
+const FORBIDDEN_INVALID_REQUEST_AUDIT_EXACT_VALUES = ['sensitive-ref', 'sensitive-credential', 'expected-token'] as const
+
+const REQUIRED_ROUTE_AUDIT_ENTRY_KEYS = ['level', 'event', 'metadata', 'timestamp'] as const
+const REQUIRED_ERROR_METADATA_KEYS = ['result', 'errorCode'] as const
+const REQUIRED_TARGET_CONNECTOR_SESSION_METADATA_KEYS = ['result', 'targetConnectorSessionId', 'errorCode'] as const
 
 const isUnauthorizedRouteAuditEntry = (value: unknown): value is UnauthorizedRouteAuditEntry => {
-  if (!isObjectRecord(value)) {
+  if (!isObjectRecord(value) || !hasRequiredKeys(value, REQUIRED_ROUTE_AUDIT_ENTRY_KEYS)) {
     return false
   }
 
-  if (!hasExactKeys(value, ['level', 'event', 'metadata', 'timestamp'])) {
+  if (value.level !== 'warn' || value.event !== EXPECTED_UNAUTHORIZED_AUDIT_EVENT || typeof value.timestamp !== 'string') {
     return false
   }
 
-  if (value.level !== 'warn') {
-    return false
-  }
-
-  if (value.event !== EXPECTED_UNAUTHORIZED_AUDIT_EVENT) {
-    return false
-  }
-
-  if (typeof value.timestamp !== 'string') {
-    return false
-  }
-
-  if (!isObjectRecord(value.metadata)) {
-    return false
-  }
-
-  if (!hasExactKeys(value.metadata, ['result', 'errorCode'])) {
+  if (!isObjectRecord(value.metadata) || !hasRequiredKeys(value.metadata, REQUIRED_ERROR_METADATA_KEYS)) {
     return false
   }
 
   return value.metadata.result === 'unauthorized' && value.metadata.errorCode === 'unauthorized'
-}
-
-const isUnauthorizedEventForAdminManualCompletionReconcile = (value: unknown): boolean => {
-  if (!isObjectRecord(value)) {
-    return false
-  }
-
-  if (value.event !== EXPECTED_UNAUTHORIZED_AUDIT_EVENT) {
-    return false
-  }
-
-  if (!isObjectRecord(value.metadata)) {
-    return false
-  }
-
-  return value.metadata.result === 'unauthorized'
-}
-
-const collectUnauthorizedRouteAuditEntries = (stdoutOutput: string): ReadonlyArray<unknown> => {
-  return stdoutOutput
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-    .flatMap((line) => {
-      try {
-        const parsed: unknown = JSON.parse(line)
-        return isUnauthorizedEventForAdminManualCompletionReconcile(parsed) ? [parsed] : []
-      } catch {
-        return []
-      }
-    })
-}
-
-const isRateLimitedEventForAdminManualCompletionReconcile = (value: unknown): boolean => {
-  if (!isObjectRecord(value)) {
-    return false
-  }
-
-  if (value.event !== EXPECTED_RATE_LIMITED_AUDIT_EVENT) {
-    return false
-  }
-
-  if (!isObjectRecord(value.metadata)) {
-    return false
-  }
-
-  return value.metadata.result === 'rate_limited'
 }
 
 const isRateLimitedRouteAuditMetadata = (value: unknown): value is RateLimitedRouteAuditMetadata => {
@@ -224,7 +213,7 @@ const isRateLimitedRouteAuditMetadata = (value: unknown): value is RateLimitedRo
   }
 
   const hasWithoutTargetShape =
-    hasExactKeys(value, ['result', 'errorCode']) &&
+    hasRequiredKeys(value, REQUIRED_ERROR_METADATA_KEYS) &&
     value.result === 'rate_limited' &&
     value.errorCode === 'rate_limited'
 
@@ -233,64 +222,59 @@ const isRateLimitedRouteAuditMetadata = (value: unknown): value is RateLimitedRo
   }
 
   const hasWithTargetShape =
-    hasExactKeys(value, ['result', 'targetConnectorSessionId', 'errorCode']) &&
+    hasRequiredKeys(value, REQUIRED_TARGET_CONNECTOR_SESSION_METADATA_KEYS) &&
     value.result === 'rate_limited' &&
-    typeof value.targetConnectorSessionId === 'string' &&
-    value.targetConnectorSessionId.length > 0 &&
+    isCanonicalUuidLikeString(value.targetConnectorSessionId) &&
     value.errorCode === 'rate_limited'
 
   return hasWithTargetShape
 }
 
 const isRateLimitedRouteAuditEntry = (value: unknown): value is RateLimitedRouteAuditEntry => {
-  if (!isObjectRecord(value)) {
+  if (!isObjectRecord(value) || !hasRequiredKeys(value, REQUIRED_ROUTE_AUDIT_ENTRY_KEYS)) {
     return false
   }
 
-  if (!hasExactKeys(value, ['level', 'event', 'metadata', 'timestamp'])) {
-    return false
-  }
-
-  if (value.level !== 'warn') {
-    return false
-  }
-
-  if (value.event !== EXPECTED_RATE_LIMITED_AUDIT_EVENT) {
-    return false
-  }
-
-  if (typeof value.timestamp !== 'string') {
+  if (value.level !== 'warn' || value.event !== EXPECTED_RATE_LIMITED_AUDIT_EVENT || typeof value.timestamp !== 'string') {
     return false
   }
 
   return isRateLimitedRouteAuditMetadata(value.metadata)
 }
 
-const collectRateLimitedRouteAuditEntries = (stdoutOutput: string): ReadonlyArray<unknown> => {
-  return stdoutOutput
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-    .flatMap((line) => {
-      try {
-        const parsed: unknown = JSON.parse(line)
-        return isRateLimitedEventForAdminManualCompletionReconcile(parsed) ? [parsed] : []
-      } catch {
-        return []
-      }
-    })
+const isInvalidRequestRouteAuditMetadata = (value: unknown): value is InvalidRequestRouteAuditMetadata => {
+  if (!isObjectRecord(value)) {
+    return false
+  }
+
+  const hasWithoutTargetShape =
+    hasRequiredKeys(value, REQUIRED_ERROR_METADATA_KEYS) &&
+    value.result === 'invalid_request' &&
+    value.errorCode === 'invalid_request'
+
+  if (hasWithoutTargetShape) {
+    return true
+  }
+
+  const hasWithTargetShape =
+    hasRequiredKeys(value, REQUIRED_TARGET_CONNECTOR_SESSION_METADATA_KEYS) &&
+    value.result === 'invalid_request' &&
+    isCanonicalUuidLikeString(value.targetConnectorSessionId) &&
+    value.errorCode === 'invalid_request'
+
+  return hasWithTargetShape
 }
 
-const assertAllRateLimitedRouteAuditEntriesAreSanitized = (
-  entries: ReadonlyArray<RateLimitedRouteAuditEntry>,
-): void => {
-  const normalizedEntries = entries.map((entry) => JSON.stringify(entry).toLowerCase())
-
-  for (const normalizedEntry of normalizedEntries) {
-    for (const forbiddenSubstring of FORBIDDEN_RATE_LIMITED_AUDIT_SUBSTRINGS) {
-      expect(normalizedEntry).not.toContain(forbiddenSubstring)
-    }
+const isInvalidRequestRouteAuditEntry = (value: unknown): value is InvalidRequestRouteAuditEntry => {
+  if (!isObjectRecord(value) || !hasRequiredKeys(value, REQUIRED_ROUTE_AUDIT_ENTRY_KEYS)) {
+    return false
   }
+
+  if (value.level !== 'warn' || value.event !== EXPECTED_INVALID_REQUEST_AUDIT_EVENT || typeof value.timestamp !== 'string') {
+    return false
+  }
+
+  return isInvalidRequestRouteAuditMetadata(value.metadata)
 }
 
 const isExpectedUnauthorizedRouteAuditEntry = (entry: UnauthorizedRouteAuditEntry): boolean => {
@@ -302,17 +286,13 @@ const isExpectedUnauthorizedRouteAuditEntry = (entry: UnauthorizedRouteAuditEntr
   )
 }
 
-const assertAllUnauthorizedRouteAuditEntriesAreSanitized = (entries: ReadonlyArray<UnauthorizedRouteAuditEntry>): void => {
-  const normalizedEntries = entries.map((entry) => JSON.stringify(entry).toLowerCase())
-
-  for (const normalizedEntry of normalizedEntries) {
-    for (const forbiddenSubstring of FORBIDDEN_UNAUTHORIZED_AUDIT_SUBSTRINGS) {
-      expect(normalizedEntry).not.toContain(forbiddenSubstring)
-    }
-  }
-}
-
 describe('admin reconcile completion API route', () => {
+  test('accepts canonical UUID-like identifiers used by route tests', () => {
+    expect(isCanonicalUuidLikeString('40000000-0000-0000-0000-000000000001')).toBe(true)
+    expect(isCanonicalUuidLikeString('00000000-0000-0000-0000-000000000000')).toBe(true)
+    expect(isCanonicalUuidLikeString('not-a-uuid')).toBe(false)
+  })
+
   beforeEach(() => {
     mocks.reconcileConnectionCompletionBySessionId.mockReset()
     mocks.createDatabasePool.mockReset()
@@ -357,13 +337,17 @@ describe('admin reconcile completion API route', () => {
         .map((callArgs) => callArgs.map((arg) => String(arg)).join(''))
         .join('')
 
-      const unauthorizedRouteAuditEntries = collectUnauthorizedRouteAuditEntries(stdoutOutput)
+      const unauthorizedRouteAuditEntries = collectAuditEntriesByEventAndResult(
+        stdoutOutput,
+        EXPECTED_UNAUTHORIZED_AUDIT_EVENT,
+        'unauthorized',
+      )
 
       expect(unauthorizedRouteAuditEntries.length).toBeGreaterThan(0)
       const safeUnauthorizedRouteAuditEntries = unauthorizedRouteAuditEntries.filter(isUnauthorizedRouteAuditEntry)
       expect(safeUnauthorizedRouteAuditEntries).toHaveLength(unauthorizedRouteAuditEntries.length)
       expect(safeUnauthorizedRouteAuditEntries.some(isExpectedUnauthorizedRouteAuditEntry)).toBe(true)
-      assertAllUnauthorizedRouteAuditEntriesAreSanitized(safeUnauthorizedRouteAuditEntries)
+      assertEntriesDoNotContainSubstrings(safeUnauthorizedRouteAuditEntries, FORBIDDEN_UNAUTHORIZED_AUDIT_SUBSTRINGS)
 
       expect(mocks.createDatabasePool).not.toHaveBeenCalled()
       expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
@@ -397,13 +381,17 @@ describe('admin reconcile completion API route', () => {
         .map((callArgs) => callArgs.map((arg) => String(arg)).join(''))
         .join('')
 
-      const unauthorizedRouteAuditEntries = collectUnauthorizedRouteAuditEntries(stdoutOutput)
+      const unauthorizedRouteAuditEntries = collectAuditEntriesByEventAndResult(
+        stdoutOutput,
+        EXPECTED_UNAUTHORIZED_AUDIT_EVENT,
+        'unauthorized',
+      )
 
       expect(unauthorizedRouteAuditEntries.length).toBeGreaterThan(0)
       const safeUnauthorizedRouteAuditEntries = unauthorizedRouteAuditEntries.filter(isUnauthorizedRouteAuditEntry)
       expect(safeUnauthorizedRouteAuditEntries).toHaveLength(unauthorizedRouteAuditEntries.length)
       expect(safeUnauthorizedRouteAuditEntries.some(isExpectedUnauthorizedRouteAuditEntry)).toBe(true)
-      assertAllUnauthorizedRouteAuditEntriesAreSanitized(safeUnauthorizedRouteAuditEntries)
+      assertEntriesDoNotContainSubstrings(safeUnauthorizedRouteAuditEntries, FORBIDDEN_UNAUTHORIZED_AUDIT_SUBSTRINGS)
 
       expect(mocks.createDatabasePool).not.toHaveBeenCalled()
       expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
@@ -460,24 +448,54 @@ describe('admin reconcile completion API route', () => {
     expect(mocks.reconcileConnectionCompletionBySessionId).not.toHaveBeenCalled()
   })
 
-  test('returns invalid_request for unknown body keys and does not call supplier service', async () => {
+  test('returns invalid_request for unknown body keys, emits sanitized audit, and does not allocate resources', async () => {
+    const stdoutWrite = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+
     const request = new NextRequest('http://localhost/api/admin/supplier-connector-sessions/reconcile-completion', {
       method: 'POST',
       headers: {
         authorization: 'Bearer expected-token',
         'content-type': 'application/json',
       },
-      body: JSON.stringify({ connectorSessionId: '40000000-0000-0000-0000-000000000001', extra: 'not-allowed' }),
+      body: JSON.stringify({
+        connectorSessionId: '40000000-0000-0000-0000-000000000001',
+        extra: 'not-allowed',
+        connectorAccountRef: 'sensitive-ref',
+        credential: 'sensitive-credential',
+      }),
     })
 
-    const response = await POST(request)
-    const body = await response.json()
+    try {
+      const response = await POST(request)
+      const body = await response.json()
 
-    expect(response.status).toBe(400)
-    expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
-    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
-    expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
-    expect(mocks.reconcileConnectionCompletionBySessionId).not.toHaveBeenCalled()
+      expect(response.status).toBe(400)
+      expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
+
+      const stdoutOutput = stdoutWrite.mock.calls
+        .map((callArgs) => callArgs.map((arg) => String(arg)).join(''))
+        .join('')
+
+      const invalidRequestRouteAuditEntries = collectAuditEntriesByEventAndResult(
+        stdoutOutput,
+        EXPECTED_INVALID_REQUEST_AUDIT_EVENT,
+        'invalid_request',
+      )
+      expect(invalidRequestRouteAuditEntries.length).toBeGreaterThan(0)
+
+      const safeInvalidRequestRouteAuditEntries = invalidRequestRouteAuditEntries.filter(isInvalidRequestRouteAuditEntry)
+      expect(safeInvalidRequestRouteAuditEntries).toHaveLength(invalidRequestRouteAuditEntries.length)
+      assertEntriesDoNotContainSubstrings(safeInvalidRequestRouteAuditEntries, FORBIDDEN_INVALID_REQUEST_AUDIT_SUBSTRINGS)
+      assertEntriesDoNotContainExactValues(safeInvalidRequestRouteAuditEntries, FORBIDDEN_INVALID_REQUEST_AUDIT_EXACT_VALUES)
+
+      expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+      expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
+      expect(mocks.createUnavailableSupplierConnector).not.toHaveBeenCalled()
+      expect(mocks.createCLIProxySidecarConnector).not.toHaveBeenCalled()
+      expect(mocks.reconcileConnectionCompletionBySessionId).not.toHaveBeenCalled()
+    } finally {
+      stdoutWrite.mockRestore()
+    }
   })
 
   test('returns invalid_request for invalid connectorSessionId and does not call supplier service', async () => {
@@ -558,12 +576,16 @@ describe('admin reconcile completion API route', () => {
         .map((callArgs) => callArgs.map((arg) => String(arg)).join(''))
         .join('')
 
-      const rateLimitedRouteAuditEntries = collectRateLimitedRouteAuditEntries(stdoutOutput)
+      const rateLimitedRouteAuditEntries = collectAuditEntriesByEventAndResult(
+        stdoutOutput,
+        EXPECTED_RATE_LIMITED_AUDIT_EVENT,
+        'rate_limited',
+      )
       expect(rateLimitedRouteAuditEntries.length).toBeGreaterThan(0)
 
       const safeRateLimitedRouteAuditEntries = rateLimitedRouteAuditEntries.filter(isRateLimitedRouteAuditEntry)
       expect(safeRateLimitedRouteAuditEntries).toHaveLength(rateLimitedRouteAuditEntries.length)
-      assertAllRateLimitedRouteAuditEntriesAreSanitized(safeRateLimitedRouteAuditEntries)
+      assertEntriesDoNotContainSubstrings(safeRateLimitedRouteAuditEntries, FORBIDDEN_RATE_LIMITED_AUDIT_SUBSTRINGS)
 
       expect(mocks.createDatabasePool).not.toHaveBeenCalled()
       expect(mocks.withDatabaseClient).not.toHaveBeenCalled()

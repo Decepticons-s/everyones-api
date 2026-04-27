@@ -1321,6 +1321,42 @@ Review/debug 结论：
 - Security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 34. Admin completion reconcile invalid-request audit schema test
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Tests-only hardening。
+- 加强 `POST /api/admin/supplier-connector-sessions/reconcile-completion` authorized `invalid_request` denial path 的 audit schema / sanitization / no-allocation assertions。
+- 抽取 test-only audit log helper，减少 reconcile route integration test 内重复 parsing/sanitization helper，保持 endpoint behavior 不变。
+- 不改 production code、endpoint、route URL、auth model、rate-limit thresholds/keys/semantics、audit implementation、service call、request/response schema、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 更新 `tests/integration/api-admin-reconcile-completion-route.test.ts`。
+- 新增 `tests/integration/helpers/audit-log-test-helpers.ts`，集中 stdout audit JSON collection、object/key guards、canonical UUID-like validation 和 sanitization assertions。
+- Unknown body keys 的 `invalid_request` test 现在捕获 denied request stdout，要求 matching `admin_manual_completion_reconcile` audit entries 存在、`level: warn`、`timestamp` string、metadata 包含 `result/errorCode: invalid_request`，并允许当前 contract 下的 canonical UUID-like `targetConnectorSessionId`。
+- 对 matching invalid_request audit entries 执行 forbidden substring 检查，并额外断言不包含诱饵敏感值 `sensitive-ref`、`sensitive-credential`、`expected-token`。
+- Denied request 断言不创建 DB pool/client、不创建 unavailable/CLIProxy connector、不调用 `reconcileConnectionCompletionBySessionId(...)`。
+- Reconcile integration test file 降到 800 行 guideline 以下；本切片未修改 runtime code。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/api-admin-reconcile-completion-route.test.ts` 通过，10 tests。
+- `npm test` 通过，43 files / 335 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Planning 由 planner/code-architect subagents 完成；主窗口选择 tests-only completion reconcile invalid_request audit/no-allocation hardening slice。
+- Development 和 review-finding fixes 由 subagents 完成；主窗口仅做 manager/orchestrator 验收。
+- Initial code/security review 发现 HIGH/MEDIUM：测试文件超过 800 行、invalid_request leakage detection 可能 false confidence、exact-key guard 偏 brittle、UUID guard 比 route/test accepted ID 格式更严格。均已通过 test helper extraction、required-key guard、canonical UUID-like validation 和 exact sensitive-value assertions 修复。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
