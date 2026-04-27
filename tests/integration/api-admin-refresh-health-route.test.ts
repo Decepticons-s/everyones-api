@@ -83,6 +83,41 @@ const FORBIDDEN_UNAUTHORIZED_AUDIT_SUBSTRINGS = [
   'supplieraccountid',
 ] as const
 
+const EXPECTED_RATE_LIMITED_AUDIT_EVENT = 'admin_manual_health_refresh' as const
+
+type RateLimitedRouteAuditMetadataWithoutTarget = Readonly<{
+  result: 'rate_limited'
+  errorCode: 'rate_limited'
+}>
+
+type RateLimitedRouteAuditMetadataWithTarget = Readonly<{
+  result: 'rate_limited'
+  targetSupplierAccountId: string
+  errorCode: 'rate_limited'
+}>
+
+type RateLimitedRouteAuditMetadata = RateLimitedRouteAuditMetadataWithoutTarget | RateLimitedRouteAuditMetadataWithTarget
+
+type RateLimitedRouteAuditEntry = Readonly<{
+  level: 'warn'
+  event: typeof EXPECTED_RATE_LIMITED_AUDIT_EVENT
+  metadata: RateLimitedRouteAuditMetadata
+  timestamp: string
+}>
+
+const FORBIDDEN_RATE_LIMITED_AUDIT_SUBSTRINGS = [
+  'expected-token',
+  'authorization',
+  'bearer',
+  'token',
+  'connectorref',
+  'connectoraccountref',
+  'credential',
+  'stack',
+  'cause',
+  'requestbody',
+] as const
+
 const isObjectRecord = (value: unknown): value is Record<string, unknown> => {
   return typeof value === 'object' && value !== null
 }
@@ -153,6 +188,97 @@ const collectUnauthorizedRouteAuditEntries = (stdoutOutput: string): ReadonlyArr
         return []
       }
     })
+}
+
+const isRateLimitedEventForAdminManualHealthRefresh = (value: unknown): boolean => {
+  if (!isObjectRecord(value)) {
+    return false
+  }
+
+  if (value.event !== EXPECTED_RATE_LIMITED_AUDIT_EVENT) {
+    return false
+  }
+
+  if (!isObjectRecord(value.metadata)) {
+    return false
+  }
+
+  return value.metadata.result === 'rate_limited'
+}
+
+const isRateLimitedRouteAuditMetadata = (value: unknown): value is RateLimitedRouteAuditMetadata => {
+  if (!isObjectRecord(value)) {
+    return false
+  }
+
+  const hasWithoutTargetShape =
+    hasExactKeys(value, ['result', 'errorCode']) &&
+    value.result === 'rate_limited' &&
+    value.errorCode === 'rate_limited'
+
+  if (hasWithoutTargetShape) {
+    return true
+  }
+
+  const hasWithTargetShape =
+    hasExactKeys(value, ['result', 'targetSupplierAccountId', 'errorCode']) &&
+    value.result === 'rate_limited' &&
+    typeof value.targetSupplierAccountId === 'string' &&
+    value.targetSupplierAccountId.length > 0 &&
+    value.errorCode === 'rate_limited'
+
+  return hasWithTargetShape
+}
+
+const isRateLimitedRouteAuditEntry = (value: unknown): value is RateLimitedRouteAuditEntry => {
+  if (!isObjectRecord(value)) {
+    return false
+  }
+
+  if (!hasExactKeys(value, ['level', 'event', 'metadata', 'timestamp'])) {
+    return false
+  }
+
+  if (value.level !== 'warn') {
+    return false
+  }
+
+  if (value.event !== EXPECTED_RATE_LIMITED_AUDIT_EVENT) {
+    return false
+  }
+
+  if (typeof value.timestamp !== 'string') {
+    return false
+  }
+
+  return isRateLimitedRouteAuditMetadata(value.metadata)
+}
+
+const collectRateLimitedRouteAuditEntries = (stdoutOutput: string): ReadonlyArray<unknown> => {
+  return stdoutOutput
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .flatMap((line) => {
+      try {
+        const parsed: unknown = JSON.parse(line)
+        return isRateLimitedEventForAdminManualHealthRefresh(parsed) ? [parsed] : []
+      } catch {
+        return []
+      }
+    })
+}
+
+const assertAllRateLimitedRouteAuditEntriesAreSanitized = (
+  entries: ReadonlyArray<RateLimitedRouteAuditEntry>,
+): void => {
+  const normalizedEntries = entries.map((entry) => JSON.stringify(entry).toLowerCase())
+
+  for (const normalizedEntry of normalizedEntries) {
+    for (const forbiddenSubstring of FORBIDDEN_RATE_LIMITED_AUDIT_SUBSTRINGS) {
+      expect(normalizedEntry).not.toContain(forbiddenSubstring)
+    }
+  }
 }
 
 const isExpectedUnauthorizedRouteAuditEntry = (entry: UnauthorizedRouteAuditEntry): boolean => {
@@ -397,17 +523,36 @@ describe('admin refresh health API route', () => {
     mocks.withDatabaseClient.mockClear()
     mocks.createUnavailableSupplierConnector.mockClear()
     mocks.createCLIProxySidecarConnector.mockClear()
+    mocks.refreshHealthByAccountId.mockClear()
 
-    const fourthResponse = await POST(buildRequest())
-    const fourthBody = await fourthResponse.json()
+    const stdoutWrite = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
 
-    expect(fourthResponse.status).toBe(429)
-    expect(fourthBody).toEqual({ success: false, data: null, error: 'rate_limited' })
-    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
-    expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
-    expect(mocks.createUnavailableSupplierConnector).not.toHaveBeenCalled()
-    expect(mocks.createCLIProxySidecarConnector).not.toHaveBeenCalled()
-    expect(mocks.refreshHealthByAccountId).toHaveBeenCalledTimes(3)
+    try {
+      const fourthResponse = await POST(buildRequest())
+      const fourthBody = await fourthResponse.json()
+
+      expect(fourthResponse.status).toBe(429)
+      expect(fourthBody).toEqual({ success: false, data: null, error: 'rate_limited' })
+
+      const stdoutOutput = stdoutWrite.mock.calls
+        .map((callArgs) => callArgs.map((arg) => String(arg)).join(''))
+        .join('')
+
+      const rateLimitedRouteAuditEntries = collectRateLimitedRouteAuditEntries(stdoutOutput)
+      expect(rateLimitedRouteAuditEntries.length).toBeGreaterThan(0)
+
+      const safeRateLimitedRouteAuditEntries = rateLimitedRouteAuditEntries.filter(isRateLimitedRouteAuditEntry)
+      expect(safeRateLimitedRouteAuditEntries).toHaveLength(rateLimitedRouteAuditEntries.length)
+      assertAllRateLimitedRouteAuditEntriesAreSanitized(safeRateLimitedRouteAuditEntries)
+
+      expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+      expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
+      expect(mocks.createUnavailableSupplierConnector).not.toHaveBeenCalled()
+      expect(mocks.createCLIProxySidecarConnector).not.toHaveBeenCalled()
+      expect(mocks.refreshHealthByAccountId).not.toHaveBeenCalled()
+    } finally {
+      stdoutWrite.mockRestore()
+    }
   })
 
   test('returns safe success envelope when authorization and payload are valid', async () => {
