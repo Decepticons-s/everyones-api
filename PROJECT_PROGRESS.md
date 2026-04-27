@@ -1109,6 +1109,41 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
 
+### 28. Admin completion reconcile missing-token audit test
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Tests-only hardening。
+- 加强 `POST /api/admin/supplier-connector-sessions/reconcile-completion` integration test 对 missing `ADMIN_TRIGGER_TOKEN` denial path 的覆盖。
+- 锁住 unauthorized response、sanitized audit emission、no DB allocation、no connector allocation 和 no service call invariant。
+- 不改 production code、endpoint、route URL、auth model、rate-limit、audit implementation、service call、request/response schema、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 更新 `tests/integration/api-admin-reconcile-completion-route.test.ts`。
+- Missing `ADMIN_TRIGGER_TOKEN` test 现在捕获 stdout structured audit line，解析 route-scoped `admin_manual_completion_reconcile` unauthorized audit entry。
+- Audit JSON parsing 使用 `unknown` + local type guards，避免 direct cast 掩盖 shape mismatch。
+- Leak checks 只针对匹配到的 unauthorized route audit entry，使用 lowercase normalized serialization，覆盖 token/auth/header/body/session/ref/stack/cause 关键词。
+- Missing token denial path 断言不创建 DB pool/client、不创建 unavailable/CLIProxy connector、不调用 `reconcileConnectionCompletionBySessionId(...)`。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/api-admin-reconcile-completion-route.test.ts` 通过，9 tests。
+- `npm test` 通过，43 files / 334 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Planning 由 planner/code-architect subagents 完成；主窗口选择 tests-only completion reconcile missing-token audit/no-allocation parity slice。
+- Development 由 subagent 完成；主窗口仅做 manager/orchestrator 验收。
+- Initial TypeScript review 发现 MEDIUM：`JSON.parse(...) as ...` direct cast 绕过 parsed data narrowing。Dev 已改为 `unknown` + `isObjectRecord(...)` / `isUnauthorizedRouteAuditEntry(...)` type guards。
+- Code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Security review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

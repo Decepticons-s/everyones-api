@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
   reconcileConnectionCompletionBySessionId: vi.fn(),
   createDatabasePool: vi.fn(),
   withDatabaseClient: vi.fn(),
+  createUnavailableSupplierConnector: vi.fn(),
+  createCLIProxySidecarConnector: vi.fn(),
 }))
 
 vi.mock('@/config/env', () => ({
@@ -35,24 +37,57 @@ vi.mock('@/modules/suppliers/supplier-service', () => ({
 }))
 
 vi.mock('@/modules/connector/unavailable-supplier-connector', () => ({
-  createUnavailableSupplierConnector: vi.fn(() => Object.freeze({})),
+  createUnavailableSupplierConnector: mocks.createUnavailableSupplierConnector,
 }))
 
 vi.mock('@/modules/connector/cliproxy-sidecar-connector', () => ({
-  createCLIProxySidecarConnector: vi.fn(() => Object.freeze({})),
+  createCLIProxySidecarConnector: mocks.createCLIProxySidecarConnector,
 }))
 
 import { POST, resetAdminManualReconcileRateLimitStateForTests } from '../../app/api/admin/supplier-connector-sessions/reconcile-completion/route'
+
+const isObjectRecord = (value: unknown): value is Record<string, unknown> => {
+  return typeof value === 'object' && value !== null
+}
+
+const isUnauthorizedRouteAuditEntry = (
+  value: unknown,
+): value is Readonly<{
+  event: 'admin_manual_completion_reconcile'
+  metadata: Readonly<{
+    result: 'unauthorized'
+    errorCode: 'unauthorized'
+  }>
+}> => {
+  if (!isObjectRecord(value)) {
+    return false
+  }
+
+  if (value.event !== 'admin_manual_completion_reconcile') {
+    return false
+  }
+
+  if (!isObjectRecord(value.metadata)) {
+    return false
+  }
+
+  return value.metadata.result === 'unauthorized' && value.metadata.errorCode === 'unauthorized'
+}
 
 describe('admin reconcile completion API route', () => {
   beforeEach(() => {
     mocks.reconcileConnectionCompletionBySessionId.mockReset()
     mocks.createDatabasePool.mockReset()
     mocks.withDatabaseClient.mockReset()
+    mocks.createUnavailableSupplierConnector.mockReset()
+    mocks.createCLIProxySidecarConnector.mockReset()
 
     mocks.createDatabasePool.mockReturnValue({
       end: vi.fn(async () => undefined),
     })
+
+    mocks.createUnavailableSupplierConnector.mockReturnValue(Object.freeze({}))
+    mocks.createCLIProxySidecarConnector.mockReturnValue(Object.freeze({}))
 
     mocks.withDatabaseClient.mockImplementation(async (pool: unknown, callback: (client: unknown) => Promise<unknown>) => {
       void pool
@@ -90,9 +125,10 @@ describe('admin reconcile completion API route', () => {
     }
   })
 
-  test('returns unauthorized when ADMIN_TRIGGER_TOKEN is missing and does not allocate DB resources', async () => {
+  test('returns unauthorized when ADMIN_TRIGGER_TOKEN is missing, emits sanitized audit, and does not allocate resources', async () => {
     vi.stubEnv('ADMIN_TRIGGER_TOKEN', '')
 
+    const stdoutWrite = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
     const request = new NextRequest('http://localhost/api/admin/supplier-connector-sessions/reconcile-completion', {
       method: 'POST',
       headers: {
@@ -102,14 +138,53 @@ describe('admin reconcile completion API route', () => {
       body: JSON.stringify({ connectorSessionId: '40000000-0000-0000-0000-000000000001' }),
     })
 
-    const response = await POST(request)
-    const body = await response.json()
+    try {
+      const response = await POST(request)
+      const body = await response.json()
 
-    expect(response.status).toBe(401)
-    expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
-    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
-    expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
-    expect(mocks.reconcileConnectionCompletionBySessionId).not.toHaveBeenCalled()
+      expect(response.status).toBe(401)
+      expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
+
+      const stdoutOutput = stdoutWrite.mock.calls
+        .map((callArgs) => callArgs.map((arg) => String(arg)).join(''))
+        .join('')
+
+      const unauthorizedRouteAuditEntries = stdoutOutput
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0)
+        .flatMap((line) => {
+          try {
+            const parsed: unknown = JSON.parse(line)
+            return isUnauthorizedRouteAuditEntry(parsed) ? [parsed] : []
+          } catch {
+            return []
+          }
+        })
+
+      expect(unauthorizedRouteAuditEntries).toHaveLength(1)
+
+      const normalizedRouteAuditEntry = JSON.stringify(unauthorizedRouteAuditEntries[0]).toLowerCase()
+      expect(normalizedRouteAuditEntry).not.toContain('expected-token')
+      expect(normalizedRouteAuditEntry).not.toContain('authorization')
+      expect(normalizedRouteAuditEntry).not.toContain('bearer')
+      expect(normalizedRouteAuditEntry).not.toContain('token')
+      expect(normalizedRouteAuditEntry).not.toContain('connectorref')
+      expect(normalizedRouteAuditEntry).not.toContain('connectoraccountref')
+      expect(normalizedRouteAuditEntry).not.toContain('credential')
+      expect(normalizedRouteAuditEntry).not.toContain('stack')
+      expect(normalizedRouteAuditEntry).not.toContain('cause')
+      expect(normalizedRouteAuditEntry).not.toContain('requestbody')
+      expect(normalizedRouteAuditEntry).not.toContain('connectorsessionid')
+
+      expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+      expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
+      expect(mocks.createUnavailableSupplierConnector).not.toHaveBeenCalled()
+      expect(mocks.createCLIProxySidecarConnector).not.toHaveBeenCalled()
+      expect(mocks.reconcileConnectionCompletionBySessionId).not.toHaveBeenCalled()
+    } finally {
+      stdoutWrite.mockRestore()
+    }
   })
 
   test('returns rate_limited after repeated unauthorized requests and does not allocate DB resources', async () => {
