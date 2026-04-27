@@ -2,18 +2,17 @@ import { createHash } from 'node:crypto'
 import { NextResponse, type NextRequest } from 'next/server'
 
 import { loadConfig } from '@/config/env'
-import { type AdminManualAuditEvent, type AdminManualAuditFailureEvent } from '@/modules/admin/admin-manual-audit-event'
 import {
   executeAdminManualCompletionReconcile,
   preflightAdminManualCompletionReconcileRequest,
 } from '@/modules/admin/admin-manual-completion-reconcile-handler'
 import { createAdminManualInMemorySlidingWindowRateLimiter } from '@/modules/admin/admin-manual-in-memory-sliding-window-rate-limiter'
 import { createAdminManualReconcileRateLimiter } from '@/modules/admin/admin-manual-reconcile-rate-limiter'
+import { createAdminManualRouteAuditHooks } from '@/modules/admin/admin-manual-route-audit-log'
 import { parseAdminBearerAuthorization } from '@/modules/admin/admin-route-guard'
 import { createCLIProxySidecarConnector } from '@/modules/connector/cliproxy-sidecar-connector'
 import { createUnavailableSupplierConnector } from '@/modules/connector/unavailable-supplier-connector'
 import { createDatabasePool, withDatabaseClient } from '@/modules/database/postgres'
-import { createStructuredLog } from '@/modules/observability/logger'
 import { createSupplierRepository } from '@/modules/suppliers/supplier-repository'
 import { createSupplierService } from '@/modules/suppliers/supplier-service'
 
@@ -46,10 +45,7 @@ const adminManualReconcileAuthorizedRouteRateLimiter = createAdminManualInMemory
   maxEntries: RATE_LIMIT_MAX_ENTRIES,
 })
 
-const adminManualCompletionReconcileRouteAuditHooks = Object.freeze({
-  onAuditEvent: writeAdminManualCompletionReconcileAuditEvent,
-  onAuditFailure: writeAdminManualCompletionReconcileAuditFailure,
-})
+const adminManualCompletionReconcileRouteAuditHooks = createAdminManualRouteAuditHooks('targetConnectorSessionId')
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const preflight = await preflightAdminManualCompletionReconcileRequest(request, {
@@ -99,36 +95,6 @@ function createAuthorizedRouteRateLimitKey(request: NextRequest): string {
   return createHash('sha256')
     .update(parsedAuthorization.token)
     .digest('hex')
-}
-
-function writeAdminManualCompletionReconcileAuditEvent(event: AdminManualAuditEvent): void {
-  const level = event.result === 'failed' ? 'error' : event.result === 'succeeded' ? 'info' : 'warn'
-  process.stdout.write(
-    `${createStructuredLog({
-      level,
-      event: event.action,
-      metadata: {
-        result: event.result,
-        targetConnectorSessionId: event.targetConnectorSessionId,
-        errorCode: event.errorCode,
-      },
-    })}\n`,
-  )
-}
-
-function writeAdminManualCompletionReconcileAuditFailure(event: AdminManualAuditFailureEvent): void {
-  process.stdout.write(
-    `${createStructuredLog({
-      level: 'warn',
-      event: event.action,
-      metadata: {
-        failure: event.failure,
-        attemptedResult: event.attemptedResult,
-        targetConnectorSessionId: event.targetConnectorSessionId,
-        errorCode: event.errorCode,
-      },
-    })}\n`,
-  )
 }
 
 export function resetAdminManualReconcileRateLimitStateForTests(): void {

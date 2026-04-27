@@ -6,10 +6,10 @@ import {
   preflightAdminManualHealthRefreshRequest,
 } from '@/modules/admin/admin-manual-health-refresh-handler'
 import { createAdminManualHealthRefreshRateLimiter } from '@/modules/admin/admin-manual-health-refresh-rate-limiter'
+import { createAdminManualRouteAuditHooks } from '@/modules/admin/admin-manual-route-audit-log'
 import { createCLIProxySidecarConnector } from '@/modules/connector/cliproxy-sidecar-connector'
 import { createUnavailableSupplierConnector } from '@/modules/connector/unavailable-supplier-connector'
 import { createDatabasePool, withDatabaseClient } from '@/modules/database/postgres'
-import { createStructuredLog } from '@/modules/observability/logger'
 import { createSupplierRepository } from '@/modules/suppliers/supplier-repository'
 import { createSupplierService } from '@/modules/suppliers/supplier-service'
 
@@ -25,38 +25,13 @@ const adminManualHealthRefreshRateLimiter = createAdminManualHealthRefreshRateLi
   maxEntries: RATE_LIMIT_MAX_ENTRIES,
 })
 
+const adminManualHealthRefreshRouteAuditHooks = createAdminManualRouteAuditHooks('targetSupplierAccountId')
+
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const preflight = await preflightAdminManualHealthRefreshRequest(request, {
     adminTriggerToken: process.env.ADMIN_TRIGGER_TOKEN,
     shouldAllowManualHealthRefreshRequest: (rateLimitRequest) => adminManualHealthRefreshRateLimiter.shouldAllow(rateLimitRequest),
-    onAuditEvent: (event) => {
-      const level = event.result === 'failed' ? 'error' : event.result === 'succeeded' ? 'info' : 'warn'
-      process.stdout.write(
-        `${createStructuredLog({
-          level,
-          event: event.action,
-          metadata: {
-            result: event.result,
-            targetSupplierAccountId: event.targetSupplierAccountId,
-            errorCode: event.errorCode,
-          },
-        })}\n`,
-      )
-    },
-    onAuditFailure: (event) => {
-      process.stdout.write(
-        `${createStructuredLog({
-          level: 'warn',
-          event: event.action,
-          metadata: {
-            failure: event.failure,
-            attemptedResult: event.attemptedResult,
-            targetSupplierAccountId: event.targetSupplierAccountId,
-            errorCode: event.errorCode,
-          },
-        })}\n`,
-      )
-    },
+    ...adminManualHealthRefreshRouteAuditHooks,
   })
 
   if (!preflight.ok) {
@@ -79,34 +54,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
       return await executeAdminManualHealthRefresh(preflight.value, {
         refreshHealthByAccountId: supplierService.refreshHealthByAccountId,
-        onAuditEvent: (event) => {
-          const level = event.result === 'failed' ? 'error' : event.result === 'succeeded' ? 'info' : 'warn'
-          process.stdout.write(
-            `${createStructuredLog({
-              level,
-              event: event.action,
-              metadata: {
-                result: event.result,
-                targetSupplierAccountId: event.targetSupplierAccountId,
-                errorCode: event.errorCode,
-              },
-            })}\n`,
-          )
-        },
-        onAuditFailure: (event) => {
-          process.stdout.write(
-            `${createStructuredLog({
-              level: 'warn',
-              event: event.action,
-              metadata: {
-                failure: event.failure,
-                attemptedResult: event.attemptedResult,
-                targetSupplierAccountId: event.targetSupplierAccountId,
-                errorCode: event.errorCode,
-              },
-            })}\n`,
-          )
-        },
+        ...adminManualHealthRefreshRouteAuditHooks,
       })
     })
   } finally {

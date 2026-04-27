@@ -967,13 +967,49 @@ Review/debug 结论：
 - Security review 通过，无 CRITICAL/HIGH/MEDIUM，确认未改变 auth/denial/preflight-execute ordering。
 - TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 24. Shared admin manual route audit log helper
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Behavior-preserving refactor plus direct tests。
+- 抽取 manual completion reconcile / health refresh admin routes 重复的 structured audit stdout hook construction。
+- 新增 shared helper 直接单元测试，覆盖 audit result log level mapping、route-specific target metadata allowlist 和 audit failure metadata。
+- 不改 endpoint、route URL、auth model、rate-limit、request/response schema、audit event semantics、service call、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 新增 `src/modules/admin/admin-manual-route-audit-log.ts`。
+- 导出 `getAdminManualAuditLogLevel(...)`、`createAdminManualRouteAuditHooks(...)` 和 required-callback `AdminManualRouteAuditHooks` 类型。
+- `POST /api/admin/supplier-connector-sessions/reconcile-completion` 改用 `createAdminManualRouteAuditHooks('targetConnectorSessionId')`。
+- `POST /api/admin/supplier-accounts/refresh-health` 改用 `createAdminManualRouteAuditHooks('targetSupplierAccountId')`。
+- 新增 `tests/unit/admin-manual-route-audit-log.test.ts`，并在 review 后改为断言 unrelated target metadata key 不存在。
+
+验证：
+
+- RED：`npm test -- tests/unit/admin-manual-route-audit-log.test.ts` 先因 shared module 不存在失败。
+- Targeted tests：`npm test -- tests/unit/admin-manual-route-audit-log.test.ts tests/integration/api-admin-reconcile-completion-route.test.ts tests/integration/api-admin-refresh-health-route.test.ts` 通过，19 tests。
+- `npm test` 通过，42 files / 325 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Initial code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Initial security review 通过，无 CRITICAL/HIGH/MEDIUM，确认 auth/preflight ordering、denial path DB/connector allocation 和 audit log leak surface 未回退。
+- Initial TypeScript review 发现 2 个 MEDIUM：helper return type 未表达 required callbacks、tests 只按 UUID value 断言 unrelated target 未泄露。Dev 已修复为 `AdminManualRouteAuditHooks` required callbacks，并改成 metadata key-level assertions。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 确认 previous MEDIUM resolved，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
 
 建议优先级：
 
-1. 后续可继续做 admin manual trigger shared utilities consolidation，但需小心保持 endpoint 行为不变。
+1. 可继续做 admin manual trigger shared utilities consolidation，但需保持 endpoint 行为不变。
 2. 如果继续做其它 admin operation endpoint，需要先明确批准 scope。
 3. 暂不建议直接做 streaming；先补 supplier account 运维闭环和安全触发入口。
 
