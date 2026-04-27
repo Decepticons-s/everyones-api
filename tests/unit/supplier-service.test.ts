@@ -801,6 +801,85 @@ describe('supplier service', () => {
     expect(failedSessionId).toBeNull()
   })
 
+  test('session-id reconcile maps exact equivalent unknown completion outcome to completion_unknown', async () => {
+    let failedSessionId: string | null = null
+    let unknownSessionId: string | null = null
+    const service = createSupplierService({
+      repository: createRepository({
+        markConnectorSessionCompletionUnknown: async (connectorSessionId) => {
+          unknownSessionId = connectorSessionId
+        },
+        failConnectorSession: async (connectorSessionId) => {
+          failedSessionId = connectorSessionId
+        },
+      }),
+      connector: createConnector({
+        completeConnection: async () => {
+          throw new Error('supplier_connector_completion_unknown')
+        },
+      }),
+    })
+
+    await expect(service.reconcileConnectionCompletionBySessionId({ connectorSessionId: '40000000-0000-0000-0000-000000000001' })).rejects.toThrow(
+      'supplier_connector_operation_failed',
+    )
+    expect(unknownSessionId).toBe('40000000-0000-0000-0000-000000000001')
+    expect(failedSessionId).toBeNull()
+  })
+
+  test('session-id reconcile does not map token-containing extended error text to completion_unknown', async () => {
+    let failedSessionId: string | null = null
+    let unknownSessionId: string | null = null
+    const privateConnectorSessionRef = 'private-connector-session-ref-equivalent-unknown'
+    const privateReservationToken = 'private-reservation-token-equivalent-unknown'
+    const service = createSupplierService({
+      repository: createRepository({
+        reserveUnknownConnectorSessionById: async () =>
+          Object.freeze({
+            id: '40000000-0000-0000-0000-000000000001',
+            supplierUserId: 'supplier-user-1',
+            provider: 'openai' as const,
+            connectorType: 'mock' as const,
+            connectorSessionRef: privateConnectorSessionRef,
+            authorizationUrl: 'http://localhost:3010/mock/cliproxy/connect/openai',
+            status: 'completing' as const,
+            expiresAt: '2099-01-01T00:00:00.000Z',
+            createdAt: '2026-04-25T00:00:00.000Z',
+            updatedAt: '2026-04-25T00:00:00.000Z',
+            completionReservationToken: privateReservationToken,
+            completionReservedUntil: null,
+            completedAt: null,
+          }),
+        markConnectorSessionCompletionUnknown: async (connectorSessionId) => {
+          unknownSessionId = connectorSessionId
+        },
+        failConnectorSession: async (connectorSessionId) => {
+          failedSessionId = connectorSessionId
+        },
+      }),
+      connector: createConnector({
+        completeConnection: async () => {
+          throw new Error(
+            `supplier_connector_completion_unknown connectorSessionRef=${privateConnectorSessionRef} completionReservationToken=${privateReservationToken}`,
+          )
+        },
+      }),
+    })
+
+    const rejection = await service
+      .reconcileConnectionCompletionBySessionId({ connectorSessionId: '40000000-0000-0000-0000-000000000001' })
+      .then(() => null)
+      .catch((error: unknown) => error)
+
+    expect(rejection).not.toBeNull()
+    expect(rejection).toMatchObject({ message: 'supplier_connector_operation_failed' })
+    expect(failedSessionId).toBe('40000000-0000-0000-0000-000000000001')
+    expect(unknownSessionId).toBeNull()
+
+    const serialized = serializeRejectionForRedactionAssertions(rejection)
+    expect(serialized).not.toMatch(/connectorSessionRef|completionReservationToken|private-connector-session-ref-equivalent-unknown|private-reservation-token-equivalent-unknown/)
+  })
+
   test('preserves connector completion error when session cleanup fails', async () => {
     const service = createSupplierService({
       repository: createRepository({

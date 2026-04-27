@@ -3991,8 +3991,48 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 122. Supplier reconcile exact completion_unknown mapping
+
+本轮 scope：
+
+- 文件：`src/modules/suppliers/supplier-service.ts`
+- 文件：`tests/unit/supplier-service.test.ts`
+- 目标：让 `reconcileConnectionCompletionBySessionId(...)` 对 trusted exact equivalent completion_unknown outcomes 保持 completion_unknown，同时避免 substring-based 误分类 definitive failures。
+
+完成回报：
+
+- `completeReservedConnection(...)` 现在通过 `isConnectorCompletionUnknownOutcome(...)` 统一识别 `ConnectorCompletionUnknownError` 与 exact message `supplier_connector_completion_unknown`。
+- 新增 tests 验证 exact equivalent unknown outcome 会进入 `markConnectorSessionCompletionUnknown(...)`，而包含该 token 且带 internal refs 的 extended error text 会走 definitive failure path。
+- Negative test 同时验证 rejection serialization 不泄漏 connector session ref 或 reservation token。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/connector-safety.test.ts tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/supplier-service.test.ts` 通过，3 files / 186 tests。
+- `npm test` 通过，47 files / 514 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：exact equivalent unknown completion outcome 初次未进入 completion_unknown mapping。
+- Security review 初次发现 substring fallback 过宽；已收紧为 exact message equality 并增加 negative extended-message test。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续串行提交本轮已验证 slice：supplier reconcile completion_unknown exact-equivalent mapping。
+选择下一个 supplier/account operations slice。
+
+建议优先级：
+
+1. 继续按 manager-only 流程选择下一个最小 supplier connector / supplier account operations 小切片；如可安全并行，优先 parallel dev fan-out。
+2. 优先 security/consistency、adapter parity/test coverage、API contract/docs alignment；如果涉及 public/admin endpoint 权限边界或 schema/data migration，需要先暂停确认。
+3. 暂不建议直接做 streaming runtime；先补 supplier account 运维闭环和安全触发入口。
+
+Deferred risks：
+
+- Admin manual trigger rate limiter 当前为 in-memory per-process，不是 distributed limiter；多实例部署或严格全局限流需要 Redis/shared limiter 或 gateway-level control。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。

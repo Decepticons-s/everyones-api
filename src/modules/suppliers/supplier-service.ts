@@ -170,7 +170,7 @@ async function completeReservedConnection(
   try {
     result = await connector.completeConnection(request)
   } catch (error) {
-    if (error instanceof ConnectorCompletionUnknownError) {
+    if (isConnectorCompletionUnknownOutcome(error)) {
       return await markConnectorSessionCompletionUnknown(repository, session.id, completionReservationToken, toSafeConnectorError(error))
     }
 
@@ -328,6 +328,18 @@ function requireCompletionReservationToken(completionReservationToken: string | 
   }
 
   return completionReservationToken
+}
+
+function isConnectorCompletionUnknownOutcome(error: unknown): boolean {
+  if (error instanceof ConnectorCompletionUnknownError) {
+    return true
+  }
+
+  if (error instanceof Error) {
+    return error.message === 'supplier_connector_completion_unknown'
+  }
+
+  return false
 }
 
 function transitionTargets(...targets: readonly SupplierAccountStatus[]): readonly SupplierAccountStatus[] {
