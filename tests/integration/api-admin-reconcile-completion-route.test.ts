@@ -598,6 +598,8 @@ describe('admin reconcile completion API route', () => {
     expect(fourthBody).toEqual({ success: false, data: null, error: 'rate_limited' })
     expect(mocks.createDatabasePool).not.toHaveBeenCalled()
     expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
+    expect(mocks.createUnavailableSupplierConnector).not.toHaveBeenCalled()
+    expect(mocks.createCLIProxySidecarConnector).not.toHaveBeenCalled()
     expect(mocks.reconcileConnectionCompletionBySessionId).not.toHaveBeenCalled()
   })
 

@@ -1651,6 +1651,39 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 43. Admin reconcile rate-limit connector short-circuit test
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Tests-only hardening。
+- 加强 `POST /api/admin/supplier-connector-sessions/reconcile-completion` unauthorized rate-limit path 的 short-circuit resource invariant 覆盖。
+- 保持现有 endpoint behavior、response contract 和 runtime code 不变。
+- 不改 production code、endpoint、route URL、auth model、rate-limit thresholds/keys/semantics、audit implementation、service call、request/response schema、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 更新 `tests/integration/api-admin-reconcile-completion-route.test.ts`。
+- Existing unauthorized repeated-request rate-limit test 现在额外断言不会创建 unavailable supplier connector。
+- 同一 test 额外断言不会创建 CLIProxy sidecar connector。
+- 保留既有 no DB pool/client allocation 和 no service-call assertions。
+- 本切片未修改 runtime code。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/api-admin-reconcile-completion-route.test.ts` 通过，11 tests。
+- `npm test` 通过，45 files / 352 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，结果为 GREEN-on-current-runtime，无需生产代码变更。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
