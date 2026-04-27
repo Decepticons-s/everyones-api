@@ -2375,6 +2375,38 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 66. CLIProxy refreshHealth supportedModels immutability coverage
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- CLIProxy sidecar connector tests-only refresh health response copy/default immutability coverage。
+- 覆盖 `refreshHealth(...)` 在 sidecar response 省略 `supportedModels` 时返回 frozen empty array，以及 sidecar 返回 array 时 connector copy/freeze 后不受原 fixture 后续 mutation 影响。
+- 保持 runtime source behavior、connector public API、endpoint behavior、endpoint permission boundary、schema/data migration、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `tests/unit/cliproxy-sidecar-connector.test.ts`。
+- 新增 omitted `supportedModels` default frozen `[]` coverage。
+- 新增 source response fixture mutation 后 result `supportedModels` 不变的 copy/freeze coverage。
+- Review 曾指出初版 `JSON.parse` global spy cleanup 不是 exception-safe；已由 subagent 改为 `try/finally` restore。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/mock-supplier-connector.test.ts tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/supplier-service.test.ts` 通过，99 tests。
+- `npm test` 通过，46 files / 394 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，主窗口统一验收。
+- RED before GREEN 未观察到：新增测试首次运行即通过，说明现有行为已满足约束。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

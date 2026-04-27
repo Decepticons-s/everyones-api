@@ -129,6 +129,70 @@ describe('CLIProxy sidecar connector', () => {
     )
   })
 
+  test('defaults refresh health supportedModels to a frozen empty array when omitted', async () => {
+    const fetchMock = vi.fn(async () =>
+      createJsonResponse({
+        status: 'checked',
+        healthState: 'healthy',
+        checkedAt: '2026-04-25T00:01:00.000Z',
+        lastTokenRefreshAt: null,
+        cooldownUntil: null,
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
+
+    const result = await connector.refreshHealth({ supplierAccountId: 'supplier-account-1', connectorAccountRef: 'connector-account-1', provider: 'openai' })
+
+    expect(result.status).toBe('checked')
+    if (result.status !== 'checked') {
+      throw new Error('Expected checked refresh health result')
+    }
+
+    expect(result.supportedModels).toEqual([])
+    expect(Object.isFrozen(result.supportedModels)).toBe(true)
+  })
+
+  test('copies and freezes refresh health supportedModels so later fixture mutation cannot affect result', async () => {
+    const supportedModelsFixture = ['gpt-5.5']
+    const parsedRefreshHealthBody = Object.freeze({
+      status: 'checked',
+      healthState: 'healthy',
+      supportedModels: supportedModelsFixture,
+      checkedAt: '2026-04-25T00:01:00.000Z',
+      lastTokenRefreshAt: null,
+      cooldownUntil: null,
+    })
+
+    const parseSpy = vi.spyOn(JSON, 'parse').mockImplementationOnce(() => parsedRefreshHealthBody)
+    const fetchMock = vi.fn(async () =>
+      createTextResponse({
+        status: 200,
+        body: '{"status":"checked"}',
+        headers: { 'content-type': 'application/json' },
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
+
+    try {
+      const result = await connector.refreshHealth({ supplierAccountId: 'supplier-account-1', connectorAccountRef: 'connector-account-1', provider: 'openai' })
+
+      expect(result.status).toBe('checked')
+      if (result.status !== 'checked') {
+        throw new Error('Expected checked refresh health result')
+      }
+
+      expect(result.supportedModels).toEqual(['gpt-5.5'])
+      expect(result.supportedModels).not.toBe(supportedModelsFixture)
+      expect(Object.isFrozen(result.supportedModels)).toBe(true)
+
+      supportedModelsFixture.push('gpt-4.1')
+      expect(supportedModelsFixture).toEqual(['gpt-5.5', 'gpt-4.1'])
+      expect(result.supportedModels).toEqual(['gpt-5.5'])
+    } finally {
+      parseSpy.mockRestore()
+    }
+  })
+
   test('scrubs secret-looking key-value pairs from refresh health safeMessage values', async () => {
     const fetchMock = vi.fn(async () =>
       createJsonResponse({
