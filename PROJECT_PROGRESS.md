@@ -660,7 +660,7 @@ Review/debug 结论：
 
 ### 15. Admin manual in-memory sliding-window limiter consolidation
 
-状态：review 通过，待提交
+状态：已提交，commit `4bf27f5 refactor: share admin sliding window limiter`
 
 批准 scope：
 
