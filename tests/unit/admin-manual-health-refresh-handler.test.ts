@@ -457,6 +457,46 @@ describe('admin manual health refresh handler', () => {
     expect(serializedSignal).not.toContain('encryptedCredentialRef')
   })
 
+  test('maps nested supplier cleanup operation failures to generic 502 envelope without leaking internals', async () => {
+    const refreshHealthByAccountId = vi.fn().mockRejectedValue(
+      new Error('top-level sidecar payload with token=synthetic-health-cleanup-token', {
+        cause: new AggregateError([
+          new Error('connectorSessionRef=sensitive-session-ref'),
+          new Error('supplier_cleanup_operation_failed', {
+            cause: new AggregateError([
+              new Error('encryptedCredentialRef=sensitive-credential-ref'),
+              new Error('nested cleanup stage failed with bearer=synthetic-health-nested-token'),
+            ]),
+          }),
+        ]),
+      }),
+    )
+    const handler = createAdminManualHealthRefreshHandler({
+      adminTriggerToken: 'expected-token',
+      refreshHealthByAccountId,
+    })
+
+    const response = await handler(createRequest(JSON.stringify({ supplierAccountId: '40000000-0000-0000-0000-000000000001' }), 'Bearer expected-token'))
+    const body = await response.json()
+
+    expect(response.status).toBe(502)
+    expect(body).toEqual({ success: false, data: null, error: 'supplier_connector_operation_failed' })
+
+    const serialized = JSON.stringify(body)
+    expect(serialized).not.toContain('supplier_cleanup_operation_failed')
+    expect(serialized).not.toContain('synthetic-health-cleanup-token')
+    expect(serialized).not.toContain('synthetic-health-nested-token')
+    expect(serialized).not.toContain('sensitive-session-ref')
+    expect(serialized).not.toContain('sensitive-credential-ref')
+    expect(serialized).not.toContain('connectorSessionRef')
+    expect(serialized).not.toContain('encryptedCredentialRef')
+    expect(serialized).not.toContain('sidecar')
+    expect(serialized).not.toContain('token')
+    expect(serialized).not.toContain('ref')
+    expect(serialized).not.toContain('stack')
+    expect(serialized).not.toContain('cause')
+  })
+
   test('redacts unexpected supplier service errors to supplier_connector_operation_failed', async () => {
     const refreshHealthByAccountId = vi.fn().mockRejectedValue(new Error('raw sidecar bearer token leaked'))
     const handler = createAdminManualHealthRefreshHandler({

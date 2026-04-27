@@ -3398,6 +3398,36 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 102. Admin manual handler cleanup-operation safe 502 parity
+
+本轮 scope：
+
+- 文件：`tests/unit/admin-manual-health-refresh-handler.test.ts`
+- 文件：`tests/unit/admin-manual-completion-reconcile-handler.test.ts`
+- 目标：在 handler 层补齐 nested `supplier_cleanup_operation_failed` 的 safe generic 502 envelope 回归覆盖。
+
+完成回报：
+
+- Health refresh handler 新增 nested cleanup failure 覆盖：从 cause + aggregate tree 中识别 cleanup failure，并返回 `502` 与 `{ success: false, data: null, error: 'supplier_connector_operation_failed' }`。
+- Completion reconcile handler 新增同等 nested cleanup failure 覆盖，确认 completion operation 也保持 generic connector failure contract。
+- 两个 handler 测试均断言 serialized response 不泄露 cleanup/internal sidecar/token/ref/credential/stack/cause details。
+- Runtime 无需修改：现有 handler + mapping behavior 已满足新增 regression guards。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/api-admin-refresh-health-route.test.ts tests/unit/admin-manual-health-refresh-handler.test.ts tests/unit/admin-manual-completion-reconcile-handler.test.ts tests/unit/admin-manual-service-error-mapping.test.ts` 通过，4 files / 66 tests。
+- `npm test` 通过，47 files / 456 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 未观察到：现有 runtime 已满足 nested cleanup failure safe 502 contract；新增测试作为 regression guard。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

@@ -439,6 +439,46 @@ describe('admin manual completion reconcile handler', () => {
     expect(serializedSignal).not.toContain('encryptedCredentialRef')
   })
 
+  test('maps nested supplier cleanup operation failures to generic 502 envelope without leaking internals', async () => {
+    const reconcileConnectionCompletionBySessionId = vi.fn().mockRejectedValue(
+      new Error('top-level sidecar payload with token=synthetic-completion-cleanup-token', {
+        cause: new AggregateError([
+          new Error('connectorAccountRef=sensitive-account-ref'),
+          new Error('supplier_cleanup_operation_failed', {
+            cause: new AggregateError([
+              new Error('encryptedCredentialRef=sensitive-credential-ref'),
+              new Error('nested cleanup stage failed with bearer=synthetic-completion-nested-token'),
+            ]),
+          }),
+        ]),
+      }),
+    )
+    const handler = createAdminManualCompletionReconcileHandler({
+      adminTriggerToken: 'expected-token',
+      reconcileConnectionCompletionBySessionId,
+    })
+
+    const response = await handler(createRequest(JSON.stringify({ connectorSessionId: '40000000-0000-0000-0000-000000000001' }), 'Bearer expected-token'))
+    const body = await response.json()
+
+    expect(response.status).toBe(502)
+    expect(body).toEqual({ success: false, data: null, error: 'supplier_connector_operation_failed' })
+
+    const serialized = JSON.stringify(body)
+    expect(serialized).not.toContain('supplier_cleanup_operation_failed')
+    expect(serialized).not.toContain('synthetic-completion-cleanup-token')
+    expect(serialized).not.toContain('synthetic-completion-nested-token')
+    expect(serialized).not.toContain('sensitive-account-ref')
+    expect(serialized).not.toContain('sensitive-credential-ref')
+    expect(serialized).not.toContain('connectorAccountRef')
+    expect(serialized).not.toContain('encryptedCredentialRef')
+    expect(serialized).not.toContain('sidecar')
+    expect(serialized).not.toContain('token')
+    expect(serialized).not.toContain('ref')
+    expect(serialized).not.toContain('stack')
+    expect(serialized).not.toContain('cause')
+  })
+
   test('redacts unexpected supplier service errors to supplier_connector_operation_failed', async () => {
     const reconcileConnectionCompletionBySessionId = vi.fn().mockRejectedValue(new Error('raw sidecar bearer token leaked'))
     const handler = createAdminManualCompletionReconcileHandler({
