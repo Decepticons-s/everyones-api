@@ -1431,6 +1431,44 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 37. Admin health refresh service-failure audit schema test
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Tests-only hardening。
+- 对齐 `POST /api/admin/supplier-accounts/refresh-health` unexpected service failure path 与 completion reconcile route 的 safe failure envelope、audit schema、sanitization 和 resource cleanup 覆盖。
+- 保持现有 endpoint behavior、response contract 和 runtime code 不变。
+- 不改 production code、endpoint、route URL、auth model、rate-limit thresholds/keys/semantics、audit implementation、service call、request/response schema、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 更新 `tests/integration/api-admin-refresh-health-route.test.ts`。
+- 新增 service failure test，模拟 `refreshHealthByAccountId(...)` reject structured non-Error object，包含 message、stack、cause、headers、requestBody、sessionToken 等嵌套敏感诱饵。
+- 断言 route 返回 safe `502` envelope：`{ success: false, data: null, error: 'supplier_connector_operation_failed' }`，且 response body 不包含敏感诱饵或 admin bearer token。
+- 捕获当前请求 stdout，要求 matching `admin_manual_health_refresh` `failed` audit entries 存在，entry 和 metadata 都通过 strict exact-key allowlist，`level: error`，`timestamp` string，`errorCode: supplier_connector_operation_failed`，可选 `targetSupplierAccountId` 必须是 canonical UUID-like。
+- 对 matching audit entries 和 full captured stdout 都执行 forbidden substring / exact sensitive value 检查，避免非 matching log line 泄漏被忽略。
+- 断言 failure path 只调用一次 `refreshHealthByAccountId(...)`，且参数只包含 internal `supplierAccountId`。
+- 断言 route failure path 创建一次 DB pool/client 和 unavailable connector、不创建 CLIProxy connector，并调用 `pool.end()` 一次释放资源。
+- 本切片未修改 runtime code。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/api-admin-refresh-health-route.test.ts` 通过，8 tests。
+- `npm test` 通过，43 files / 337 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Planning 由 planner/code-architect subagents 完成；主窗口选择 tests-only health refresh service-failure audit parity slice。
+- Development 和 review-finding fixes 由 subagents 完成；主窗口仅做 manager/orchestrator 验收。
+- Initial security/code/TypeScript reviews 发现 MEDIUM：flat Error bait 缺少 structured leak vectors、audit result 同时接受 `failed`/`failure` 过宽、failure path cleanup 未断言。已改为 structured non-Error bait、canonical `failed` only，并补 `pool.end()` assertion。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

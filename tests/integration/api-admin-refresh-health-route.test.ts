@@ -185,6 +185,62 @@ const FORBIDDEN_INVALID_REQUEST_AUDIT_SUBSTRINGS = [
 
 const FORBIDDEN_INVALID_REQUEST_AUDIT_EXACT_VALUES = ['sensitive-ref', 'sensitive-credential', 'expected-token'] as const
 
+const EXPECTED_SERVICE_FAILURE_AUDIT_EVENT = 'admin_manual_health_refresh' as const
+const EXPECTED_SERVICE_FAILURE_ERROR_CODE = 'supplier_connector_operation_failed' as const
+
+type ServiceFailureRouteAuditMetadata = Readonly<{
+  result: 'failed'
+  errorCode: typeof EXPECTED_SERVICE_FAILURE_ERROR_CODE
+  targetSupplierAccountId?: string
+}>
+
+type ServiceFailureRouteAuditEntry = Readonly<{
+  level: 'error'
+  event: typeof EXPECTED_SERVICE_FAILURE_AUDIT_EVENT
+  metadata: ServiceFailureRouteAuditMetadata
+  timestamp: string
+}>
+
+const FORBIDDEN_SERVICE_FAILURE_AUDIT_SUBSTRINGS = [
+  'auth',
+  'authorization',
+  'bearer',
+  'token',
+  'apikey',
+  'api-key',
+  'api_key',
+  'secret',
+  'password',
+  'sessiontoken',
+  'session-token',
+  'session_token',
+  'set-cookie',
+  'setcookie',
+  'connectorref',
+  'connectoraccountref',
+  'credential',
+  'stack',
+  'cause',
+  'requestbody',
+] as const
+
+const FORBIDDEN_SERVICE_FAILURE_AUDIT_EXACT_VALUES = [
+  'sensitive-auth-bait',
+  'sensitive-bearer-token-bait',
+  'sensitive-api-key-bait',
+  'sensitive-secret-bait',
+  'sensitive-password-bait',
+  'sensitive-session-token-bait',
+  'sensitive-set-cookie-bait',
+  'sensitive-connector-ref-bait',
+  'sensitive-connector-account-ref-bait',
+  'sensitive-credential-bait',
+  'sensitive-stack-bait',
+  'sensitive-cause-bait',
+  'sensitive-request-body-bait',
+  'expected-token',
+] as const
+
 const REQUIRED_ROUTE_AUDIT_ENTRY_KEYS = ['level', 'event', 'metadata', 'timestamp'] as const
 const REQUIRED_ERROR_METADATA_KEYS = ['result', 'errorCode'] as const
 const REQUIRED_TARGET_SUPPLIER_ACCOUNT_METADATA_KEYS = ['result', 'targetSupplierAccountId', 'errorCode'] as const
@@ -298,6 +354,40 @@ const isExpectedUnauthorizedRouteAuditEntry = (entry: UnauthorizedRouteAuditEntr
     entry.metadata.result === EXPECTED_UNAUTHORIZED_ROUTE_AUDIT_ENTRY.metadata.result &&
     entry.metadata.errorCode === EXPECTED_UNAUTHORIZED_ROUTE_AUDIT_ENTRY.metadata.errorCode
   )
+}
+
+const isServiceFailureRouteAuditEntry = (value: unknown): value is ServiceFailureRouteAuditEntry => {
+  if (!isAuditObjectRecord(value) || !hasExactKeys(value, REQUIRED_ROUTE_AUDIT_ENTRY_KEYS)) {
+    return false
+  }
+
+  if (value.level !== 'error' || value.event !== EXPECTED_SERVICE_FAILURE_AUDIT_EVENT || typeof value.timestamp !== 'string') {
+    return false
+  }
+
+  if (!isAuditObjectRecord(value.metadata)) {
+    return false
+  }
+
+  const hasOnlyErrorMetadataKeys = hasExactKeys(value.metadata, REQUIRED_ERROR_METADATA_KEYS)
+  const hasOnlyTargetSupplierAccountMetadataKeys = hasExactKeys(value.metadata, REQUIRED_TARGET_SUPPLIER_ACCOUNT_METADATA_KEYS)
+
+  if (!hasOnlyErrorMetadataKeys && !hasOnlyTargetSupplierAccountMetadataKeys) {
+    return false
+  }
+
+  const hasKnownResult = value.metadata.result === 'failed'
+  const hasKnownErrorCode = value.metadata.errorCode === EXPECTED_SERVICE_FAILURE_ERROR_CODE
+
+  if (!hasKnownResult || !hasKnownErrorCode) {
+    return false
+  }
+
+  if (hasOnlyTargetSupplierAccountMetadataKeys) {
+    return isCanonicalUuidLikeString(value.metadata.targetSupplierAccountId)
+  }
+
+  return true
 }
 
 describe('admin refresh health API route', () => {
@@ -602,6 +692,115 @@ describe('admin refresh health API route', () => {
       expect(mocks.createUnavailableSupplierConnector).not.toHaveBeenCalled()
       expect(mocks.createCLIProxySidecarConnector).not.toHaveBeenCalled()
       expect(mocks.refreshHealthByAccountId).not.toHaveBeenCalled()
+    } finally {
+      stdoutWrite.mockRestore()
+    }
+  })
+
+  test('returns safe failure envelope for unexpected refresh service errors and emits sanitized failure audit schema', async () => {
+    mocks.refreshHealthByAccountId.mockRejectedValue({
+      message: [
+        'sensitive-auth-bait',
+        'sensitive-bearer-token-bait',
+        'sensitive-api-key-bait',
+        'sensitive-secret-bait',
+        'sensitive-password-bait',
+        'sensitive-session-token-bait',
+        'sensitive-set-cookie-bait',
+        'sensitive-connector-ref-bait',
+        'sensitive-connector-account-ref-bait',
+        'sensitive-credential-bait',
+        'sensitive-stack-bait',
+        'sensitive-cause-bait',
+        'sensitive-request-body-bait',
+      ].join(' '),
+      stack: 'sensitive-stack-bait',
+      cause: {
+        token: 'sensitive-bearer-token-bait',
+        headers: {
+          authorization: 'Bearer expected-token',
+          'set-cookie': 'sensitive-set-cookie-bait',
+        },
+      },
+      requestBody: {
+        apiKey: 'sensitive-api-key-bait',
+        secret: 'sensitive-secret-bait',
+        password: 'sensitive-password-bait',
+        connectorRef: 'sensitive-connector-ref-bait',
+        connectorAccountRef: 'sensitive-connector-account-ref-bait',
+        credential: 'sensitive-credential-bait',
+      },
+      sessionToken: 'sensitive-session-token-bait',
+    })
+
+    const poolEnd = vi.fn(async () => undefined)
+    mocks.createDatabasePool.mockReturnValueOnce({ end: poolEnd })
+
+    const stdoutWrite = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+    const request = new NextRequest('http://localhost/api/admin/supplier-accounts/refresh-health', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer expected-token',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ supplierAccountId: '40000000-0000-0000-0000-000000000001' }),
+    })
+
+    try {
+      const response = await POST(request)
+      const body = await response.json()
+
+      expect(response.status).toBe(502)
+      expect(body).toEqual({ success: false, data: null, error: 'supplier_connector_operation_failed' })
+      const serializedBody = JSON.stringify(body)
+      expect(serializedBody).not.toContain('sensitive-auth-bait')
+      expect(serializedBody).not.toContain('sensitive-bearer-token-bait')
+      expect(serializedBody).not.toContain('sensitive-api-key-bait')
+      expect(serializedBody).not.toContain('sensitive-secret-bait')
+      expect(serializedBody).not.toContain('sensitive-password-bait')
+      expect(serializedBody).not.toContain('sensitive-session-token-bait')
+      expect(serializedBody).not.toContain('sensitive-set-cookie-bait')
+      expect(serializedBody).not.toContain('sensitive-connector-ref-bait')
+      expect(serializedBody).not.toContain('sensitive-connector-account-ref-bait')
+      expect(serializedBody).not.toContain('sensitive-credential-bait')
+      expect(serializedBody).not.toContain('sensitive-stack-bait')
+      expect(serializedBody).not.toContain('sensitive-cause-bait')
+      expect(serializedBody).not.toContain('sensitive-request-body-bait')
+      expect(serializedBody).not.toContain('expected-token')
+
+      const stdoutOutput = stdoutWrite.mock.calls
+        .map((callArgs) => callArgs.map((arg) => String(arg)).join(''))
+        .join('')
+
+      const serviceFailureRouteAuditEntries = collectAuditEntriesByEventAndResult(
+        stdoutOutput,
+        EXPECTED_SERVICE_FAILURE_AUDIT_EVENT,
+        'failed',
+      )
+
+      expect(serviceFailureRouteAuditEntries.length).toBeGreaterThan(0)
+
+      const safeServiceFailureRouteAuditEntries = serviceFailureRouteAuditEntries.filter(isServiceFailureRouteAuditEntry)
+      expect(safeServiceFailureRouteAuditEntries).toHaveLength(serviceFailureRouteAuditEntries.length)
+      assertEntriesDoNotContainSubstrings(safeServiceFailureRouteAuditEntries, FORBIDDEN_SERVICE_FAILURE_AUDIT_SUBSTRINGS)
+      assertEntriesDoNotContainExactValues(safeServiceFailureRouteAuditEntries, FORBIDDEN_SERVICE_FAILURE_AUDIT_EXACT_VALUES)
+
+      for (const exactValue of FORBIDDEN_SERVICE_FAILURE_AUDIT_EXACT_VALUES) {
+        expect(stdoutOutput).not.toContain(exactValue)
+      }
+
+      const lowerCasedStdoutOutput = stdoutOutput.toLowerCase()
+      for (const forbiddenSubstring of FORBIDDEN_SERVICE_FAILURE_AUDIT_SUBSTRINGS) {
+        expect(lowerCasedStdoutOutput).not.toContain(forbiddenSubstring)
+      }
+
+      expect(mocks.refreshHealthByAccountId).toHaveBeenCalledTimes(1)
+      expect(mocks.refreshHealthByAccountId).toHaveBeenCalledWith({ supplierAccountId: '40000000-0000-0000-0000-000000000001' })
+      expect(mocks.createDatabasePool).toHaveBeenCalledTimes(1)
+      expect(mocks.withDatabaseClient).toHaveBeenCalledTimes(1)
+      expect(mocks.createUnavailableSupplierConnector).toHaveBeenCalledTimes(1)
+      expect(mocks.createCLIProxySidecarConnector).not.toHaveBeenCalled()
+      expect(poolEnd).toHaveBeenCalledTimes(1)
     } finally {
       stdoutWrite.mockRestore()
     }
