@@ -501,12 +501,12 @@ Review/debug 结论：
 
 ## 当前下一步
 
-提交第 9 切片；提交后选择下一个 supplier/account operations slice。
+选择下一个 supplier/account operations slice。
 
 建议优先级：
 
-1. 提交第 9 切片，排除 `.gitignore` 和 `.claude/scheduled_tasks.lock`。
-2. 后续选择非 endpoint 的运维闭环小切片，或在明确批准后继续其它 admin operation endpoint。
+1. 选择一个非 endpoint 的运维闭环小切片，例如整理 admin manual trigger shared utilities 或补充 supplier account operation observability/test hardening。
+2. 如果继续做其它 admin operation endpoint，需要先明确批准 scope。
 3. 暂不建议直接做 streaming；先补 supplier account 运维闭环和安全触发入口。
 
 Deferred risks：
