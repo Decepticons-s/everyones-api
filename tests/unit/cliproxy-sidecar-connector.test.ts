@@ -129,6 +129,50 @@ describe('CLIProxy sidecar connector', () => {
     )
   })
 
+  test('sends only approved refresh health request fields even when extra fields are supplied', async () => {
+    const fetchMock = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>(async () =>
+      createJsonResponse({
+        status: 'checked',
+        healthState: 'healthy',
+        checkedAt: '2026-04-25T00:01:00.000Z',
+        lastTokenRefreshAt: null,
+        cooldownUntil: null,
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
+
+    type RefreshHealthRequest = Parameters<(typeof connector)['refreshHealth']>[0]
+
+    const refreshRequestWithExtras: RefreshHealthRequest & {
+      encryptedCredentialRef: string
+      bearerToken: string
+      accessToken: string
+    } = {
+      supplierAccountId: 'supplier-account-1',
+      connectorAccountRef: 'connector-account-1',
+      provider: 'openai',
+      encryptedCredentialRef: 'kms://credential-ref-should-not-send',
+      bearerToken: 'request-bearer-should-not-send',
+      accessToken: 'access-token-should-not-send',
+    }
+
+    await connector.refreshHealth(refreshRequestWithExtras)
+
+    const call = fetchMock.mock.calls.at(0)
+    expect(call).toBeDefined()
+    const init = call?.[1]
+    const sentBody = JSON.parse(String(init?.body)) as Record<string, unknown>
+
+    expect(sentBody).toEqual({
+      supplierAccountId: 'supplier-account-1',
+      provider: 'openai',
+      connectorAccountRef: 'connector-account-1',
+    })
+    expect(sentBody).not.toHaveProperty('encryptedCredentialRef')
+    expect(sentBody).not.toHaveProperty('bearerToken')
+    expect(sentBody).not.toHaveProperty('accessToken')
+  })
+
   test('defaults refresh health supportedModels to a frozen empty array when omitted', async () => {
     const fetchMock = vi.fn(async () =>
       createJsonResponse({
