@@ -1546,6 +1546,43 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 40. Audit log test helper coverage
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Tests-only hardening。
+- 为 shared audit log integration test helpers 增加直接覆盖，锁定 stdout parsing、key-shape guards、UUID-like guard 和 redaction leak assertion behavior。
+- 保持现有 endpoint behavior、response contract 和 runtime code 不变。
+- 不改 production code、endpoint、route URL、auth model、rate-limit thresholds/keys/semantics、audit implementation、service call、request/response schema、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 新增 `tests/integration/helpers/audit-log-test-helpers.test.ts`。
+- 覆盖 `collectAuditEntriesByEventAndResult(...)` 只收集 matching event 和 `metadata.result` 的 JSON object，并忽略 non-JSON、primitive、missing/invalid metadata 和 wrong result/event noise。
+- 覆盖 `hasExactKeys(...)` 与 `hasRequiredKeys(...)` 对 extra/missing keys 的差异行为。
+- 覆盖 `isCanonicalUuidLikeString(...)` 接受 canonical UUID-like 字符串并拒绝非字符串、长度/分隔符错误和普通字符串。
+- 覆盖 `assertEntriesDoNotContainSubstrings(...)` case-insensitive leak detection。
+- 覆盖 `assertEntriesDoNotContainExactValues(...)` 对 serialized entry 中 raw bait string containment 的 case-sensitive detection，包含完整值和嵌入 larger value 的场景，并允许 case-different value。
+- 本切片未修改 runtime code。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/helpers/audit-log-test-helpers.test.ts` 通过，7 tests。
+- `npm test` 通过，44 files / 344 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Planning 由 planner/code-architect subagents 完成；主窗口选择 tests-only shared audit-log helper coverage slice。
+- Development 由 tdd-guide subagent 完成；主窗口修正 review 指出的测试语义命名不清问题。
+- Initial code review 发现 HIGH：`assertEntriesDoNotContainExactValues(...)` 测试标题可能暗示 true exact structural value semantics，但 helper 实际锁定 raw bait string containment。已重命名测试并补充 embedded raw bait string case，明确当前行为。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
