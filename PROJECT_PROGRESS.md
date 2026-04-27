@@ -2214,6 +2214,38 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 61. Mock supplier connector account-operation parity coverage
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Mock supplier connector tests-only adapter parity coverage。
+- 覆盖 mock `startConnection(...)`、`completeConnection(...)`、`refreshHealth(...)` 的 safe deterministic shapes 和 immutable results。
+- 保持 runtime source behavior、connector public API、endpoint behavior、schema/data migration、streaming runtime、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 新增 `tests/unit/mock-supplier-connector.test.ts`。
+- 覆盖 `startConnection(...)` 从 input 生成 deterministic mock session ref，并返回 frozen result。
+- 覆盖 `completeConnection(...)` 返回 deterministic mock account/credential refs，不泄漏 supplier user request internals，并返回 frozen result。
+- 覆盖 `refreshHealth(...)` 接受 request 但不泄漏 supplier account / connector account request internals，且 nested `supportedModels` 为 frozen array。
+- 覆盖 repeated account operation 返回 equal-but-distinct frozen objects，避免 shared mutable result side effects。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/mock-supplier-connector.test.ts tests/unit/admin-manual-request-body.test.ts tests/unit/admin-manual-service-error-mapping.test.ts` 通过，35 tests。
+- `npm test` 通过，46 files / 390 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，主窗口统一验收。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
