@@ -1037,6 +1037,43 @@ Review/debug 结论：
 - Security review 通过，无 CRITICAL/HIGH/MEDIUM，确认 auth/preflight ordering、denial path DB/connector allocation、limiter values/keys/semantics 和 token/log leak surface 未回退。
 - TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 26. Admin manual handler bounded body tests
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Tests-only hardening。
+- 为 admin manual completion reconcile / health refresh handlers 增加 direct unit coverage，锁住 shared bounded JSON body parser 在 handler boundary 的行为。
+- 覆盖 declared oversized `content-length`、declared/actual content-length mismatch、无 `content-length` 时 actual oversized valid JSON body，均必须返回 `400 invalid_request` 且不调用 supplier service。
+- 不改 production code、endpoint、route URL、auth model、rate-limit、audit、service call、request/response schema、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 更新 `tests/unit/admin-manual-completion-reconcile-handler.test.ts`，为 `connectorSessionId` handler 增加 bounded body boundary tests。
+- 更新 `tests/unit/admin-manual-health-refresh-handler.test.ts`，为 `supplierAccountId` handler 增加 bounded body boundary tests。
+- 测试使用 syntactically valid oversized JSON payload，避免 oversized case 被 malformed JSON path 假阳性覆盖。
+- 测试使用 `TextEncoder` 计算 byte length，避免 string length 与 wire byte length 混淆。
+- `createRequest(...)` helper 只允许设置 `contentLength`，避免任意 header override 混淆测试语义。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/admin-manual-completion-reconcile-handler.test.ts tests/unit/admin-manual-health-refresh-handler.test.ts` 通过，32 tests。
+- `npm test` 通过，43 files / 334 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Development 由 subagent 完成；主窗口仅做 manager/orchestrator 验收。
+- Initial code review 发现 HIGH：oversized actual body case 使用 invalid JSON 会掩盖 body-size guard 回归。Dev 已改为 valid oversized JSON payload。
+- Initial code review 发现 MEDIUM：重复 magic boundary value。Dev 已抽取 `MAX_REQUEST_BODY_BYTES` 和 `OVERSIZED_BODY_BYTES`。
+- Initial TypeScript review 发现 MEDIUM：content-length mismatch 使用 string length 而非 byte length。Dev 已改用 `TextEncoder` byte length。
+- Initial TypeScript review 发现 MEDIUM：test helper 支持任意 extra headers 可能覆盖 auth/content-type。Dev 已收窄为 `CreateRequestOptions { contentLength?: string }`。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

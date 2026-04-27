@@ -4,11 +4,33 @@ import { describe, expect, test, vi } from 'vitest'
 import { createAdminManualHealthRefreshHandler } from '@/modules/admin/admin-manual-health-refresh-handler'
 import type { SupplierAccountView } from '@/modules/suppliers/supplier-service'
 
-function createRequest(body: string, authorizationHeader?: string): NextRequest {
+const MAX_REQUEST_BODY_BYTES = 65_536
+const OVERSIZED_BODY_BYTES = MAX_REQUEST_BODY_BYTES + 1
+
+interface CreateRequestOptions {
+  contentLength?: string
+}
+
+function getByteLength(value: string): number {
+  return new TextEncoder().encode(value).length
+}
+
+function createOversizedValidJsonBody(): string {
+  const payload = JSON.stringify({ supplierAccountId: '40000000-0000-0000-0000-000000000001' })
+  const paddingBytes = Math.max(1, OVERSIZED_BODY_BYTES - getByteLength(payload))
+
+  return `${' '.repeat(paddingBytes)}${payload}`
+}
+
+function createRequest(body: string, authorizationHeader?: string, options?: Readonly<CreateRequestOptions>): NextRequest {
   const headers = new Headers({ 'content-type': 'application/json' })
 
   if (authorizationHeader) {
     headers.set('authorization', authorizationHeader)
+  }
+
+  if (options?.contentLength) {
+    headers.set('content-length', options.contentLength)
   }
 
   return new NextRequest('http://localhost/api/admin/supplier-accounts/refresh-health', {
@@ -70,6 +92,60 @@ describe('admin manual health refresh handler', () => {
     })
 
     const response = await handler(createRequest('{', 'Bearer expected-token'))
+    const body = await response.json()
+
+    expect(response.status).toBe(400)
+    expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
+    expect(refreshHealthByAccountId).not.toHaveBeenCalled()
+  })
+
+  test('returns invalid_request and does not call supplier service when declared content-length is oversized', async () => {
+    const refreshHealthByAccountId = vi.fn()
+    const handler = createAdminManualHealthRefreshHandler({
+      adminTriggerToken: 'expected-token',
+      refreshHealthByAccountId,
+    })
+
+    const response = await handler(
+      createRequest('{"supplierAccountId":"40000000-0000-0000-0000-000000000001"}', 'Bearer expected-token', {
+        contentLength: String(OVERSIZED_BODY_BYTES),
+      }),
+    )
+    const body = await response.json()
+
+    expect(response.status).toBe(400)
+    expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
+    expect(refreshHealthByAccountId).not.toHaveBeenCalled()
+  })
+
+  test('returns invalid_request and does not call supplier service when declared and actual content-length mismatch', async () => {
+    const refreshHealthByAccountId = vi.fn()
+    const handler = createAdminManualHealthRefreshHandler({
+      adminTriggerToken: 'expected-token',
+      refreshHealthByAccountId,
+    })
+
+    const bodyPayload = '{"supplierAccountId":"40000000-0000-0000-0000-000000000001"}'
+    const response = await handler(
+      createRequest(bodyPayload, 'Bearer expected-token', {
+        contentLength: String(getByteLength(bodyPayload) - 1),
+      }),
+    )
+    const body = await response.json()
+
+    expect(response.status).toBe(400)
+    expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
+    expect(refreshHealthByAccountId).not.toHaveBeenCalled()
+  })
+
+  test('returns invalid_request and does not call supplier service when actual body is oversized without content-length', async () => {
+    const refreshHealthByAccountId = vi.fn()
+    const handler = createAdminManualHealthRefreshHandler({
+      adminTriggerToken: 'expected-token',
+      refreshHealthByAccountId,
+    })
+
+    const response = await handler(createRequest(createOversizedValidJsonBody(), 'Bearer expected-token'))
     const body = await response.json()
 
     expect(response.status).toBe(400)
