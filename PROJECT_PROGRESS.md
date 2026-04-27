@@ -1618,6 +1618,39 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 42. Admin health refresh route helper direct coverage
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Tests-only hardening。
+- 为 `admin-refresh-health-route-test-helpers.ts` 增加直接单元覆盖，锁定 audit entry guards、success response redaction helper 和 captured output stringify helper 行为。
+- 保持现有 endpoint behavior、response contract 和 runtime code 不变。
+- 不改 production code、endpoint、route URL、auth model、rate-limit thresholds/keys/semantics、audit implementation、service call、request/response schema、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 新增 `tests/integration/helpers/admin-refresh-health-route-test-helpers.test.ts`。
+- 覆盖 unauthorized/rate_limited/invalid_request/service_failure audit entry guards 的 exact-key、canonical target id、wrong result/errorCode 和 extra-key rejection。
+- 覆盖 success response envelope/redaction helper 会拒绝 leaked connector reference fields。
+- 覆盖 `stringifyCapturedOutput(...)` 按 captured write call 顺序拼接输出。
+- 本切片未修改 runtime code。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/helpers/admin-refresh-health-route-test-helpers.test.ts` 通过，8 tests。
+- `npm test` 通过，45 files / 352 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 parallel dev fan-out；该 slice 由独立 dev/TDD agent 完成，RED 为 new test file 不存在，GREEN 后 targeted tests 通过。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
