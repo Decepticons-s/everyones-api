@@ -73,19 +73,21 @@ describe('admin reconcile completion API route', () => {
       body: JSON.stringify({ connectorSessionId: '40000000-0000-0000-0000-000000000001' }),
     })
 
-    const response = await POST(request)
-    const body = await response.json()
+    try {
+      const response = await POST(request)
+      const body = await response.json()
 
-    expect(response.status).toBe(401)
-    expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
-    expect(stdoutWrite).toHaveBeenCalledWith(expect.stringContaining('admin_manual_completion_reconcile'))
-    expect(stdoutWrite).toHaveBeenCalledWith(expect.stringContaining('unauthorized'))
-    expect(JSON.stringify(stdoutWrite.mock.calls)).not.toContain('expected-token')
-    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
-    expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
-    expect(mocks.reconcileConnectionCompletionBySessionId).not.toHaveBeenCalled()
-
-    stdoutWrite.mockRestore()
+      expect(response.status).toBe(401)
+      expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
+      expect(stdoutWrite).toHaveBeenCalledWith(expect.stringContaining('admin_manual_completion_reconcile'))
+      expect(stdoutWrite).toHaveBeenCalledWith(expect.stringContaining('unauthorized'))
+      expect(JSON.stringify(stdoutWrite.mock.calls)).not.toContain('expected-token')
+      expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+      expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
+      expect(mocks.reconcileConnectionCompletionBySessionId).not.toHaveBeenCalled()
+    } finally {
+      stdoutWrite.mockRestore()
+    }
   })
 
   test('returns unauthorized when ADMIN_TRIGGER_TOKEN is missing and does not allocate DB resources', async () => {
@@ -110,6 +112,31 @@ describe('admin reconcile completion API route', () => {
     expect(mocks.reconcileConnectionCompletionBySessionId).not.toHaveBeenCalled()
   })
 
+  test('returns rate_limited after repeated unauthorized requests and does not allocate DB resources', async () => {
+    const buildRequest = () =>
+      new NextRequest('http://localhost/api/admin/supplier-connector-sessions/reconcile-completion', {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer wrong-token',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ connectorSessionId: '40000000-0000-0000-0000-000000000001' }),
+      })
+
+    expect((await POST(buildRequest())).status).toBe(401)
+    expect((await POST(buildRequest())).status).toBe(401)
+    expect((await POST(buildRequest())).status).toBe(401)
+
+    const fourthResponse = await POST(buildRequest())
+    const fourthBody = await fourthResponse.json()
+
+    expect(fourthResponse.status).toBe(429)
+    expect(fourthBody).toEqual({ success: false, data: null, error: 'rate_limited' })
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+    expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
+    expect(mocks.reconcileConnectionCompletionBySessionId).not.toHaveBeenCalled()
+  })
+
   test('returns invalid_request for malformed JSON and does not call supplier service', async () => {
     const request = new NextRequest('http://localhost/api/admin/supplier-connector-sessions/reconcile-completion', {
       method: 'POST',
@@ -125,6 +152,8 @@ describe('admin reconcile completion API route', () => {
 
     expect(response.status).toBe(400)
     expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+    expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
     expect(mocks.reconcileConnectionCompletionBySessionId).not.toHaveBeenCalled()
   })
 
@@ -143,6 +172,8 @@ describe('admin reconcile completion API route', () => {
 
     expect(response.status).toBe(400)
     expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+    expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
     expect(mocks.reconcileConnectionCompletionBySessionId).not.toHaveBeenCalled()
   })
 
@@ -161,7 +192,59 @@ describe('admin reconcile completion API route', () => {
 
     expect(response.status).toBe(400)
     expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+    expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
     expect(mocks.reconcileConnectionCompletionBySessionId).not.toHaveBeenCalled()
+  })
+
+  test('returns rate_limited before DB allocation after exceeding authorized route limit', async () => {
+    mocks.reconcileConnectionCompletionBySessionId.mockResolvedValue({
+      account: {
+        id: 'supplier-account-1',
+        supplierUserId: 'supplier-user-1',
+        provider: 'openai',
+        accountLabel: 'OpenAI Account',
+        connectorType: 'cliproxy_sidecar',
+        status: 'connected',
+        healthState: 'unknown',
+        lastHealthCheckAt: null,
+        lastTokenRefreshAt: null,
+        cooldownUntil: null,
+        failureCountRecent: 0,
+        latencyEwmaMs: null,
+        createdAt: '2026-04-26T00:00:00.000Z',
+        updatedAt: '2026-04-26T00:00:00.000Z',
+        disabledAt: null,
+      },
+    })
+
+    const buildRequest = (index: number) =>
+      new NextRequest('http://localhost/api/admin/supplier-connector-sessions/reconcile-completion', {
+        method: 'POST',
+        headers: {
+          authorization: index % 2 === 0 ? 'bearer   expected-token' : 'Bearer expected-token',
+          'content-type': 'application/json',
+          'x-forwarded-for': `198.51.100.${index}`,
+        },
+        body: JSON.stringify({ connectorSessionId: `40000000-0000-0000-0000-${String(index).padStart(12, '0')}` }),
+      })
+
+    for (let index = 1; index <= 30; index += 1) {
+      const response = await POST(buildRequest(index))
+      expect(response.status).toBe(200)
+    }
+
+    mocks.createDatabasePool.mockClear()
+    mocks.withDatabaseClient.mockClear()
+
+    const limitedResponse = await POST(buildRequest(31))
+    const limitedBody = await limitedResponse.json()
+
+    expect(limitedResponse.status).toBe(429)
+    expect(limitedBody).toEqual({ success: false, data: null, error: 'rate_limited' })
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+    expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
+    expect(mocks.reconcileConnectionCompletionBySessionId).toHaveBeenCalledTimes(30)
   })
 
   test('returns rate_limited after exceeding allowed requests for the same connectorSessionId', async () => {
@@ -204,11 +287,16 @@ describe('admin reconcile completion API route', () => {
     const thirdResponse = await POST(buildRequest())
     expect(thirdResponse.status).toBe(200)
 
+    mocks.createDatabasePool.mockClear()
+    mocks.withDatabaseClient.mockClear()
+
     const fourthResponse = await POST(buildRequest())
     const fourthBody = await fourthResponse.json()
 
     expect(fourthResponse.status).toBe(429)
     expect(fourthBody).toEqual({ success: false, data: null, error: 'rate_limited' })
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+    expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
     expect(mocks.reconcileConnectionCompletionBySessionId).toHaveBeenCalledTimes(3)
   })
 

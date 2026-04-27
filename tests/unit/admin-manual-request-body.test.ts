@@ -7,10 +7,10 @@ import {
   parseAdminManualJsonRequestBody,
 } from '@/modules/admin/admin-manual-request-body'
 
-function createRequest(body: string): NextRequest {
+function createRequest(body: string, headers: HeadersInit = {}): NextRequest {
   return new NextRequest('http://localhost/api/admin/test-operation', {
     method: 'POST',
-    headers: new Headers({ 'content-type': 'application/json' }),
+    headers: new Headers({ 'content-type': 'application/json', ...headers }),
     body,
   })
 }
@@ -36,6 +36,49 @@ describe('admin manual request body parser', () => {
     const result = await parseAdminManualJsonRequestBody(createRequest('{'), schema)
 
     expect(result).toEqual({ ok: false })
+  })
+
+  test('rejects oversized declared content before parsing JSON', async () => {
+    const schema = createAdminManualUuidRequestBodySchema('connectorSessionId')
+
+    const result = await parseAdminManualJsonRequestBody(createRequest('{', { 'content-length': '65537' }), schema)
+
+    expect(result).toEqual({ ok: false })
+  })
+
+  test.each(['not-a-number', '-1', '1.5'])('rejects invalid declared content length %s', async (contentLength) => {
+    const schema = createAdminManualUuidRequestBodySchema('connectorSessionId')
+
+    const result = await parseAdminManualJsonRequestBody(createRequest('{}', { 'content-length': contentLength }), schema)
+
+    expect(result).toEqual({ ok: false })
+  })
+
+  test('rejects declared content length that does not match the actual body', async () => {
+    const schema = createAdminManualUuidRequestBodySchema('connectorSessionId')
+    const body = JSON.stringify({ connectorSessionId: '40000000-0000-0000-0000-000000000001' })
+
+    const result = await parseAdminManualJsonRequestBody(createRequest(body, { 'content-length': String(body.length - 1) }), schema)
+
+    expect(result).toEqual({ ok: false })
+  })
+
+  test('rejects oversized actual content without a content-length header', async () => {
+    const schema = z.string().min(1)
+
+    const result = await parseAdminManualJsonRequestBody(createRequest(JSON.stringify('a'.repeat(65_537))), schema)
+
+    expect(result).toEqual({ ok: false })
+  })
+
+  test('accepts actual content at the body size limit', async () => {
+    const schema = z.string().min(1)
+    const body = JSON.stringify('a'.repeat(65_534))
+
+    const result = await parseAdminManualJsonRequestBody(createRequest(body), schema)
+
+    expect(body.length).toBe(65_536)
+    expect(result).toEqual({ ok: true, value: 'a'.repeat(65_534) })
   })
 
   test('rejects unknown keys for strict request bodies', async () => {

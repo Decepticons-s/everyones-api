@@ -900,6 +900,41 @@ Review/debug 结论：
 - Final security re-review 通过，无 CRITICAL/HIGH/MEDIUM，只有 LOW：`.claude/scheduled_tasks.lock` commit hygiene，需保持不提交。
 - Final TypeScript re-review 确认 previous HIGH/MEDIUM resolved，无 CRITICAL/HIGH/MEDIUM/LOW。
 
+### 22. Admin reconcile completion preflight hardening
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- 行为变化已由人工批准继续。
+- 为 admin reconcile completion route 增加 DB allocation 前的 preflight hardening。
+- 覆盖 unauthorized burst、authorized route burst、invalid/oversized body 在 DB pool/client/service 分配前返回。
+- 保持 endpoint URL、success response schema、service execution semantics、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment 不变。
+
+完成回报：
+
+- `POST /api/admin/supplier-connector-sessions/reconcile-completion` 改为先执行 preflight，再创建 DB pool/client/connector/service。
+- 新增 unauthorized failure sliding-window limiter，阻断 repeated invalid token requests 且不分配 DB resources。
+- 新增 authorized route-level sliding-window limiter，使用 SHA-256 bearer token hash 作为 key，避免 raw token 进入 limiter key 或 logs。
+- completion reconcile handler 拆分为 `preflightAdminManualCompletionReconcileRequest(...)` 与 `executeAdminManualCompletionReconcile(...)`。
+- `parseAdminBearerAuthorization(...)` 从 admin route guard 导出供 route 构造 sanitized rate-limit key。
+- `parseAdminManualJsonRequestBody(...)` 增加 65,536 byte bounded body read、declared content-length validation 和 declared/actual length mismatch rejection。
+- 更新 integration/unit tests 覆盖 pre-DB rate limit、invalid request no-DB allocation、oversized/mismatched body rejection。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/admin-manual-request-body.test.ts tests/integration/api-admin-reconcile-completion-route.test.ts` 通过，22 tests。
+- `npm test` 通过，40 files / 318 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 该 slice 来源于 timed-out autopilot iteration；因触及 admin endpoint 权限/限流/request-boundary 行为，已暂停并获人工批准继续。
+- Code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Security review 通过，无 CRITICAL/HIGH/MEDIUM，确认 auth boundary、pre-DB DoS controls、token hashing、audit logs 和 request body bounds 无阻断问题。
+- TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

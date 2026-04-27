@@ -1,10 +1,15 @@
+import { createHash } from 'node:crypto'
 import { NextResponse, type NextRequest } from 'next/server'
 
 import { loadConfig } from '@/config/env'
-import { emitAdminManualAuditEvent, type AdminManualAuditEvent, type AdminManualAuditFailureEvent } from '@/modules/admin/admin-manual-audit-event'
-import { createAdminManualCompletionReconcileHandler } from '@/modules/admin/admin-manual-completion-reconcile-handler'
+import { type AdminManualAuditEvent, type AdminManualAuditFailureEvent } from '@/modules/admin/admin-manual-audit-event'
+import {
+  executeAdminManualCompletionReconcile,
+  preflightAdminManualCompletionReconcileRequest,
+} from '@/modules/admin/admin-manual-completion-reconcile-handler'
+import { createAdminManualInMemorySlidingWindowRateLimiter } from '@/modules/admin/admin-manual-in-memory-sliding-window-rate-limiter'
 import { createAdminManualReconcileRateLimiter } from '@/modules/admin/admin-manual-reconcile-rate-limiter'
-import { verifyAdminRouteAuthorization } from '@/modules/admin/admin-route-guard'
+import { parseAdminBearerAuthorization } from '@/modules/admin/admin-route-guard'
 import { createCLIProxySidecarConnector } from '@/modules/connector/cliproxy-sidecar-connector'
 import { createUnavailableSupplierConnector } from '@/modules/connector/unavailable-supplier-connector'
 import { createDatabasePool, withDatabaseClient } from '@/modules/database/postgres'
@@ -14,12 +19,29 @@ import { createSupplierService } from '@/modules/suppliers/supplier-service'
 
 const RATE_LIMIT_WINDOW_MS = 5_000
 const RATE_LIMIT_MAX_REQUESTS_PER_WINDOW = 3
+const ROUTE_RATE_LIMIT_MAX_REQUESTS_PER_WINDOW = 30
 const RATE_LIMIT_STALE_KEY_TTL_MS = 60_000
 const RATE_LIMIT_MAX_ENTRIES = 5_000
+const AUTH_FAILURE_RATE_LIMIT_KEY = 'auth_failure'
+const INVALID_AUTHORIZED_ROUTE_RATE_LIMIT_KEY = 'invalid_authorized_route'
 
 const adminManualReconcileRateLimiter = createAdminManualReconcileRateLimiter({
   windowMs: RATE_LIMIT_WINDOW_MS,
   maxRequestsPerWindow: RATE_LIMIT_MAX_REQUESTS_PER_WINDOW,
+  staleKeyTtlMs: RATE_LIMIT_STALE_KEY_TTL_MS,
+  maxEntries: RATE_LIMIT_MAX_ENTRIES,
+})
+
+const adminManualReconcileAuthFailureRateLimiter = createAdminManualInMemorySlidingWindowRateLimiter({
+  windowMs: RATE_LIMIT_WINDOW_MS,
+  maxRequestsPerWindow: RATE_LIMIT_MAX_REQUESTS_PER_WINDOW,
+  staleKeyTtlMs: RATE_LIMIT_STALE_KEY_TTL_MS,
+  maxEntries: RATE_LIMIT_MAX_ENTRIES,
+})
+
+const adminManualReconcileAuthorizedRouteRateLimiter = createAdminManualInMemorySlidingWindowRateLimiter({
+  windowMs: RATE_LIMIT_WINDOW_MS,
+  maxRequestsPerWindow: ROUTE_RATE_LIMIT_MAX_REQUESTS_PER_WINDOW,
   staleKeyTtlMs: RATE_LIMIT_STALE_KEY_TTL_MS,
   maxEntries: RATE_LIMIT_MAX_ENTRIES,
 })
@@ -30,19 +52,17 @@ const adminManualCompletionReconcileRouteAuditHooks = Object.freeze({
 })
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
-  const authorizationResult = verifyAdminRouteAuthorization({
-    authorizationHeader: request.headers.get('authorization') ?? undefined,
+  const preflight = await preflightAdminManualCompletionReconcileRequest(request, {
     adminTriggerToken: process.env.ADMIN_TRIGGER_TOKEN,
+    shouldAllowManualReconcileAuthFailure: () => adminManualReconcileAuthFailureRateLimiter.shouldAllowByKey(AUTH_FAILURE_RATE_LIMIT_KEY),
+    shouldAllowManualReconcileAuthorizedRouteRequest: () =>
+      adminManualReconcileAuthorizedRouteRateLimiter.shouldAllowByKey(createAuthorizedRouteRateLimitKey(request)),
+    shouldAllowManualReconcileRequest: (rateLimitRequest) => adminManualReconcileRateLimiter.shouldAllow(rateLimitRequest),
+    ...adminManualCompletionReconcileRouteAuditHooks,
   })
 
-  if (!authorizationResult.ok) {
-    await emitAdminManualAuditEvent(adminManualCompletionReconcileRouteAuditHooks, {
-      action: 'admin_manual_completion_reconcile',
-      result: 'unauthorized',
-      errorCode: 'unauthorized',
-    })
-
-    return NextResponse.json(authorizationResult.response, { status: 401 })
+  if (!preflight.ok) {
+    return preflight.response
   }
 
   const config = loadConfig()
@@ -59,18 +79,26 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         connector,
       })
 
-      const handler = createAdminManualCompletionReconcileHandler({
-        adminTriggerToken: process.env.ADMIN_TRIGGER_TOKEN,
+      return await executeAdminManualCompletionReconcile(preflight.value, {
         reconcileConnectionCompletionBySessionId: supplierService.reconcileConnectionCompletionBySessionId,
-        shouldAllowManualReconcileRequest: (rateLimitRequest) => adminManualReconcileRateLimiter.shouldAllow(rateLimitRequest),
         ...adminManualCompletionReconcileRouteAuditHooks,
       })
-
-      return await handler(request)
     })
   } finally {
     await pool.end()
   }
+}
+
+function createAuthorizedRouteRateLimitKey(request: NextRequest): string {
+  const parsedAuthorization = parseAdminBearerAuthorization(request.headers.get('authorization') ?? undefined)
+
+  if (!parsedAuthorization) {
+    return INVALID_AUTHORIZED_ROUTE_RATE_LIMIT_KEY
+  }
+
+  return createHash('sha256')
+    .update(parsedAuthorization.token)
+    .digest('hex')
 }
 
 function writeAdminManualCompletionReconcileAuditEvent(event: AdminManualAuditEvent): void {
@@ -105,4 +133,6 @@ function writeAdminManualCompletionReconcileAuditFailure(event: AdminManualAudit
 
 export function resetAdminManualReconcileRateLimitStateForTests(): void {
   adminManualReconcileRateLimiter.reset()
+  adminManualReconcileAuthFailureRateLimiter.reset()
+  adminManualReconcileAuthorizedRouteRateLimiter.reset()
 }

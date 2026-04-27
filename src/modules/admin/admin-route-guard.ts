@@ -10,6 +10,8 @@ export type AdminGuardErrorResponse = Readonly<{
 
 export type AdminRouteAuthorizationResult = Readonly<{ ok: true }> | Readonly<{ ok: false; response: AdminGuardErrorResponse }>
 
+export type ParsedAdminBearerAuthorization = Readonly<{ token: string }> | undefined
+
 export type VerifyAdminRouteAuthorizationInput = Readonly<{
   authorizationHeader: string | undefined
   adminTriggerToken: string | undefined
@@ -22,20 +24,20 @@ export function verifyAdminRouteAuthorization(input: VerifyAdminRouteAuthorizati
     return createDeniedResult('unauthorized')
   }
 
-  const requestToken = parseBearerAuthorizationToken(input.authorizationHeader)
+  const parsedAuthorization = parseAdminBearerAuthorization(input.authorizationHeader)
 
-  if (!requestToken) {
+  if (!parsedAuthorization) {
     return createDeniedResult('unauthorized')
   }
 
-  if (!tokensMatch(requestToken, configuredToken)) {
+  if (!tokensMatch(parsedAuthorization.token, configuredToken)) {
     return createDeniedResult('unauthorized')
   }
 
   return Object.freeze({ ok: true })
 }
 
-function parseBearerAuthorizationToken(authorizationHeader: string | undefined): string | undefined {
+export function parseAdminBearerAuthorization(authorizationHeader: string | undefined): ParsedAdminBearerAuthorization {
   if (!authorizationHeader) {
     return undefined
   }
@@ -52,7 +54,7 @@ function parseBearerAuthorizationToken(authorizationHeader: string | undefined):
     return undefined
   }
 
-  return token
+  return Object.freeze({ token })
 }
 
 function tokensMatch(requestToken: string, configuredToken: string): boolean {
