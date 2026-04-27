@@ -3101,6 +3101,63 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 90. CLIProxy refreshHealth safeMessage malformed parity
+
+本轮 scope：
+
+- 文件：`tests/unit/cliproxy-sidecar-connector.test.ts`
+- 目标：补齐 CLIProxy `refreshHealth(...)` 对 malformed `safeMessage` checked payload 的 fail-closed contract 覆盖。
+
+完成回报：
+
+- 新增 empty `safeMessage` 覆盖，断言 adapter failure 保持 generic/scrubbed。
+- 新增 oversized `safeMessage` 覆盖，包含 token-like sentinel 并断言不泄漏。
+- 新增 non-string `safeMessage` 覆盖，确保 schema validation fail-closed。
+- Runtime 无需修改：现有 CLIProxy adapter 已满足新增 contract parity tests。
+
+### 91. Admin refresh-health route CLIProxy selection parity
+
+本轮 scope：
+
+- 文件：`tests/integration/api-admin-refresh-health-route.test.ts`
+- 目标：补齐 admin refresh-health route 在 `cliproxySidecar` config 存在时选择 CLIProxy connector 的 integration 覆盖，同时保持 admin-only gate 与 safe audit/response 行为。
+
+完成回报：
+
+- 将 `loadConfig` mock 改为 per-test 可配置，并在 `beforeEach` 恢复 unavailable 默认路径。
+- 新增 CLIProxy config present success-path test。
+- 断言 route 调用 `createCLIProxySidecarConnector` 且不调用 `createUnavailableSupplierConnector`。
+- 复用 safe success envelope 与 audit redaction assertions，确保 connector selection parity 不改变对外安全行为。
+
+### 92. Admin reconcile-completion route CLIProxy selection parity
+
+本轮 scope：
+
+- 文件：`tests/integration/api-admin-reconcile-completion-route.test.ts`
+- 目标：补齐 admin reconcile-completion route 在 `cliproxySidecar` config 存在时选择 CLIProxy sidecar connector 的 integration 覆盖，同时保持现有 admin-only/rate-limit/audit 边界不变。
+
+完成回报：
+
+- 为 reconcile route test 设置默认 `loadConfig()` 返回 `cliproxySidecar: null`，保持既有 unavailable 默认路径。
+- 新增 CLIProxy config present success-path test。
+- 断言 route 返回 safe success envelope，调用 `createCLIProxySidecarConnector`，且不调用 `createUnavailableSupplierConnector`。
+- Runtime 无需修改：现有 admin route 已满足 sidecar-preferred selection parity。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/cliproxy-sidecar-connector.test.ts tests/integration/api-admin-refresh-health-route.test.ts tests/integration/api-admin-reconcile-completion-route.test.ts` 通过，3 files / 99 tests。
+- `npm test` 通过，47 files / 440 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮为 manager-only parallel fan-out；三个 tests-only slices 由 dev/TDD subagents 完成，主窗口统一验收。
+- RED before GREEN 未观察到：现有 implementation 已满足新增 CLIProxy safeMessage/schema 与 route connector selection invariants。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

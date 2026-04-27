@@ -35,16 +35,11 @@ const mocks = vi.hoisted(() => ({
   withDatabaseClient: vi.fn(),
   createUnavailableSupplierConnector: vi.fn(),
   createCLIProxySidecarConnector: vi.fn(),
+  loadConfig: vi.fn(),
 }))
 
 vi.mock('@/config/env', () => ({
-  loadConfig: vi.fn(() => ({
-    databaseUrl: 'postgres://test',
-    redisUrl: 'redis://test',
-    authSessionSecret: 'a'.repeat(32),
-    nodeEnv: 'test',
-    cliproxySidecar: null,
-  })),
+  loadConfig: mocks.loadConfig,
 }))
 
 vi.mock('@/modules/database/postgres', () => ({
@@ -81,6 +76,15 @@ describe('admin refresh health API route', () => {
     mocks.withDatabaseClient.mockReset()
     mocks.createUnavailableSupplierConnector.mockReset()
     mocks.createCLIProxySidecarConnector.mockReset()
+    mocks.loadConfig.mockReset()
+
+    mocks.loadConfig.mockReturnValue({
+      databaseUrl: 'postgres://test',
+      redisUrl: 'redis://test',
+      authSessionSecret: 'a'.repeat(32),
+      nodeEnv: 'test',
+      cliproxySidecar: null,
+    })
 
     mocks.createDatabasePool.mockReturnValue({
       end: vi.fn(async () => undefined),
@@ -487,6 +491,61 @@ describe('admin refresh health API route', () => {
       expect(poolEnd).toHaveBeenCalledTimes(1)
     } finally {
       stdoutWrite.mockRestore()
+    }
+  })
+
+  test('uses CLIProxy connector when sidecar config is present and preserves safe success behavior', async () => {
+    mocks.loadConfig.mockReturnValue({
+      databaseUrl: 'postgres://test',
+      redisUrl: 'redis://test',
+      authSessionSecret: 'a'.repeat(32),
+      nodeEnv: 'test',
+      cliproxySidecar: {
+        baseUrl: 'http://127.0.0.1:9000',
+        timeoutMs: 5_000,
+      },
+    })
+    mocks.refreshHealthByAccountId.mockResolvedValue(SUCCESS_REFRESH_HEALTH_SERVICE_RESULT)
+
+    const poolEnd = vi.fn(async () => undefined)
+    mocks.createDatabasePool.mockReturnValue({ end: poolEnd })
+
+    const supplierAccountId = '40000000-0000-0000-0000-000000000001'
+    const stdoutWrite = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+    const stderrWrite = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+
+    const request = new NextRequest('http://localhost/api/admin/supplier-accounts/refresh-health', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer expected-token',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ supplierAccountId }),
+    })
+
+    try {
+      const response = await POST(request)
+      const body = await response.json()
+
+      expect(response.status).toBe(200)
+      assertSuccessResponseEnvelopeAndRedaction(body)
+
+      const stdoutOutput = stringifyCapturedOutput(stdoutWrite.mock.calls)
+      assertSingleSanitizedSuccessAuditEntry(stdoutOutput, supplierAccountId)
+
+      const stderrOutput = stringifyCapturedOutput(stderrWrite.mock.calls)
+      assertStderrHasNoSuccessLeaks(stderrOutput)
+
+      expect(mocks.refreshHealthByAccountId).toHaveBeenCalledTimes(1)
+      expect(mocks.refreshHealthByAccountId).toHaveBeenCalledWith({ supplierAccountId })
+      expect(mocks.createDatabasePool).toHaveBeenCalledTimes(1)
+      expect(mocks.withDatabaseClient).toHaveBeenCalledTimes(1)
+      expect(mocks.createCLIProxySidecarConnector).toHaveBeenCalledTimes(1)
+      expect(mocks.createUnavailableSupplierConnector).not.toHaveBeenCalled()
+      expect(poolEnd).toHaveBeenCalledTimes(1)
+    } finally {
+      stdoutWrite.mockRestore()
+      stderrWrite.mockRestore()
     }
   })
 

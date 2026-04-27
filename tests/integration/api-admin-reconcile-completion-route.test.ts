@@ -27,6 +27,8 @@ vi.mock('@/config/env', () => ({
   })),
 }))
 
+import { loadConfig } from '@/config/env'
+
 vi.mock('@/modules/database/postgres', () => ({
   createDatabasePool: mocks.createDatabasePool,
   withDatabaseClient: mocks.withDatabaseClient,
@@ -473,6 +475,14 @@ describe('admin reconcile completion API route', () => {
     mocks.createUnavailableSupplierConnector.mockReset()
     mocks.createCLIProxySidecarConnector.mockReset()
 
+    vi.mocked(loadConfig).mockReturnValue({
+      databaseUrl: 'postgres://test',
+      redisUrl: 'redis://test',
+      authSessionSecret: 'a'.repeat(32),
+      nodeEnv: 'test',
+      cliproxySidecar: null,
+    })
+
     mocks.createDatabasePool.mockReturnValue({
       end: vi.fn(async () => undefined),
     })
@@ -915,6 +925,64 @@ describe('admin reconcile completion API route', () => {
     } finally {
       stdoutWrite.mockRestore()
     }
+  })
+
+  test('uses CLIProxy sidecar connector when cliproxy sidecar config is present', async () => {
+    vi.mocked(loadConfig).mockReturnValue({
+      databaseUrl: 'postgres://test',
+      redisUrl: 'redis://test',
+      authSessionSecret: 'a'.repeat(32),
+      nodeEnv: 'test',
+      cliproxySidecar: Object.freeze({
+        baseUrl: 'http://localhost:3001',
+        timeoutMs: 1_000,
+        authorizationUrlAllowlist: Object.freeze([
+          Object.freeze({
+            protocol: 'http:' as const,
+            hostname: 'localhost',
+            port: '3001',
+            pathPrefix: '/oauth',
+          }),
+        ]),
+      }),
+    })
+
+    mocks.reconcileConnectionCompletionBySessionId.mockResolvedValue({
+      account: {
+        id: 'supplier-account-1',
+        supplierUserId: 'supplier-user-1',
+        provider: 'openai',
+        accountLabel: 'OpenAI Account',
+        connectorType: 'cliproxy_sidecar',
+        status: 'connected',
+        healthState: 'unknown',
+        lastHealthCheckAt: null,
+        lastTokenRefreshAt: null,
+        cooldownUntil: null,
+        failureCountRecent: 0,
+        latencyEwmaMs: null,
+        createdAt: '2026-04-26T00:00:00.000Z',
+        updatedAt: '2026-04-26T00:00:00.000Z',
+        disabledAt: null,
+      },
+    })
+
+    const request = new NextRequest('http://localhost/api/admin/supplier-connector-sessions/reconcile-completion', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer expected-token',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ connectorSessionId: '40000000-0000-0000-0000-000000000001' }),
+    })
+
+    const response = await POST(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body).toMatchObject({ success: true, error: null })
+    expect(mocks.createCLIProxySidecarConnector).toHaveBeenCalledTimes(1)
+    expect(mocks.createUnavailableSupplierConnector).not.toHaveBeenCalled()
   })
 
   test('returns safe success envelope and emits sanitized success audit schema when authorization and payload are valid', async () => {

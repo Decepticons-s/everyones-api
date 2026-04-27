@@ -989,6 +989,45 @@ describe('CLIProxy sidecar connector', () => {
           token: 'raw-secret',
         }),
     ],
+    [
+      'checked payload with empty safeMessage',
+      async () =>
+        createJsonResponse({
+          status: 'checked',
+          healthState: 'healthy',
+          supportedModels: ['gpt-5.5'],
+          checkedAt: '2026-04-25T00:01:00.000Z',
+          lastTokenRefreshAt: null,
+          cooldownUntil: null,
+          safeMessage: '',
+        }),
+    ],
+    [
+      'checked payload with oversized safeMessage',
+      async () =>
+        createJsonResponse({
+          status: 'checked',
+          healthState: 'healthy',
+          supportedModels: ['gpt-5.5'],
+          checkedAt: '2026-04-25T00:01:00.000Z',
+          lastTokenRefreshAt: null,
+          cooldownUntil: null,
+          safeMessage: `token=raw-secret-${'x'.repeat(1200)}`,
+        }),
+    ],
+    [
+      'checked payload with non-string safeMessage',
+      async () =>
+        createJsonResponse({
+          status: 'checked',
+          healthState: 'healthy',
+          supportedModels: ['gpt-5.5'],
+          checkedAt: '2026-04-25T00:01:00.000Z',
+          lastTokenRefreshAt: null,
+          cooldownUntil: null,
+          safeMessage: 42,
+        }),
+    ],
   ])('keeps refresh health adapter failures generic and scrubbed for %s', async (_name, responseFactory) => {
     const fetchMock = vi.fn(responseFactory)
     const connector = createCLIProxySidecarConnector({
