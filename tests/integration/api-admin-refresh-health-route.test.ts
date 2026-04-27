@@ -4,10 +4,30 @@ import {
   assertEntriesDoNotContainExactValues,
   assertEntriesDoNotContainSubstrings,
   collectAuditEntriesByEventAndResult,
-  hasExactKeys,
   isCanonicalUuidLikeString,
-  isObjectRecord as isAuditObjectRecord,
 } from './helpers/audit-log-test-helpers'
+import {
+  assertSingleSanitizedSuccessAuditEntry,
+  assertStderrHasNoSuccessLeaks,
+  assertSuccessResponseEnvelopeAndRedaction,
+  EXPECTED_INVALID_REQUEST_AUDIT_EVENT,
+  EXPECTED_RATE_LIMITED_AUDIT_EVENT,
+  EXPECTED_SERVICE_FAILURE_AUDIT_EVENT,
+  EXPECTED_UNAUTHORIZED_AUDIT_EVENT,
+  FORBIDDEN_INVALID_REQUEST_AUDIT_EXACT_VALUES,
+  FORBIDDEN_INVALID_REQUEST_AUDIT_SUBSTRINGS,
+  FORBIDDEN_RATE_LIMITED_AUDIT_SUBSTRINGS,
+  FORBIDDEN_SERVICE_FAILURE_AUDIT_EXACT_VALUES,
+  FORBIDDEN_SERVICE_FAILURE_AUDIT_SUBSTRINGS,
+  FORBIDDEN_UNAUTHORIZED_AUDIT_SUBSTRINGS,
+  isExpectedUnauthorizedRouteAuditEntry,
+  isInvalidRequestRouteAuditEntry,
+  isRateLimitedRouteAuditEntry,
+  isServiceFailureRouteAuditEntry,
+  isUnauthorizedRouteAuditEntry,
+  stringifyCapturedOutput,
+  SUCCESS_REFRESH_HEALTH_SERVICE_RESULT,
+} from './helpers/admin-refresh-health-route-test-helpers'
 
 const mocks = vi.hoisted(() => ({
   refreshHealthByAccountId: vi.fn(),
@@ -53,342 +73,6 @@ vi.mock('@/modules/connector/cliproxy-sidecar-connector', () => ({
 }))
 
 import { POST, resetAdminManualHealthRefreshRateLimitStateForTests } from '../../app/api/admin/supplier-accounts/refresh-health/route'
-
-const EXPECTED_UNAUTHORIZED_AUDIT_EVENT = 'admin_manual_health_refresh' as const
-
-type UnauthorizedRouteAuditMetadata = Readonly<{
-  result: 'unauthorized'
-  errorCode: 'unauthorized'
-}>
-
-type UnauthorizedRouteAuditEntry = Readonly<{
-  level: 'warn'
-  event: typeof EXPECTED_UNAUTHORIZED_AUDIT_EVENT
-  metadata: UnauthorizedRouteAuditMetadata
-  timestamp: string
-}>
-
-const EXPECTED_UNAUTHORIZED_ROUTE_AUDIT_ENTRY = {
-  level: 'warn',
-  event: EXPECTED_UNAUTHORIZED_AUDIT_EVENT,
-  metadata: {
-    result: 'unauthorized',
-    errorCode: 'unauthorized',
-  },
-} as const
-
-const FORBIDDEN_UNAUTHORIZED_AUDIT_SUBSTRINGS = [
-  'expected-token',
-  'authorization',
-  'bearer',
-  'token',
-  'connectorref',
-  'connectoraccountref',
-  'credential',
-  'stack',
-  'cause',
-  'requestbody',
-  'supplieraccountid',
-] as const
-
-const EXPECTED_RATE_LIMITED_AUDIT_EVENT = 'admin_manual_health_refresh' as const
-
-type RateLimitedRouteAuditMetadataWithoutTarget = Readonly<{
-  result: 'rate_limited'
-  errorCode: 'rate_limited'
-}>
-
-type RateLimitedRouteAuditMetadataWithTarget = Readonly<{
-  result: 'rate_limited'
-  targetSupplierAccountId: string
-  errorCode: 'rate_limited'
-}>
-
-type RateLimitedRouteAuditMetadata = RateLimitedRouteAuditMetadataWithoutTarget | RateLimitedRouteAuditMetadataWithTarget
-
-type RateLimitedRouteAuditEntry = Readonly<{
-  level: 'warn'
-  event: typeof EXPECTED_RATE_LIMITED_AUDIT_EVENT
-  metadata: RateLimitedRouteAuditMetadata
-  timestamp: string
-}>
-
-const FORBIDDEN_RATE_LIMITED_AUDIT_SUBSTRINGS = [
-  'expected-token',
-  'authorization',
-  'bearer',
-  'token',
-  'apikey',
-  'api-key',
-  'api_key',
-  'secret',
-  'password',
-  'sessiontoken',
-  'session-token',
-  'session_token',
-  'set-cookie',
-  'setcookie',
-  'connectorref',
-  'connectoraccountref',
-  'credential',
-  'stack',
-  'cause',
-  'requestbody',
-] as const
-
-const EXPECTED_INVALID_REQUEST_AUDIT_EVENT = 'admin_manual_health_refresh' as const
-
-type InvalidRequestRouteAuditMetadataWithoutTarget = Readonly<{
-  result: 'invalid_request'
-  errorCode: 'invalid_request'
-}>
-
-type InvalidRequestRouteAuditMetadataWithTarget = Readonly<{
-  result: 'invalid_request'
-  targetSupplierAccountId: string
-  errorCode: 'invalid_request'
-}>
-
-type InvalidRequestRouteAuditMetadata =
-  | InvalidRequestRouteAuditMetadataWithoutTarget
-  | InvalidRequestRouteAuditMetadataWithTarget
-
-type InvalidRequestRouteAuditEntry = Readonly<{
-  level: 'warn'
-  event: typeof EXPECTED_INVALID_REQUEST_AUDIT_EVENT
-  metadata: InvalidRequestRouteAuditMetadata
-  timestamp: string
-}>
-
-const FORBIDDEN_INVALID_REQUEST_AUDIT_SUBSTRINGS = [
-  'auth',
-  'authorization',
-  'bearer',
-  'token',
-  'apikey',
-  'api-key',
-  'api_key',
-  'secret',
-  'password',
-  'sessiontoken',
-  'session-token',
-  'session_token',
-  'set-cookie',
-  'setcookie',
-  'connectorref',
-  'connectoraccountref',
-  'credential',
-  'stack',
-  'cause',
-  'requestbody',
-] as const
-
-const FORBIDDEN_INVALID_REQUEST_AUDIT_EXACT_VALUES = ['sensitive-ref', 'sensitive-credential', 'expected-token'] as const
-
-const EXPECTED_SERVICE_FAILURE_AUDIT_EVENT = 'admin_manual_health_refresh' as const
-const EXPECTED_SERVICE_FAILURE_ERROR_CODE = 'supplier_connector_operation_failed' as const
-
-type ServiceFailureRouteAuditMetadata = Readonly<{
-  result: 'failed'
-  errorCode: typeof EXPECTED_SERVICE_FAILURE_ERROR_CODE
-  targetSupplierAccountId?: string
-}>
-
-type ServiceFailureRouteAuditEntry = Readonly<{
-  level: 'error'
-  event: typeof EXPECTED_SERVICE_FAILURE_AUDIT_EVENT
-  metadata: ServiceFailureRouteAuditMetadata
-  timestamp: string
-}>
-
-const FORBIDDEN_SERVICE_FAILURE_AUDIT_SUBSTRINGS = [
-  'auth',
-  'authorization',
-  'bearer',
-  'token',
-  'apikey',
-  'api-key',
-  'api_key',
-  'secret',
-  'password',
-  'sessiontoken',
-  'session-token',
-  'session_token',
-  'set-cookie',
-  'setcookie',
-  'connectorref',
-  'connectoraccountref',
-  'credential',
-  'stack',
-  'cause',
-  'requestbody',
-] as const
-
-const FORBIDDEN_SERVICE_FAILURE_AUDIT_EXACT_VALUES = [
-  'sensitive-auth-bait',
-  'sensitive-bearer-token-bait',
-  'sensitive-api-key-bait',
-  'sensitive-secret-bait',
-  'sensitive-password-bait',
-  'sensitive-session-token-bait',
-  'sensitive-set-cookie-bait',
-  'sensitive-connector-ref-bait',
-  'sensitive-connector-account-ref-bait',
-  'sensitive-credential-bait',
-  'sensitive-stack-bait',
-  'sensitive-cause-bait',
-  'sensitive-request-body-bait',
-  'expected-token',
-] as const
-
-const REQUIRED_ROUTE_AUDIT_ENTRY_KEYS = ['level', 'event', 'metadata', 'timestamp'] as const
-const REQUIRED_ERROR_METADATA_KEYS = ['result', 'errorCode'] as const
-const REQUIRED_TARGET_SUPPLIER_ACCOUNT_METADATA_KEYS = ['result', 'targetSupplierAccountId', 'errorCode'] as const
-
-const isUnauthorizedRouteAuditEntry = (value: unknown): value is UnauthorizedRouteAuditEntry => {
-  if (!isAuditObjectRecord(value) || !hasExactKeys(value, REQUIRED_ROUTE_AUDIT_ENTRY_KEYS)) {
-    return false
-  }
-
-  if (value.level !== 'warn') {
-    return false
-  }
-
-  if (value.event !== EXPECTED_UNAUTHORIZED_AUDIT_EVENT) {
-    return false
-  }
-
-  if (typeof value.timestamp !== 'string') {
-    return false
-  }
-
-  if (!isAuditObjectRecord(value.metadata) || !hasExactKeys(value.metadata, REQUIRED_ERROR_METADATA_KEYS)) {
-    return false
-  }
-
-  return value.metadata.result === 'unauthorized' && value.metadata.errorCode === 'unauthorized'
-}
-
-const isRateLimitedRouteAuditMetadata = (value: unknown): value is RateLimitedRouteAuditMetadata => {
-  if (!isAuditObjectRecord(value)) {
-    return false
-  }
-
-  const hasWithoutTargetShape =
-    hasExactKeys(value, REQUIRED_ERROR_METADATA_KEYS) &&
-    value.result === 'rate_limited' &&
-    value.errorCode === 'rate_limited'
-
-  if (hasWithoutTargetShape) {
-    return true
-  }
-
-  const hasWithTargetShape =
-    hasExactKeys(value, REQUIRED_TARGET_SUPPLIER_ACCOUNT_METADATA_KEYS) &&
-    value.result === 'rate_limited' &&
-    isCanonicalUuidLikeString(value.targetSupplierAccountId) &&
-    value.errorCode === 'rate_limited'
-
-  return hasWithTargetShape
-}
-
-const isRateLimitedRouteAuditEntry = (value: unknown): value is RateLimitedRouteAuditEntry => {
-  if (!isAuditObjectRecord(value) || !hasExactKeys(value, REQUIRED_ROUTE_AUDIT_ENTRY_KEYS)) {
-    return false
-  }
-
-  if (value.level !== 'warn') {
-    return false
-  }
-
-  if (value.event !== EXPECTED_RATE_LIMITED_AUDIT_EVENT) {
-    return false
-  }
-
-  if (typeof value.timestamp !== 'string') {
-    return false
-  }
-
-  return isRateLimitedRouteAuditMetadata(value.metadata)
-}
-
-const isInvalidRequestRouteAuditMetadata = (value: unknown): value is InvalidRequestRouteAuditMetadata => {
-  if (!isAuditObjectRecord(value)) {
-    return false
-  }
-
-  const hasWithoutTargetShape =
-    hasExactKeys(value, REQUIRED_ERROR_METADATA_KEYS) &&
-    value.result === 'invalid_request' &&
-    value.errorCode === 'invalid_request'
-
-  if (hasWithoutTargetShape) {
-    return true
-  }
-
-  const hasWithTargetShape =
-    hasExactKeys(value, REQUIRED_TARGET_SUPPLIER_ACCOUNT_METADATA_KEYS) &&
-    value.result === 'invalid_request' &&
-    isCanonicalUuidLikeString(value.targetSupplierAccountId) &&
-    value.errorCode === 'invalid_request'
-
-  return hasWithTargetShape
-}
-
-const isInvalidRequestRouteAuditEntry = (value: unknown): value is InvalidRequestRouteAuditEntry => {
-  if (!isAuditObjectRecord(value) || !hasExactKeys(value, REQUIRED_ROUTE_AUDIT_ENTRY_KEYS)) {
-    return false
-  }
-
-  if (value.level !== 'warn' || value.event !== EXPECTED_INVALID_REQUEST_AUDIT_EVENT || typeof value.timestamp !== 'string') {
-    return false
-  }
-
-  return isInvalidRequestRouteAuditMetadata(value.metadata)
-}
-
-const isExpectedUnauthorizedRouteAuditEntry = (entry: UnauthorizedRouteAuditEntry): boolean => {
-  return (
-    entry.level === EXPECTED_UNAUTHORIZED_ROUTE_AUDIT_ENTRY.level &&
-    entry.event === EXPECTED_UNAUTHORIZED_ROUTE_AUDIT_ENTRY.event &&
-    entry.metadata.result === EXPECTED_UNAUTHORIZED_ROUTE_AUDIT_ENTRY.metadata.result &&
-    entry.metadata.errorCode === EXPECTED_UNAUTHORIZED_ROUTE_AUDIT_ENTRY.metadata.errorCode
-  )
-}
-
-const isServiceFailureRouteAuditEntry = (value: unknown): value is ServiceFailureRouteAuditEntry => {
-  if (!isAuditObjectRecord(value) || !hasExactKeys(value, REQUIRED_ROUTE_AUDIT_ENTRY_KEYS)) {
-    return false
-  }
-
-  if (value.level !== 'error' || value.event !== EXPECTED_SERVICE_FAILURE_AUDIT_EVENT || typeof value.timestamp !== 'string') {
-    return false
-  }
-
-  if (!isAuditObjectRecord(value.metadata)) {
-    return false
-  }
-
-  const hasOnlyErrorMetadataKeys = hasExactKeys(value.metadata, REQUIRED_ERROR_METADATA_KEYS)
-  const hasOnlyTargetSupplierAccountMetadataKeys = hasExactKeys(value.metadata, REQUIRED_TARGET_SUPPLIER_ACCOUNT_METADATA_KEYS)
-
-  if (!hasOnlyErrorMetadataKeys && !hasOnlyTargetSupplierAccountMetadataKeys) {
-    return false
-  }
-
-  const hasKnownResult = value.metadata.result === 'failed'
-  const hasKnownErrorCode = value.metadata.errorCode === EXPECTED_SERVICE_FAILURE_ERROR_CODE
-
-  if (!hasKnownResult || !hasKnownErrorCode) {
-    return false
-  }
-
-  if (hasOnlyTargetSupplierAccountMetadataKeys) {
-    return isCanonicalUuidLikeString(value.metadata.targetSupplierAccountId)
-  }
-
-  return true
-}
 
 describe('admin refresh health API route', () => {
   beforeEach(() => {
@@ -806,27 +490,15 @@ describe('admin refresh health API route', () => {
     }
   })
 
-  test('returns safe success envelope when authorization and payload are valid', async () => {
-    mocks.refreshHealthByAccountId.mockResolvedValue({
-      account: {
-        id: '40000000-0000-0000-0000-000000000101',
-        supplierUserId: '50000000-0000-0000-0000-000000000201',
-        provider: 'openai',
-        accountLabel: 'OpenAI Account',
-        connectorType: 'cliproxy_sidecar',
-        status: 'active',
-        healthState: 'healthy',
-        lastHealthCheckAt: '2026-04-26T00:00:00.000Z',
-        lastTokenRefreshAt: null,
-        cooldownUntil: null,
-        failureCountRecent: 0,
-        latencyEwmaMs: null,
-        createdAt: '2026-04-26T00:00:00.000Z',
-        updatedAt: '2026-04-26T00:00:00.000Z',
-        disabledAt: null,
-      },
-      connectorAccountRef: 'should-never-leak',
-    })
+  test('returns safe success envelope and emits sanitized success audit schema when authorization and payload are valid', async () => {
+    mocks.refreshHealthByAccountId.mockResolvedValue(SUCCESS_REFRESH_HEALTH_SERVICE_RESULT)
+
+    const poolEnd = vi.fn(async () => undefined)
+    mocks.createDatabasePool.mockReturnValue({ end: poolEnd })
+
+    const supplierAccountId = '40000000-0000-0000-0000-000000000001'
+    const stdoutWrite = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+    const stderrWrite = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
 
     const request = new NextRequest('http://localhost/api/admin/supplier-accounts/refresh-health', {
       method: 'POST',
@@ -834,27 +506,32 @@ describe('admin refresh health API route', () => {
         authorization: 'Bearer expected-token',
         'content-type': 'application/json',
       },
-      body: JSON.stringify({ supplierAccountId: '40000000-0000-0000-0000-000000000001' }),
+      body: JSON.stringify({ supplierAccountId }),
     })
 
-    const response = await POST(request)
-    const body = await response.json()
+    try {
+      const response = await POST(request)
+      const body = await response.json()
 
-    expect(response.status).toBe(200)
-    expect(body).toMatchObject({
-      success: true,
-      data: {
-        account: {
-          id: '40000000-0000-0000-0000-000000000101',
-        },
-      },
-      error: null,
-    })
+      expect(response.status).toBe(200)
+      assertSuccessResponseEnvelopeAndRedaction(body)
 
-    const serialized = JSON.stringify(body)
-    expect(serialized).not.toContain('connectorAccountRef')
-    expect(serialized).not.toContain('should-never-leak')
+      const stdoutOutput = stringifyCapturedOutput(stdoutWrite.mock.calls)
+      assertSingleSanitizedSuccessAuditEntry(stdoutOutput, supplierAccountId)
 
-    expect(mocks.refreshHealthByAccountId).toHaveBeenCalledWith({ supplierAccountId: '40000000-0000-0000-0000-000000000001' })
+      const stderrOutput = stringifyCapturedOutput(stderrWrite.mock.calls)
+      assertStderrHasNoSuccessLeaks(stderrOutput)
+
+      expect(mocks.refreshHealthByAccountId).toHaveBeenCalledTimes(1)
+      expect(mocks.refreshHealthByAccountId).toHaveBeenCalledWith({ supplierAccountId })
+      expect(mocks.createDatabasePool).toHaveBeenCalledTimes(1)
+      expect(mocks.withDatabaseClient).toHaveBeenCalledTimes(1)
+      expect(mocks.createUnavailableSupplierConnector).toHaveBeenCalledTimes(1)
+      expect(mocks.createCLIProxySidecarConnector).not.toHaveBeenCalled()
+      expect(poolEnd).toHaveBeenCalledTimes(1)
+    } finally {
+      stdoutWrite.mockRestore()
+      stderrWrite.mockRestore()
+    }
   })
 })

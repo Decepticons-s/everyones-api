@@ -1507,6 +1507,45 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 39. Admin health refresh success audit schema test
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Tests-only hardening。
+- 加强 `POST /api/admin/supplier-accounts/refresh-health` successful authorized path 的 audit schema、sanitization、single service-call 和 resource cleanup 覆盖。
+- 保持现有 endpoint behavior、response contract 和 runtime code 不变。
+- 不改 production code、endpoint、route URL、auth model、rate-limit thresholds/keys/semantics、audit implementation、service call、request/response schema、schema/data migration、scheduler、dashboard、streaming、cleanup/revoke、payment、deployment、package files 或行为语义。
+
+完成回报：
+
+- 更新 `tests/integration/api-admin-refresh-health-route.test.ts`。
+- 新增 `tests/integration/helpers/admin-refresh-health-route-test-helpers.ts`，抽取 health route integration test 的 audit schema、redaction 和 success fixture helpers，使 route test file 降至 537 行。
+- Existing success test 现在捕获 stdout/stderr，要求 exactly one matching `admin_manual_health_refresh` `succeeded` audit entry。
+- Success audit entry 使用 strict exact-key allowlist：top-level keys 为 `level/event/metadata/timestamp`，metadata keys 只能是 `result/targetSupplierAccountId`，不允许 success audit 携带 `errorCode`。
+- 断言 `level: info`、`timestamp` string、`metadata.result: succeeded`、`targetSupplierAccountId` 为 canonical UUID-like 且等于当前请求 id。
+- 对 matching audit entry、full captured stdout exact bait values、stderr exact/substr variants 和 response body 执行 sanitization checks，覆盖 auth/token/api-key/secret/password/session/cookie/connector/credential/stack/cause/request-body 变体，但允许目标 supplier account id 和 safe account fields。
+- 断言 success path 只调用一次 `refreshHealthByAccountId(...)`，且参数只包含 internal `supplierAccountId`。
+- 断言 route success path 创建一次 DB pool/client 和 unavailable connector、不创建 CLIProxy connector，并调用 `pool.end()` 一次释放资源。
+- 本切片未修改 runtime code。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/api-admin-refresh-health-route.test.ts` 通过，8 tests。
+- `npm test` 通过，43 files / 337 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Planning 由 planner/code-architect subagents 完成；主窗口选择 tests-only health refresh success audit parity slice。
+- Development 和 review-finding fixes 由 subagents 完成；主窗口仅做 manager/orchestrator 验收。
+- Initial code/security/TypeScript reviews 发现 HIGH/MEDIUM：success test 过大、stdout broad substring check flaky、audit cardinality 不严格、response/stderr leak coverage 不完整、test file 超过 800 行。已通过 scoped exact-value checks、strict single audit entry assertion、response/stderr variant checks、helper extraction 和 file-size reduction 修复。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
