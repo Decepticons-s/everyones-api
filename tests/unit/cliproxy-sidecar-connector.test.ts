@@ -161,6 +161,82 @@ describe('CLIProxy sidecar connector', () => {
     )
   })
 
+  describe('refreshHealth output contract hardening', () => {
+    test('returns a frozen checked result object', async () => {
+      const fetchMock = vi.fn(async () =>
+        createJsonResponse({
+          status: 'checked',
+          healthState: 'healthy',
+          supportedModels: ['gpt-5.5'],
+          checkedAt: '2026-04-25T00:01:00.000Z',
+          lastTokenRefreshAt: null,
+          cooldownUntil: null,
+        }),
+      )
+      const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
+
+      const result = await connector.refreshHealth({ supplierAccountId: 'supplier-account-1', connectorAccountRef: 'connector-account-1', provider: 'openai' })
+
+      expect(result.status).toBe('checked')
+      expect(Object.isFrozen(result)).toBe(true)
+    })
+
+    test('returns supportedModels as a frozen copy unaffected by post-response mutation', async () => {
+      const sidecarSupportedModels = ['gpt-5.5']
+      const fetchMock = vi.fn(async () => {
+        const response = createJsonResponse({
+          status: 'checked',
+          healthState: 'healthy',
+          supportedModels: sidecarSupportedModels,
+          checkedAt: '2026-04-25T00:01:00.000Z',
+          lastTokenRefreshAt: null,
+          cooldownUntil: null,
+        })
+
+        sidecarSupportedModels.push('gpt-4.1')
+
+        return response
+      })
+      const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
+
+      const result = await connector.refreshHealth({ supplierAccountId: 'supplier-account-1', connectorAccountRef: 'connector-account-1', provider: 'openai' })
+
+      expect(result.status).toBe('checked')
+      if (result.status !== 'checked') {
+        throw new Error('Expected checked refresh health result')
+      }
+
+      expect(result.supportedModels).toEqual(['gpt-5.5'])
+      expect(result.supportedModels).not.toBe(sidecarSupportedModels)
+      expect(Object.isFrozen(result.supportedModels)).toBe(true)
+    })
+
+    test('scrubs token-like content from safeMessage when present', async () => {
+      const fetchMock = vi.fn(async () =>
+        createJsonResponse({
+          status: 'checked',
+          healthState: 'degraded',
+          supportedModels: ['gpt-5.5'],
+          checkedAt: '2026-04-25T00:01:00.000Z',
+          lastTokenRefreshAt: null,
+          cooldownUntil: null,
+          safeMessage: 'sidecar hint token=abc123',
+        }),
+      )
+      const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
+
+      const result = await connector.refreshHealth({ supplierAccountId: 'supplier-account-1', connectorAccountRef: 'connector-account-1', provider: 'openai' })
+
+      expect(result.status).toBe('checked')
+      if (result.status !== 'checked') {
+        throw new Error('Expected checked refresh health result')
+      }
+
+      expect(result.safeMessage).toContain('token=[redacted]')
+      expect(result.safeMessage).not.toContain('abc123')
+    })
+  })
+
   test('sends only approved refresh health request fields even when extra fields are supplied', async () => {
     const fetchMock = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>(async () =>
       createJsonResponse({

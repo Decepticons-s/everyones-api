@@ -3962,8 +3962,37 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 121. CLIProxy sidecar refreshHealth output contract hardening
+
+本轮 scope：
+
+- 文件：`tests/unit/cliproxy-sidecar-connector.test.ts`
+- 目标：补齐 CLIProxy sidecar `refreshHealth(...)` output immutability 与 safeMessage scrub contract regression coverage。
+
+完成回报：
+
+- 新增 tests 验证 `refreshHealth(...)` checked result object is frozen。
+- 新增 tests 验证 `supportedModels` 返回 frozen copy，且不受 sidecar response source array 后续 mutation 影响。
+- 新增 tests 验证 sidecar response 的 token-like `safeMessage` 会在 connector output 中 scrub。
+- 既有 runtime 已满足该 contract，本 slice 无生产代码变更。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/connector-safety.test.ts tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/supplier-service.test.ts` 通过，3 files / 186 tests。
+- `npm test` 通过，47 files / 514 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 未观察到：现有 sidecar `refreshHealth(...)` output 已满足 frozen output、frozen copied `supportedModels` 与 safeMessage scrub contract。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续串行提交本轮已验证 slices：sidecar refreshHealth output contract hardening，然后 supplier reconcile completion_unknown exact-equivalent mapping。
+继续串行提交本轮已验证 slice：supplier reconcile completion_unknown exact-equivalent mapping。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
