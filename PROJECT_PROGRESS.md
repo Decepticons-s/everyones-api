@@ -2089,13 +2089,44 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 57. Connector boundary nested financial-truth coverage
+
+状态：已完成，随本轮提交
+
+批准 scope：
+
+- Supplier connector boundary tests-only hardening。
+- 覆盖 marketplace financial-truth keys 在 allowlisted nested object/array connector payload 中仍会被拒绝。
+- 保持 runtime source behavior、connector public API、endpoint behavior、schema/data migration、streaming runtime、payment、deployment 和 package files 不变。
+
+完成回报：
+
+- 更新 `tests/unit/connector-boundary.test.ts`。
+- 新增 nested `usage`、`messages`、`supportedModels` 路径下拒绝 `ledgerEntryId`、`amount`、`buyerDebit`、`supplierCredit`、`platformFee`、`walletBalance` 的断言。
+- 新增无 forbidden financial keys 的 nested arrays allow-case，避免 boundary 过度拒绝合法 connector payload shape。
+- Review 曾指出测试 wrapper keys 可能未在 allowlist、导致误通过；已由 subagent 修正为只使用 allowlisted wrapper/container keys。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/connector-boundary.test.ts` 通过，10 tests。
+- `npm test` 通过，45 files / 376 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本轮使用 manager-only single-slice flow；slice 由独立 dev/TDD agent 完成，主窗口只验收 diff/checks/review/commit。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；其 lint 环境缺失由主窗口 `npm run lint` 通过补足验证。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。
 
 建议优先级：
 
-1. 继续按 parallel dev fan-out 选择 2–3 个低冲突 supplier connector / supplier account operations 小切片。
+1. 继续按 manager-only 流程选择下一个最小 supplier connector / supplier account operations 小切片；如后续恢复加速，可切回 parallel dev fan-out。
 2. 优先 security/consistency、adapter parity/test coverage、API contract/docs alignment；如果涉及 public/admin endpoint 权限边界或 schema/data migration，需要先暂停确认。
 3. 暂不建议直接做 streaming runtime；先补 supplier account 运维闭环和安全触发入口。
 

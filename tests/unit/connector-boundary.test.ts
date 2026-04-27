@@ -116,6 +116,124 @@ describe('supplier connector boundary', () => {
     expect(() => assertConnectorResultHasNoFinancialTruth({ connectorAccountRef: 'account-1', status: 'checked' })).not.toThrow()
   })
 
+  test('rejects financial truth keys nested inside allowed usage object', () => {
+    const forbiddenEntries = [
+      ['ledgerEntryId', 'ledger-1'],
+      ['amount', 10],
+      ['buyerDebit', 10],
+      ['supplierCredit', 8],
+      ['platformFee', 2],
+      ['walletBalance', 20],
+    ] as const
+
+    for (const [forbiddenKey, forbiddenValue] of forbiddenEntries) {
+      const payload = {
+        connectorAccountRef: 'account-1',
+        usage: {
+          messages: [
+            {
+              role: 'assistant',
+              content: 'ok',
+              usage: {
+                [forbiddenKey]: forbiddenValue,
+              },
+            },
+          ],
+        },
+      }
+
+      expect(() => assertConnectorResultHasNoFinancialTruth(payload)).toThrow(
+        'connector_result_contains_marketplace_financial_truth',
+      )
+    }
+  })
+
+  test('rejects financial truth keys nested inside messages and supportedModels arrays', () => {
+    const forbiddenEntries = [
+      ['ledgerEntryId', 'ledger-1'],
+      ['amount', 10],
+      ['buyerDebit', 10],
+      ['supplierCredit', 8],
+      ['platformFee', 2],
+      ['walletBalance', 20],
+    ] as const
+
+    for (const [forbiddenKey, forbiddenValue] of forbiddenEntries) {
+      const messagesPayload = {
+        connectorAccountRef: 'account-1',
+        messages: [
+          {
+            role: 'assistant',
+            content: 'ok',
+            messages: [
+              {
+                role: 'assistant',
+                content: 'nested',
+                usage: [
+                  {
+                    [forbiddenKey]: forbiddenValue,
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      }
+
+      const supportedModelsPayload = {
+        connectorAccountRef: 'account-1',
+        supportedModels: [
+          {
+            model: 'gpt-4o-mini',
+            provider: 'openai',
+            usage: {
+              messages: [
+                {
+                  role: 'assistant',
+                  content: 'ok',
+                  [forbiddenKey]: forbiddenValue,
+                },
+              ],
+            },
+          },
+        ],
+      }
+
+      expect(() => assertConnectorResultHasNoFinancialTruth(messagesPayload)).toThrow(
+        'connector_result_contains_marketplace_financial_truth',
+      )
+      expect(() => assertConnectorResultHasNoFinancialTruth(supportedModelsPayload)).toThrow(
+        'connector_result_contains_marketplace_financial_truth',
+      )
+    }
+  })
+
+  test('allows nested arrays in connector payload when no forbidden financial keys are present', () => {
+    const payload = {
+      connectorAccountRef: 'account-1',
+      usage: [
+        { inputTokens: 12, outputTokens: 6, status: 'checked' },
+        { inputTokens: 1, outputTokens: 1, status: 'checked' },
+      ],
+      messages: [
+        {
+          role: 'user',
+          content: 'hello',
+          messages: [
+            { role: 'assistant', content: 'ok', status: 'checked' },
+            { role: 'assistant', content: '測試', status: 'checked' },
+          ],
+        },
+      ],
+      supportedModels: [
+        { model: 'gpt-4o-mini', provider: 'openai', status: 'checked' },
+        { model: 'gpt-4.1-mini', provider: 'openai', status: 'checked' },
+      ],
+    }
+
+    expect(() => assertConnectorResultHasNoFinancialTruth(payload)).not.toThrow()
+  })
+
   test('supports deeply nested allowed connector payloads without recursion overflow', () => {
     let deepPayload: unknown = { status: 'checked' }
 
