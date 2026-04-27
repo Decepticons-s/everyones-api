@@ -177,6 +177,42 @@ describe('connector safety', () => {
     )
   })
 
+  test('redacts URL-percent-encoded secret alias names in encoded callback fragments', () => {
+    const message =
+      'redirect=https%3A%2F%2Fexample.test%2Fcb%3F%74%6f%6b%65%6e%3Draw-secret%26state%3Dsafe-state%26scope%3Dopenid'
+
+    expect(scrubSafeConnectorMessage(message)).toBe(
+      'redirect=https%3A%2F%2Fexample.test%2Fcb%3F%74%6f%6b%65%6e%3D[redacted]%26state%3Dsafe-state%26scope%3Dopenid',
+    )
+  })
+
+  test('redacts secret aliases when separators are encoded and alias is percent-encoded', () => {
+    const message =
+      'redirect=https%3A%2F%2Fexample.test%2Fcb%3F%61%70%69%2d%6b%65%79%3Draw-api-key%26trace%3Dsafe-trace'
+
+    expect(scrubSafeConnectorMessage(message)).toBe(
+      'redirect=https%3A%2F%2Fexample.test%2Fcb%3F%61%70%69%2d%6b%65%79%3D[redacted]%26trace%3Dsafe-trace',
+    )
+  })
+
+  test('redacts double-encoded query secret aliases and values', () => {
+    const message =
+      'redirect=https%253A%252F%252Fexample.test%252Fcb%253F%2574%256f%256b%2565%256e%253Dtok_fake_123%2526state%253Dsafe-state'
+
+    expect(scrubSafeConnectorMessage(message)).toBe(
+      'redirect=https%253A%252F%252Fexample.test%252Fcb%253F%2574%256f%256b%2565%256e%253D[redacted]%2526state%253Dsafe-state',
+    )
+  })
+
+  test('redacts double-encoded fragment secret aliases and values', () => {
+    const message =
+      'redirect=https%253A%252F%252Fexample.test%252Fcb%2523%2561%2563%2563%2565%2573%2573%255f%2574%256f%256b%2565%256e%253Dtok_fake_456%2526scope%253Dopenid'
+
+    expect(scrubSafeConnectorMessage(message)).toBe(
+      'redirect=https%253A%252F%252Fexample.test%252Fcb%2523%2561%2563%2563%2565%2573%2573%255f%2574%256f%256b%2565%256e%253D[redacted]%2526scope%253Dopenid',
+    )
+  })
+
   test('preserves comma-delimited safe fields when redacting token values', () => {
     const message = 'connector rejected token=raw-token-value,trace=safe-trace'
 
@@ -248,6 +284,42 @@ describe('connector safety', () => {
 
     expect(scrubSafeConnectorMessage(message)).toBe(
       'internal-connector-account-ref=3 internal-encrypted-credential-ref=ok internal-credential-ref=2 trace=safe-trace',
+    )
+  })
+
+  test('redacts snake_case connector-private reference aliases in plain messages', () => {
+    const message =
+      'connector_account_ref=sidecar-account-private-1 encrypted_credential_ref=kms://credential-private-1 credential_ref=credential-private-1 trace=safe-trace'
+
+    expect(scrubSafeConnectorMessage(message)).toBe(
+      'connector_account_ref=[redacted] encrypted_credential_ref=[redacted] credential_ref=[redacted] trace=safe-trace',
+    )
+  })
+
+  test('redacts snake_case connector-private aliases in encoded callback fragments', () => {
+    const message =
+      'redirect=https%3A%2F%2Fexample.test%2Fcb%3Fconnector_account_ref%3Dsidecar-account-private-1%26trace%3Dsafe-trace'
+
+    expect(scrubSafeConnectorMessage(message)).toBe(
+      'redirect=https%3A%2F%2Fexample.test%2Fcb%3Fconnector_account_ref%3D[redacted]%26trace%3Dsafe-trace',
+    )
+  })
+
+  test('redacts double-encoded snake_case connector-private aliases', () => {
+    const message =
+      'redirect=https%253A%252F%252Fexample.test%252Fcb%253Fcredential_ref%253Dcredential-private-1%2526trace%253Dsafe-trace'
+
+    expect(scrubSafeConnectorMessage(message)).toBe(
+      'redirect=https%253A%252F%252Fexample.test%252Fcb%253Fcredential_ref%253D[redacted]%2526trace%253Dsafe-trace',
+    )
+  })
+
+  test('redacts quoted snake_case connector-private aliases while preserving safe diagnostics', () => {
+    const message =
+      '{"connector_account_ref":"sidecar-account-private-1","encrypted_credential_ref":"kms://credential-private-1","credential_ref":"credential-private-1","trace":"safe-trace","status":401}'
+
+    expect(scrubSafeConnectorMessage(message)).toBe(
+      '{"connector_account_ref"=[redacted],"encrypted_credential_ref"=[redacted],"credential_ref"=[redacted],"trace":"safe-trace","status":401}',
     )
   })
 

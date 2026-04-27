@@ -33,6 +33,9 @@ const safeMessageOnlySecretAliases = Object.freeze([
   'connector-account-ref',
   'encrypted-credential-ref',
   'credential-ref',
+  'connector_account_ref',
+  'encrypted_credential_ref',
+  'credential_ref',
 ])
 
 const secretKeyPattern = new RegExp(`^(?:${buildAliasAlternation(connectorSecretAliases)})$`, 'i')
@@ -44,10 +47,15 @@ const safeMessageSecretPattern = new RegExp(
   `(^|[^A-Za-z0-9_-])((?:"(?:${buildAliasAlternation(safeMessageSecretAliases)})")|(?:${buildAliasAlternation(safeMessageSecretAliases)}))(?![A-Za-z0-9_-])\\s*[:=]\\s*(?:"[^"\\r\\n]*"|'[^'\\r\\n]*'|Bearer\\s+[^\\s,]+|[^\\s",&]+)`,
   'gi',
 )
-const safeMessageEncodedUrlSecretPattern = new RegExp(
-  `(^|%26|%3[fF]|%23)(${buildAliasAlternation(safeMessageSecretAliases)})(?![A-Za-z0-9_-])(%3[dD]).*?(?=%26|%23|\\s|$)`,
+const encodedPairBoundaryPattern = '(?:%26|%3[fF]|%23|%25(?:25)*(?:26|3[fF]|23))'
+const encodedPairSeparatorPattern = '(?:%3[dD]|%25(?:25)*3[dD])'
+const encodedPairKeyPattern = '(?:(?:%[0-9a-fA-F]{2})(?:[0-9a-fA-F]{2})?|[A-Za-z0-9_-])+?'
+const safeMessageEncodedUrlPairPattern = new RegExp(
+  `(^|${encodedPairBoundaryPattern})(${encodedPairKeyPattern})(${encodedPairSeparatorPattern}).*?(?=${encodedPairBoundaryPattern}|\\s|$)`,
   'gi',
 )
+const safeMessageSecretAliasSet: ReadonlySet<string> = new Set(safeMessageSecretAliases.map((alias) => alias.toLowerCase()))
+const maxSafeMessageAliasDecodeSteps = 5
 
 export type ConnectorAuthorizationUrlPolicy = Readonly<{
   allowedHttpsHosts: readonly string[]
@@ -99,7 +107,16 @@ export function assertSafeConnectorAuthorizationUrl(authorizationUrl: string, po
 export function scrubSafeConnectorMessage(message: string): string {
   const redactedPlainMessage = message.replace(safeMessageSecretPattern, '$1$2=[redacted]')
 
-  return redactedPlainMessage.replace(safeMessageEncodedUrlSecretPattern, '$1$2$3[redacted]')
+  return redactedPlainMessage.replace(safeMessageEncodedUrlPairPattern, replaceEncodedSafeMessageSecret)
+}
+
+function replaceEncodedSafeMessageSecret(match: string, prefix: string, rawKey: string, separator: string): string {
+  const decodedKey = decodeSafeMessageAlias(rawKey)
+  if (!decodedKey || !safeMessageSecretAliasSet.has(decodedKey.toLowerCase())) {
+    return match
+  }
+
+  return `${prefix}${rawKey}${separator}${redactedValue}`
 }
 
 function parseConnectorAuthorizationUrl(authorizationUrl: string): URL {
@@ -152,6 +169,33 @@ function decodePathname(pathname: string): string {
     return decodeURIComponent(pathname)
   } catch {
     throw new Error('cliproxy_management_endpoint_not_public')
+  }
+}
+
+function decodeSafeMessageAlias(rawKey: string): string | null {
+  let currentAlias = rawKey
+
+  for (let decodeCount = 0; decodeCount < maxSafeMessageAliasDecodeSteps; decodeCount += 1) {
+    const decodedAlias = tryDecodeURIComponent(currentAlias)
+    if (decodedAlias === null) {
+      return null
+    }
+
+    if (decodedAlias === currentAlias) {
+      return currentAlias
+    }
+
+    currentAlias = decodedAlias
+  }
+
+  return currentAlias
+}
+
+function tryDecodeURIComponent(value: string): string | null {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return null
   }
 }
 

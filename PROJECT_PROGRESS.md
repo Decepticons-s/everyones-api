@@ -3932,18 +3932,38 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 120. Connector safeMessage encoded alias redaction hardening
+
+本轮 scope：
+
+- 文件：`src/modules/connector/connector-safety.ts`
+- 文件：`tests/unit/connector-safety.test.ts`
+- 目标：收紧 connector safeMessage redaction，覆盖 percent-encoded / double-encoded secret aliases 与 connector-private snake_case refs。
+
+完成回报：
+
+- `scrubSafeConnectorMessage(...)` 现在对 encoded key/value pairs 使用 typed replacement function，并对 alias key 做最多 5 步 bounded decode 后再匹配 secret alias set。
+- 新增 snake_case connector-private aliases：`connector_account_ref`、`encrypted_credential_ref`、`credential_ref`。
+- 新增 tests 覆盖 percent-encoded alias names、double-encoded query/fragment aliases、snake_case private refs 的 plain/quoted/encoded/double-encoded forms。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/connector-safety.test.ts tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/supplier-service.test.ts` 通过，3 files / 186 tests。
+- `npm test` 通过，47 files / 514 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：percent-encoded alias names、double-encoded aliases、snake_case connector-private refs 初次未全部 redacted。
+- Review 过程中修复了 double-encoded bypass、snake_case private ref gap，以及 replace callback implicit-any typing 问题。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-选择下一个 supplier/account operations slice。
-
-建议优先级：
-
-1. 继续按 manager-only 流程选择下一个最小 supplier connector / supplier account operations 小切片；如可安全并行，优先 parallel dev fan-out。
-2. 优先 security/consistency、adapter parity/test coverage、API contract/docs alignment；如果涉及 public/admin endpoint 权限边界或 schema/data migration，需要先暂停确认。
-3. 暂不建议直接做 streaming runtime；先补 supplier account 运维闭环和安全触发入口。
-
-Deferred risks：
-
-- Admin manual trigger rate limiter 当前为 in-memory per-process，不是 distributed limiter；多实例部署或严格全局限流需要 Redis/shared limiter 或 gateway-level control。
+继续串行提交本轮已验证 slices：sidecar refreshHealth output contract hardening，然后 supplier reconcile completion_unknown exact-equivalent mapping。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
