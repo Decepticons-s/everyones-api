@@ -3487,6 +3487,34 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 初次发现 headers mock cast HIGH，但该 finding 属于并行 slice C 的测试修复；修复后 final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 105. CLIProxy env bearer-token config contract
+
+本轮 scope：
+
+- 文件：`tests/unit/config.test.ts`
+- 目标：加固 `CLIPROXY_SIDECAR_BEARER_TOKEN` env config contract，确认 token set/unset 行为不影响既有 sidecar parsing。
+
+完成回报：
+
+- 新增 env var set 场景，确认 `config.cliproxySidecar.bearerToken` 原样读取 synthetic bearer token。
+- 新增 env var unset 场景，确认 `bearerToken` 为 `undefined` 且 `baseUrl`、`timeoutMs`、`authorizationUrlAllowlist` parsing 保持不变。
+- Runtime 无需修改：现有 config loader 已满足 bearer-token config contract。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/api-admin-reconcile-completion-route.test.ts tests/unit/config.test.ts tests/unit/cliproxy-sidecar-connector.test.ts` 通过，3 files / 124 tests。
+- `npm test` 通过，47 files / 464 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 未观察到：现有 config loader 已满足 env bearer-token contract；新增测试作为 regression guard。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 选择下一个 supplier/account operations slice。

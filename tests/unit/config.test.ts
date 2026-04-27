@@ -44,6 +44,41 @@ describe('environment config', () => {
     })
   })
 
+  test('includes synthetic sidecar bearer token when env var is set', () => {
+    const config = loadConfig({
+      ...sidecarEnv,
+      CLIPROXY_SIDECAR_BEARER_TOKEN: 'synthetic-sidecar-bearer-token',
+      CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: 'https://connect.example.com/oauth,https://connect2.example.com:8443/connect',
+    })
+
+    expect(config.cliproxySidecar).toEqual({
+      baseUrl: 'http://127.0.0.1:4010',
+      timeoutMs: 250,
+      bearerToken: 'synthetic-sidecar-bearer-token',
+      authorizationUrlAllowlist: [
+        { protocol: 'https:', hostname: 'connect.example.com', pathPrefix: '/oauth' },
+        { protocol: 'https:', hostname: 'connect2.example.com', port: '8443', pathPrefix: '/connect' },
+      ],
+    })
+  })
+
+  test('omits sidecar bearer token when env var is unset and preserves existing sidecar parsing', () => {
+    const config = loadConfig({
+      ...sidecarEnv,
+      CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: 'https://connect.example.com/oauth,https://connect2.example.com:8443/connect',
+    })
+
+    expect(config.cliproxySidecar?.bearerToken).toBeUndefined()
+    expect(config.cliproxySidecar).toEqual({
+      baseUrl: 'http://127.0.0.1:4010',
+      timeoutMs: 250,
+      authorizationUrlAllowlist: [
+        { protocol: 'https:', hostname: 'connect.example.com', pathPrefix: '/oauth' },
+        { protocol: 'https:', hostname: 'connect2.example.com', port: '8443', pathPrefix: '/connect' },
+      ],
+    })
+  })
+
   test.each(['http://localhost:4010', 'http://127.0.0.1:4010', 'http://[::1]:4010'])(
     'allows local HTTP CLIProxy sidecar base URL outside production: %s',
     (baseUrl) => {
