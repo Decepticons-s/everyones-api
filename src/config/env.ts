@@ -108,6 +108,8 @@ function parseAuthorizationUrlAllowlist(value: string, nodeEnv: ParsedEnv['NODE_
   return Object.freeze(entries)
 }
 
+const BLOCKED_AUTHORIZATION_PATH_PREFIXES = Object.freeze(['/api/management', '/management', '/dashboard', '/debug', '/metrics'])
+
 function parseAuthorizationUrlAllowlistEntry(entry: string, nodeEnv: ParsedEnv['NODE_ENV']): AuthorizationUrlAllowlistEntry {
   const parsedUrl = new URL(entry)
 
@@ -123,12 +125,26 @@ function parseAuthorizationUrlAllowlistEntry(entry: string, nodeEnv: ParsedEnv['
     throw new Error('cliproxy authorization URL allowlist entry cannot include credentials, query, or hash')
   }
 
+  const pathPrefix = parsedUrl.pathname.replace(/\/$/, '') || '/'
+
+  if (isBlockedAuthorizationPathPrefix(pathPrefix)) {
+    throw new Error('cliproxy authorization URL allowlist entry path is blocked')
+  }
+
   return Object.freeze({
     protocol: parsedUrl.protocol,
     hostname: parsedUrl.hostname.toLowerCase(),
     ...(parsedUrl.port ? { port: parsedUrl.port } : {}),
-    pathPrefix: parsedUrl.pathname.replace(/\/$/, '') || '/',
+    pathPrefix,
   })
+}
+
+function isBlockedAuthorizationPathPrefix(pathPrefix: string): boolean {
+  const normalizedPathPrefix = pathPrefix.toLowerCase()
+
+  return BLOCKED_AUTHORIZATION_PATH_PREFIXES.some(
+    (blockedPrefix) => normalizedPathPrefix === blockedPrefix || normalizedPathPrefix.startsWith(`${blockedPrefix}/`),
+  )
 }
 
 function isLocalhost(hostname: string): boolean {

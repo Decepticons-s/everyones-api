@@ -3695,9 +3695,39 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 112. CLIProxy authorization allowlist blocked path fail-fast
+
+本轮 scope：
+
+- 文件：`src/config/env.ts`
+- 文件：`tests/unit/config.test.ts`
+- 目标：在 env config boundary reject 指向 CLIProxy public/admin/diagnostic blocked paths 的 authorization URL allowlist entries，避免危险 misconfiguration 通过启动校验。
+
+完成回报：
+
+- `CLIPROXY_AUTHORIZATION_URL_ALLOWLIST` parser 现在 reject `/api/management`、`/management`、`/dashboard`、`/debug`、`/metrics` exact 与 nested path prefixes。
+- Config blocked path policy 与 connector runtime blocked public sidecar prefixes 对齐，修复 startup validation/runtime policy drift。
+- 保留既有 URL scheme、credentials/query/hash、本地 HTTP dev allowlist 等 parser 行为。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/config.test.ts tests/unit/connector-safety.test.ts tests/unit/cliproxy-sidecar-connector.test.ts` 通过，3 files / 146 tests。
+- `npm test` 通过，47 files / 486 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：blocked allowlist path entries 初次未 fail fast；review fix RED 已观察到 `/management` 与 `/debug` drift。
+- 初次 security review 发现 config/runtime blocked prefix drift MEDIUM；已由 subagent 扩展 blocked prefixes 并复验。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续提交本轮剩余 supplier/account operations slices。
+继续提交本轮剩余 unsupported streaming immutability regression slice。
 
 建议优先级：
 

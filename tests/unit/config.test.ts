@@ -170,6 +170,26 @@ describe('environment config', () => {
     },
   )
 
+  test.each([
+    'https://connect.example.com/api/management',
+    'https://connect.example.com/api/management/oauth/start',
+    'https://connect.example.com/management',
+    'https://connect.example.com/management/oauth/start',
+    'https://connect.example.com/dashboard',
+    'https://connect.example.com/dashboard/oauth/start',
+    'https://connect.example.com/debug',
+    'https://connect.example.com/debug/oauth/start',
+    'https://connect.example.com/metrics',
+    'https://connect.example.com/metrics/oauth/start',
+  ])('fails fast when authorization URL allowlist entry targets blocked path prefixes: %s', (allowlistEntry) => {
+    expect(() =>
+      loadConfig({
+        ...sidecarEnv,
+        CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: allowlistEntry,
+      }),
+    ).toThrow(/Invalid environment configuration/)
+  })
+
   test('fails fast when production authorization URL allowlist includes HTTP', () => {
     expect(() =>
       loadConfig({
