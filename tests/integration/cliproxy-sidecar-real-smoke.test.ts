@@ -7,6 +7,8 @@ type SmokeEnv = Readonly<{
   baseUrl: string
   supplierAccountId: string
   connectorAccountRef: string
+  supplierUserId: string
+  provider: 'openai'
   bearerToken: string
 }>
 
@@ -19,11 +21,21 @@ const HEALTH_STATES = Object.freeze(['unknown', 'healthy', 'degraded', 'unhealth
 const LOOPBACK_HOSTNAMES = Object.freeze(['localhost', '127.0.0.1', '[::1]', '::1'])
 
 function readSmokeEnv(): SmokeEnv {
+  const isExplicitlyEnabled = process.env.CLIPROXY_SIDECAR_SMOKE === '1'
+  const rawProvider = (process.env.CLIPROXY_SIDECAR_PROVIDER ?? '').trim()
+  const isValidProvider = rawProvider === '' || rawProvider === 'openai'
+
+  if (isExplicitlyEnabled && !isValidProvider) {
+    throw new Error('Smoke test is enabled but required configuration is missing.')
+  }
+
   return Object.freeze({
-    isExplicitlyEnabled: process.env.CLIPROXY_SIDECAR_SMOKE === '1',
+    isExplicitlyEnabled,
     baseUrl: (process.env.CLIPROXY_SIDECAR_BASE_URL ?? '').trim(),
     supplierAccountId: (process.env.CLIPROXY_SIDECAR_SUPPLIER_ACCOUNT_ID ?? '').trim(),
     connectorAccountRef: (process.env.CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF ?? '').trim(),
+    supplierUserId: (process.env.CLIPROXY_SIDECAR_SUPPLIER_USER_ID ?? '').trim(),
+    provider: 'openai',
     bearerToken: (process.env.CLIPROXY_SIDECAR_BEARER_TOKEN ?? '').trim(),
   })
 }
@@ -38,6 +50,16 @@ function assertEnabledSmokeEnvIsComplete(env: SmokeEnv): void {
   }
 
   if (!env.baseUrl || !env.supplierAccountId || !env.connectorAccountRef) {
+    throw new Error('Smoke test is enabled but required configuration is missing.')
+  }
+}
+
+function assertEnabledStartSmokeEnvIsComplete(env: SmokeEnv): void {
+  if (!env.isExplicitlyEnabled) {
+    return
+  }
+
+  if (!env.baseUrl || !env.supplierUserId || env.provider !== 'openai') {
     throw new Error('Smoke test is enabled but required configuration is missing.')
   }
 }
@@ -73,9 +95,14 @@ function assertNoSensitiveValue(serialized: string, category: string, candidate:
   }
 }
 
+function sanitizeAuthorizedStartResultForPatternScan(serialized: string): string {
+  return serialized.replaceAll('"authorizationUrl":', '"allowedStartUrl":')
+}
+
 function assertNoSensitivePattern(serialized: string): void {
+  const normalizedSerialized = sanitizeAuthorizedStartResultForPatternScan(serialized)
   const sensitivePattern = /authorization|cookie|bearer|access[_-]?token|refresh[_-]?token|api(?:_|-|\s)?key|secret/i
-  if (sensitivePattern.test(serialized)) {
+  if (sensitivePattern.test(normalizedSerialized)) {
     throw new Error('Smoke result leaked sensitive token-like fields.')
   }
 }
@@ -109,6 +136,8 @@ describe('CLIProxy sidecar real smoke', () => {
       baseUrl: 'http://127.0.0.1:4010',
       supplierAccountId: 'supplier-account-guard',
       connectorAccountRef: 'connector-account-guard',
+      supplierUserId: 'supplier-user-guard',
+      provider: 'openai' as const,
       bearerToken: '',
     })
 
@@ -122,6 +151,8 @@ describe('CLIProxy sidecar real smoke', () => {
       baseUrl: 'http://127.0.0.1:4010',
       supplierAccountId: '',
       connectorAccountRef: 'connector-account-guard',
+      supplierUserId: 'supplier-user-guard',
+      provider: 'openai' as const,
       bearerToken: '',
     })
 
@@ -136,6 +167,8 @@ describe('CLIProxy sidecar real smoke', () => {
       baseUrl: 'https://example.com:4010',
       supplierAccountId: 'supplier-account-guard',
       connectorAccountRef: 'connector-account-guard',
+      supplierUserId: 'supplier-user-guard',
+      provider: 'openai' as const,
       bearerToken: '',
     })
 
@@ -143,6 +176,76 @@ describe('CLIProxy sidecar real smoke', () => {
     expect(() => parseAndAssertLoopbackBaseUrl(env.baseUrl)).toThrowError(
       'Smoke test base URL must be loopback-only.'
     )
+  })
+
+  test('fails fast for enabled start smoke when supplier user id is missing', () => {
+    const env = Object.freeze({
+      isExplicitlyEnabled: true,
+      baseUrl: 'http://127.0.0.1:4010',
+      supplierAccountId: 'supplier-account-guard',
+      connectorAccountRef: 'connector-account-guard',
+      supplierUserId: '',
+      provider: 'openai' as const,
+      bearerToken: '',
+    })
+
+    expect(() => assertEnabledStartSmokeEnvIsComplete(env)).toThrowError(
+      'Smoke test is enabled but required configuration is missing.'
+    )
+  })
+
+  test('startConnection real smoke is skipped by default and validates sanitized started result when enabled', async () => {
+    const env = readSmokeEnv()
+
+    if (!shouldRunSmoke(env)) {
+      return
+    }
+
+    assertEnabledStartSmokeEnvIsComplete(env)
+    const loopback = parseAndAssertLoopbackBaseUrl(env.baseUrl)
+
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({
+        baseUrl: env.baseUrl,
+        timeoutMs: 5000,
+        authorizationUrlAllowlist: Object.freeze([
+          Object.freeze({ protocol: loopback.protocol, hostname: loopback.hostname, pathPrefix: '/' }),
+        ]),
+        ...(env.bearerToken ? { bearerToken: env.bearerToken } : {}),
+      }),
+    })
+
+    let connectorSessionRef = ''
+
+    try {
+      const result = await connector.startConnection({
+        supplierUserId: env.supplierUserId,
+        provider: env.provider,
+      })
+
+      expect(result.status).toBe('started')
+      if (result.status !== 'started') {
+        throw new Error('Expected started start connection result in smoke test')
+      }
+
+      expect(result.connectorType).toBe('cliproxy_sidecar')
+      expect(result.provider).toBe(env.provider)
+      expect(typeof result.authorizationUrl).toBe('string')
+      expect(result.authorizationUrl.trim().length).toBeGreaterThan(0)
+      expect(() => new URL(result.authorizationUrl)).not.toThrow()
+      expect(typeof result.connectorSessionRef).toBe('string')
+      expect(result.connectorSessionRef.trim().length).toBeGreaterThan(0)
+      connectorSessionRef = result.connectorSessionRef
+      expect(Number.isNaN(Date.parse(result.expiresAt))).toBe(false)
+
+      const serialized = JSON.stringify(result)
+      assertNoSensitiveValue(serialized, 'bearer token', env.bearerToken)
+      assertNoSensitiveValue(serialized, 'supplier user identifier', env.supplierUserId)
+      assertNoSensitivePattern(serialized)
+      assertNoKmsUri(serialized)
+    } catch (error: unknown) {
+      throw sanitizeUnknownError(error, [env.bearerToken, env.supplierUserId, connectorSessionRef])
+    }
   })
 
   test('refreshHealth real smoke is skipped by default and validates sanitized checked result when enabled', async () => {
