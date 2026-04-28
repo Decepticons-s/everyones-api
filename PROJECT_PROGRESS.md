@@ -5970,6 +5970,36 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW note：`safeMessage` 仍依赖 upstream safe contract 且本 slice 未扩大该风险。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW notes：未来可抽 shared constant/type 降低 repeated literal drift，test row payload 可用更窄 JSON payload type 提升 compile-time guarantee。
 
+### 185. Usage telemetry read seam sensitive payload guard
+
+本轮 scope：
+
+- 文件：`tests/integration/supplier-repository-gateway-telemetry-read-seam.test.ts`
+- 目标：为 Phase 2/3 request-attempt/usage telemetry internal read seam 增加 test-only 验收，证明 `listUsageEventsByGatewayRequestId(...)` 对既有 allowed `upstream_failed` 与 `client_aborted` persisted usage events 只返回 filtered telemetry metadata，不暴露 JSONB payload、connector/private refs 或敏感 bait values；不修改 production code、不新增 schema migration、不新增 public/admin route、不定义 HTTP/OpenAI response contract、不触碰 payment/ledger、真实凭证、真实 sidecar 或部署配置。
+
+完成回报：
+
+- 新增 integration test seed 两个同一 gateway 的 allowed failure/abort usage events，并在 JSONB payload 内放入 synthetic sensitive bait：`presentedKey`、`storedHash`、`prompt`、`bearer`、`upstreamRequestId`、`safeMessage`、`connectorRef` 等。
+- 新增跨 gateway `upstream_failed` scoped data，断言 read seam 只返回目标 `gatewayRequestId` 的 records，并保持 deterministic ID/event type ordering。
+- 复用 frozen/private-field helper，断言返回 array 与 record 均 frozen，且不包含 `payload`、raw payload、connector session/account refs、credential refs 等 private field variants。
+- 对 `JSON.stringify(usageEventsA)` 增加 payload key 与 bait value non-leak assertions，覆盖 failure/abort read seam 的 serialized consumer safety boundary。
+- 本 slice 为 test-only acceptance；当前 production read contract 已满足该安全边界，因此未修改 repository implementation。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/supplier-repository-gateway-telemetry-read-seam.test.ts` 通过，1 file / 4 tests。
+- `npm test` 通过，57 files / 785 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由上一轮 rejected `retried` schema-risk proposal 收敛为 no-schema/test-only read seam guard；TDD/development subagent 添加验收测试，主窗口统一验收。
+- Scope 保持 internal-only/test-only，未修改 production code、route/app/api、HTTP status、OpenAI response shape、DB schema/migration、payment/ledger、credential storage、real sidecar/account 或 deployment config。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW；确认测试覆盖 scoping、ordering、frozen records、private fields 与 bait value non-leak。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM；确认未引入真实 secrets、credential usage、外部调用、public/admin exposure、schema risk 或敏感输出泄漏。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；确认 test-only change type-safe、deterministic，并符合 immutable patterns。
+
 ## 当前下一步
 
 继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 gateway lifecycle 的 internal request/response skeleton 后续 hardening、buyer key/auth path 的更多 internal-only failure hardening、connector streaming integration 的后续内部验收，或 request_attempt/usage_event payload/read seam 的后续最小骨架。

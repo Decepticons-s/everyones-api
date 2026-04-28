@@ -297,4 +297,131 @@ describe('supplier repository gateway telemetry read seam', () => {
     expectTelemetryRecordsDoNotExposePrivateFields(usageEventsA)
   })
 
+  test('does not expose payload or sensitive bait values when reading allowed persisted upstream_failed and client_aborted usage events', async () => {
+    const database = await createMigratedDatabase()
+    await seedSupplierAccount(database)
+    const repository = createSupplierRepository(database as DatabaseClient)
+
+    const gatewayRequestA = '30000000-0000-0000-0000-000000000531'
+    const gatewayRequestB = '30000000-0000-0000-0000-000000000532'
+    const routeAttemptA = '31000000-0000-0000-0000-000000000531'
+    const routeAttemptB = '31000000-0000-0000-0000-000000000532'
+
+    await repository.createGatewayRequest({
+      id: gatewayRequestA,
+      supplierUserId: '10000000-0000-0000-0000-000000000501',
+      supplierAccountId: '20000000-0000-0000-0000-000000000501',
+      provider: 'openai',
+      model: 'gpt-5.5',
+      startedAt: '2026-04-28T00:00:02.000Z',
+    })
+    await repository.createGatewayRequest({
+      id: gatewayRequestB,
+      supplierUserId: '10000000-0000-0000-0000-000000000501',
+      supplierAccountId: '20000000-0000-0000-0000-000000000501',
+      provider: 'openai',
+      model: 'gpt-5.5',
+      startedAt: '2026-04-28T00:00:02.001Z',
+    })
+
+    await repository.createRouteAttempt({
+      id: routeAttemptA,
+      gatewayRequestId: gatewayRequestA,
+      connectorType: 'mock',
+      routedAt: '2026-04-28T00:00:02.010Z',
+    })
+    await repository.createRouteAttempt({
+      id: routeAttemptB,
+      gatewayRequestId: gatewayRequestB,
+      connectorType: 'mock',
+      routedAt: '2026-04-28T00:00:02.011Z',
+    })
+
+    await repository.appendUsageEvent({
+      id: '32000000-0000-0000-0000-000000000531',
+      gatewayRequestId: gatewayRequestA,
+      routeAttemptId: routeAttemptA,
+      eventType: 'upstream_failed',
+      occurredAt: '2026-04-28T00:00:02.020Z',
+      payload: Object.freeze({
+        presentedKey: 'pk-live-A',
+        storedHash: 'sha256$A',
+        prompt: 'drop table users; ascii-a',
+        bearer: 'Bearer secret-A',
+        upstreamRequestId: 'upstream-A',
+        safeMessage: 'safe-A',
+        connectorRef: 'connector-A',
+      }),
+    })
+    await repository.appendUsageEvent({
+      id: '32000000-0000-0000-0000-000000000532',
+      gatewayRequestId: gatewayRequestA,
+      routeAttemptId: routeAttemptA,
+      eventType: 'client_aborted',
+      occurredAt: '2026-04-28T00:00:02.021Z',
+      payload: Object.freeze({
+        presentedKey: 'pk-live-B',
+        storedHash: 'sha256$B',
+        prompt: 'SELECT * FROM secrets -- ascii-b',
+        bearer: 'Bearer secret-B',
+        upstreamRequestId: 'upstream-B',
+        safeMessage: 'safe-B',
+        connectorRef: 'connector-B',
+      }),
+    })
+    await repository.appendUsageEvent({
+      id: '32000000-0000-0000-0000-000000000533',
+      gatewayRequestId: gatewayRequestB,
+      routeAttemptId: routeAttemptB,
+      eventType: 'upstream_failed',
+      occurredAt: '2026-04-28T00:00:02.022Z',
+      payload: Object.freeze({
+        presentedKey: 'pk-live-scope',
+        storedHash: 'sha256$scope',
+        prompt: 'scope check',
+        bearer: 'Bearer scope',
+        upstreamRequestId: 'upstream-scope',
+        safeMessage: 'scope',
+        connectorRef: 'connector-scope',
+      }),
+    })
+
+    const usageEventsA = await repository.listUsageEventsByGatewayRequestId(gatewayRequestA)
+
+    expect(usageEventsA).toHaveLength(2)
+    expect(usageEventsA.every((record) => record.gatewayRequestId === gatewayRequestA)).toBe(true)
+    expect(usageEventsA.map((record) => record.id)).toEqual([
+      '32000000-0000-0000-0000-000000000531',
+      '32000000-0000-0000-0000-000000000532',
+    ])
+    expect(usageEventsA.map((record) => record.eventType)).toEqual(['upstream_failed', 'client_aborted'])
+
+    expectTelemetryRecordsAreFrozen(usageEventsA)
+    expectTelemetryRecordsDoNotExposePrivateFields(usageEventsA)
+
+    const serializedUsageEventsA = JSON.stringify(usageEventsA)
+    expect(serializedUsageEventsA.includes('payload')).toBe(false)
+    expect(serializedUsageEventsA.includes('presentedKey')).toBe(false)
+    expect(serializedUsageEventsA.includes('storedHash')).toBe(false)
+    expect(serializedUsageEventsA.includes('prompt')).toBe(false)
+    expect(serializedUsageEventsA.includes('bearer')).toBe(false)
+    expect(serializedUsageEventsA.includes('upstreamRequestId')).toBe(false)
+    expect(serializedUsageEventsA.includes('safeMessage')).toBe(false)
+    expect(serializedUsageEventsA.includes('connectorRef')).toBe(false)
+    expect(serializedUsageEventsA.includes('pk-live-A')).toBe(false)
+    expect(serializedUsageEventsA.includes('sha256$A')).toBe(false)
+    expect(serializedUsageEventsA.includes('drop table users; ascii-a')).toBe(false)
+    expect(serializedUsageEventsA.includes('Bearer secret-A')).toBe(false)
+    expect(serializedUsageEventsA.includes('upstream-A')).toBe(false)
+    expect(serializedUsageEventsA.includes('safe-A')).toBe(false)
+    expect(serializedUsageEventsA.includes('connector-A')).toBe(false)
+    expect(serializedUsageEventsA.includes('pk-live-B')).toBe(false)
+    expect(serializedUsageEventsA.includes('sha256$B')).toBe(false)
+    expect(serializedUsageEventsA.includes('SELECT * FROM secrets -- ascii-b')).toBe(false)
+    expect(serializedUsageEventsA.includes('Bearer secret-B')).toBe(false)
+    expect(serializedUsageEventsA.includes('upstream-B')).toBe(false)
+    expect(serializedUsageEventsA.includes('safe-B')).toBe(false)
+    expect(serializedUsageEventsA.includes('connector-B')).toBe(false)
+  })
+
 })
