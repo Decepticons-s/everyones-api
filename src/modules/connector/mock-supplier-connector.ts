@@ -19,20 +19,58 @@ const defaultStreamEvents: readonly ConnectorStreamEvent[] = Object.freeze([
   Object.freeze({ type: 'completed' as const, occurredAt: '2026-04-25T00:00:00.010Z' }),
 ])
 
-function deepFreezeCopy<T>(value: T): T {
-  if (value === null || typeof value !== 'object') {
-    return value
+function copyUsageSnapshot(usage: Readonly<{ inputTokens: number; outputTokens: number; billableUnits: number }>): Readonly<{
+  inputTokens: number
+  outputTokens: number
+  billableUnits: number
+}> {
+  return Object.freeze({
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    billableUnits: usage.billableUnits,
+  })
+}
+
+function copyStreamEventSnapshot(event: ConnectorStreamEvent): ConnectorStreamEvent {
+  switch (event.type) {
+    case 'first_token':
+      return Object.freeze({
+        type: 'first_token',
+        occurredAt: event.occurredAt,
+        upstreamRequestId: event.upstreamRequestId,
+      })
+    case 'chunk':
+      return Object.freeze({
+        type: 'chunk',
+        occurredAt: event.occurredAt,
+        delta: event.delta,
+      })
+    case 'usage_received':
+      return Object.freeze({
+        type: 'usage_received',
+        occurredAt: event.occurredAt,
+        usage: copyUsageSnapshot(event.usage),
+      })
+    case 'upstream_failed':
+      return Object.freeze({
+        type: 'upstream_failed',
+        occurredAt: event.occurredAt,
+        retryable: event.retryable,
+        afterFirstToken: event.afterFirstToken,
+        failureCode: event.failureCode,
+        safeMessage: event.safeMessage,
+      })
+    case 'completed':
+      return Object.freeze({
+        type: 'completed',
+        occurredAt: event.occurredAt,
+      })
+    default: {
+      const _exhaustiveEventType: never = event
+      void _exhaustiveEventType
+      throw new Error('unsupported_connector_stream_event')
+    }
   }
-
-  if (Array.isArray(value)) {
-    return Object.freeze(value.map((item) => deepFreezeCopy(item))) as T
-  }
-
-  const copiedObject = Object.fromEntries(
-    Object.entries(value as Record<string, unknown>).map(([key, nestedValue]) => [key, deepFreezeCopy(nestedValue)]),
-  )
-
-  return Object.freeze(copiedObject) as T
 }
 
 function createStableRefToken(input: string): string {
@@ -48,7 +86,7 @@ function createCompletionRefToken(request: Readonly<{ supplierUserId: string; pr
 }
 
 export function createMockSupplierConnector(options: MockSupplierConnectorOptions = Object.freeze({})): SupplierConnector {
-  const streamEvents = Object.freeze((options.streamEvents ?? defaultStreamEvents).map((event) => deepFreezeCopy(event)))
+  const streamEvents = Object.freeze((options.streamEvents ?? defaultStreamEvents).map((event) => copyStreamEventSnapshot(event)))
   const connectionNonce = options.connectionNonce ?? 'default'
 
   return Object.freeze({
@@ -89,7 +127,7 @@ export function createMockSupplierConnector(options: MockSupplierConnectorOption
     executeStreamingRequest: async function* (request: ExecuteStreamingRequest): AsyncIterable<ConnectorStreamEvent> {
       void request
       for (const event of streamEvents) {
-        yield event
+        yield copyStreamEventSnapshot(event)
       }
     },
   })

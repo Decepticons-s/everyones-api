@@ -5680,9 +5680,43 @@ Review/debug 结论：
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final database review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 176. Internal mocked connector streaming contract hardening
+
+本轮 scope：
+
+- 文件：`src/modules/connector/mock-supplier-connector.ts`
+- 文件：`tests/integration/supplier-connector-contract.test.ts`
+- 目标：为 Phase 2 supplier connector spike / Phase 3 gateway skeleton 之间的 internal mocked streaming contract 增加 OpenAI-like sequence 验收，验证 mock connector 输出安全、确定性、冻结且跨 attempt 无共享对象身份；不新增 public route/HTTP/SSE/OpenAI response contract、不触碰 schema migration、payment/ledger、真实凭证、真实 sidecar 或部署配置。
+
+完成回报：
+
+- 新增 internal OpenAI-like mocked streaming sequence test，覆盖 `first_token`、多个 `chunk`、`usage_received`、`completed` 的顺序与 chunk 文本组装。
+- 测试断言序列化 stream events 不泄露 `supplierAccountId`、`connectorAccountRef`、prompt content、secret-looking payload，且不包含 `buyerDebit`、`supplierCredit`、`platformFee`、`wallet`、`ledger` 等 financial truth 字段。
+- 测试断言 repeated attempts 按值相等但 array、event object、nested usage object 均不共享身份，并验证 event/usage snapshots 均 frozen。
+- 测试断言各 event type 的 keyset 保持有限：`first_token`、`chunk`、`usage_received`、`completed` 只暴露当前 internal contract 所需字段。
+- Mock connector 将原 generic deep copy helper 收窄为 event-specific `copyStreamEventSnapshot(...)` / `copyUsageSnapshot(...)`，按 `ConnectorStreamEvent` discriminated union 显式复制并冻结快照。
+- `executeStreamingRequest(...)` 每次 yield fresh frozen event snapshot；`copyStreamEventSnapshot(...)` 使用 exhaustive switch 与 `never` guard，避免未来新增 event variant 被静默降级成其他事件。
+
+验证：
+
+- RED/contract gap 已观察到：review 指出旧 mock connector 会跨 repeated streaming attempts 复用同一 frozen event object，无法证明 attempt-level object identity isolation。
+- Targeted tests：`npm test -- tests/integration/supplier-connector-contract.test.ts` 通过，1 file / 17 tests。
+- `npm test` 通过，57 files / 774 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD/development subagents 完成，主窗口统一验收；scope 保持 internal-only，未修改 route/app/api、DB schema、payment/ledger、credential handling、real sidecar startup 或 deployment config。
+- Initial code review 的 MEDIUM（缺少 repeated attempt object identity isolation 与 per-event keyset assertions）已由 subagent 修复并重新验证。
+- Initial TypeScript review 的 HIGH/MEDIUM（unsafe test cast、generic deep copy helper cast back to `T`）已由 subagent 修复并重新验证。
+- Final code review 对目标 slice 无 CRITICAL/HIGH；仅保留 MEDIUM scope-control warning：工作树仍有 `.gitignore`、`package.json` 等无关本地改动，已通过本 slice 白名单 staging 排除。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 internal OpenAI-compatible request/response test skeleton（不开放 route）、auth composer 的后续纯内部消费者 seam，或 mocked connector streaming integration 的后续内部验收。
+继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 auth composer 的后续纯内部消费者 seam、gateway lifecycle 的 internal request/response skeleton，或 connector streaming integration 的后续内部验收。
 
 Deferred risks：
 

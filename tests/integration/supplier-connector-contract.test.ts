@@ -188,6 +188,85 @@ describe('mock supplier connector contract', () => {
     expect(events.map((event) => event.type)).toEqual(['first_token', 'chunk', 'usage_received', 'completed'])
   })
 
+  test('assembles an internal OpenAI-like mocked streaming sequence without leaking sensitive request or financial fields', async () => {
+    const configuredEvents = Object.freeze([
+      Object.freeze({
+        type: 'first_token' as const,
+        occurredAt: '2026-04-26T00:00:00.000Z',
+        upstreamRequestId: 'upstream-openai-like-1',
+      }),
+      Object.freeze({ type: 'chunk' as const, occurredAt: '2026-04-26T00:00:00.010Z', delta: 'Hello' }),
+      Object.freeze({ type: 'chunk' as const, occurredAt: '2026-04-26T00:00:00.020Z', delta: ' world' }),
+      Object.freeze({
+        type: 'usage_received' as const,
+        occurredAt: '2026-04-26T00:00:00.030Z',
+        usage: Object.freeze({ inputTokens: 4, outputTokens: 6, billableUnits: 10 }),
+      }),
+      Object.freeze({ type: 'completed' as const, occurredAt: '2026-04-26T00:00:00.040Z' }),
+    ])
+    const connector = createMockSupplierConnector({ streamEvents: configuredEvents })
+    const request = Object.freeze({
+      supplierAccountId: 'supplier-account-sensitive-1',
+      connectorAccountRef: 'connector-account-sensitive-1',
+      provider: 'openai' as const,
+      model: 'gpt-5.5',
+      messages: Object.freeze([{ role: 'user' as const, content: 'Top secret prompt payload' }]),
+      stream: true as const,
+    })
+
+    const firstAttemptEvents = await collectEvents(connector.executeStreamingRequest(request))
+    const secondAttemptEvents = await collectEvents(connector.executeStreamingRequest(request))
+
+    expect(firstAttemptEvents.map((event) => event.type)).toEqual(['first_token', 'chunk', 'chunk', 'usage_received', 'completed'])
+
+    const assembledText = firstAttemptEvents
+      .filter((event): event is Extract<(typeof firstAttemptEvents)[number], { type: 'chunk' }> => event.type === 'chunk')
+      .map((event) => event.delta)
+      .join('')
+    expect(assembledText).toBe('Hello world')
+
+    const serialized = JSON.stringify(firstAttemptEvents)
+    expect(serialized).not.toContain(request.supplierAccountId)
+    expect(serialized).not.toContain(request.connectorAccountRef)
+    expect(serialized).not.toContain('Top secret prompt payload')
+    expect(serialized).not.toMatch(/buyerDebit|supplierCredit|platformFee|wallet|ledger/i)
+    assertNoSerializedSecretLeak(serialized)
+
+    expect(secondAttemptEvents).toEqual(firstAttemptEvents)
+    expect(secondAttemptEvents).not.toBe(firstAttemptEvents)
+
+    for (const [index, secondEvent] of secondAttemptEvents.entries()) {
+      const firstEvent = firstAttemptEvents[index]
+      expect(secondEvent).not.toBe(firstEvent)
+      expect(Object.isFrozen(secondEvent)).toBe(true)
+
+      if (secondEvent.type === 'first_token') {
+        expect(Object.keys(secondEvent).sort()).toEqual(['occurredAt', 'type', 'upstreamRequestId'])
+      }
+
+      if (secondEvent.type === 'chunk') {
+        expect(Object.keys(secondEvent).sort()).toEqual(['delta', 'occurredAt', 'type'])
+      }
+
+      if (secondEvent.type === 'usage_received') {
+        expect(Object.keys(secondEvent).sort()).toEqual(['occurredAt', 'type', 'usage'])
+        expect(firstEvent.type).toBe('usage_received')
+
+        if (firstEvent.type !== 'usage_received') {
+          throw new Error('expected matching usage_received event across attempts')
+        }
+
+        expect(secondEvent.usage).not.toBe(firstEvent.usage)
+        expect(Object.isFrozen(secondEvent.usage)).toBe(true)
+        expect(Object.keys(secondEvent.usage).sort()).toEqual(['billableUnits', 'inputTokens', 'outputTokens'])
+      }
+
+      if (secondEvent.type === 'completed') {
+        expect(Object.keys(secondEvent).sort()).toEqual(['occurredAt', 'type'])
+      }
+    }
+  })
+
   test('flags secret-looking serialized streaming payloads under benign keys', async () => {
     const events = [
       {
