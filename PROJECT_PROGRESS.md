@@ -4376,8 +4376,38 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 135. Supplier completion provider and connectorType fail-closed guard
+
+本轮 scope：
+
+- 文件：`src/modules/suppliers/supplier-service.ts`
+- 文件：`tests/unit/supplier-service.test.ts`
+- 目标：completion boundary 对 connector 返回的 provider 和 connectorType 做 fail-closed 校验，防止错 provider 或非 sidecar connector result 被 finalize 成 supplier account。
+
+完成回报：
+
+- `completeReservedConnection(...)` 在 `assertConnectorResultHasNoFinancialTruth(...)` 后校验：`result.provider === request.provider` 且 `result.connectorType === 'cliproxy_sidecar'`。
+- mismatch 时通过 `markConnectorSessionFailed(...)` 标记 reservation failed，并抛出 `supplier_connector_operation_failed`。
+- 新增 provider mismatch 和 connectorType mismatch tests，确认不会调用 `finalizeConnection(...)`，不会标记 completion_unknown。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/supplier-service.test.ts tests/unit/mock-supplier-connector.test.ts tests/integration/supplier-connector-contract.test.ts` 通过，4 files / 193 tests。
+- `npm test` 通过，47 files / 546 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：mismatched provider / connectorType 初始会 resolve/finalize，而不是 fail closed。
+- TypeScript review 关注的 malformed connectorType test cast 已限定在 test-only trust-boundary simulation，并通过最终复审。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续串行提交本轮剩余 supplier/account operations slices。
+继续串行提交本轮剩余 mock connector parity slice。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。

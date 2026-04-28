@@ -471,6 +471,85 @@ describe('supplier service', () => {
     )
   })
 
+  test('marks reserved connector session failed when completion provider mismatches request and never finalizes', async () => {
+    let failedSessionId: string | null = null
+    let unknownSessionId: string | null = null
+    let finalizeConnectionCallCount = 0
+    const service = createSupplierService({
+      repository: createRepository({
+        markConnectorSessionCompletionUnknown: async (connectorSessionId) => {
+          unknownSessionId = connectorSessionId
+        },
+        failConnectorSession: async (connectorSessionId) => {
+          failedSessionId = connectorSessionId
+        },
+        finalizeConnection: async () => {
+          finalizeConnectionCallCount += 1
+          return baseSupplierAccount
+        },
+      }),
+      connector: createConnector({
+        completeConnection: async () =>
+          ({
+            status: 'connected',
+            provider: 'anthropic',
+            connectorType: 'cliproxy_sidecar',
+            connectorAccountRef: 'cliproxy-account-1',
+            encryptedCredentialRef: 'kms://supplier-account-1',
+            accountLabel: 'Primary authorized account',
+            connectedAt: '2026-04-25T00:00:00.000Z',
+          }) as unknown as Awaited<ReturnType<SupplierConnector['completeConnection']>>,
+      }),
+    })
+
+    await expect(
+      service.completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'connector-session-ref-1' }),
+    ).rejects.toThrow('supplier_connector_operation_failed')
+    expect(finalizeConnectionCallCount).toBe(0)
+    expect(failedSessionId).toBe('40000000-0000-0000-0000-000000000001')
+    expect(unknownSessionId).toBeNull()
+  })
+
+  test('marks reserved connector session failed when completion connector type is not cliproxy_sidecar and never finalizes', async () => {
+    let failedSessionId: string | null = null
+    let unknownSessionId: string | null = null
+    let finalizeConnectionCallCount = 0
+    const service = createSupplierService({
+      repository: createRepository({
+        markConnectorSessionCompletionUnknown: async (connectorSessionId) => {
+          unknownSessionId = connectorSessionId
+        },
+        failConnectorSession: async (connectorSessionId) => {
+          failedSessionId = connectorSessionId
+        },
+        finalizeConnection: async () => {
+          finalizeConnectionCallCount += 1
+          return baseSupplierAccount
+        },
+      }),
+      connector: createConnector({
+        completeConnection: async () =>
+          Object.freeze({
+            status: 'connected' as const,
+            provider: 'openai' as const,
+            // Intentionally malformed connector result crossing trust boundary.
+            connectorType: 'mock' as unknown as 'cliproxy_sidecar',
+            connectorAccountRef: 'cliproxy-account-1',
+            encryptedCredentialRef: 'kms://supplier-account-1',
+            accountLabel: 'Primary authorized account',
+            connectedAt: '2026-04-25T00:00:00.000Z',
+          }),
+      }),
+    })
+
+    await expect(
+      service.completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'connector-session-ref-1' }),
+    ).rejects.toThrow('supplier_connector_operation_failed')
+    expect(finalizeConnectionCallCount).toBe(0)
+    expect(failedSessionId).toBe('40000000-0000-0000-0000-000000000001')
+    expect(unknownSessionId).toBeNull()
+  })
+
   test('marks reserved connector session failed when connector completion definitively fails', async () => {
     let failedSessionId: string | null = null
     let unknownSessionId: string | null = null
