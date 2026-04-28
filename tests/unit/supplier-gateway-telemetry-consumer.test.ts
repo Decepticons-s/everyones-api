@@ -1,0 +1,183 @@
+import { describe, expect, test, vi } from 'vitest'
+
+import type {
+  SupplierRouteAttemptTelemetryRecord,
+  SupplierUsageEventTelemetryRecord,
+} from '@/modules/suppliers/supplier-repository'
+import { createSupplierGatewayTelemetryConsumer } from '@/modules/suppliers/supplier-gateway-telemetry-consumer'
+
+function createRouteAttempt(overrides: Partial<SupplierRouteAttemptTelemetryRecord>): SupplierRouteAttemptTelemetryRecord {
+  return Object.freeze({
+    id: 'route-1',
+    gatewayRequestId: '10000000-0000-0000-0000-000000000001',
+    connectorType: 'cliproxy_sidecar',
+    status: 'routed',
+    routedAt: '2026-04-28T00:00:00.000Z',
+    completedAt: null,
+    failedAt: null,
+    createdAt: '2026-04-28T00:00:00.000Z',
+    ...overrides,
+  })
+}
+
+function createUsageEvent(overrides: Partial<SupplierUsageEventTelemetryRecord>): SupplierUsageEventTelemetryRecord {
+  return Object.freeze({
+    id: 'usage-1',
+    gatewayRequestId: '10000000-0000-0000-0000-000000000001',
+    routeAttemptId: 'route-1',
+    eventType: 'request_started',
+    occurredAt: '2026-04-28T00:00:00.000Z',
+    createdAt: '2026-04-28T00:00:00.000Z',
+    ...overrides,
+  })
+}
+
+describe('supplier gateway telemetry consumer', () => {
+  test('calls both repository seams once and returns deterministic immutable safe timeline', async () => {
+    const gatewayRequestId = '20000000-0000-0000-0000-000000000002'
+    const listRouteAttemptsByGatewayRequestId = vi.fn(async () =>
+      Object.freeze([
+        createRouteAttempt({
+          id: 'route-b',
+          gatewayRequestId,
+          status: 'completed',
+          routedAt: '2026-04-28T00:00:01.000Z',
+          completedAt: '2026-04-28T00:00:03.000Z',
+        }),
+        createRouteAttempt({
+          id: 'route-a',
+          gatewayRequestId,
+          status: 'routed',
+          routedAt: '2026-04-28T00:00:01.000Z',
+        }),
+      ]),
+    )
+
+    const listUsageEventsByGatewayRequestId = vi.fn(async () =>
+      Object.freeze([
+        createUsageEvent({
+          id: 'usage-z',
+          gatewayRequestId,
+          eventType: 'completed',
+          occurredAt: '2026-04-28T00:00:03.000Z',
+          routeAttemptId: 'route-b',
+        }),
+        createUsageEvent({
+          id: 'usage-a',
+          gatewayRequestId,
+          eventType: 'routed',
+          occurredAt: '2026-04-28T00:00:01.000Z',
+          routeAttemptId: 'route-a',
+        }),
+      ]),
+    )
+
+    const consumer = createSupplierGatewayTelemetryConsumer({
+      listRouteAttemptsByGatewayRequestId,
+      listUsageEventsByGatewayRequestId,
+    })
+
+    const timeline = await consumer.listTimelineByGatewayRequestId(gatewayRequestId)
+
+    expect(listRouteAttemptsByGatewayRequestId).toHaveBeenCalledTimes(1)
+    expect(listRouteAttemptsByGatewayRequestId).toHaveBeenCalledWith(gatewayRequestId)
+    expect(listUsageEventsByGatewayRequestId).toHaveBeenCalledTimes(1)
+    expect(listUsageEventsByGatewayRequestId).toHaveBeenCalledWith(gatewayRequestId)
+
+    expect(timeline).toEqual([
+      {
+        id: 'route-a',
+        gatewayRequestId,
+        kind: 'route_attempt',
+        connectorType: 'cliproxy_sidecar',
+        status: 'routed',
+        routedAt: '2026-04-28T00:00:01.000Z',
+        completedAt: null,
+        failedAt: null,
+      },
+      {
+        id: 'route-b',
+        gatewayRequestId,
+        kind: 'route_attempt',
+        connectorType: 'cliproxy_sidecar',
+        status: 'completed',
+        routedAt: '2026-04-28T00:00:01.000Z',
+        completedAt: '2026-04-28T00:00:03.000Z',
+        failedAt: null,
+      },
+      {
+        id: 'usage-a',
+        gatewayRequestId,
+        kind: 'usage_event',
+        routeAttemptId: 'route-a',
+        eventType: 'routed',
+        occurredAt: '2026-04-28T00:00:01.000Z',
+      },
+      {
+        id: 'usage-z',
+        gatewayRequestId,
+        kind: 'usage_event',
+        routeAttemptId: 'route-b',
+        eventType: 'completed',
+        occurredAt: '2026-04-28T00:00:03.000Z',
+      },
+    ])
+
+    expect(Object.isFrozen(timeline)).toBe(true)
+    expect(timeline.every((entry) => Object.isFrozen(entry))).toBe(true)
+
+    const serialized = JSON.stringify(timeline)
+    const forbiddenFields = [
+      'payload',
+      'raw',
+      'upstreamRequestId',
+      'presentedKey',
+      'storedHash',
+      'bearer',
+      'prompt',
+      'safeMessage',
+      'connectorRef',
+    ]
+
+    for (const forbiddenField of forbiddenFields) {
+      expect(serialized).not.toContain(forbiddenField)
+    }
+  })
+
+  test('returns frozen empty array when both repository results are empty', async () => {
+    const consumer = createSupplierGatewayTelemetryConsumer({
+      listRouteAttemptsByGatewayRequestId: vi.fn(async () => Object.freeze([])),
+      listUsageEventsByGatewayRequestId: vi.fn(async () => Object.freeze([])),
+    })
+
+    const timeline = await consumer.listTimelineByGatewayRequestId('30000000-0000-0000-0000-000000000003')
+
+    expect(timeline).toEqual([])
+    expect(Object.isFrozen(timeline)).toBe(true)
+  })
+
+  test('truncates deterministically and appends a frozen truncated marker when record count exceeds internal max', async () => {
+    const gatewayRequestId = '40000000-0000-0000-0000-000000000004'
+    const consumer = createSupplierGatewayTelemetryConsumer({
+      listRouteAttemptsByGatewayRequestId: vi.fn(async () =>
+        Object.freeze([
+          createRouteAttempt({ id: 'route-1', gatewayRequestId, routedAt: '2026-04-28T00:00:00.001Z' }),
+          createRouteAttempt({ id: 'route-2', gatewayRequestId, routedAt: '2026-04-28T00:00:00.002Z' }),
+          createRouteAttempt({ id: 'route-3', gatewayRequestId, routedAt: '2026-04-28T00:00:00.003Z' }),
+          createRouteAttempt({ id: 'route-4', gatewayRequestId, routedAt: '2026-04-28T00:00:00.004Z' }),
+          createRouteAttempt({ id: 'route-5', gatewayRequestId, routedAt: '2026-04-28T00:00:00.005Z' }),
+          createRouteAttempt({ id: 'route-6', gatewayRequestId, routedAt: '2026-04-28T00:00:00.006Z' }),
+        ]),
+      ),
+      listUsageEventsByGatewayRequestId: vi.fn(async () => Object.freeze([])),
+    })
+
+    const timeline = await consumer.listTimelineByGatewayRequestId(gatewayRequestId)
+
+    expect(timeline).toHaveLength(6)
+    expect(timeline[0]).toMatchObject({ id: 'route-1', kind: 'route_attempt' })
+    expect(timeline[4]).toMatchObject({ id: 'route-5', kind: 'route_attempt' })
+    expect(timeline[5]).toEqual({ kind: 'truncated', omittedCount: 1 })
+    expect(Object.isFrozen(timeline[5])).toBe(true)
+  })
+})

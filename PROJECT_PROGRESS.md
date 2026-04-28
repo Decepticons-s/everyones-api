@@ -6152,6 +6152,39 @@ Review/debug 结论：
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW note 建议避免 stringification-based leak assertion、可用命名常量提升测试可读性，非阻塞。
 - Final security review 澄清通过，无 CRITICAL/HIGH/MEDIUM 需要本 slice 代码变更；早先 diagnostic amplification note 降级为模块外 operational consideration。
 
+### 191. Supplier gateway telemetry consumer timeline
+
+本轮 scope：
+
+- 文件：`src/modules/suppliers/supplier-gateway-telemetry-consumer.ts`
+- 文件：`tests/unit/supplier-gateway-telemetry-consumer.test.ts`
+- 目标：为 Phase 3 internal route_attempt / usage_event read seam 增加最小消费者验收，将既有 repository telemetry read seams 合成为 deterministic safe timeline；不新增 schema migration、不修改 DB write/query SQL、不新增 public/admin route、不触碰 auth 权限边界、retry/finalized/payment/ledger、真实凭证、真实 sidecar 或部署配置。
+
+完成回报：
+
+- 新增 `createSupplierGatewayTelemetryConsumer(...)`，通过 dependency seam 调用 `listRouteAttemptsByGatewayRequestId(...)` 与 `listUsageEventsByGatewayRequestId(...)`，并按 gateway request id 返回 internal timeline。
+- Timeline entry 仅保留既有 telemetry record 中的安全字段：route attempt 的 id/gatewayRequestId/status/connectorType/routedAt/completedAt/failedAt，以及 usage event 的 id/gatewayRequestId/eventType/routeAttemptId/occurredAt。
+- 输出 array 与每个 entry 均 frozen；空 repository 结果返回 frozen empty array。
+- 新增 deterministic ordering：按 routed/occurred timestamp，再按 kind，再按 id 稳定排序。
+- 新增小型 internal max guard，超过 `MAX_TIMELINE_RECORDS` 时保留前 5 条并追加 frozen `{ kind: 'truncated', omittedCount }` marker，避免内部消费者无界处理。
+- 新增 focused unit tests 覆盖 seam 调用次数、排序、immutability、安全字段白名单、空结果与 truncation marker。
+
+验证：
+
+- RED：`npm run test:unit -- "/Users/leo/everyones-api/tests/unit/supplier-gateway-telemetry-consumer.test.ts"` 初始失败，原因是 consumer module 不存在。
+- Targeted tests：`npm test -- tests/unit/supplier-gateway-telemetry-consumer.test.ts` 通过，1 file / 3 tests。
+- Regression targeted tests：`npm test -- tests/integration/supplier-repository-gateway-telemetry-read-seam.test.ts` 通过，1 file / 4 tests。
+- `npm test` 通过，59 files / 798 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 code-architect 规划为 no-schema/internal-only telemetry consumer；tdd-guide 子代理完成 RED→GREEN，主窗口统一验收。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW note 建议 consumer 边界可选增加 gatewayRequestId format validation，非阻塞，因为 repository seam 已负责 read input validation 且本 slice 不直接构造 SQL。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW notes 建议用结构化 key assertion 替代 stringification leak check、可导出 dependency type 提升 API clarity，非阻塞。
+
 ## 当前下一步
 
 继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 connector streaming integration 的后续内部验收、request_attempt/usage_event query seam 的后续最小消费者验收，或 focused test split / helper extraction（仅限不改变行为且不分散验收节奏）。

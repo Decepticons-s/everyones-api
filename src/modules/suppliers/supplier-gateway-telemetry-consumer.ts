@@ -1,0 +1,118 @@
+import type {
+  SupplierRouteAttemptTelemetryRecord,
+  SupplierRouteAttemptEventType,
+  SupplierUsageEventTelemetryRecord,
+  SupplierUsageEventType,
+} from '@/modules/suppliers/supplier-repository'
+
+const MAX_TIMELINE_RECORDS = 5
+
+type SupplierGatewayTelemetryConsumerDependencies = Readonly<{
+  listRouteAttemptsByGatewayRequestId: (gatewayRequestId: string) => Promise<readonly SupplierRouteAttemptTelemetryRecord[]>
+  listUsageEventsByGatewayRequestId: (gatewayRequestId: string) => Promise<readonly SupplierUsageEventTelemetryRecord[]>
+}>
+
+type RouteAttemptTimelineEntry = Readonly<{
+  id: string
+  gatewayRequestId: string
+  kind: 'route_attempt'
+  status: SupplierRouteAttemptEventType
+  connectorType: 'cliproxy_sidecar' | 'mock'
+  routedAt: string
+  completedAt: string | null
+  failedAt: string | null
+}>
+
+type UsageEventTimelineEntry = Readonly<{
+  id: string
+  gatewayRequestId: string
+  kind: 'usage_event'
+  eventType: SupplierUsageEventType
+  routeAttemptId: string
+  occurredAt: string
+}>
+
+type TruncatedTimelineEntry = Readonly<{
+  kind: 'truncated'
+  omittedCount: number
+}>
+
+export type SupplierGatewayTelemetryTimelineEntry = RouteAttemptTimelineEntry | UsageEventTimelineEntry | TruncatedTimelineEntry
+
+export type SupplierGatewayTelemetryConsumer = Readonly<{
+  listTimelineByGatewayRequestId: (gatewayRequestId: string) => Promise<readonly SupplierGatewayTelemetryTimelineEntry[]>
+}>
+
+export function createSupplierGatewayTelemetryConsumer(
+  dependencies: SupplierGatewayTelemetryConsumerDependencies,
+): SupplierGatewayTelemetryConsumer {
+  return Object.freeze({
+    listTimelineByGatewayRequestId: async (gatewayRequestId: string) => {
+      const [routeAttempts, usageEvents] = await Promise.all([
+        dependencies.listRouteAttemptsByGatewayRequestId(gatewayRequestId),
+        dependencies.listUsageEventsByGatewayRequestId(gatewayRequestId),
+      ])
+
+      const timeline = Object.freeze(
+        [
+          ...routeAttempts.map((attempt) =>
+            Object.freeze({
+              id: attempt.id,
+              gatewayRequestId: attempt.gatewayRequestId,
+              kind: 'route_attempt' as const,
+              status: attempt.status,
+              connectorType: attempt.connectorType,
+              routedAt: attempt.routedAt,
+              completedAt: attempt.completedAt,
+              failedAt: attempt.failedAt,
+            }),
+          ),
+          ...usageEvents.map((event) =>
+            Object.freeze({
+              id: event.id,
+              gatewayRequestId: event.gatewayRequestId,
+              kind: 'usage_event' as const,
+              eventType: event.eventType,
+              routeAttemptId: event.routeAttemptId,
+              occurredAt: event.occurredAt,
+            }),
+          ),
+        ].sort(compareTimelineEntries),
+      )
+
+      if (timeline.length <= MAX_TIMELINE_RECORDS) {
+        return timeline
+      }
+
+      const keptEntries = timeline.slice(0, MAX_TIMELINE_RECORDS)
+      const omittedCount = timeline.length - MAX_TIMELINE_RECORDS
+
+      return Object.freeze([
+        ...keptEntries,
+        Object.freeze({
+          kind: 'truncated' as const,
+          omittedCount,
+        }),
+      ])
+    },
+  })
+}
+
+function compareTimelineEntries(a: RouteAttemptTimelineEntry | UsageEventTimelineEntry, b: RouteAttemptTimelineEntry | UsageEventTimelineEntry): number {
+  const timestampCompare = getSortTimestamp(a).localeCompare(getSortTimestamp(b))
+
+  if (timestampCompare !== 0) {
+    return timestampCompare
+  }
+
+  const kindCompare = a.kind.localeCompare(b.kind)
+  if (kindCompare !== 0) {
+    return kindCompare
+  }
+
+  return a.id.localeCompare(b.id)
+}
+
+function getSortTimestamp(entry: RouteAttemptTimelineEntry | UsageEventTimelineEntry): string {
+  return entry.kind === 'route_attempt' ? entry.routedAt : entry.occurredAt
+}
