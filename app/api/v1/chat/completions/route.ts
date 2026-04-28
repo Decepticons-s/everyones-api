@@ -7,6 +7,7 @@ import { createDatabasePool, withDatabaseClient, type DatabaseClient } from '@/m
 import { createGatewayBuyerKeyDbAuthService } from '@/modules/gateway/gateway-buyer-key-db-auth-service'
 import { createGatewayChatCompletionsService, type GatewayChatCompletionsServiceResult } from '@/modules/gateway/gateway-chat-completions-service'
 import { normalizeGatewayChatCompletionsRequest } from '@/modules/gateway/gateway-chat-completions-request-contract'
+import { createOpenAiChatCompletionResponse } from '@/modules/gateway/gateway-openai-chat-completion-formatter'
 import { createSupplierGatewayLifecycleService } from '@/modules/suppliers/supplier-gateway-lifecycle-service'
 import { createSupplierRepository } from '@/modules/suppliers/supplier-repository'
 import { resolveDefaultSupplierRoute } from '@/modules/suppliers/default-supplier-route-resolver'
@@ -312,14 +313,31 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           }),
         )
 
-        return NextResponse.json(
+        if (normalizedRequest.value.stream) {
+          return NextResponse.json(
+            Object.freeze({
+              success: true,
+              data: gatewayResult.data,
+              error: null,
+            }),
+            { status: 200 },
+          )
+        }
+
+        if (gatewayResult.data === null || !Array.isArray(gatewayResult.data.frames)) {
+          return createFailureResponse(503, 'upstream_unavailable')
+        }
+
+        const openAiResponse = createOpenAiChatCompletionResponse(
           Object.freeze({
-            success: true,
-            data: gatewayResult.data,
-            error: null,
+            id: `chatcmpl_${crypto.randomUUID()}`,
+            model: authResult.model,
+            nowUnixSeconds: Math.floor(Date.now() / 1000),
+            frames: gatewayResult.data.frames,
           }),
-          { status: 200 },
         )
+
+        return NextResponse.json(openAiResponse, { status: 200 })
       } catch {
         return createFailureResponse(503, 'upstream_unavailable')
       }

@@ -1,17 +1,6 @@
 import { NextRequest } from 'next/server'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 
-type FrameShape = Readonly<{ type?: unknown }>
-
-const isFrameWithType = (value: unknown, expectedType: string): boolean => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false
-  }
-
-  const candidate = value as FrameShape
-  return candidate.type === expectedType
-}
-
 const mocks = vi.hoisted(() => {
   const poolEnd = vi.fn(async () => undefined)
 
@@ -274,7 +263,7 @@ describe('api v1 chat completions route', () => {
     expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
   })
 
-  test('default handler path returns 200 with frames and persists lifecycle events', async () => {
+  test('default handler path returns OpenAI-compatible JSON for non-stream request and persists lifecycle events', async () => {
     mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
       Object.freeze({
         authenticate: vi.fn(async () =>
@@ -330,10 +319,26 @@ describe('api v1 chat completions route', () => {
     const body = await response.json()
 
     expect(response.status).toBe(200)
-    expect(body.success).toBe(true)
-    expect(body.error).toBe(null)
-    expect(Array.isArray(body.data?.frames)).toBe(true)
-    expect(body.data.frames.some((frame: unknown) => isFrameWithType(frame, 'done'))).toBe(true)
+    expect(body).toEqual(
+      Object.freeze({
+        id: expect.any(String),
+        object: 'chat.completion',
+        created: expect.any(Number),
+        model: 'gpt-5.5',
+        choices: Object.freeze([
+          Object.freeze({
+            index: 0,
+            message: Object.freeze({ role: 'assistant', content: '' }),
+            finish_reason: 'stop',
+          }),
+        ]),
+        usage: Object.freeze({
+          prompt_tokens: 0,
+          completion_tokens: 0,
+          total_tokens: 0,
+        }),
+      }),
+    )
     expect(repository.createGatewayRequest).toHaveBeenCalledTimes(1)
     expect(repository.createRouteAttempt).toHaveBeenCalledTimes(1)
     expect(repository.appendUsageEvent).toHaveBeenCalledWith(expect.objectContaining({ eventType: 'request_started' }))
@@ -375,7 +380,7 @@ describe('api v1 chat completions route', () => {
     })
     setV1ChatCompletionsGatewayHandlerForTests(injectedGatewayHandler)
 
-    const rawBody = Object.freeze({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] })
+    const rawBody = Object.freeze({ model: 'gpt-4.1', stream: true, messages: [{ role: 'user', content: 'hi' }] })
 
     const request = new NextRequest('http://localhost/api/v1/chat/completions', {
       method: 'POST',
@@ -401,6 +406,52 @@ describe('api v1 chat completions route', () => {
         supplierAccountId: 'supplier-account-id',
       }),
     )
+    expect(JSON.stringify(body)).not.toContain('eak_valid')
+    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+  })
+
+  test('fails closed with 503 when stream is false and gateway handler returns null data', async () => {
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+      Object.freeze({
+        authenticate: vi.fn(async () =>
+          Object.freeze({
+            ok: true,
+            model: 'gpt-4.1',
+            buyerApiKeyId: 'buyer-key-id',
+            buyerUserId: 'buyer-user-id',
+          }),
+        ),
+      }),
+    )
+
+    setV1ChatCompletionsSupplierRouteResolverForTests(async () =>
+      Object.freeze({
+        supplierUserId: 'supplier-user-id',
+        supplierAccountId: 'supplier-account-id',
+      }),
+    )
+
+    setV1ChatCompletionsGatewayHandlerForTests(async () =>
+      Object.freeze({
+        success: true,
+        data: null,
+      }),
+    )
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer eak_valid',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ model: 'gpt-4.1', stream: false, messages: [{ role: 'user', content: 'hi' }] }),
+    })
+
+    const response = await POST(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(503)
+    expect(body).toEqual({ success: false, data: null, error: 'upstream_unavailable' })
     expect(JSON.stringify(body)).not.toContain('eak_valid')
     expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
   })
@@ -437,6 +488,57 @@ describe('api v1 chat completions route', () => {
         'content-type': 'application/json',
       },
       body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
+    })
+
+    const response = await POST(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(503)
+    expect(body).toEqual({ success: false, data: null, error: 'upstream_unavailable' })
+    expect(JSON.stringify(body)).not.toContain('eak_valid')
+    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+  })
+
+  test('returns sanitized 503 when non-stream formatted content exceeds max bound', async () => {
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+      Object.freeze({
+        authenticate: vi.fn(async () =>
+          Object.freeze({
+            ok: true,
+            model: 'gpt-4.1',
+            buyerApiKeyId: 'buyer-key-id',
+            buyerUserId: 'buyer-user-id',
+          }),
+        ),
+      }),
+    )
+
+    setV1ChatCompletionsSupplierRouteResolverForTests(async () =>
+      Object.freeze({
+        supplierUserId: 'supplier-user-id',
+        supplierAccountId: 'supplier-account-id',
+      }),
+    )
+
+    setV1ChatCompletionsGatewayHandlerForTests(async () =>
+      Object.freeze({
+        success: true,
+        data: Object.freeze({
+          frames: Object.freeze([
+            Object.freeze({ type: 'delta', delta: 'a'.repeat(131_073) }),
+            Object.freeze({ type: 'done' }),
+          ]),
+        }),
+      }),
+    )
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer eak_valid',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ model: 'gpt-4.1', stream: false, messages: [{ role: 'user', content: 'hi' }] }),
     })
 
     const response = await POST(request)

@@ -6651,8 +6651,43 @@ Review/debug 结论：
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM，仅 supplier role id hardcoded LOW note。
 - Final database review 确认 query correctness / JSONB containment / row multiplication 风险通过；仅记录项目既有 RLS/service-only DB access 假设与未来 routing index tuning，不在本 slice 引入大迁移。
 
+### 206. Non-stream OpenAI chat JSON contract
+
+本轮 scope：
+
+- 文件：`app/api/v1/chat/completions/route.ts`
+- 文件：`src/modules/gateway/gateway-openai-chat-completion-formatter.ts`
+- 文件：`tests/unit/gateway-openai-chat-completion-formatter.test.ts`
+- 文件：`tests/integration/api-v1-chat-completions-route.test.ts`
+- 文件：`tests/integration/api-v1-chat-completions-route-persistence.test.ts`
+- 目标：为 mocked-connector MVP E2E 的 buyer-visible contract 增加 OpenAI-compatible non-stream JSON response；继续暂不做 SSE streaming、`/v1/models`、buyer key CRUD、ledger/payment/finalizer、真实 sidecar/account/credentials 或 quota accounting。
+
+完成回报：
+
+- 新增 `createOpenAiChatCompletionResponse(...)` pure formatter，将 internal gateway `delta` / `done` frames 聚合为 OpenAI-compatible `chat.completion` JSON。
+- Non-stream route success 现在返回 `{ id, object: 'chat.completion', created, model, choices, usage }`，其中 assistant content 由 `delta` frames 聚合，usage 默认安全零值。
+- `stream: true` 路径暂时保留既有 `{ success, data, error }` internal envelope，避免在本 slice 同时引入 SSE wire contract。
+- Non-stream formatter 对 assistant content 聚合设置 `128 * 1024` 上限；超限、缺失 gateway data 或 malformed frames 均映射为 sanitized `503 upstream_unavailable`。
+- Route integration 和 PGlite persistence harness 已更新为断言 OpenAI JSON contract，同时继续验证 lifecycle persistence、pool cleanup 和 buyer key/hash/credential/upstream id 不泄露。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/gateway-openai-chat-completion-formatter.test.ts tests/integration/api-v1-chat-completions-route.test.ts tests/integration/api-v1-chat-completions-route-persistence.test.ts` 通过，3 files / 28 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+- `npm test` 通过，64 files / 860 tests。
+
+Review/debug 结论：
+
+- 初轮 code review 发现 non-stream `gatewayResult.data === null` 会被合成为 200 empty completion 的 MEDIUM；已改为 fail-closed 503 并新增 regression test。
+- 初轮 TypeScript review 发现 formatter tuple cast 和 persistence response guard narrowing 不足；已改为 compiler-checked typed tuple，并强化 runtime guard 覆盖 choice/message/usage shape。
+- 初轮 security review 发现 unbounded delta aggregation MEDIUM；已增加 assistant content bound、unit overflow test 和 route-level sanitized 503 regression。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+
 ## 当前下一步
 
-用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 mocked-connector MVP E2E 已可在无 test hook supplier resolver 下通过显式 opt-in supplier policy 完成 public route → DB auth → default routing → lifecycle persistence；下一步最短 buyer-visible gap 是 OpenAI-compatible response/SSE wire contract，真实 sidecar/account/credentials PoC 仍放在 mocked-connector MVP E2E buyer contract 打通后推进。
+用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public route 已可在 mocked connector/default supplier routing 下返回 OpenAI-compatible non-stream JSON；下一步最短 buyer-visible gap 是 `stream: true` 的 OpenAI-compatible SSE wire contract，真实 sidecar/account/credentials PoC 仍放在 mocked-connector MVP E2E buyer contract 打通后推进。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。

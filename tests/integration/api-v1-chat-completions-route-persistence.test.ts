@@ -18,44 +18,83 @@ type GatewayRequestRow = Readonly<{
   status: string
 }>
 
-type ChatCompletionSuccessFrame = Readonly<{ type: string }>
-
-type ChatCompletionSuccessBody = Readonly<{
-  success: true
-  error: null
-  data: Readonly<{
-    frames: ReadonlyArray<ChatCompletionSuccessFrame>
+type OpenAiChatCompletionSuccessBody = Readonly<{
+  id: string
+  object: 'chat.completion'
+  created: number
+  model: string
+  choices: ReadonlyArray<{
+    index: number
+    message: {
+      role: 'assistant'
+      content: string
+    }
+    finish_reason: 'stop'
   }>
+  usage: {
+    prompt_tokens: number
+    completion_tokens: number
+    total_tokens: number
+  }
 }>
 
 function asDatabaseClient(database: PGlite): DatabaseClient {
   return database as DatabaseClient
 }
 
-function isChatCompletionSuccessBody(value: unknown): value is ChatCompletionSuccessBody {
+function isOpenAiChatCompletionSuccessBody(value: unknown): value is OpenAiChatCompletionSuccessBody {
   if (typeof value !== 'object' || value === null) {
     return false
   }
 
   const candidate = value as {
-    success?: unknown
-    error?: unknown
-    data?: { frames?: unknown } | null
+    id?: unknown
+    object?: unknown
+    created?: unknown
+    model?: unknown
+    choices?: unknown
+    usage?: {
+      prompt_tokens?: unknown
+      completion_tokens?: unknown
+      total_tokens?: unknown
+    }
   }
 
+  const choice = Array.isArray(candidate.choices) ? candidate.choices[0] : null
+  const choiceShape = typeof choice === 'object' && choice !== null
+    ? (choice as {
+        index?: unknown
+        message?: { role?: unknown; content?: unknown } | unknown
+        finish_reason?: unknown
+      })
+    : null
+
+  const message = choiceShape && typeof choiceShape.message === 'object' && choiceShape.message !== null
+    ? choiceShape.message as { role?: unknown; content?: unknown }
+    : null
+
   return (
-    candidate.success === true &&
-    candidate.error === null &&
-    typeof candidate.data === 'object' &&
-    candidate.data !== null &&
-    Array.isArray(candidate.data.frames) &&
-    candidate.data.frames.every(
-      (frame) =>
-        typeof frame === 'object' &&
-        frame !== null &&
-        'type' in frame &&
-        typeof (frame as { type: unknown }).type === 'string',
-    )
+    typeof candidate.id === 'string' &&
+    candidate.object === 'chat.completion' &&
+    typeof candidate.created === 'number' &&
+    Number.isFinite(candidate.created) &&
+    typeof candidate.model === 'string' &&
+    Array.isArray(candidate.choices) &&
+    candidate.choices.length === 1 &&
+    choiceShape !== null &&
+    choiceShape.index === 0 &&
+    message !== null &&
+    message.role === 'assistant' &&
+    typeof message.content === 'string' &&
+    choiceShape.finish_reason === 'stop' &&
+    typeof candidate.usage === 'object' &&
+    candidate.usage !== null &&
+    typeof candidate.usage.prompt_tokens === 'number' &&
+    Number.isFinite(candidate.usage.prompt_tokens) &&
+    typeof candidate.usage.completion_tokens === 'number' &&
+    Number.isFinite(candidate.usage.completion_tokens) &&
+    typeof candidate.usage.total_tokens === 'number' &&
+    Number.isFinite(candidate.usage.total_tokens)
   )
 }
 
@@ -332,7 +371,7 @@ describe('api v1 chat completions route persistence harness', () => {
         body: JSON.stringify(
           Object.freeze({
             model: 'gpt-5.5',
-            stream: true,
+            stream: false,
             messages: Object.freeze([{ role: 'user', content: 'public lifecycle harness' }]),
           }),
         ),
@@ -342,12 +381,14 @@ describe('api v1 chat completions route persistence harness', () => {
       const responseBody: unknown = await response.json()
 
       expect(response.status).toBe(200)
-      expect(isChatCompletionSuccessBody(responseBody)).toBe(true)
-      if (!isChatCompletionSuccessBody(responseBody)) {
+      expect(isOpenAiChatCompletionSuccessBody(responseBody)).toBe(true)
+      if (!isOpenAiChatCompletionSuccessBody(responseBody)) {
         throw new Error('expected_chat_completion_success_body')
       }
 
-      expect(responseBody.data.frames.some((frame) => frame.type === 'done')).toBe(true)
+      expect(responseBody.choices[0]?.message.role).toBe('assistant')
+      expect(typeof responseBody.choices[0]?.message.content).toBe('string')
+      expect(responseBody.choices[0]?.finish_reason).toBe('stop')
 
       const serializedBody = JSON.stringify(responseBody)
       expect(serializedBody).not.toContain(buyerKey.plaintextKey)
@@ -421,7 +462,7 @@ ORDER BY created_at, id
         body: JSON.stringify(
           Object.freeze({
             model: 'gpt-5.5',
-            stream: true,
+            stream: false,
             messages: Object.freeze([{ role: 'user', content: 'default resolver path' }]),
           }),
         ),
@@ -431,7 +472,7 @@ ORDER BY created_at, id
       const responseBody: unknown = await response.json()
 
       expect(response.status).toBe(200)
-      expect(isChatCompletionSuccessBody(responseBody)).toBe(true)
+      expect(isOpenAiChatCompletionSuccessBody(responseBody)).toBe(true)
     } finally {
       await closeDatabaseIfSupported(database)
     }
@@ -453,7 +494,7 @@ ORDER BY created_at, id
         body: JSON.stringify(
           Object.freeze({
             model: 'gpt-5.5',
-            stream: true,
+            stream: false,
             messages: Object.freeze([{ role: 'user', content: 'no supplier account available' }]),
           }),
         ),
@@ -525,7 +566,7 @@ ORDER BY created_at, id
         body: JSON.stringify(
           Object.freeze({
             model: 'gpt-5.5',
-            stream: true,
+            stream: false,
             messages: Object.freeze([{ role: 'user', content: 'prefer healthy route' }]),
           }),
         ),
@@ -570,7 +611,7 @@ ORDER BY created_at, id
         body: JSON.stringify(
           Object.freeze({
             model: 'gpt-5.5',
-            stream: true,
+            stream: false,
             messages: Object.freeze([{ role: 'user', content: 'allowlist gate should deny' }]),
           }),
         ),
@@ -592,7 +633,7 @@ ORDER BY created_at, id
         body: JSON.stringify(
           Object.freeze({
             model: 'gpt-5.5',
-            stream: true,
+            stream: false,
             messages: Object.freeze([{ role: 'user', content: 'sellable percentage gate should deny' }]),
           }),
         ),
@@ -612,7 +653,7 @@ ORDER BY created_at, id
         body: JSON.stringify(
           Object.freeze({
             model: 'gpt-5.5',
-            stream: true,
+            stream: false,
             messages: Object.freeze([{ role: 'user', content: 'allowlist gate should allow' }]),
           }),
         ),
