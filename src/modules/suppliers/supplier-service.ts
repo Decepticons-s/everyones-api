@@ -71,6 +71,8 @@ const connectorSessionRefMaxLength = 512
 const completionConnectorRefMaxLength = 512
 const completionAccountLabelMaxLength = 256
 const connectorSessionRefControlCharacterPattern = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
+const isoTimestampWithOffsetPattern =
+  /^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})T(?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2})(?:\.(?<fraction>\d{1,9}))?(?<offset>Z|[+-]\d{2}:\d{2})$/
 const safeMessageControlAndFormatCharacterClass = '\\p{Cc}\\p{Cf}'
 const safeMessageSeparatorAndWhitespaceCharacterClass = '\\p{Z}\\s'
 const safeMessageBoundaryDisallowedCharacterPattern = new RegExp(
@@ -162,6 +164,7 @@ export function createSupplierService(dependencies: SupplierServiceDependencies)
 
       assertConnectorResultHasNoFinancialTruth(result)
       const safeStartedConnection = toStartedConnectionView(result)
+      assertSafeStartedConnectionResult(safeStartedConnection)
       assertSafeConnectorAuthorizationUrl(safeStartedConnection.authorizationUrl, authorizationUrlPolicy)
 
       await dependencies.repository.createConnectorSession({
@@ -463,6 +466,89 @@ function assertValidConnectorSessionId(connectorSessionId: string): void {
   if (!uuidPattern.test(connectorSessionId)) {
     throw new Error('supplier_connector_session_not_found')
   }
+}
+
+function assertSafeStartedConnectionResult(result: StartedConnectionResult): void {
+  if (!isValidStartedConnectionTextRef(result.connectorSessionRef, connectorSessionRefMaxLength)) {
+    throw new Error('supplier_connector_operation_failed')
+  }
+
+  if (!isValidIsoTimestampWithOffset(result.expiresAt)) {
+    throw new Error('supplier_connector_operation_failed')
+  }
+}
+
+function isValidStartedConnectionTextRef(value: unknown, maxLength: number): boolean {
+  if (typeof value !== 'string') {
+    return false
+  }
+
+  if (value.trim().length === 0) {
+    return false
+  }
+
+  if (value.length > maxLength) {
+    return false
+  }
+
+  if (connectorSessionRefControlCharacterPattern.test(value)) {
+    return false
+  }
+
+  return true
+}
+
+function isValidIsoTimestampWithOffset(value: unknown): boolean {
+  if (typeof value !== 'string') {
+    return false
+  }
+
+  const timestampMatch = isoTimestampWithOffsetPattern.exec(value)
+
+  if (!timestampMatch?.groups) {
+    return false
+  }
+
+  const year = Number(timestampMatch.groups.year)
+  const month = Number(timestampMatch.groups.month)
+  const day = Number(timestampMatch.groups.day)
+  const hour = Number(timestampMatch.groups.hour)
+  const minute = Number(timestampMatch.groups.minute)
+  const second = Number(timestampMatch.groups.second)
+  const offset = timestampMatch.groups.offset
+
+  if (month < 1 || month > 12) {
+    return false
+  }
+
+  if (hour > 23 || minute > 59 || second > 59) {
+    return false
+  }
+
+  if (!isValidDayOfMonth(year, month, day)) {
+    return false
+  }
+
+  if (offset !== 'Z') {
+    const offsetHours = Number(offset.slice(1, 3))
+    const offsetMinutes = Number(offset.slice(4, 6))
+
+    if (offsetHours > 23 || offsetMinutes > 59) {
+      return false
+    }
+  }
+
+  return true
+}
+
+function isValidDayOfMonth(year: number, month: number, day: number): boolean {
+  if (day < 1) {
+    return false
+  }
+
+  const maxDay = new Date(Date.UTC(year, month, 0)).getUTCDate()
+
+  return day <= maxDay
 }
 
 function isValidCompletedConnectionTextRef(value: unknown, maxLength: number): boolean {

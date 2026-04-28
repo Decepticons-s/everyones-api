@@ -471,6 +471,130 @@ describe('supplier service', () => {
     )
   })
 
+  test.each([
+    {
+      caseName: 'blank connectorSessionRef',
+      connectorSessionRef: '   ',
+      expiresAt: '2099-01-01T00:00:00.000Z',
+      leakedValue: null,
+    },
+    {
+      caseName: 'overlong connectorSessionRef',
+      connectorSessionRef: 'a'.repeat(513),
+      expiresAt: '2099-01-01T00:00:00.000Z',
+      leakedValue: 'a'.repeat(513),
+    },
+    {
+      caseName: 'connectorSessionRef with control/format/line separator',
+      connectorSessionRef: 'valid ref⁠',
+      expiresAt: '2099-01-01T00:00:00.000Z',
+      leakedValue: 'valid ref⁠',
+    },
+    {
+      caseName: 'invalid expiresAt',
+      connectorSessionRef: 'connector-session-ref-valid-start-1',
+      expiresAt: 'not-a-valid-iso-timestamp',
+      leakedValue: 'not-a-valid-iso-timestamp',
+    },
+    {
+      caseName: 'calendar-invalid overflow expiresAt',
+      connectorSessionRef: 'connector-session-ref-valid-start-1',
+      expiresAt: '2026-02-30T00:00:00Z',
+      leakedValue: '2026-02-30T00:00:00Z',
+    },
+  ])(
+    'startConnection fails closed for malformed started payload ($caseName), skips session creation, and redacts outward error',
+    async ({ connectorSessionRef, expiresAt, leakedValue }) => {
+      let createConnectorSessionCallCount = 0
+      const service = createSupplierService({
+        repository: createRepository({
+          createConnectorSession: async () => {
+            createConnectorSessionCallCount += 1
+            throw new Error('repository_should_not_be_called')
+          },
+        }),
+        connector: createConnector({
+          startConnection: async () =>
+            Object.freeze({
+              status: 'started' as const,
+              connectorType: 'cliproxy_sidecar' as const,
+              provider: 'openai' as const,
+              authorizationUrl: 'https://connect.example.com/oauth',
+              connectorSessionRef,
+              expiresAt,
+            }),
+        }),
+        authorizationUrlPolicy: Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: false }),
+      })
+
+      const rejection = await service
+        .startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })
+        .then(() => null)
+        .catch((error: unknown) => error)
+
+      expect(rejection).not.toBeNull()
+      expect(rejection).toMatchObject({ message: 'supplier_connector_operation_failed' })
+      expect(createConnectorSessionCallCount).toBe(0)
+
+      const serialized = serializeRejectionForRedactionAssertions(rejection)
+      if (leakedValue !== null) {
+        expect(serialized).not.toContain(leakedValue)
+      }
+    },
+  )
+
+  test.each([
+    '2099-01-01T00:00:00.1Z',
+    '2099-01-01T00:00:00.12Z',
+    '2099-01-01T00:00:00.123456+08:00',
+    '2099-01-01T00:00:00.123456789-05:30',
+  ])('startConnection accepts valid expiresAt with supported fractional precision (%s)', async (expiresAt) => {
+    let createConnectorSessionCallCount = 0
+    const service = createSupplierService({
+      repository: createRepository({
+        createConnectorSession: async () => {
+          createConnectorSessionCallCount += 1
+          return Object.freeze({
+            id: '40000000-0000-0000-0000-000000000001',
+            supplierUserId: 'supplier-user-1',
+            provider: 'openai' as const,
+            connectorType: 'cliproxy_sidecar' as const,
+            connectorSessionRef: 'connector-session-ref-valid-start-1',
+            authorizationUrl: 'https://connect.example.com/oauth',
+            status: 'pending' as const,
+            expiresAt,
+            createdAt: '2026-04-25T00:00:00.000Z',
+            updatedAt: '2026-04-25T00:00:00.000Z',
+            completionReservationToken: null,
+            completionReservedUntil: null,
+            completedAt: null,
+          })
+        },
+      }),
+      connector: createConnector({
+        startConnection: async () =>
+          Object.freeze({
+            status: 'started' as const,
+            connectorType: 'cliproxy_sidecar' as const,
+            provider: 'openai' as const,
+            authorizationUrl: 'https://connect.example.com/oauth',
+            connectorSessionRef: 'connector-session-ref-valid-start-1',
+            expiresAt,
+          }),
+      }),
+      authorizationUrlPolicy: Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: false }),
+    })
+
+    await expect(service.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })).resolves.toMatchObject({
+      status: 'started',
+      connectorType: 'cliproxy_sidecar',
+      provider: 'openai',
+      connectorSessionRef: 'connector-session-ref-valid-start-1',
+      expiresAt,
+    })
+    expect(createConnectorSessionCallCount).toBe(1)
+  })
+
   test('marks reserved connector session failed when completion provider mismatches request and never finalizes', async () => {
     let failedSessionId: string | null = null
     let unknownSessionId: string | null = null

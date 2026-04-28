@@ -4938,9 +4938,39 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 154. Supplier start result validation fail-closed
+
+本轮 scope：
+
+- 文件：`src/modules/suppliers/supplier-service.ts`
+- 文件：`tests/unit/supplier-service.test.ts`
+- 目标：supplier service 在持久化 pending connector session 前，对 successful connector start payload 做 defense-in-depth validation。
+
+完成回报：
+
+- `startConnection(...)` 现在先验证 safe started result，再执行 authorization URL policy 和 `createConnectorSession(...)`。
+- 新增 connectorSessionRef runtime hardening：blank、overlong、control/format/line/paragraph separator 均 fail closed。
+- 新增 expiresAt runtime hardening：拒绝 invalid timestamp 与 calendar-invalid overflow（如 `2026-02-30T00:00:00Z`），接受 1-9 位 fractional seconds 与 `Z`/offset 格式。
+- 验证 malformed started payload 不会调用 `createConnectorSession(...)`， outward error 保持 `supplier_connector_operation_failed` 且不泄漏 raw malformed value。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/supplier-service.test.ts tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/connector-boundary.test.ts` 通过，3 files / 273 tests。
+- `npm test` 通过，47 files / 643 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：malformed start payload 初始仍可能进入 session creation；calendar-invalid timestamp 与 valid fractional precision review cases 已通过 TDD 修复。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续按 manager-only 流程选择下一个最小 supplier connector / supplier account operations 小切片；如可安全并行，优先 parallel dev fan-out。
+继续提交本轮剩余 slices：CLIProxy authorizationUrl payload quality 与 connector boundary symbol-key fail-closed。
 
 Deferred risks：
 
