@@ -58,6 +58,63 @@ describe('mock supplier connector contract', () => {
     const repeatedCompletion = await connector.completeConnection(request)
 
     expect(repeatedCompletion).toEqual(firstCompletion)
+
+    if (firstCompletion.status !== 'connected' || repeatedCompletion.status !== 'connected') {
+      throw new Error('expected connected completion')
+    }
+
+    expect(firstCompletion.connectorAccountRef).toMatch(/^mock-account:[a-f0-9]{16}$/)
+    expect(firstCompletion.encryptedCredentialRef).toMatch(/^mock-credential-ref:[a-f0-9]{16}$/)
+  })
+
+  test('produces request-distinct completion refs across connector sessions without leaking raw identifiers', async () => {
+    const connector = createMockSupplierConnector()
+    const supplierUserId = 'supplier-sensitive-1'
+
+    const firstCompletion = await connector.completeConnection({
+      supplierUserId,
+      provider: 'openai',
+      connectorSessionRef: 'mock-session:distinct-1',
+    })
+    const secondCompletion = await connector.completeConnection({
+      supplierUserId,
+      provider: 'openai',
+      connectorSessionRef: 'mock-session:distinct-2',
+    })
+
+    if (firstCompletion.status !== 'connected' || secondCompletion.status !== 'connected') {
+      throw new Error('expected connected completion')
+    }
+
+    expect(secondCompletion.connectorAccountRef).not.toBe(firstCompletion.connectorAccountRef)
+    expect(secondCompletion.encryptedCredentialRef).not.toBe(firstCompletion.encryptedCredentialRef)
+
+    const serialized = JSON.stringify({ firstCompletion, secondCompletion })
+    expect(serialized).not.toContain(supplierUserId)
+    expect(serialized).not.toContain('mock-session:distinct-1')
+    expect(serialized).not.toContain('mock-session:distinct-2')
+  })
+
+  test('enforces completeConnection parity fields and omits request identifiers from serialized payload', async () => {
+    const connector = createMockSupplierConnector()
+    const request = Object.freeze({
+      supplierUserId: 'supplier-user-sensitive-1',
+      provider: 'openai' as const,
+      connectorSessionRef: 'connector-session-sensitive-1',
+    })
+
+    const completion = await connector.completeConnection(request)
+    const serialized = JSON.stringify(completion)
+
+    expect(completion.status).toBe('connected')
+    if (completion.status !== 'connected') {
+      throw new Error('expected connected completion')
+    }
+
+    expect(completion.provider).toBe(request.provider)
+    expect(completion.connectorType).toBe('cliproxy_sidecar')
+    expect(serialized).not.toContain(request.supplierUserId)
+    expect(serialized).not.toContain(request.connectorSessionRef)
   })
 
   test('returns the same logical completion for repeated calls with the same supplier scope and serializes safely', async () => {

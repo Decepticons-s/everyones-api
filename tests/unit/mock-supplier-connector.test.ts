@@ -22,28 +22,35 @@ describe('createMockSupplierConnector account-operation parity', () => {
     expect(Object.isFrozen(started)).toBe(true)
   })
 
-  test('completeConnection returns deterministic account refs and no extra secret fields', async () => {
+  test('completeConnection returns deterministic request-distinct refs and no extra secret fields', async () => {
     // Arrange
     const connector = createMockSupplierConnector()
-
-    // Act
-    const completed = await connector.completeConnection({
+    const request = Object.freeze({
       supplierUserId: 'supplier-user-secret-1',
-      provider: 'openai',
+      provider: 'openai' as const,
       connectorSessionRef: 'session-ref-1',
     })
 
+    // Act
+    const firstCompleted = await connector.completeConnection(request)
+    const repeatedCompleted = await connector.completeConnection(request)
+
     // Assert
-    expect(completed).toEqual({
+    expect(repeatedCompleted).toEqual(firstCompleted)
+    expect(firstCompleted).toMatchObject({
       status: 'connected',
       provider: 'openai',
       connectorType: 'cliproxy_sidecar',
-      connectorAccountRef: 'mock-account:session-ref-1',
-      encryptedCredentialRef: 'mock-credential-ref:session-ref-1',
       accountLabel: 'Mock authorized account',
       connectedAt: '2026-04-25T00:00:00.000Z',
     })
-    expect(Object.keys(completed).sort()).toEqual([
+    if (firstCompleted.status !== 'connected' || repeatedCompleted.status !== 'connected') {
+      throw new Error('Expected connected completion result')
+    }
+
+    expect(firstCompleted.connectorAccountRef).toMatch(/^mock-account:[a-f0-9]{16}$/)
+    expect(firstCompleted.encryptedCredentialRef).toMatch(/^mock-credential-ref:[a-f0-9]{16}$/)
+    expect(Object.keys(firstCompleted).sort()).toEqual([
       'accountLabel',
       'connectedAt',
       'connectorAccountRef',
@@ -52,8 +59,35 @@ describe('createMockSupplierConnector account-operation parity', () => {
       'provider',
       'status',
     ])
-    expect(JSON.stringify(completed)).not.toContain('supplier-user-secret-1')
-    expect(Object.isFrozen(completed)).toBe(true)
+    const serializedCompletion = JSON.stringify(firstCompleted)
+    expect(serializedCompletion).not.toContain(request.supplierUserId)
+    expect(serializedCompletion).not.toContain(request.connectorSessionRef)
+    expect(Object.isFrozen(firstCompleted)).toBe(true)
+  })
+
+  test('completeConnection returns distinct refs for different connector sessions', async () => {
+    // Arrange
+    const connector = createMockSupplierConnector()
+
+    // Act
+    const firstCompleted = await connector.completeConnection({
+      supplierUserId: 'supplier-user-secret-1',
+      provider: 'openai',
+      connectorSessionRef: 'session-ref-1',
+    })
+    const secondCompleted = await connector.completeConnection({
+      supplierUserId: 'supplier-user-secret-1',
+      provider: 'openai',
+      connectorSessionRef: 'session-ref-2',
+    })
+
+    // Assert
+    if (firstCompleted.status !== 'connected' || secondCompleted.status !== 'connected') {
+      throw new Error('Expected connected completion result')
+    }
+
+    expect(secondCompleted.connectorAccountRef).not.toBe(firstCompleted.connectorAccountRef)
+    expect(secondCompleted.encryptedCredentialRef).not.toBe(firstCompleted.encryptedCredentialRef)
   })
 
   test('refreshHealth accepts a request and does not leak request internals', async () => {

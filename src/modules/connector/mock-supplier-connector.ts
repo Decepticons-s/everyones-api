@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 import type {
   CompleteConnectionResult,
   ConnectorStreamEvent,
@@ -33,6 +35,14 @@ function deepFreezeCopy<T>(value: T): T {
   return Object.freeze(copiedObject) as T
 }
 
+function createStableRefToken(input: string): string {
+  return createHash('sha256').update(input).digest('hex').slice(0, 16)
+}
+
+function createCompletionRefToken(request: Readonly<{ supplierUserId: string; provider: string; connectorSessionRef: string }>): string {
+  return createStableRefToken(`${request.supplierUserId}|${request.provider}|${request.connectorSessionRef}`)
+}
+
 export function createMockSupplierConnector(options: MockSupplierConnectorOptions = Object.freeze({})): SupplierConnector {
   const streamEvents = Object.freeze((options.streamEvents ?? defaultStreamEvents).map((event) => deepFreezeCopy(event)))
   const connectionNonce = options.connectionNonce ?? 'default'
@@ -47,16 +57,19 @@ export function createMockSupplierConnector(options: MockSupplierConnectorOption
         connectorSessionRef: `mock-session:${request.supplierUserId}:${request.provider}:${connectionNonce}`,
         expiresAt: '2099-01-01T00:15:00.000Z',
       }),
-    completeConnection: async (request): Promise<CompleteConnectionResult> =>
-      Object.freeze({
+    completeConnection: async (request): Promise<CompleteConnectionResult> => {
+      const completionRefToken = createCompletionRefToken(request)
+
+      return Object.freeze({
         status: 'connected' as const,
         provider: request.provider,
         connectorType: 'cliproxy_sidecar' as const,
-        connectorAccountRef: `mock-account:${request.connectorSessionRef}`,
-        encryptedCredentialRef: `mock-credential-ref:${request.connectorSessionRef}`,
+        connectorAccountRef: `mock-account:${completionRefToken}`,
+        encryptedCredentialRef: `mock-credential-ref:${completionRefToken}`,
         accountLabel: 'Mock authorized account',
         connectedAt: '2026-04-25T00:00:00.000Z',
-      }),
+      })
+    },
     refreshHealth: async (): Promise<RefreshHealthResult> =>
       Object.freeze({
         status: 'checked' as const,
