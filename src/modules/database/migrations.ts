@@ -366,4 +366,33 @@ ADD CONSTRAINT gateway_requests_failed_status_check
 CHECK ((status = 'upstream_failed' AND failed_at IS NOT NULL AND completed_at IS NULL) OR (status <> 'upstream_failed'));
 `,
   },
+  {
+    id: '0006_buyer_api_keys',
+    up: `
+CREATE TABLE IF NOT EXISTS buyer_api_keys (
+  id UUID PRIMARY KEY,
+  buyer_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  buyer_role_id UUID NOT NULL DEFAULT '00000000-0000-0000-0000-000000000001' CHECK (buyer_role_id = '00000000-0000-0000-0000-000000000001'),
+  key_prefix TEXT NOT NULL,
+  key_hash TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL CHECK (status IN ('active', 'revoked', 'disabled')),
+  name TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_used_at TIMESTAMPTZ,
+  revoked_at TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  FOREIGN KEY (buyer_user_id, buyer_role_id) REFERENCES user_roles(user_id, role_id) ON DELETE RESTRICT,
+  CHECK ((status = 'revoked' AND revoked_at IS NOT NULL) OR (status <> 'revoked' AND revoked_at IS NULL)),
+  CHECK (key_prefix ~ '^eak_[A-Za-z0-9_-]{8}$'),
+  CHECK (key_hash LIKE 'scrypt$v1$%' AND char_length(key_hash) >= 80)
+);
+
+CREATE INDEX IF NOT EXISTS idx_buyer_api_keys_prefix_status ON buyer_api_keys (key_prefix, status);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_buyer_api_keys_active_prefix_unique ON buyer_api_keys (key_prefix) WHERE status = 'active';
+CREATE INDEX IF NOT EXISTS idx_buyer_api_keys_user_created ON buyer_api_keys (buyer_user_id, created_at, id);
+`,
+    down: `
+DROP TABLE IF EXISTS buyer_api_keys;
+`,
+  },
 ])

@@ -6450,3 +6450,45 @@ Deferred risks：
 - `0005_gateway_lifecycle_client_aborted` 已降低 constraint-name fragility，但 arbitrary manual schema drift 仍可能带来 LOW 级 migration drift friction。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
+
+### 200. Buyer API key persistence foundation
+
+本轮 scope：
+
+- 文件：`src/modules/database/migrations.ts`
+- 文件：`src/modules/buyer-keys/buyer-api-key-repository.ts`
+- 文件：`tests/integration/migration.test.ts`
+- 文件：`tests/integration/buyer-api-key-repository.test.ts`
+- 目标：在用户开放 Phase 2/3 边界后，先完成 buyer API key persistence 的最小 foundation，为后续 public `/v1/chat/completions` auth binding 和 MVP E2E 链路提供 DB-backed key source；本 slice 不做 public route、CRUD UI、ledger/payment、real sidecar/account/credentials。
+
+完成回报：
+
+- 新增 `0006_buyer_api_keys` migration，创建 `buyer_api_keys` 表并绑定 active buyer role membership。
+- 表约束覆盖 `active` / `revoked` / `disabled` status、revoked 状态与 `revoked_at` 一致性、`key_prefix` 格式、`key_hash` scrypt-v1 形态、`key_hash` unique。
+- 新增 active `key_prefix` partial unique index，避免 auth lookup 在相同 active prefix 下返回错误 hash row。
+- 新增最小 repository：`createBuyerApiKey` 返回 safe DTO，不暴露 `keyHash`；`findActiveForVerificationByPrefix` 只为 auth verification 返回 hash-bearing DTO。
+- Repository 使用参数化 SQL、frozen records、显式 row mapper；timestamp parse failure 会抛出带 column context 的 deterministic repository error。
+- 新增 integration tests 覆盖 safe create、verification lookup、revoked/disabled/missing lookup、active prefix uniqueness、prefix/hash format guards、duplicate hash、invalid status、buyer-role FK、timestamp error context。
+
+验证：
+
+- RED：TDD 子代理先写 migration/repository tests，初始因表/repository 不存在失败；后续 review findings 的 tests 也分别先暴露 active prefix ambiguity、format guard 缺失、DTO hash leakage、timestamp context 缺失。
+- Targeted tests：`npm test -- tests/integration/migration.test.ts tests/integration/buyer-api-key-repository.test.ts` 通过，2 files / 11 tests。
+- `npm test` 通过，60 files / 818 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 初轮 code review 发现 HIGH：active `key_prefix` lookup ambiguity；已通过 partial unique index 和 targeted test 修复。
+- 初轮 security review 发现 MEDIUM：hash/prefix DB guard 与 hash DTO 暴露面；已通过 DB CHECKs、safe/verification DTO split 修复。
+- 初轮 TypeScript review 发现 MEDIUM：timestamp error context 与 input union invariant；已通过 column-qualified timestamp error 和 discriminated `CreateBuyerApiKeyInput` 修复。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
+## 当前下一步
+
+用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。下一步按最短路径推进：buyer key auth binding（从 presented key 提取 prefix、查 `buyer_api_keys` verification record、复用 verifier/composer）→ public `/v1/chat/completions` route shell → mocked connector streaming route integration → lifecycle persistence E2E harness。真实 sidecar/account/credentials PoC 放在 mocked-connector MVP E2E 打通之后继续推进。
+
+注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。

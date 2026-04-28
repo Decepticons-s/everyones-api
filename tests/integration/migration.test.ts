@@ -25,6 +25,7 @@ ORDER BY table_name
 
     expect(result.rows.map((row) => row.table_name)).toEqual([
       'audit_logs',
+      'buyer_api_keys',
       'gateway_requests',
       'model_catalog',
       'roles',
@@ -55,6 +56,9 @@ ORDER BY indexname
       expect.arrayContaining([
         'idx_audit_logs_actor_user_id',
         'idx_audit_logs_created_at',
+        'idx_buyer_api_keys_prefix_status',
+        'idx_buyer_api_keys_active_prefix_unique',
+        'idx_buyer_api_keys_user_created',
         'idx_gateway_requests_supplier_user_created',
         'idx_route_attempts_gateway_request_created',
         'idx_supplier_accounts_id_user_provider',
@@ -182,6 +186,7 @@ VALUES (
       '0003_supplier_completion_unknown',
       '0004_gateway_lifecycle_skeleton',
       '0005_gateway_lifecycle_client_aborted',
+      '0006_buyer_api_keys',
     ])
 
     await applyMigrations(database as DatabaseClient)
