@@ -5119,9 +5119,41 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 160. Supplier streaming connector-path acceptance slice
+
+本轮 scope：
+
+- 文件：`src/modules/suppliers/supplier-streaming-service.ts`
+- 文件：`tests/unit/supplier-streaming-service.test.ts`
+- 目标：切到 PRP Phase 2 验收链路，用 mocked connector 证明一次 supplier streaming request 可通过 connector path 执行并产出可用于 request-attempt finalization 的安全 lifecycle events。
+
+完成回报：
+
+- 新增 internal `createSupplierStreamingService(...)`，按 supplier ownership 解析 account，构造 frozen connector request，并调用 `connector.executeStreamingRequest(...)`。
+- streaming 输出重建为 frozen safe events，覆盖 `first_token`、`chunk`、`usage_received`、`completed`、`upstream_failed`，并剥离 connector refs、credential refs、session/reservation internals。
+- request/messages 在 repository await 前 snapshot，避免 caller-owned mutable messages 经 async gap 篡改 connector input。
+- 增加 trust-boundary guards：request 字段、malformed connector events、raw connector iterator errors、timestamp/upstream request id/failure code/chunk delta primitive fields 均 fail closed 或 redacted。
+- chunk delta 允许正常 LLM 多行文本空白（`\n`、`\r`、`\t`），同时继续拒绝 NUL/ESC、format controls、line/paragraph separators 和 overlong payloads。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/supplier-streaming-service.test.ts` 通过，1 file / 28 tests。
+- `npm test` 通过，48 files / 687 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagents 完成，主窗口统一验收。
+- RED 已观察到：缺少 streaming service、message snapshot immutability、malformed events、raw connector errors、primitive leakage guards、多行 chunk 兼容性等路径均曾失败。
+- Code/security/TypeScript review 中发现的所有 CRITICAL/HIGH/MEDIUM 均已交由 subagent 修复。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-按用户要求暂停 loop，检查当前推进是否符合 `.claude/PRPs/plans/ai-subscription-quota-marketplace.prp.md`。
+继续沿 PRP Phase 2/Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/权限决策的 gateway request/attempt lifecycle skeleton 或 mocked connector streaming integration。
 
 Deferred risks：
 
