@@ -5405,9 +5405,43 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 168. Internal gateway lifecycle transition guard
+
+本轮 scope：
+
+- 文件：`src/modules/gateway/gateway-lifecycle-transition-guard.ts`
+- 文件：`tests/unit/gateway-lifecycle-transition-guard.test.ts`
+- 目标：沿 PRP Phase 3 gateway lifecycle skeleton 验收链路新增 pure lifecycle transition guard，不接 DB/service，不新增 public route、buyer auth、ledger/finalizer、schema migration 或真实 sidecar。
+
+完成回报：
+
+- 新增 `GatewayLifecycleEvent` literal union 和 `evaluateGatewayLifecycleTransition(...)` pure guard。
+- 覆盖 normal progression：`request_started -> routed -> first_token -> usage_received -> completed`。
+- 覆盖 pre-first-token upstream failure 与 retry：fresh `upstream_failed` 后只允许 `retried`，且 retry state 按 latest failure/retry sequence 判断，不再使用 history-global includes。
+- 覆盖 retry after `first_token` 拒绝，避免 partial-stream failover。
+- 覆盖 terminal behavior：`client_aborted`、`finalized` 后拒绝后续事件；`completed` 后只允许 `finalized`，拒绝 routed/first_token/usage/upstream_failed/client_aborted/retried 等 regression。
+- Result objects 均 frozen，便于后续 service boundary 安全复用。
+- 本切片不修改既有 lifecycle persistence service，不新增 HTTP route、DB migration、ledger billing policy 或 public/admin 权限边界。
+
+验证：
+
+- RED 已观察到：post-completed regression、fresh upstream failure after retry 等测试在旧实现上失败。
+- Targeted tests：`npm test -- tests/unit/buyer-api-key-primitives.test.ts tests/unit/gateway-lifecycle-transition-guard.test.ts tests/unit/gateway-stream-event-mapper.test.ts` 通过，3 files / 30 tests。
+- `npm test` 通过，54 files / 749 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagent 完成，主窗口统一验收。
+- Code/security/TypeScript review findings 已全部交由 subagents 修复，包括 `client_aborted` after completed、post-completed non-terminal regression、fresh upstream failure after retry sequence bug。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续沿 PRP Phase 3 验收链路推进；本轮 parallel fan-out 仍需串行提交 lifecycle transition guard 与 stream event mapper，然后再选择下一个不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice。
+继续沿 PRP Phase 3 验收链路推进；本轮 parallel fan-out 仍需提交 stream event mapper，然后再选择下一个不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice。
 
 Deferred risks：
 
