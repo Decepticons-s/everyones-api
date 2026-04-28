@@ -3,23 +3,46 @@ import { describe, expect, test } from 'vitest'
 import { createMockSupplierConnector } from '@/modules/connector/mock-supplier-connector'
 
 describe('createMockSupplierConnector account-operation parity', () => {
-  test('startConnection returns deterministic mock session refs from input', async () => {
+  test('startConnection returns a deterministic non-PII connectorSessionRef', async () => {
     // Arrange
     const connector = createMockSupplierConnector({ connectionNonce: 'nonce-1' })
+    const request = Object.freeze({ supplierUserId: 'supplier-user-sensitive-1', provider: 'openai' as const })
 
     // Act
-    const started = await connector.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })
+    const firstStarted = await connector.startConnection(request)
+    const repeatedStarted = await connector.startConnection(request)
 
     // Assert
-    expect(started).toEqual({
+    expect(firstStarted).toEqual({
       status: 'started',
       connectorType: 'mock',
       provider: 'openai',
       authorizationUrl: 'http://localhost:3010/mock/cliproxy/connect/openai',
-      connectorSessionRef: 'mock-session:supplier-user-1:openai:nonce-1',
+      connectorSessionRef: expect.stringMatching(/^mock-session:[a-f0-9]{16}$/),
       expiresAt: '2099-01-01T00:15:00.000Z',
     })
-    expect(Object.isFrozen(started)).toBe(true)
+    expect(repeatedStarted).toEqual(firstStarted)
+    expect(JSON.stringify(firstStarted)).not.toContain(request.supplierUserId)
+    expect(Object.isFrozen(firstStarted)).toBe(true)
+  })
+
+  test('startConnection returns distinct connectorSessionRef values when supplier or nonce changes', async () => {
+    // Arrange
+    const connectorNonceA = createMockSupplierConnector({ connectionNonce: 'nonce-a' })
+    const connectorNonceB = createMockSupplierConnector({ connectionNonce: 'nonce-b' })
+
+    // Act
+    const baseStarted = await connectorNonceA.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })
+    const differentSupplierStarted = await connectorNonceA.startConnection({ supplierUserId: 'supplier-user-2', provider: 'openai' })
+    const differentNonceStarted = await connectorNonceB.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })
+
+    // Assert
+    if (baseStarted.status !== 'started' || differentSupplierStarted.status !== 'started' || differentNonceStarted.status !== 'started') {
+      throw new Error('Expected started connection result')
+    }
+
+    expect(differentSupplierStarted.connectorSessionRef).not.toBe(baseStarted.connectorSessionRef)
+    expect(differentNonceStarted.connectorSessionRef).not.toBe(baseStarted.connectorSessionRef)
   })
 
   test('completeConnection returns deterministic request-distinct refs and no extra secret fields', async () => {

@@ -35,19 +35,40 @@ function createJsonResponse(body: unknown, status = 200): Response {
 }
 
 describe('mock supplier connector contract', () => {
-  test('starts a mocked sidecar connection without returning raw credentials', async () => {
-    const connector = createMockSupplierConnector()
+  test('starts a mocked sidecar connection with deterministic non-PII connectorSessionRef', async () => {
+    const connector = createMockSupplierConnector({ connectionNonce: 'nonce-contract-1' })
+    const request = Object.freeze({ supplierUserId: 'supplier-sensitive-1', provider: 'openai' as const })
 
-    const result = await connector.startConnection({ supplierUserId: 'supplier-1', provider: 'openai' })
-    const serialized = JSON.stringify(result)
+    const firstStart = await connector.startConnection(request)
+    const repeatedStart = await connector.startConnection(request)
+    const serialized = JSON.stringify(firstStart)
 
-    expect(result).toMatchObject({
+    expect(firstStart).toMatchObject({
       status: 'started',
       connectorType: 'mock',
       provider: 'openai',
       authorizationUrl: 'http://localhost:3010/mock/cliproxy/connect/openai',
+      connectorSessionRef: expect.stringMatching(/^mock-session:[a-f0-9]{16}$/),
     })
+    expect(repeatedStart).toEqual(firstStart)
+    expect(serialized).not.toContain(request.supplierUserId)
     assertNoSerializedSecretLeak(serialized)
+  })
+
+  test('produces start connectorSessionRef values distinct by supplier or nonce', async () => {
+    const connectorNonceA = createMockSupplierConnector({ connectionNonce: 'nonce-contract-a' })
+    const connectorNonceB = createMockSupplierConnector({ connectionNonce: 'nonce-contract-b' })
+
+    const baseStart = await connectorNonceA.startConnection({ supplierUserId: 'supplier-1', provider: 'openai' })
+    const differentSupplierStart = await connectorNonceA.startConnection({ supplierUserId: 'supplier-2', provider: 'openai' })
+    const differentNonceStart = await connectorNonceB.startConnection({ supplierUserId: 'supplier-1', provider: 'openai' })
+
+    if (baseStart.status !== 'started' || differentSupplierStart.status !== 'started' || differentNonceStart.status !== 'started') {
+      throw new Error('expected started connection')
+    }
+
+    expect(differentSupplierStart.connectorSessionRef).not.toBe(baseStart.connectorSessionRef)
+    expect(differentNonceStart.connectorSessionRef).not.toBe(baseStart.connectorSessionRef)
   })
 
   test('keeps completion idempotent by connector session reference for safe reconcile', async () => {

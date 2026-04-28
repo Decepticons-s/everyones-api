@@ -39,6 +39,10 @@ function createStableRefToken(input: string): string {
   return createHash('sha256').update(input).digest('hex').slice(0, 16)
 }
 
+function createStartRefToken(request: Readonly<{ supplierUserId: string; provider: string }>, connectionNonce: string): string {
+  return createStableRefToken(`${request.supplierUserId}|${request.provider}|${connectionNonce}`)
+}
+
 function createCompletionRefToken(request: Readonly<{ supplierUserId: string; provider: string; connectorSessionRef: string }>): string {
   return createStableRefToken(`${request.supplierUserId}|${request.provider}|${request.connectorSessionRef}`)
 }
@@ -48,15 +52,18 @@ export function createMockSupplierConnector(options: MockSupplierConnectorOption
   const connectionNonce = options.connectionNonce ?? 'default'
 
   return Object.freeze({
-    startConnection: async (request): Promise<StartConnectionResult> =>
-      Object.freeze({
+    startConnection: async (request): Promise<StartConnectionResult> => {
+      const startRefToken = createStartRefToken(request, connectionNonce)
+
+      return Object.freeze({
         status: 'started' as const,
         connectorType: 'mock' as const,
         provider: request.provider,
         authorizationUrl: `http://localhost:3010/mock/cliproxy/connect/${request.provider}`,
-        connectorSessionRef: `mock-session:${request.supplierUserId}:${request.provider}:${connectionNonce}`,
+        connectorSessionRef: `mock-session:${startRefToken}`,
         expiresAt: '2099-01-01T00:15:00.000Z',
-      }),
+      })
+    },
     completeConnection: async (request): Promise<CompleteConnectionResult> => {
       const completionRefToken = createCompletionRefToken(request)
 
