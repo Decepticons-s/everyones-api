@@ -1452,6 +1452,324 @@ describe('supplier service', () => {
     expect(result).not.toHaveProperty('safeMessage')
   })
 
+  test.each(['\u0000\u0007', '\u200E\u2060\u200F', ' \u200E\u0000\u2060 '])(
+    'omits safeMessage when sanitized refreshHealthByAccountId message is control/format-only (%j)',
+    async (safeMessage) => {
+      const service = createSupplierService({
+        repository: createRepository({
+          findSupplierAccountById: async () =>
+            Object.freeze({
+              ...baseSupplierAccount,
+              id: '40000000-0000-0000-0000-000000000001',
+            }),
+        }),
+        connector: createConnector({
+          refreshHealth: async () =>
+            Object.freeze({
+              status: 'checked' as const,
+              healthState: 'healthy' as const,
+              supportedModels: Object.freeze(['gpt-5.5']),
+              checkedAt: '2026-04-25T00:00:00.000Z',
+              lastTokenRefreshAt: null,
+              cooldownUntil: null,
+              safeMessage,
+            }),
+        }),
+      })
+
+      const result = await service.refreshHealthByAccountId({ supplierAccountId: '40000000-0000-0000-0000-000000000001' })
+
+      expect(result).not.toHaveProperty('safeMessage')
+    },
+  )
+
+  test('normalizes refreshHealthByAccountId safeMessage boundaries and preserves scrubbed diagnostics', async () => {
+    const service = createSupplierService({
+      repository: createRepository({
+        findSupplierAccountById: async () =>
+          Object.freeze({
+            ...baseSupplierAccount,
+            id: '40000000-0000-0000-0000-000000000001',
+          }),
+      }),
+      connector: createConnector({
+        refreshHealth: async () =>
+          Object.freeze({
+            status: 'checked' as const,
+            healthState: 'degraded' as const,
+            supportedModels: Object.freeze(['gpt-5.5']),
+            checkedAt: '2026-04-25T00:01:00.000Z',
+            lastTokenRefreshAt: null,
+            cooldownUntil: null,
+            safeMessage: '\u0000\u200E token=raw-secret-123 api_key=raw-key-456 \u200F\u0001',
+          }),
+      }),
+    })
+
+    const result = await service.refreshHealthByAccountId({ supplierAccountId: '40000000-0000-0000-0000-000000000001' })
+    const serialized = JSON.stringify(result)
+
+    expect(result.safeMessage).toBe('token=[redacted] api_key=[redacted]')
+    expect(serialized).not.toContain('raw-secret-123')
+    expect(serialized).not.toContain('raw-key-456')
+  })
+
+  test('redacts split safeMessage secrets after normalization without leaking raw values', async () => {
+    const service = createSupplierService({
+      repository: createRepository({
+        findSupplierAccountById: async () =>
+          Object.freeze({
+            ...baseSupplierAccount,
+            id: '40000000-0000-0000-0000-000000000001',
+          }),
+      }),
+      connector: createConnector({
+        refreshHealth: async () =>
+          Object.freeze({
+            status: 'checked' as const,
+            healthState: 'degraded' as const,
+            supportedModels: Object.freeze(['gpt-5.5']),
+            checkedAt: '2026-04-25T00:01:00.000Z',
+            lastTokenRefreshAt: null,
+            cooldownUntil: null,
+            safeMessage: 'to\u200Bken=raw-secret-123 api\u200B_key=raw-key-456',
+          }),
+      }),
+    })
+
+    const result = await service.refreshHealthByAccountId({ supplierAccountId: '40000000-0000-0000-0000-000000000001' })
+
+    expect(result.safeMessage).toBe('token=[redacted] api_key=[redacted]')
+    expect(result.safeMessage).not.toContain('raw-secret-123')
+    expect(result.safeMessage).not.toContain('raw-key-456')
+  })
+
+  test.each([
+    {
+      separatorName: 'NO-BREAK SPACE U+00A0',
+      safeMessage: 'to ken=raw-secret-123',
+      leakedValue: 'raw-secret-123',
+    },
+    {
+      separatorName: 'EN SPACE U+2002',
+      safeMessage: 'api _key=raw-key-456',
+      leakedValue: 'raw-key-456',
+    },
+    {
+      separatorName: 'NARROW NO-BREAK SPACE U+202F',
+      safeMessage: 'api key=raw-key-789',
+      leakedValue: 'raw-key-789',
+    },
+  ])('redacts split-secret alias using $separatorName in refreshHealthByAccountId safeMessage', async ({ safeMessage, leakedValue }) => {
+    const service = createSupplierService({
+      repository: createRepository({
+        findSupplierAccountById: async () =>
+          Object.freeze({
+            ...baseSupplierAccount,
+            id: '40000000-0000-0000-0000-000000000001',
+          }),
+      }),
+      connector: createConnector({
+        refreshHealth: async () =>
+          Object.freeze({
+            status: 'checked' as const,
+            healthState: 'degraded' as const,
+            supportedModels: Object.freeze(['gpt-5.5']),
+            checkedAt: '2026-04-25T00:01:00.000Z',
+            lastTokenRefreshAt: null,
+            cooldownUntil: null,
+            safeMessage,
+          }),
+      }),
+    })
+
+    const result = await service.refreshHealthByAccountId({ supplierAccountId: '40000000-0000-0000-0000-000000000001' })
+
+    expect(result.safeMessage).toContain('[redacted]')
+    expect(result.safeMessage).not.toContain(leakedValue)
+    expect(result.safeMessage?.toLowerCase()).not.toContain('raw-secret')
+    expect(result.safeMessage?.toLowerCase()).not.toContain('raw-key')
+  })
+
+  test.each([
+    'to ken=raw-secret-123',
+    'api key=raw-key-456',
+    'api _key=raw-key-789',
+  ])('redacts ASCII-space split secret aliases in refreshHealthByAccountId safeMessage: %s', async (safeMessage) => {
+    const service = createSupplierService({
+      repository: createRepository({
+        findSupplierAccountById: async () =>
+          Object.freeze({
+            ...baseSupplierAccount,
+            id: '40000000-0000-0000-0000-000000000001',
+          }),
+      }),
+      connector: createConnector({
+        refreshHealth: async () =>
+          Object.freeze({
+            status: 'checked' as const,
+            healthState: 'degraded' as const,
+            supportedModels: Object.freeze(['gpt-5.5']),
+            checkedAt: '2026-04-25T00:01:00.000Z',
+            lastTokenRefreshAt: null,
+            cooldownUntil: null,
+            safeMessage,
+          }),
+      }),
+    })
+
+    const result = await service.refreshHealthByAccountId({ supplierAccountId: '40000000-0000-0000-0000-000000000001' })
+
+    expect(result.safeMessage).toContain('[redacted]')
+    expect(result.safeMessage?.toLowerCase()).not.toContain('raw-secret')
+    expect(result.safeMessage?.toLowerCase()).not.toContain('raw-key')
+    expect(result.safeMessage).not.toContain('raw-secret-123')
+    expect(result.safeMessage).not.toContain('raw-key-456')
+    expect(result.safeMessage).not.toContain('raw-key-789')
+  })
+
+  test('literal [redacted] in safeMessage cannot force a branch that leaks split-secret raw values', async () => {
+    const service = createSupplierService({
+      repository: createRepository({
+        findSupplierAccountById: async () =>
+          Object.freeze({
+            ...baseSupplierAccount,
+            id: '40000000-0000-0000-0000-000000000001',
+          }),
+      }),
+      connector: createConnector({
+        refreshHealth: async () =>
+          Object.freeze({
+            status: 'checked' as const,
+            healthState: 'degraded' as const,
+            supportedModels: Object.freeze(['gpt-5.5']),
+            checkedAt: '2026-04-25T00:01:00.000Z',
+            lastTokenRefreshAt: null,
+            cooldownUntil: null,
+            safeMessage: '[redacted] to ken=raw-secret-branch-123 api key=raw-key-branch-456',
+          }),
+      }),
+    })
+
+    const result = await service.refreshHealthByAccountId({ supplierAccountId: '40000000-0000-0000-0000-000000000001' })
+
+    expect(result.safeMessage).toContain('[redacted]')
+    expect(result.safeMessage?.toLowerCase()).not.toContain('raw-secret')
+    expect(result.safeMessage?.toLowerCase()).not.toContain('raw-key')
+    expect(result.safeMessage).not.toContain('raw-secret-branch-123')
+    expect(result.safeMessage).not.toContain('raw-key-branch-456')
+  })
+
+  test('redacts broader ASCII split aliases in refreshHealthByAccountId safeMessage', async () => {
+    const rawValues = Object.freeze([
+      'raw-refresh-token-ascii-1',
+      'raw-refresh-token-underscore-1',
+      'raw-access-token-ascii-1',
+      'raw-access-token-underscore-1',
+      'raw-authorization-ascii-1',
+      'raw-set-cookie-ascii-1',
+      'raw-set-cookie-hyphen-1',
+      'raw-x-api-key-ascii-1',
+      'raw-x-api-key-underscore-1',
+    ])
+    const safeMessage = [
+      `refresh token=${rawValues[0]}`,
+      `refresh_token=${rawValues[1]}`,
+      `access token=${rawValues[2]}`,
+      `access_token=${rawValues[3]}`,
+      `authorization=${rawValues[4]}`,
+      `set cookie=${rawValues[5]}`,
+      `set-cookie=${rawValues[6]}`,
+      `x api key=${rawValues[7]}`,
+      `x_api_key=${rawValues[8]}`,
+    ].join(' ')
+
+    const service = createSupplierService({
+      repository: createRepository({
+        findSupplierAccountById: async () =>
+          Object.freeze({
+            ...baseSupplierAccount,
+            id: '40000000-0000-0000-0000-000000000001',
+          }),
+      }),
+      connector: createConnector({
+        refreshHealth: async () =>
+          Object.freeze({
+            status: 'checked' as const,
+            healthState: 'degraded' as const,
+            supportedModels: Object.freeze(['gpt-5.5']),
+            checkedAt: '2026-04-25T00:01:00.000Z',
+            lastTokenRefreshAt: null,
+            cooldownUntil: null,
+            safeMessage,
+          }),
+      }),
+    })
+
+    const result = await service.refreshHealthByAccountId({ supplierAccountId: '40000000-0000-0000-0000-000000000001' })
+
+    expect(result.safeMessage).toContain('refresh_token=[redacted]')
+    expect(result.safeMessage).toContain('access_token=[redacted]')
+    expect(result.safeMessage).toContain('authorization=[redacted]')
+    expect(result.safeMessage).toContain('set-cookie=[redacted]')
+    expect(result.safeMessage).toContain('x_api_key=[redacted]')
+
+    for (const rawValue of rawValues) {
+      expect(result.safeMessage).not.toContain(rawValue)
+    }
+  })
+
+  test('redacts broader Unicode-split aliases in refreshHealthByAccountId safeMessage', async () => {
+    const rawValues = Object.freeze([
+      'raw-refresh-token-unicode-1',
+      'raw-access-token-unicode-1',
+      'raw-authorization-unicode-1',
+      'raw-set-cookie-unicode-1',
+      'raw-x-api-key-unicode-1',
+    ])
+    const safeMessage = [
+      `refresh​token=${rawValues[0]}`,
+      `access​token=${rawValues[1]}`,
+      `authoriza​tion=${rawValues[2]}`,
+      `set​cookie=${rawValues[3]}`,
+      `x​api​key=${rawValues[4]}`,
+    ].join(' ')
+
+    const service = createSupplierService({
+      repository: createRepository({
+        findSupplierAccountById: async () =>
+          Object.freeze({
+            ...baseSupplierAccount,
+            id: '40000000-0000-0000-0000-000000000001',
+          }),
+      }),
+      connector: createConnector({
+        refreshHealth: async () =>
+          Object.freeze({
+            status: 'checked' as const,
+            healthState: 'degraded' as const,
+            supportedModels: Object.freeze(['gpt-5.5']),
+            checkedAt: '2026-04-25T00:01:00.000Z',
+            lastTokenRefreshAt: null,
+            cooldownUntil: null,
+            safeMessage,
+          }),
+      }),
+    })
+
+    const result = await service.refreshHealthByAccountId({ supplierAccountId: '40000000-0000-0000-0000-000000000001' })
+
+    expect(result.safeMessage).toContain('refresh_token=[redacted]')
+    expect(result.safeMessage).toContain('access_token=[redacted]')
+    expect(result.safeMessage).toContain('authorization=[redacted]')
+    expect(result.safeMessage).toContain('set-cookie=[redacted]')
+    expect(result.safeMessage).toContain('x_api_key=[redacted]')
+
+    for (const rawValue of rawValues) {
+      expect(result.safeMessage).not.toContain(rawValue)
+    }
+  })
+
   test('manual refresh derives connector inputs from repository and returns safe account view', async () => {
     let refreshRequest: Parameters<SupplierConnector['refreshHealth']>[0] | null = null
     const service = createSupplierService({

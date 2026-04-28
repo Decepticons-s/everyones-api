@@ -69,6 +69,65 @@ const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 const expectedCompletionConnectorType = 'cliproxy_sidecar'
 const connectorSessionRefMaxLength = 512
 const connectorSessionRefControlCharacterPattern = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
+const safeMessageControlAndFormatCharacterClass = '\\p{Cc}\\p{Cf}'
+const safeMessageSeparatorAndWhitespaceCharacterClass = '\\p{Z}\\s'
+const safeMessageBoundaryDisallowedCharacterPattern = new RegExp(
+  `(?:^[${safeMessageControlAndFormatCharacterClass}${safeMessageSeparatorAndWhitespaceCharacterClass}]+|[${safeMessageControlAndFormatCharacterClass}${safeMessageSeparatorAndWhitespaceCharacterClass}]+$)`,
+  'gu',
+)
+const safeMessageAliasSplitDisallowedCharacterPattern = new RegExp(
+  `[${safeMessageControlAndFormatCharacterClass}${safeMessageSeparatorAndWhitespaceCharacterClass}_-]+`,
+  'gu',
+)
+const safeMessageSplitAliasCanonicalEntries = Object.freeze([
+  'access_token',
+  'accessToken',
+  'refresh_token',
+  'refreshToken',
+  'refresh-token',
+  'authorization',
+  'authorizationHeader',
+  'cookie',
+  'set-cookie',
+  'setCookie',
+  'set_cookie',
+  'api_key',
+  'apiKey',
+  'api-key',
+  'x_api_key',
+  'xApiKey',
+  'x-api-key',
+  'id_token',
+  'idToken',
+  'id-token',
+  'client_secret',
+  'clientSecret',
+  'client-secret',
+  'token',
+  'secret',
+  'connector_account_ref',
+  'connectorAccountRef',
+  'connector-account-ref',
+  'encrypted_credential_ref',
+  'encryptedCredentialRef',
+  'encrypted-credential-ref',
+  'credential_ref',
+  'credentialRef',
+  'credential-ref',
+  'connector_session_ref',
+  'connectorSessionRef',
+  'connector-session-ref',
+  'completion_reservation_token',
+  'completionReservationToken',
+  'completion-reservation-token',
+])
+const safeMessageSplitAliasCanonicalMap: ReadonlyMap<string, string> = buildSafeMessageSplitAliasCanonicalMap(
+  safeMessageSplitAliasCanonicalEntries,
+)
+const safeMessageDetectionKeyCandidatePattern = new RegExp(
+  `(^|[^A-Za-z0-9_-])([A-Za-z0-9_${safeMessageControlAndFormatCharacterClass}${safeMessageSeparatorAndWhitespaceCharacterClass}-]+)(\\s*[:=])`,
+  'giu',
+)
 
 const allowedTransitions: Readonly<Record<SupplierAccountStatus, readonly SupplierAccountStatus[]>> = Object.freeze({
   pending_connection: transitionTargets('connected', 'disabled', 'revoked', 'error'),
@@ -450,13 +509,56 @@ function normalizeSafeMessage(rawSafeMessage: string | undefined): string | unde
     return undefined
   }
 
-  const sanitizedSafeMessage = scrubSafeConnectorMessage(rawSafeMessage)
+  const boundaryNormalizedSafeMessage = rawSafeMessage.replace(safeMessageBoundaryDisallowedCharacterPattern, '').trim()
 
-  if (sanitizedSafeMessage.trim().length === 0) {
+  if (boundaryNormalizedSafeMessage.length === 0) {
     return undefined
   }
 
-  return sanitizedSafeMessage
+  const scrubbedBoundaryNormalizedSafeMessage = scrubSafeConnectorMessage(boundaryNormalizedSafeMessage)
+  const detectionNormalizedSafeMessage = normalizeSafeMessageSplitAliases(boundaryNormalizedSafeMessage)
+
+  if (detectionNormalizedSafeMessage.length === 0) {
+    return scrubbedBoundaryNormalizedSafeMessage
+  }
+
+  const scrubbedDetectionNormalizedSafeMessage = scrubSafeConnectorMessage(detectionNormalizedSafeMessage)
+
+  if (scrubbedDetectionNormalizedSafeMessage !== detectionNormalizedSafeMessage) {
+    return scrubbedDetectionNormalizedSafeMessage
+  }
+
+  return scrubbedBoundaryNormalizedSafeMessage
+}
+
+function normalizeSafeMessageSplitAliases(message: string): string {
+  return message.replace(safeMessageDetectionKeyCandidatePattern, (match, prefix: string, rawKey: string, separator: string) => {
+    const canonicalAlias = safeMessageSplitAliasCanonicalMap.get(canonicalizeSplitAlias(rawKey))
+
+    if (!canonicalAlias) {
+      return match
+    }
+
+    return `${prefix}${canonicalAlias}${separator}`
+  })
+}
+
+function buildSafeMessageSplitAliasCanonicalMap(aliases: readonly string[]): ReadonlyMap<string, string> {
+  const canonicalMap = new Map<string, string>()
+
+  for (const alias of aliases) {
+    const canonicalKey = canonicalizeSplitAlias(alias)
+
+    if (!canonicalMap.has(canonicalKey)) {
+      canonicalMap.set(canonicalKey, alias)
+    }
+  }
+
+  return canonicalMap
+}
+
+function canonicalizeSplitAlias(value: string): string {
+  return value.replace(safeMessageAliasSplitDisallowedCharacterPattern, '').toLowerCase()
 }
 
 function getStatusForHealth(healthState: ConnectorHealthState): SupplierAccountStatus {

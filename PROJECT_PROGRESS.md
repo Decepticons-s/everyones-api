@@ -4671,18 +4671,43 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 145. Supplier refresh safeMessage split-alias redaction hardening
+
+本轮 scope：
+
+- 文件：`src/modules/suppliers/supplier-service.ts`
+- 文件：`tests/unit/supplier-service.test.ts`
+- 目标：`refreshHealthByAccountId(...)` 输出 `safeMessage` 前对 connector 返回的边界 control/format chars 与 split secret aliases 做 fail-closed normalization/redaction，避免 token / credential / connector ref 通过 Unicode 或空格拆分绕过 redaction。
+
+完成回报：
+
+- `normalizeSafeMessage(...)` 先做边界 cleanup，再分别执行原始 scrub 与 detection-only split-alias canonicalization；只有 detection pass 发现额外 redaction 时才返回 detection-normalized scrubbed 文本。
+- 新增 canonical alias map，覆盖 `token`、`api_key`、`access_token`、`refresh_token`、`authorization`、`set-cookie`、`x_api_key` 以及 connector/account credential ref aliases。
+- 新增 tests 覆盖 control/format-only message omission、边界 control/format cleanup、Unicode format char split、Unicode space separator split、ASCII-space split、literal `[redacted]` 分支绕过、broader ASCII/Unicode split aliases。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/supplier-service.test.ts tests/unit/cliproxy-sidecar-connector.test.ts tests/integration/supplier-connector-contract.test.ts` 通过，3 files / 238 tests。
+- `npm test` 通过，47 files / 603 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagents 完成，主窗口统一验收。
+- RED 已观察到：split aliases 初始可通过 Unicode format chars、Unicode separators、ASCII spaces，以及 broader alias set 绕过 redaction。
+- 初次复审发现 HIGH/MEDIUM：normalization 顺序、全局字符删除、Unicode/ASCII split aliases、alias-set coverage 不完整；已由 subagents 修复并复验。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-选择下一个 supplier/account operations slice。
-
-建议优先级：
-
-1. 继续按 manager-only 流程选择下一个最小 supplier connector / supplier account operations 小切片；如可安全并行，优先 parallel dev fan-out。
-2. 优先 security/consistency、adapter parity/test coverage、API contract/docs alignment；如果涉及 public/admin endpoint 权限边界或 schema/data migration，需要先暂停确认。
-3. 暂不建议直接做 streaming runtime；先补 supplier account 运维闭环和安全触发入口。
+继续提交本轮剩余 slices：CLIProxy sidecar response content-type fail-closed parity coverage 与 supplier connector contract keyset/immutability guards。
 
 Deferred risks：
 
 - Admin manual trigger rate limiter 当前为 in-memory per-process，不是 distributed limiter；多实例部署或严格全局限流需要 Redis/shared limiter 或 gateway-level control。
+- `safeMessage` normalization alias set 与 shared scrubber alias set 需要后续保持同步；当前 review 仅 LOW note，非本 slice 阻塞项。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
