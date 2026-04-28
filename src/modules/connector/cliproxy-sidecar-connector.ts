@@ -409,23 +409,36 @@ function normalizeBaseUrl(baseUrl: string): string {
 function isLocalHttpHostname(hostname: string): boolean {
   const normalizedHostname = hostname.toLowerCase()
 
-  return normalizedHostname === 'localhost' || normalizedHostname === '127.0.0.1' || normalizedHostname === '[::1]'
+  return normalizedHostname === 'localhost' || normalizedHostname === '127.0.0.1' || normalizedHostname === '[::1]' || normalizedHostname === '::1'
 }
 
 function normalizeAllowlistEntry(entry: AuthorizationUrlAllowlistEntry): AuthorizationUrlAllowlistEntry {
+  const normalizedProtocol = normalizeAllowlistProtocol(entry.protocol)
   const normalizedHostname = normalizeAllowlistHostname(entry.hostname)
   const normalizedPathPrefix = normalizeAllowlistPathPrefix(entry.pathPrefix)
 
   assertPublicSidecarPath(normalizedPathPrefix)
 
-  const normalizedPort = normalizeAllowlistPort(entry.protocol, entry.port)
+  if (normalizedProtocol === 'http:' && !isLocalHttpHostname(normalizedHostname)) {
+    throw new Error('cliproxy_sidecar_config_invalid')
+  }
+
+  const normalizedPort = normalizeAllowlistPort(normalizedProtocol, entry.port)
 
   return Object.freeze({
-    protocol: entry.protocol,
+    protocol: normalizedProtocol,
     hostname: normalizedHostname,
     ...(normalizedPort ? { port: normalizedPort } : {}),
     pathPrefix: normalizedPathPrefix.replace(/\/$/, '') || '/',
   })
+}
+
+function normalizeAllowlistProtocol(protocol: string): AuthorizationUrlAllowlistEntry['protocol'] {
+  if (protocol !== 'https:' && protocol !== 'http:') {
+    throw new Error('cliproxy_sidecar_config_invalid')
+  }
+
+  return protocol
 }
 
 function normalizeAllowlistHostname(hostname: string): string {
@@ -433,6 +446,10 @@ function normalizeAllowlistHostname(hostname: string): string {
 
   if (!normalizedHostname) {
     throw new Error('cliproxy_sidecar_config_invalid')
+  }
+
+  if (normalizedHostname === '::1') {
+    return '[::1]'
   }
 
   try {

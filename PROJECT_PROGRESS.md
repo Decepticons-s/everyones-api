@@ -4875,9 +4875,41 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 152. CLIProxy allowlist protocol and local-http fail-fast
+
+本轮 scope：
+
+- 文件：`src/modules/connector/cliproxy-sidecar-connector.ts`
+- 文件：`tests/unit/cliproxy-sidecar-connector.test.ts`
+- 目标：authorization URL allowlist runtime config fail closed；拒绝 invalid protocol，并只允许 local loopback plain HTTP。
+
+完成回报：
+
+- 新增 runtime-invalid protocol tests，覆盖 `ftp:` 与 `javascript:` 通过 `unknown` bypass 时仍被拒绝。
+- 新增 non-local HTTPS allowlist acceptance test，确认明确配置的远端 HTTPS 仍可用。
+- 新增 local HTTP allowlist tests，覆盖 `localhost`、`127.0.0.1`、`[::1]`、`::1`。
+- 新增 non-local HTTP rejection tests，覆盖 `connect.example.com` 与 `internal.connect.example.com`。
+- `normalizeAllowlistEntry(...)` 先规范 protocol/host/path，再对 `http:` 执行 local-only gate；`::1` 统一规范为 `[::1]`。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/connector-safety.test.ts tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/supplier-service.test.ts` 通过，3 files / 282 tests。
+- `npm test` 通过，47 files / 628 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：runtime-invalid allowlist protocol 与 non-local plain HTTP allowlist 初始未 fail closed。
+- Security review MEDIUM 已修复：connector authorization URL allowlist 不再允许 non-local plaintext HTTP。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续提交本轮剩余 slices：CLIProxy allowlist protocol/local-http fail-fast 与 supplier completion result text validation。
+继续提交本轮剩余 slice：supplier completion result text validation。
 
 Deferred risks：
 

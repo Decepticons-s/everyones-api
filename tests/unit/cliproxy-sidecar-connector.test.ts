@@ -114,6 +114,89 @@ describe('CLIProxy sidecar connector', () => {
     ).toThrow('cliproxy_sidecar_config_invalid')
   })
 
+  test.each(['ftp:', 'javascript:'])('rejects runtime-invalid allowlist protocol values: %s', (invalidProtocol) => {
+    const runtimeInvalidConfig = Object.freeze({
+      ...sidecarConfig,
+      authorizationUrlAllowlist: Object.freeze([
+        Object.freeze({
+          protocol: invalidProtocol,
+          hostname: 'connect.example.com',
+          pathPrefix: '/oauth',
+        }),
+      ]),
+    }) as unknown as typeof sidecarConfig
+
+    expect(() =>
+      createCLIProxySidecarConnector({
+        config: runtimeInvalidConfig,
+        fetch: vi.fn(),
+      }),
+    ).toThrow('cliproxy_sidecar_config_invalid')
+  })
+
+  test('accepts https allowlist entries for non-local hosts', () => {
+    const validProtocolConfig = Object.freeze({
+      ...sidecarConfig,
+      authorizationUrlAllowlist: Object.freeze([
+        Object.freeze({
+          protocol: 'https:' as const,
+          hostname: 'connect.example.com',
+          pathPrefix: '/oauth',
+        }),
+      ]),
+    })
+
+    expect(() =>
+      createCLIProxySidecarConnector({
+        config: validProtocolConfig,
+        fetch: vi.fn(),
+      }),
+    ).not.toThrow()
+  })
+
+  test.each(['localhost', '127.0.0.1', '[::1]', '::1'])('accepts local http allowlist hostname: %s', (hostname) => {
+    const localHttpAllowlistConfig = Object.freeze({
+      ...sidecarConfig,
+      authorizationUrlAllowlist: Object.freeze([
+        Object.freeze({
+          protocol: 'http:' as const,
+          hostname,
+          pathPrefix: '/oauth',
+        }),
+      ]),
+    })
+
+    expect(() =>
+      createCLIProxySidecarConnector({
+        config: localHttpAllowlistConfig,
+        fetch: vi.fn(),
+      }),
+    ).not.toThrow()
+  })
+
+  test.each(['connect.example.com', 'internal.connect.example.com'])(
+    'rejects non-local http allowlist hostname: %s',
+    (hostname) => {
+      const invalidHttpAllowlistConfig = Object.freeze({
+        ...sidecarConfig,
+        authorizationUrlAllowlist: Object.freeze([
+          Object.freeze({
+            protocol: 'http:' as const,
+            hostname,
+            pathPrefix: '/oauth',
+          }),
+        ]),
+      })
+
+      expect(() =>
+        createCLIProxySidecarConnector({
+          config: invalidHttpAllowlistConfig,
+          fetch: vi.fn(),
+        }),
+      ).toThrow('cliproxy_sidecar_config_invalid')
+    },
+  )
+
   test.each([
     ['zero', 0],
     ['negative', -1],
@@ -1962,8 +2045,8 @@ describe('CLIProxy sidecar connector', () => {
   })
 
   test.each([
-    ['allowlist includes explicit 80 and response omits port', 'http://connect.example.com/oauth/start?state=abc', '80'],
-    ['allowlist omits port and response includes explicit 80', 'http://connect.example.com:80/oauth/start?state=abc', undefined],
+    ['allowlist includes explicit 80 and response omits port', 'http://localhost/oauth/start?state=abc', '80'],
+    ['allowlist omits port and response includes explicit 80', 'http://localhost:80/oauth/start?state=abc', undefined],
   ])('accepts equivalent default http port when %s', async (_name, authorizationUrl, allowlistPort) => {
     const connector = createCLIProxySidecarConnector({
       config: Object.freeze({
@@ -1971,7 +2054,7 @@ describe('CLIProxy sidecar connector', () => {
         authorizationUrlAllowlist: Object.freeze([
           Object.freeze({
             protocol: 'http:' as const,
-            hostname: 'connect.example.com',
+            hostname: 'localhost',
             ...(allowlistPort ? { port: allowlistPort } : {}),
             pathPrefix: '/oauth',
           }),
