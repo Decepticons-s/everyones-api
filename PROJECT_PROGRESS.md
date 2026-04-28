@@ -6217,6 +6217,36 @@ Review/debug 结论：
 - Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM；确认 invalid input 在 repository seams 前 fail fast，且 deterministic error 不泄露敏感信息。
 
+### 193. Supplier gateway telemetry consumer ordering hardening
+
+本轮 scope：
+
+- 文件：`tests/unit/supplier-gateway-telemetry-consumer.test.ts`
+- 目标：为 Phase 3 internal telemetry consumer 增加 test-only ordering/truncation acceptance hardening，覆盖同 timestamp 下 kind/id tie-break、truncation marker omittedCount 与 frozen output；不修改 production code、不新增 schema migration、不修改 SQL/query、不新增 public/admin route、不触碰 auth 权限边界、retry/finalized/payment/ledger、真实凭证、真实 sidecar 或部署配置。
+
+完成回报：
+
+- 新增 unit test 覆盖同 timestamp mixed route_attempt / usage_event entry 按 kind 再按 id deterministic ordering。
+- 新增 unit test 覆盖同 kind、同 timestamp 的 usage_event entries 按 lexical id deterministic ordering。
+- 新增 unit test 覆盖 mixed tied entries 超过 internal max 时仍追加 frozen `{ kind: 'truncated', omittedCount: 1 }` marker。
+- 新增 unit test 覆盖 tied timestamp 场景下输出 array 与每个 entry 均保持 frozen。
+- 本 slice 为 test-only hardening；`src/modules/suppliers/supplier-gateway-telemetry-consumer.ts` 未变更。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/supplier-gateway-telemetry-consumer.test.ts` 通过，1 file / 10 tests。
+- Regression targeted tests：`npm test -- tests/integration/supplier-repository-gateway-telemetry-read-seam.test.ts` 通过，1 file / 4 tests。
+- `npm test` 通过，59 files / 805 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 planner 重新收敛为 no-schema/test-only telemetry consumer ordering hardening；development/TDD 子代理完成 RED→GREEN，主窗口统一验收。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM；确认 test-only 变更不引入 runtime attack surface，且继续覆盖 safe telemetry field exposure intent。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW；代理局部环境未找到 eslint binary，但主窗口此前 `npm run lint` 已通过。
+
 ## 当前下一步
 
 继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 connector streaming integration 的后续内部验收、request_attempt/usage_event query seam 的后续最小消费者验收，或 focused test split / helper extraction（仅限不改变行为且不分散验收节奏）。

@@ -207,6 +207,94 @@ describe('supplier gateway telemetry consumer', () => {
     expect(Object.isFrozen(timeline)).toBe(true)
   })
 
+  test('orders same-timestamp mixed entries deterministically by kind then id', async () => {
+    const gatewayRequestId = '41000000-0000-0000-0000-000000000004'
+    const tiedTimestamp = '2026-04-28T00:00:10.000Z'
+    const consumer = createSupplierGatewayTelemetryConsumer({
+      listRouteAttemptsByGatewayRequestId: vi.fn(async () =>
+        Object.freeze([
+          createRouteAttempt({ id: 'route-z', gatewayRequestId, routedAt: tiedTimestamp }),
+        ]),
+      ),
+      listUsageEventsByGatewayRequestId: vi.fn(async () =>
+        Object.freeze([
+          createUsageEvent({ id: 'usage-a', gatewayRequestId, occurredAt: tiedTimestamp }),
+        ]),
+      ),
+    })
+
+    const timeline = await consumer.listTimelineByGatewayRequestId(gatewayRequestId)
+
+    expect(timeline).toHaveLength(2)
+    expect(timeline[0]).toMatchObject({ kind: 'route_attempt', id: 'route-z' })
+    expect(timeline[1]).toMatchObject({ kind: 'usage_event', id: 'usage-a' })
+  })
+
+  test('orders same-kind same-timestamp usage entries by lexical id', async () => {
+    const gatewayRequestId = '42000000-0000-0000-0000-000000000004'
+    const tiedTimestamp = '2026-04-28T00:00:20.000Z'
+    const consumer = createSupplierGatewayTelemetryConsumer({
+      listRouteAttemptsByGatewayRequestId: vi.fn(async () => Object.freeze([])),
+      listUsageEventsByGatewayRequestId: vi.fn(async () =>
+        Object.freeze([
+          createUsageEvent({ id: 'usage-z', gatewayRequestId, occurredAt: tiedTimestamp }),
+          createUsageEvent({ id: 'usage-a', gatewayRequestId, occurredAt: tiedTimestamp }),
+        ]),
+      ),
+    })
+
+    const timeline = await consumer.listTimelineByGatewayRequestId(gatewayRequestId)
+
+    expect(timeline).toHaveLength(2)
+    expect(timeline[0]).toMatchObject({ kind: 'usage_event', id: 'usage-a' })
+    expect(timeline[1]).toMatchObject({ kind: 'usage_event', id: 'usage-z' })
+  })
+
+  test('truncation marker omittedCount stays correct with timestamp ties in mixed list and marker is frozen', async () => {
+    const gatewayRequestId = '43000000-0000-0000-0000-000000000004'
+    const tiedTimestamp = '2026-04-28T00:00:30.000Z'
+    const consumer = createSupplierGatewayTelemetryConsumer({
+      listRouteAttemptsByGatewayRequestId: vi.fn(async () =>
+        Object.freeze([
+          createRouteAttempt({ id: 'route-c', gatewayRequestId, routedAt: tiedTimestamp }),
+          createRouteAttempt({ id: 'route-a', gatewayRequestId, routedAt: tiedTimestamp }),
+          createRouteAttempt({ id: 'route-b', gatewayRequestId, routedAt: tiedTimestamp }),
+        ]),
+      ),
+      listUsageEventsByGatewayRequestId: vi.fn(async () =>
+        Object.freeze([
+          createUsageEvent({ id: 'usage-c', gatewayRequestId, occurredAt: tiedTimestamp }),
+          createUsageEvent({ id: 'usage-a', gatewayRequestId, occurredAt: tiedTimestamp }),
+          createUsageEvent({ id: 'usage-b', gatewayRequestId, occurredAt: tiedTimestamp }),
+        ]),
+      ),
+    })
+
+    const timeline = await consumer.listTimelineByGatewayRequestId(gatewayRequestId)
+
+    expect(timeline).toHaveLength(6)
+    expect(timeline[5]).toEqual({ kind: 'truncated', omittedCount: 1 })
+    expect(Object.isFrozen(timeline[5])).toBe(true)
+  })
+
+  test('returns immutable frozen output in tied-timestamp cases', async () => {
+    const gatewayRequestId = '44000000-0000-0000-0000-000000000004'
+    const tiedTimestamp = '2026-04-28T00:00:40.000Z'
+    const consumer = createSupplierGatewayTelemetryConsumer({
+      listRouteAttemptsByGatewayRequestId: vi.fn(async () =>
+        Object.freeze([createRouteAttempt({ id: 'route-a', gatewayRequestId, routedAt: tiedTimestamp })]),
+      ),
+      listUsageEventsByGatewayRequestId: vi.fn(async () =>
+        Object.freeze([createUsageEvent({ id: 'usage-a', gatewayRequestId, occurredAt: tiedTimestamp })]),
+      ),
+    })
+
+    const timeline = await consumer.listTimelineByGatewayRequestId(gatewayRequestId)
+
+    expect(Object.isFrozen(timeline)).toBe(true)
+    expect(timeline.every((entry) => Object.isFrozen(entry))).toBe(true)
+  })
+
   test('truncates deterministically and appends a frozen truncated marker when record count exceeds internal max', async () => {
     const gatewayRequestId = '40000000-0000-0000-0000-000000000004'
     const consumer = createSupplierGatewayTelemetryConsumer({
