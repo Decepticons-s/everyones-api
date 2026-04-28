@@ -4467,8 +4467,45 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 138. Sidecar completion empty/null body ambiguity coverage
+
+本轮 scope：
+
+- 文件：`tests/unit/cliproxy-sidecar-connector.test.ts`
+- 目标：显式 codify CLIProxy sidecar `completeConnection(...)` 对 2xx empty body 和 JSON `null` body 的 completion ambiguity contract。
+
+完成回报：
+
+- 在 completion ambiguity test matrix 中新增 `empty 2xx body` 和 `null 2xx body` cases。
+- 现有 production behavior 已正确把这些情况映射为 `ConnectorCompletionUnknownError` / `supplier_connector_completion_unknown` 风格的 ambiguity path，无需 production change。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/supplier-service.test.ts tests/unit/cliproxy-sidecar-connector.test.ts` 通过，2 files / 183 tests。
+- `npm test` 通过，47 files / 554 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 未观察到：现有实现已正确处理 empty/null 2xx body，本 slice 为 explicit regression coverage。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续串行提交本轮剩余 sidecar completion ambiguity contract slice。
+选择下一个 supplier/account operations slice。
+
+建议优先级：
+
+1. 继续按 manager-only 流程选择下一个最小 supplier connector / supplier account operations 小切片；如可安全并行，优先 parallel dev fan-out。
+2. 优先 security/consistency、adapter parity/test coverage、API contract/docs alignment；如果涉及 public/admin endpoint 权限边界或 schema/data migration，需要先暂停确认。
+3. 暂不建议直接做 streaming runtime；先补 supplier account 运维闭环和安全触发入口。
+
+Deferred risks：
+
+- Admin manual trigger rate limiter 当前为 in-memory per-process，不是 distributed limiter；多实例部署或严格全局限流需要 Redis/shared limiter 或 gateway-level control。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。

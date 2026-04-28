@@ -1020,6 +1020,24 @@ describe('CLIProxy sidecar connector', () => {
     ['redirect response', async () => createTextResponse({ status: 302, body: '', headers: { location: 'https://evil.example.com/oauth' } })],
     ['invalid JSON', async () => createTextResponse({ status: 200, body: '{', headers: { 'content-type': 'application/json' } })],
     [
+      'empty 2xx body',
+      async () =>
+        createTextResponse({
+          status: 200,
+          body: '',
+          headers: { 'content-type': 'application/json' },
+        }),
+    ],
+    [
+      'null 2xx body',
+      async () =>
+        createTextResponse({
+          status: 200,
+          body: 'null',
+          headers: { 'content-type': 'application/json' },
+        }),
+    ],
+    [
       'valid JSON body with text/plain content-type',
       async () =>
         createTextResponse({
