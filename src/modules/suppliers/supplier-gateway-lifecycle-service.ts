@@ -213,9 +213,9 @@ export function createSupplierGatewayLifecycleService(dependencies: SupplierGate
           } catch {
             // Best-effort persistence only.
           }
-        }
 
-        throw new Error(CONNECTOR_OPERATION_FAILED_ERROR)
+          throw new Error(CONNECTOR_OPERATION_FAILED_ERROR)
+        }
       } finally {
         if (!hasTerminalState && !didStreamThrow && !didStreamCompleteNaturally) {
           const abortedAt = now()

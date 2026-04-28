@@ -6342,6 +6342,38 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
 
+### 197. Gateway lifecycle late iterator throw terminal preservation
+
+本轮 scope：
+
+- 文件：`src/modules/suppliers/supplier-gateway-lifecycle-service.ts`
+- 文件：`tests/integration/supplier-gateway-lifecycle-service.test.ts`
+- 目标：为 Phase 3 internal gateway lifecycle 增加 terminal 后 iterator pull throw hardening，确保 connector 已 emit 并持久化 terminal event 后，如果下一次 async iterator pull 才抛错，不会把已完成请求改写成 generic connector failure，也不会追加矛盾 `upstream_failed` usage event；不新增 schema migration、不修改 public/admin route、不触碰 auth 权限边界、retry/retried/finalized/payment/ledger、真实凭证、真实 sidecar 或部署配置。
+
+完成回报：
+
+- 新增 integration test 覆盖 streamingService stub 先 yield `first_token`、yield `completed`，随后在下一次 iterator pull 时抛出 `late_pull_failure_after_completed`。
+- 测试断言 caller 只收到 `first_token` 与 `completed`，不会收到或 rethrow late pull failure。
+- 测试断言 `gateway_requests` 与 `route_attempts` 保持 `completed`，`usage_events` 只包含 `request_started`、`routed`、`first_token`、`completed`，不会追加 `upstream_failed`。
+- 调整 lifecycle stream catch path：只有在尚未进入 terminal state 时才执行 best-effort `upstream_failed` persistence 并抛出 safe `supplier_connector_operation_failed`；terminal state 已持久化后吞掉 late iterator pull throw，保持 terminal-first-wins。
+- 保持 pre-terminal stream throw 行为不变：仍写入 safe `upstream_failed` 并向 caller 抛 generic connector error。
+
+验证：
+
+- RED：`npm test -- tests/integration/supplier-gateway-lifecycle-service.test.ts -t "keeps completed terminal state when iterator throws on pull after completed"` 初始失败并抛 `supplier_connector_operation_failed`。
+- Targeted tests：`npm test -- tests/integration/supplier-gateway-lifecycle-service.test.ts` 通过，1 file / 18 tests。
+- `npm test` 通过，59 files / 808 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 Explore agent 识别为真实 RED-first no-schema/internal-only lifecycle hardening；code-architect 对其它候选判断为需要用户边界决定。
+- Development 由 tdd-guide 子代理完成 RED→GREEN；主窗口统一验收并运行 targeted/full checks。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW observability note：post-terminal iterator failures 被有意吞掉但当前不额外记录。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；同样仅 LOW observability note，非阻塞。
+
 ## 当前下一步
 
 继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 connector streaming integration 的后续内部验收、request_attempt/usage_event query seam 的后续最小消费者验收，或 focused test split / helper extraction（仅限不改变行为且不分散验收节奏）。

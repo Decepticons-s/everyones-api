@@ -942,6 +942,59 @@ ORDER BY
     })
   })
 
+  test('keeps completed terminal state when iterator throws on pull after completed', async () => {
+    const database = await createMigratedDatabase()
+    await seedSupplierAccount(database)
+
+    const streamingService = Object.freeze({
+      executeStreamingRequest: async function* (): AsyncIterable<ConnectorStreamEvent> {
+        yield Object.freeze({ type: 'first_token' as const, occurredAt: '2026-04-27T00:00:25.000Z', upstreamRequestId: 'upstream-498' })
+        yield Object.freeze({ type: 'completed' as const, occurredAt: '2026-04-27T00:00:25.001Z' })
+        throw new Error('late_pull_failure_after_completed')
+      },
+    })
+
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const lifecycleService = createSupplierGatewayLifecycleService({ repository, streamingService })
+
+    const events = await collectEvents(
+      lifecycleService.executeInternalStreamingRequest({
+        supplierUserId: '10000000-0000-0000-0000-000000000401',
+        supplierAccountId: '20000000-0000-0000-0000-000000000401',
+        model: 'gpt-5.5',
+        messages: Object.freeze([{ role: 'user', content: 'hello' }]),
+      }),
+    )
+
+    expect(events.map((event) => event.type)).toEqual(['first_token', 'completed'])
+
+    const gateway = await database.query<{ status: string }>('SELECT status FROM gateway_requests')
+    expect(gateway.rows).toEqual([{ status: 'completed' }])
+
+    const route = await database.query<{ status: string }>('SELECT status FROM route_attempts')
+    expect(route.rows).toEqual([{ status: 'completed' }])
+
+    const usage = await database.query<{ event_type: string }>(`
+SELECT event_type
+FROM usage_events
+ORDER BY
+  created_at,
+  CASE event_type
+    WHEN 'request_started' THEN 1
+    WHEN 'routed' THEN 2
+    WHEN 'first_token' THEN 3
+    WHEN 'usage_received' THEN 4
+    WHEN 'completed' THEN 5
+    WHEN 'upstream_failed' THEN 6
+    WHEN 'client_aborted' THEN 7
+    ELSE 999
+  END,
+  id
+`)
+    expect(usage.rows.map((row) => row.event_type)).toEqual(['request_started', 'routed', 'first_token', 'completed'])
+    expect(usage.rows.map((row) => row.event_type)).not.toContain('upstream_failed')
+  })
+
   test('terminal-first-wins when malformed stream emits upstream_failed after completed', async () => {
     const database = await createMigratedDatabase()
     await seedSupplierAccount(database)
