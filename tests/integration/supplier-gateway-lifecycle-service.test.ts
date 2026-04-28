@@ -4,6 +4,7 @@ import { describe, expect, test } from 'vitest'
 import { createMockSupplierConnector } from '@/modules/connector/mock-supplier-connector'
 import type { ConnectorStreamEvent } from '@/modules/connector/supplier-connector'
 import { applyMigrations } from '@/modules/database/migration-runner'
+import { createGatewayChatCompletionsService } from '@/modules/gateway/gateway-chat-completions-service'
 import type { DatabaseClient } from '@/modules/database/postgres'
 import { createSupplierRepository } from '@/modules/suppliers/supplier-repository'
 import { createSupplierGatewayLifecycleService } from '@/modules/suppliers/supplier-gateway-lifecycle-service'
@@ -82,6 +83,14 @@ async function collectEvents(stream: AsyncIterable<ConnectorStreamEvent>): Promi
   return Object.freeze(events)
 }
 
+function toError(error: unknown): Error {
+  if (error instanceof Error) {
+    return error
+  }
+
+  return new Error('unexpected_non_error_throw')
+}
+
 describe('supplier gateway lifecycle service', () => {
   test('rethrows generic connector error when terminal failure persistence throws during stream catch path', async () => {
     const database = await createMigratedDatabase()
@@ -115,7 +124,7 @@ describe('supplier gateway lifecycle service', () => {
       }),
     ).then(
       (events) => Object.freeze({ events, error: null as Error | null }),
-      (error: unknown) => Object.freeze({ events: Object.freeze([]) as readonly ConnectorStreamEvent[], error: error as Error }),
+      (error: unknown) => Object.freeze({ events: Object.freeze([]) as readonly ConnectorStreamEvent[], error: toError(error) }),
     )
 
     expect(collectedEvents.events.map((event) => event.type)).toEqual([])
@@ -150,7 +159,7 @@ describe('supplier gateway lifecycle service', () => {
       }),
     ).then(
       (events) => Object.freeze({ events, error: null as Error | null }),
-      (error: unknown) => Object.freeze({ events: Object.freeze([]) as readonly ConnectorStreamEvent[], error: error as Error }),
+      (error: unknown) => Object.freeze({ events: Object.freeze([]) as readonly ConnectorStreamEvent[], error: toError(error) }),
     )
 
     expect(collectedEvents.events.map((event) => event.type)).toEqual([])
@@ -182,6 +191,105 @@ ORDER BY
   id
 `)
     expect(usage.rows.map((row) => row.event_type)).toEqual(['request_started', 'routed', 'first_token', 'upstream_failed'])
+  })
+
+  test('streams through gateway chat completions adapter into lifecycle with mocked connector', async () => {
+    const database = await createMigratedDatabase()
+    await seedSupplierAccount(database)
+
+    const connector = createMockSupplierConnector({
+      streamEvents: Object.freeze([
+        Object.freeze({ type: 'first_token' as const, occurredAt: '2026-04-27T00:00:00.000Z', upstreamRequestId: 'upstream-410' }),
+        Object.freeze({ type: 'chunk' as const, occurredAt: '2026-04-27T00:00:00.001Z', delta: 'hello' }),
+        Object.freeze({ type: 'chunk' as const, occurredAt: '2026-04-27T00:00:00.002Z', delta: ' world' }),
+        Object.freeze({
+          type: 'usage_received' as const,
+          occurredAt: '2026-04-27T00:00:00.003Z',
+          usage: Object.freeze({ inputTokens: 3, outputTokens: 4, billableUnits: 7 }),
+        }),
+        Object.freeze({ type: 'completed' as const, occurredAt: '2026-04-27T00:00:00.004Z' }),
+      ]),
+    })
+
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const streamingService = createSupplierStreamingService({ repository, connector })
+    const lifecycleService = createSupplierGatewayLifecycleService({ repository, streamingService })
+    const gatewayService = createGatewayChatCompletionsService({ lifecycleService })
+
+    const gatewayResult = gatewayService.handleInternalRequest({
+      rawBody: {
+        model: ' gpt-5.5 ',
+        stream: true,
+        messages: [{ role: 'user', content: ' hello mocked stream ' }],
+      },
+      supplierUserId: '10000000-0000-0000-0000-000000000401',
+      supplierAccountId: '20000000-0000-0000-0000-000000000401',
+    })
+
+    expect(gatewayResult.ok).toBe(true)
+    if (!gatewayResult.ok) {
+      throw new Error('expected valid gateway result')
+    }
+
+    const events = await collectEvents(gatewayResult.stream as AsyncIterable<ConnectorStreamEvent>)
+    expect(events.map((event) => event.type)).toEqual(['first_token', 'chunk', 'chunk', 'usage_received', 'completed'])
+    expect(events.filter((event) => event.type === 'chunk').map((event) => (event.type === 'chunk' ? event.delta : ''))).toEqual([
+      'hello',
+      ' world',
+    ])
+
+    const gateway = await database.query<{ status: string }>('SELECT status FROM gateway_requests')
+    expect(gateway.rows).toEqual([{ status: 'completed' }])
+
+    const route = await database.query<{ status: string }>('SELECT status FROM route_attempts')
+    expect(route.rows).toEqual([{ status: 'completed' }])
+
+    const usage = await database.query<{ event_type: string }>(`
+SELECT event_type
+FROM usage_events
+ORDER BY
+  created_at,
+  CASE event_type
+    WHEN 'request_started' THEN 1
+    WHEN 'routed' THEN 2
+    WHEN 'first_token' THEN 3
+    WHEN 'usage_received' THEN 4
+    WHEN 'completed' THEN 5
+    WHEN 'upstream_failed' THEN 6
+    WHEN 'client_aborted' THEN 7
+    ELSE 999
+  END,
+  id
+`)
+    expect(usage.rows.map((row) => row.event_type)).toEqual(['request_started', 'routed', 'first_token', 'usage_received', 'completed'])
+  })
+
+  test('does not persist lifecycle rows when gateway request is invalid', async () => {
+    const database = await createMigratedDatabase()
+    await seedSupplierAccount(database)
+
+    const connector = createMockSupplierConnector()
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const streamingService = createSupplierStreamingService({ repository, connector })
+    const lifecycleService = createSupplierGatewayLifecycleService({ repository, streamingService })
+    const gatewayService = createGatewayChatCompletionsService({ lifecycleService })
+
+    const invalidResult = gatewayService.handleInternalRequest({
+      rawBody: null,
+      supplierUserId: '10000000-0000-0000-0000-000000000401',
+      supplierAccountId: '20000000-0000-0000-0000-000000000401',
+    })
+
+    expect(invalidResult).toEqual({ ok: false, errorCode: 'gateway_chat_completions_body_not_object' })
+
+    const gatewayCount = await database.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM gateway_requests')
+    expect(gatewayCount.rows[0]?.count).toBe('0')
+
+    const routeCount = await database.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM route_attempts')
+    expect(routeCount.rows[0]?.count).toBe('0')
+
+    const usageCount = await database.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM usage_events')
+    expect(usageCount.rows[0]?.count).toBe('0')
   })
 
   test('persists successful lifecycle for internal streamed request', async () => {
@@ -426,7 +534,7 @@ ORDER BY
         }
         return Object.freeze({ seen, error: null as Error | null })
       } catch (error: unknown) {
-        return Object.freeze({ seen: 0, error: error as Error })
+        return Object.freeze({ seen: 0, error: toError(error) })
       } finally {
         process.stderr.write = originalStderrWrite
       }
