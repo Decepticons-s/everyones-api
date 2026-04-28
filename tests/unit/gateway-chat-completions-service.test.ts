@@ -37,7 +37,7 @@ describe('gateway chat completions service', () => {
 
     const result = service.handleInternalRequest({
       rawBody: {
-        model: 'gpt-4o-mini',
+        model: 'gpt-5.5',
         messages: [{ role: 'user', content: 'hello' }],
       },
       supplierUserId: '   ',
@@ -62,7 +62,7 @@ describe('gateway chat completions service', () => {
 
     const result = service.handleInternalRequest({
       rawBody: {
-        model: 'gpt-4o-mini',
+        model: 'gpt-5.5',
         messages: [{ role: 'user', content: 'hello' }],
       },
       supplierUserId: 'user-1',
@@ -87,7 +87,7 @@ describe('gateway chat completions service', () => {
 
     const result = service.handleInternalRequest({
       rawBody: {
-        model: 'gpt-4o-mini',
+        model: 'gpt-5.5',
         messages: [{ role: 'user', content: 'hello' }],
       },
       supplierUserId: 'user 1',
@@ -97,6 +97,31 @@ describe('gateway chat completions service', () => {
     expect(result).toEqual({
       ok: false,
       errorCode: 'gateway_internal_invalid_supplier_user_id',
+    })
+    expect(executeInternalStreamingRequest).not.toHaveBeenCalled()
+    expect(Object.isFrozen(result)).toBe(true)
+  })
+
+  test('returns model not allowed and does not call lifecycle for disallowed normalized model', () => {
+    const executeInternalStreamingRequest = vi.fn()
+    const service = createGatewayChatCompletionsService({
+      lifecycleService: Object.freeze({
+        executeInternalStreamingRequest,
+      }) satisfies SupplierGatewayLifecycleService,
+    })
+
+    const result = service.handleInternalRequest({
+      rawBody: {
+        model: ' gpt-4o-mini ',
+        messages: [{ role: 'user', content: 'hello' }],
+      },
+      supplierUserId: 'user-2',
+      supplierAccountId: 'account-2',
+    })
+
+    expect(result).toEqual({
+      ok: false,
+      errorCode: 'gateway_chat_completions_model_not_allowed',
     })
     expect(executeInternalStreamingRequest).not.toHaveBeenCalled()
     expect(Object.isFrozen(result)).toBe(true)
@@ -118,7 +143,7 @@ describe('gateway chat completions service', () => {
 
     const result = service.handleInternalRequest({
       rawBody: {
-        model: '  gpt-4o-mini  ',
+        model: '  gpt-5.5  ',
         stream: true,
         messages: [
           { role: 'user', content: ' hi ' },
@@ -138,7 +163,7 @@ describe('gateway chat completions service', () => {
     expect(executeInternalStreamingRequest).toHaveBeenCalledWith({
       supplierUserId: 'user-2',
       supplierAccountId: 'account-2',
-      model: 'gpt-4o-mini',
+      model: 'gpt-5.5',
       messages: [
         { role: 'user', content: 'hi' },
         { role: 'assistant', content: 'there' },
@@ -165,7 +190,7 @@ describe('gateway chat completions service', () => {
     })
 
     const rawBody = {
-      model: 'gpt-4o-mini',
+      model: 'gpt-5.5',
       messages: [{ role: 'user', content: 'original' }],
     }
 
@@ -182,7 +207,7 @@ describe('gateway chat completions service', () => {
     expect(executeInternalStreamingRequest).toHaveBeenCalledWith({
       supplierUserId: 'user-3',
       supplierAccountId: 'account-3',
-      model: 'gpt-4o-mini',
+      model: 'gpt-5.5',
       messages: [{ role: 'user', content: 'original' }],
     })
   })

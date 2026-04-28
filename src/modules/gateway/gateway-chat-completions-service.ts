@@ -1,3 +1,4 @@
+import { isGatewayChatCompletionsModelAllowed } from '@/modules/gateway/gateway-chat-completions-model-allowlist'
 import { normalizeGatewayChatCompletionsRequest } from '@/modules/gateway/gateway-chat-completions-request-contract'
 import type { SupplierGatewayLifecycleService } from '@/modules/suppliers/supplier-gateway-lifecycle-service'
 
@@ -57,6 +58,13 @@ export function createGatewayChatCompletionsService(
         return Object.freeze({
           ok: false,
           errorCode: 'gateway_internal_invalid_supplier_account_id',
+        })
+      }
+
+      if (!isGatewayChatCompletionsModelAllowed(parseResult.value.model)) {
+        return Object.freeze({
+          ok: false,
+          errorCode: 'gateway_chat_completions_model_not_allowed',
         })
       }
 

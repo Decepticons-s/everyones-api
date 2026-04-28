@@ -264,6 +264,37 @@ ORDER BY
     expect(usage.rows.map((row) => row.event_type)).toEqual(['request_started', 'routed', 'first_token', 'usage_received', 'completed'])
   })
 
+  test('does not persist lifecycle rows when model is disallowed by gateway', async () => {
+    const database = await createMigratedDatabase()
+    await seedSupplierAccount(database)
+
+    const connector = createMockSupplierConnector()
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const streamingService = createSupplierStreamingService({ repository, connector })
+    const lifecycleService = createSupplierGatewayLifecycleService({ repository, streamingService })
+    const gatewayService = createGatewayChatCompletionsService({ lifecycleService })
+
+    const invalidResult = gatewayService.handleInternalRequest({
+      rawBody: {
+        model: ' gpt-4o-mini ',
+        messages: [{ role: 'user', content: 'hello' }],
+      },
+      supplierUserId: '10000000-0000-0000-0000-000000000401',
+      supplierAccountId: '20000000-0000-0000-0000-000000000401',
+    })
+
+    expect(invalidResult).toEqual({ ok: false, errorCode: 'gateway_chat_completions_model_not_allowed' })
+
+    const gatewayCount = await database.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM gateway_requests')
+    expect(gatewayCount.rows[0]?.count).toBe('0')
+
+    const routeCount = await database.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM route_attempts')
+    expect(routeCount.rows[0]?.count).toBe('0')
+
+    const usageCount = await database.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM usage_events')
+    expect(usageCount.rows[0]?.count).toBe('0')
+  })
+
   test('does not persist lifecycle rows when gateway request is invalid', async () => {
     const database = await createMigratedDatabase()
     await seedSupplierAccount(database)

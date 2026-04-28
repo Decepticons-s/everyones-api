@@ -5336,9 +5336,44 @@ Review/debug 结论：
 - Final security re-review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript re-review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 166. Internal gateway model rejection guard
+
+本轮 scope：
+
+- 文件：`src/modules/gateway/gateway-chat-completions-model-allowlist.ts`
+- 文件：`src/modules/gateway/gateway-chat-completions-service.ts`
+- 文件：`tests/unit/gateway-chat-completions-service.test.ts`
+- 文件：`tests/integration/supplier-gateway-lifecycle-service.test.ts`
+- 目标：沿 PRP Phase 3 验收链路新增 internal-only model allowlist/rejection guard，覆盖 disallowed model gateway test，不触碰 public route、buyer auth、schema 或产品化 catalog 管理。
+
+完成回报：
+
+- 新增 internal beta model allowlist helper，允许 PRP 已确认 beta scope：`gpt-5.5`、`gpt-5.4`、`gpt-5.3-codex`、`gpt-5.3-codex-spark`。
+- `createGatewayChatCompletionsService(...)` 在 request normalization 与 internal supplier ID 校验后、lifecycle/connector invocation 前执行 fail-closed model guard。
+- Disallowed normalized model 返回 frozen `{ ok: false, errorCode: 'gateway_chat_completions_model_not_allowed' }`，且不会调用 lifecycle service。
+- Unit tests 覆盖 disallowed model rejection、allowed beta model delegation、invalid internal ID rejection 使用 allowed model 以避免测试互相遮蔽。
+- Integration test 覆盖 disallowed model 时不会创建 `gateway_requests`、`route_attempts`、`usage_events` rows。
+- 本切片不新增 `GET /v1/models`、public `/v1/chat/completions` route、buyer API key/auth、DB migration、admin-managed catalog、pricing、ledger/finalizer、真实 sidecar/凭证、支付或部署。
+
+验证：
+
+- RED 已观察到：新增 disallowed-model unit/integration tests 初始失败。
+- Targeted tests：`npm test -- tests/unit/gateway-chat-completions-service.test.ts tests/integration/supplier-gateway-lifecycle-service.test.ts` 通过，2 files / 17 tests。
+- `npm test` 通过，51 files / 719 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagent 完成，主窗口统一验收。
+- Diff 验收时发现 unit test object literal formatting 被意外拼接，已交由 subagent 做 formatting-only cleanup。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 buyer API key/auth primitives internal-only slice，或继续扩展 internal gateway composition 到安全的 model catalog/request rejection skeleton。
+继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway request rejection skeleton，或在用户确认权限边界后推进 buyer API key/auth primitives。
 
 Deferred risks：
 
@@ -5346,6 +5381,7 @@ Deferred risks：
 - `safeMessage` normalization alias set 与 shared scrubber alias set 需要后续保持同步；当前 review 仅 LOW note，非本 slice 阻塞项。
 - Sidecar `safeMessage` schema-level control/format filtering、bearer token config-time trimming、authorization URL canonical decoded path comparison 为 security review LOW notes，非本轮阻塞项。
 - Gateway lifecycle skeleton 目前仍是 internal-only/mock-backed；public `/v1/chat/completions` route、buyer API key auth、ledger finalizer 和 real sidecar streaming 仍待后续切片。
+- Static beta model allowlist 目前为 internal code constant；admin-managed/public model catalog、pricing、model visibility 和 `/v1/models` response contract 仍需后续产品/API 边界决策。
 - `0005_gateway_lifecycle_client_aborted` 已降低 constraint-name fragility，但 arbitrary manual schema drift 仍可能带来 LOW 级 migration drift friction。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
