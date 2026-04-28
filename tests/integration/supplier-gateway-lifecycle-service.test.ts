@@ -1,5 +1,5 @@
 import { PGlite } from '@electric-sql/pglite'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 
 import { createMockSupplierConnector } from '@/modules/connector/mock-supplier-connector'
 import type { ConnectorStreamEvent } from '@/modules/connector/supplier-connector'
@@ -255,6 +255,131 @@ ORDER BY
 
     const usageEvents = await repository.listUsageEventsByGatewayRequestId(gatewayRequestId)
     expect(usageEvents.map((row) => row.eventType)).toEqual(['request_started', 'routed', 'first_token', 'usage_received', 'completed'])
+  })
+
+  test('streams through internal authenticated gateway path and persists lifecycle/usage seams', async () => {
+    const database = await createMigratedDatabase()
+    await seedSupplierAccount(database)
+
+    const connector = createMockSupplierConnector({
+      streamEvents: Object.freeze([
+        Object.freeze({ type: 'first_token' as const, occurredAt: '2026-04-27T00:00:00.000Z', upstreamRequestId: 'upstream-420' }),
+        Object.freeze({ type: 'chunk' as const, occurredAt: '2026-04-27T00:00:00.001Z', delta: 'safe' }),
+        Object.freeze({ type: 'chunk' as const, occurredAt: '2026-04-27T00:00:00.002Z', delta: ' frame' }),
+        Object.freeze({
+          type: 'usage_received' as const,
+          occurredAt: '2026-04-27T00:00:00.003Z',
+          usage: Object.freeze({ inputTokens: 5, outputTokens: 6, billableUnits: 11 }),
+        }),
+        Object.freeze({ type: 'completed' as const, occurredAt: '2026-04-27T00:00:00.004Z' }),
+      ]),
+    })
+
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const streamingService = createSupplierStreamingService({ repository, connector })
+    const lifecycleService = createSupplierGatewayLifecycleService({ repository, streamingService })
+    const authenticateInternalRequest = vi.fn(async () => Object.freeze({ ok: true as const, model: 'gpt-5.5' as const }))
+    const gatewayService = createGatewayChatCompletionsService({ lifecycleService, authenticateInternalRequest })
+
+    const gatewayResult = await gatewayService.handleInternalAuthenticatedRequest({
+      rawBody: {
+        model: ' gpt-5.5 ',
+        stream: true,
+        messages: [{ role: 'user', content: ' hello internal auth stream ' }],
+      },
+      supplierUserId: '10000000-0000-0000-0000-000000000401',
+      supplierAccountId: '20000000-0000-0000-0000-000000000401',
+      presentedKey: 'eak_test_presented_key',
+      storedHash: 'stored_hash_not_used_by_stub',
+      buyerApiKeyStatus: 'active',
+    })
+
+    expect(gatewayResult.ok).toBe(true)
+    if (!gatewayResult.ok) {
+      throw new Error('expected valid internal authenticated gateway result')
+    }
+
+    const frames: InternalGatewayStreamFrame[] = []
+    for await (const frame of gatewayResult.stream) {
+      frames.push(frame)
+    }
+
+    expect(frames).toEqual([
+      { type: 'delta', delta: 'safe' },
+      { type: 'delta', delta: ' frame' },
+      { type: 'done' },
+    ])
+    const serializedFrames = JSON.stringify(frames)
+    expect(serializedFrames).not.toContain('upstreamRequestId')
+    expect(serializedFrames).not.toContain('usage_received')
+    expect(serializedFrames).not.toContain('presentedKey')
+    expect(serializedFrames).not.toContain('storedHash')
+    expect(serializedFrames).not.toContain('eak_test_presented_key')
+    expect(serializedFrames).not.toContain('stored_hash_not_used_by_stub')
+
+    const gateway = await database.query<{ id: string; status: string }>('SELECT id, status FROM gateway_requests')
+    expect(gateway.rows).toHaveLength(1)
+    expect(gateway.rows[0]?.status).toBe('completed')
+
+    const gatewayRequestId = gateway.rows[0]?.id
+    expect(gatewayRequestId).toBeTruthy()
+    if (!gatewayRequestId) {
+      throw new Error('expected gateway request id')
+    }
+
+    const routeAttempts = await repository.listRouteAttemptsByGatewayRequestId(gatewayRequestId)
+    expect(routeAttempts.map((row) => row.status)).toEqual(['completed'])
+
+    const usageEvents = await repository.listUsageEventsByGatewayRequestId(gatewayRequestId)
+    expect(usageEvents.map((row) => row.eventType)).toEqual(['request_started', 'routed', 'first_token', 'usage_received', 'completed'])
+  })
+
+  test('returns internal auth rejected and persists no lifecycle rows when authenticated path auth rejects', async () => {
+    const database = await createMigratedDatabase()
+    await seedSupplierAccount(database)
+
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const executeStreamingRequestSpy = vi.fn(async function* (): AsyncIterable<ConnectorStreamEvent> {
+      yield Object.freeze({ type: 'completed' as const, occurredAt: '2026-04-27T00:00:00.000Z' })
+    })
+    const streamingService = {
+      executeStreamingRequest: executeStreamingRequestSpy,
+    }
+    const lifecycleService = createSupplierGatewayLifecycleService({ repository, streamingService })
+    const authenticateInternalRequest = vi.fn(async () => Object.freeze({ ok: false as const, errorCode: 'gateway_buyer_api_key_invalid' as const }))
+    const gatewayService = createGatewayChatCompletionsService({ lifecycleService, authenticateInternalRequest })
+
+    const rejectedResult = await gatewayService.handleInternalAuthenticatedRequest({
+      rawBody: {
+        model: 'gpt-5.5',
+        messages: [{ role: 'user', content: 'hello' }],
+      },
+      supplierUserId: '10000000-0000-0000-0000-000000000401',
+      supplierAccountId: '20000000-0000-0000-0000-000000000401',
+      presentedKey: 'eak_test_presented_key',
+      storedHash: 'stored_hash_not_used_by_stub',
+      buyerApiKeyStatus: 'active',
+    })
+
+    expect(rejectedResult).toEqual({ ok: false, errorCode: 'gateway_internal_auth_rejected' })
+    expect(authenticateInternalRequest).toHaveBeenCalledTimes(1)
+    expect(executeStreamingRequestSpy).not.toHaveBeenCalled()
+
+    const serializedRejectedResult = JSON.stringify(rejectedResult)
+    expect(serializedRejectedResult).not.toContain('presentedKey')
+    expect(serializedRejectedResult).not.toContain('storedHash')
+    expect(serializedRejectedResult).not.toContain('eak_test_presented_key')
+    expect(serializedRejectedResult).not.toContain('stored_hash_not_used_by_stub')
+    expect(serializedRejectedResult).not.toContain('gateway_buyer_api_key_invalid')
+
+    const gatewayCount = await database.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM gateway_requests')
+    expect(gatewayCount.rows[0]?.count).toBe('0')
+
+    const routeCount = await database.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM route_attempts')
+    expect(routeCount.rows[0]?.count).toBe('0')
+
+    const usageCount = await database.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM usage_events')
+    expect(usageCount.rows[0]?.count).toBe('0')
   })
 
   test('does not persist lifecycle rows when model is disallowed by gateway', async () => {

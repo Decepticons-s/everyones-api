@@ -5748,9 +5748,41 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 178. Internal authenticated gateway streaming integration hardening
+
+本轮 scope：
+
+- 文件：`tests/integration/supplier-gateway-lifecycle-service.test.ts`
+- 目标：为 Phase 3 buyer gateway skeleton 增加 test-only internal authenticated streaming integration 验收，证明 `handleInternalAuthenticatedRequest(...)` 能在 mocked connector、real lifecycle service、real repository seams 下完成安全 streaming/lifecycle persistence；不新增 public `/v1` route、不定义 HTTP/OpenAI response contract、不触碰 schema migration、payment/ledger、真实凭证、真实 sidecar 或部署配置。
+
+完成回报：
+
+- 新增 positive integration test，通过 `createGatewayChatCompletionsService(...).handleInternalAuthenticatedRequest(...)` 走 internal authenticated path，并使用 mocked connector + real `createSupplierGatewayLifecycleService(...)` + repository seams。
+- Positive path 断言返回 frames 仅为 safe internal gateway frames：`delta` / `done`，不泄露 `upstreamRequestId`、`usage_received`、`presentedKey`、`storedHash` 或测试 key/hash 原值。
+- Positive path 断言 lifecycle 持久化完成：`gateway_requests` 状态为 `completed`，route attempt 状态为 `completed`，usage events 顺序为 `request_started`、`routed`、`first_token`、`usage_received`、`completed`。
+- 新增 negative integration test，auth rejection 返回 frozen-safe `{ ok: false, errorCode: 'gateway_internal_auth_rejected' }`，并断言 streaming execution boundary 未被调用。
+- Negative path 断言 auth rejection 后无 lifecycle DB side effects：`gateway_requests`、`route_attempts`、`usage_events` 均为 0，且 serialized rejected result 不泄露 key/hash 原值或 raw auth composer error code。
+
+验证：
+
+- RED 已观察到：positive authenticated integration test 首次使用默认 auth 输入时返回 `gatewayResult.ok === false`；随后保持 test-only 范围，改为注入 internal auth stub 以专注验证 authenticated gateway-to-lifecycle integration。
+- Targeted tests：`npm test -- tests/integration/supplier-gateway-lifecycle-service.test.ts tests/unit/gateway-chat-completions-service.test.ts tests/unit/gateway-internal-auth-composer.test.ts tests/unit/buyer-api-key-primitives.test.ts` 通过，4 files / 45 tests。
+- `npm test` 通过，57 files / 780 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 planner/code-architect 确认最小安全范围，TDD/development subagent 完成 test-only 实现，主窗口统一验收。
+- Scope 保持 internal-only/test-only，未修改 production code、route/app/api、HTTP status、OpenAI response shape、DB schema/migration、payment/ledger、credential storage、real sidecar/account 或 deployment config。
+- Initial code review 发现 MEDIUM：auth rejection test 需显式断言 connector/streaming execution boundary 未被调用，并需断言 key/hash/raw auth error 不泄露；已由 subagent 修复并重新验证。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM；仅保留 staging hygiene note：`.gitignore`、`package.json`、`.claude/*` 本地改动需继续排除提交。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 gateway lifecycle 的 internal request/response skeleton、connector streaming integration 的后续内部验收，或 route_attempt / usage_event query seam 的内部消费者验收。
+继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 route_attempt / usage_event query seam 的内部消费者验收、connector streaming integration 的后续内部验收，或 gateway lifecycle 的 internal request/response skeleton 后续 hardening。
 
 Deferred risks：
 
