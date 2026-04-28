@@ -1,0 +1,442 @@
+import { PGlite } from '@electric-sql/pglite'
+import { NextRequest } from 'next/server'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+
+import { applyMigrations } from '@/modules/database/migration-runner'
+import { bootstrapDevBuyerHarness } from '@/modules/auth/dev-buyer-bootstrap-service'
+import type { DatabaseClient } from '@/modules/database/postgres'
+
+type PoolShape = Readonly<{ end: () => Promise<void> }>
+
+type QueryableClient = Readonly<{
+  query: PGlite['query']
+}>
+
+type BootstrapSuccessBody = Readonly<{
+  buyerApiKey: string
+  buyerUserId: string
+  buyerApiKeyId: string
+  supplierUserId: string
+  supplierAccountId: string
+  model: string
+}>
+
+function asDatabaseClient(database: PGlite): DatabaseClient {
+  const queryableClient: QueryableClient = Object.freeze({
+    query: database.query.bind(database),
+  })
+
+  return queryableClient as DatabaseClient
+}
+
+async function closeDatabaseIfSupported(database: PGlite): Promise<void> {
+  const maybeClosable = database as unknown as {
+    close?: () => Promise<void>
+    dispose?: () => Promise<void>
+  }
+
+  if (typeof maybeClosable.close === 'function') {
+    await maybeClosable.close()
+    return
+  }
+
+  if (typeof maybeClosable.dispose === 'function') {
+    await maybeClosable.dispose()
+  }
+}
+
+const mocks = vi.hoisted(() => {
+  const poolEnd = vi.fn(async () => undefined)
+
+  return {
+    loadConfig: vi.fn(() =>
+      Object.freeze({
+        databaseUrl: 'postgres://ignored-in-test',
+        redisUrl: 'redis://ignored-in-test',
+        authSessionSecret: 'a'.repeat(32),
+        nodeEnv: 'test',
+        cliproxySidecar: null,
+      }),
+    ),
+    createDatabasePool: vi.fn<() => PoolShape>(() => Object.freeze({ end: poolEnd })),
+    withDatabaseClient: vi.fn(),
+    poolEnd,
+    state: {
+      database: null as PGlite | null,
+    },
+  }
+})
+
+vi.mock('@/config/env', () => ({
+  loadConfig: mocks.loadConfig,
+}))
+
+vi.mock('@/modules/database/postgres', () => ({
+  createDatabasePool: mocks.createDatabasePool,
+  withDatabaseClient: mocks.withDatabaseClient,
+}))
+
+import { POST as POST_DEV_BUYER_BOOTSTRAP } from '../../app/api/auth/dev-buyer-bootstrap/route'
+import { POST as POST_V1_CHAT_COMPLETIONS } from '../../app/api/v1/chat/completions/route'
+import { GET as GET_V1_MODELS, resetApiV1ModelsRouteRateLimiterForTests } from '../../app/api/v1/models/route'
+
+async function createMigratedDatabase(): Promise<PGlite> {
+  const database = new PGlite()
+  await applyMigrations(asDatabaseClient(database))
+  return database
+}
+
+function isBootstrapSuccessBody(value: unknown): value is BootstrapSuccessBody {
+  if (typeof value !== 'object' || value === null) {
+    return false
+  }
+
+  const candidate = value as Record<string, unknown>
+
+  return (
+    typeof candidate.buyerApiKey === 'string'
+    && candidate.buyerApiKey.startsWith('eak_')
+    && typeof candidate.buyerUserId === 'string'
+    && typeof candidate.buyerApiKeyId === 'string'
+    && typeof candidate.supplierUserId === 'string'
+    && typeof candidate.supplierAccountId === 'string'
+    && typeof candidate.model === 'string'
+  )
+}
+
+describe('api auth dev buyer bootstrap', () => {
+  beforeEach(() => {
+    resetApiV1ModelsRouteRateLimiterForTests()
+    mocks.poolEnd.mockClear()
+    mocks.createDatabasePool.mockClear()
+    mocks.withDatabaseClient.mockReset()
+    mocks.state.database = null
+
+    mocks.withDatabaseClient.mockImplementation(async (_pool: unknown, callback: (client: DatabaseClient) => Promise<unknown>) => {
+      const database = mocks.state.database
+      if (!database) {
+        throw new Error('missing_test_database')
+      }
+      return await callback(asDatabaseClient(database))
+    })
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  test('is disabled outside development and test', async () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    vi.stubEnv('DEV_BUYER_BOOTSTRAP_ENABLED', 'true')
+
+    const request = new NextRequest('http://localhost/api/auth/dev-buyer-bootstrap', {
+      method: 'POST',
+    })
+
+    const response = await POST_DEV_BUYER_BOOTSTRAP(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(404)
+    expect(body).toEqual({ error: 'not_found' })
+  })
+
+  test('is disabled when explicit bootstrap gate is not enabled', async () => {
+    vi.stubEnv('NODE_ENV', 'test')
+    vi.stubEnv('DEV_BUYER_BOOTSTRAP_ENABLED', 'false')
+
+    const request = new NextRequest('http://localhost/api/auth/dev-buyer-bootstrap', {
+      method: 'POST',
+    })
+
+    const response = await POST_DEV_BUYER_BOOTSTRAP(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(404)
+    expect(body).toEqual({ error: 'not_found' })
+  })
+
+  test('requires matching bootstrap token when configured', async () => {
+    vi.stubEnv('NODE_ENV', 'test')
+    vi.stubEnv('DEV_BUYER_BOOTSTRAP_ENABLED', 'true')
+    vi.stubEnv('DEV_BUYER_BOOTSTRAP_TOKEN', 'expected-token')
+
+    const request = new NextRequest('http://localhost/api/auth/dev-buyer-bootstrap', {
+      method: 'POST',
+      headers: {
+        'x-dev-buyer-bootstrap-token': 'wrong-token',
+      },
+    })
+
+    const response = await POST_DEV_BUYER_BOOTSTRAP(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(404)
+    expect(response.headers.get('cache-control')).toBe('no-store, max-age=0')
+    expect(response.headers.get('pragma')).toBe('no-cache')
+    expect(body).toEqual({ error: 'not_found' })
+  })
+
+  test('returns not found when bootstrap is enabled but token is missing from config', async () => {
+    vi.stubEnv('NODE_ENV', 'test')
+    vi.stubEnv('DEV_BUYER_BOOTSTRAP_ENABLED', 'true')
+    vi.stubEnv('DEV_BUYER_BOOTSTRAP_TOKEN', '')
+
+    const request = new NextRequest('http://localhost/api/auth/dev-buyer-bootstrap', {
+      method: 'POST',
+      headers: {
+        'x-dev-buyer-bootstrap-token': 'any-token',
+      },
+    })
+
+    const response = await POST_DEV_BUYER_BOOTSTRAP(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(404)
+    expect(response.headers.get('cache-control')).toBe('no-store, max-age=0')
+    expect(response.headers.get('pragma')).toBe('no-cache')
+    expect(body).toEqual({ error: 'not_found' })
+  })
+
+  test('bootstraps dev buyer key and routes through existing public v1 models + chat completions', async () => {
+    vi.stubEnv('NODE_ENV', 'test')
+    vi.stubEnv('DEV_BUYER_BOOTSTRAP_ENABLED', 'true')
+    vi.stubEnv('DEV_BUYER_BOOTSTRAP_TOKEN', 'dev-bootstrap-token')
+
+    const database = await createMigratedDatabase()
+    mocks.state.database = database
+
+    try {
+      const bootstrapRequest = new NextRequest('http://localhost/api/auth/dev-buyer-bootstrap', {
+        method: 'POST',
+        headers: {
+          'x-dev-buyer-bootstrap-token': 'dev-bootstrap-token',
+        },
+      })
+
+      const bootstrapResponse = await POST_DEV_BUYER_BOOTSTRAP(bootstrapRequest)
+      const bootstrapBody: unknown = await bootstrapResponse.json()
+
+      expect(bootstrapResponse.status).toBe(200)
+      expect(bootstrapResponse.headers.get('cache-control')).toBe('no-store, max-age=0')
+      expect(bootstrapResponse.headers.get('pragma')).toBe('no-cache')
+      expect(isBootstrapSuccessBody(bootstrapBody)).toBe(true)
+      if (!isBootstrapSuccessBody(bootstrapBody)) {
+        throw new Error('expected_bootstrap_success_body')
+      }
+
+      const modelsRequest = new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+        headers: {
+          authorization: `Bearer ${bootstrapBody.buyerApiKey}`,
+        },
+      })
+
+      const modelsResponse = await GET_V1_MODELS(modelsRequest)
+      const modelsBody = await modelsResponse.json()
+
+      expect(modelsResponse.status).toBe(200)
+      expect(modelsBody).toEqual({
+        object: 'list',
+        data: expect.arrayContaining([
+          {
+            id: bootstrapBody.model,
+            object: 'model',
+            created: 0,
+            owned_by: 'everyones-api',
+          },
+        ]),
+      })
+
+      const chatRequest = new NextRequest('http://localhost/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${bootstrapBody.buyerApiKey}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(
+          Object.freeze({
+            model: bootstrapBody.model,
+            stream: false,
+            messages: Object.freeze([{ role: 'user', content: 'bootstrap e2e' }]),
+          }),
+        ),
+      })
+
+      const chatResponse = await POST_V1_CHAT_COMPLETIONS(chatRequest)
+      const chatBody = await chatResponse.json()
+
+      expect(chatResponse.status).toBe(200)
+      expect(chatBody.object).toBe('chat.completion')
+      expect(chatBody.model).toBe(bootstrapBody.model)
+      expect(chatBody.choices[0]?.message?.role).toBe('assistant')
+      expect(typeof chatBody.choices[0]?.message?.content).toBe('string')
+      expect(mocks.poolEnd).toHaveBeenCalled()
+    } finally {
+      await closeDatabaseIfSupported(database)
+    }
+  })
+
+  test('serializes bootstrap key rotation in transaction with row lock before revoke/create and commits on success', async () => {
+    const queryCalls: Array<Readonly<{ text: string; params?: readonly unknown[] }>> = []
+
+    const fakeClient: DatabaseClient = Object.freeze({
+      query: vi.fn(async (text: string, params?: readonly unknown[]) => {
+        queryCalls.push(Object.freeze({ text, params }))
+
+        if (text.includes('INSERT INTO buyer_api_keys') && text.includes('RETURNING')) {
+          return Object.freeze({
+            rows: [
+              Object.freeze({
+                id: '00000000-0000-0000-0000-000000000999',
+                buyer_user_id: '10000000-0000-0000-0000-000000000701',
+                key_prefix: 'eak_test',
+                key_hash: 'hash',
+                status: 'active',
+                created_at: new Date().toISOString(),
+                last_used_at: null,
+                revoked_at: null,
+              }),
+            ],
+          })
+        }
+
+        return Object.freeze({ rows: [] })
+      }),
+    }) as DatabaseClient
+
+    await bootstrapDevBuyerHarness(fakeClient)
+
+    const beginIndex = queryCalls.findIndex((call) => call.text.trim() === 'BEGIN')
+    const lockIndex = queryCalls.findIndex(
+      (call) => call.text.includes('SELECT id FROM users') && call.text.includes('FOR UPDATE'),
+    )
+    const revokeIndex = queryCalls.findIndex(
+      (call) => call.text.includes('UPDATE buyer_api_keys') && call.text.includes("status = 'revoked'"),
+    )
+    const insertIndex = queryCalls.findIndex((call) => call.text.includes('INSERT INTO buyer_api_keys'))
+    const commitIndex = queryCalls.findIndex((call) => call.text.trim() === 'COMMIT')
+
+    expect(beginIndex).toBeGreaterThanOrEqual(0)
+    expect(lockIndex).toBeGreaterThan(beginIndex)
+    expect(revokeIndex).toBeGreaterThan(lockIndex)
+    expect(insertIndex).toBeGreaterThan(revokeIndex)
+    expect(commitIndex).toBeGreaterThan(insertIndex)
+
+    const lockCall = queryCalls[lockIndex]
+    expect(lockCall?.params).toEqual(['10000000-0000-0000-0000-000000000701'])
+  })
+
+  test('rolls back transaction when key creation fails', async () => {
+    const queryCalls: Array<Readonly<{ text: string; params?: readonly unknown[] }>> = []
+
+    const fakeClient: DatabaseClient = Object.freeze({
+      query: vi.fn(async (text: string, params?: readonly unknown[]) => {
+        queryCalls.push(Object.freeze({ text, params }))
+
+        if (text.includes('INSERT INTO buyer_api_keys') && text.includes('RETURNING')) {
+          throw new Error('create_failed')
+        }
+
+        return Object.freeze({ rows: [] })
+      }),
+    }) as DatabaseClient
+
+    await expect(bootstrapDevBuyerHarness(fakeClient)).rejects.toThrow('create_failed')
+
+    const beginIndex = queryCalls.findIndex((call) => call.text.trim() === 'BEGIN')
+    const rollbackIndex = queryCalls.findIndex((call) => call.text.trim() === 'ROLLBACK')
+    const commitIndex = queryCalls.findIndex((call) => call.text.trim() === 'COMMIT')
+
+    expect(beginIndex).toBeGreaterThanOrEqual(0)
+    expect(rollbackIndex).toBeGreaterThan(beginIndex)
+    expect(commitIndex).toBe(-1)
+  })
+
+  test('preserves original error when rollback fails', async () => {
+    const fakeClient: DatabaseClient = Object.freeze({
+      query: vi.fn(async (text: string) => {
+        if (text.trim() === 'ROLLBACK') {
+          throw new Error('rollback_failed')
+        }
+
+        if (text.includes('INSERT INTO buyer_api_keys') && text.includes('RETURNING')) {
+          throw new Error('create_failed')
+        }
+
+        return Object.freeze({ rows: [] })
+      }),
+    }) as DatabaseClient
+
+    await expect(bootstrapDevBuyerHarness(fakeClient)).rejects.toThrow('create_failed')
+  })
+
+  test('keeps only one active bootstrap key across repeated calls and latest key authenticates', async () => {
+    vi.stubEnv('NODE_ENV', 'test')
+    vi.stubEnv('DEV_BUYER_BOOTSTRAP_ENABLED', 'true')
+    vi.stubEnv('DEV_BUYER_BOOTSTRAP_TOKEN', 'dev-bootstrap-token')
+
+    const database = await createMigratedDatabase()
+    mocks.state.database = database
+
+    try {
+      const firstResponse = await POST_DEV_BUYER_BOOTSTRAP(
+        new NextRequest('http://localhost/api/auth/dev-buyer-bootstrap', {
+          method: 'POST',
+          headers: {
+            'x-dev-buyer-bootstrap-token': 'dev-bootstrap-token',
+          },
+        }),
+      )
+      const firstBody: unknown = await firstResponse.json()
+      expect(firstResponse.status).toBe(200)
+      expect(isBootstrapSuccessBody(firstBody)).toBe(true)
+      if (!isBootstrapSuccessBody(firstBody)) {
+        throw new Error('expected_first_bootstrap_success_body')
+      }
+
+      const secondResponse = await POST_DEV_BUYER_BOOTSTRAP(
+        new NextRequest('http://localhost/api/auth/dev-buyer-bootstrap', {
+          method: 'POST',
+          headers: {
+            'x-dev-buyer-bootstrap-token': 'dev-bootstrap-token',
+          },
+        }),
+      )
+      const secondBody: unknown = await secondResponse.json()
+      expect(secondResponse.status).toBe(200)
+      expect(isBootstrapSuccessBody(secondBody)).toBe(true)
+      if (!isBootstrapSuccessBody(secondBody)) {
+        throw new Error('expected_second_bootstrap_success_body')
+      }
+
+      const activeNamedKeyCountResult = await asDatabaseClient(database).query<{ count: string }>(
+        "SELECT COUNT(*)::text AS count FROM buyer_api_keys WHERE buyer_user_id = $1 AND name = 'dev buyer bootstrap key' AND status = 'active'",
+        [secondBody.buyerUserId],
+      )
+
+      expect(activeNamedKeyCountResult.rows[0]?.count).toBe('1')
+
+      const oldKeyModelsResponse = await GET_V1_MODELS(
+        new NextRequest('http://localhost/api/v1/models', {
+          method: 'GET',
+          headers: {
+            authorization: `Bearer ${firstBody.buyerApiKey}`,
+          },
+        }),
+      )
+      expect(oldKeyModelsResponse.status).toBe(401)
+
+      const latestKeyModelsResponse = await GET_V1_MODELS(
+        new NextRequest('http://localhost/api/v1/models', {
+          method: 'GET',
+          headers: {
+            authorization: `Bearer ${secondBody.buyerApiKey}`,
+          },
+        }),
+      )
+      expect(latestKeyModelsResponse.status).toBe(200)
+    } finally {
+      await closeDatabaseIfSupported(database)
+    }
+  })
+})

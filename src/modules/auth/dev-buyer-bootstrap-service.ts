@@ -1,0 +1,179 @@
+import { createBuyerApiKeyMaterial } from '@/modules/buyer-keys/buyer-api-key-primitives'
+import { createBuyerApiKeyRepository } from '@/modules/buyer-keys/buyer-api-key-repository'
+import type { DatabaseClient } from '@/modules/database/postgres'
+
+const BUYER_ROLE_ID = '00000000-0000-0000-0000-000000000001'
+const SUPPLIER_ROLE_ID = '00000000-0000-0000-0000-000000000002'
+
+const BUYER_USER_ID = '10000000-0000-0000-0000-000000000701'
+const SUPPLIER_USER_ID = '10000000-0000-0000-0000-000000000702'
+const SUPPLIER_CONNECTOR_SESSION_ID = '40000000-0000-0000-0000-000000000702'
+const SUPPLIER_ACCOUNT_ID = '20000000-0000-0000-0000-000000000702'
+const SUPPLIER_QUOTA_POLICY_ID = '30000000-0000-0000-0000-000000000702'
+const MODEL = 'gpt-5.5'
+const DEV_BUYER_BOOTSTRAP_KEY_NAME = 'dev buyer bootstrap key'
+
+export type DevBuyerBootstrapResult = Readonly<{
+  buyerApiKey: string
+  buyerUserId: string
+  buyerApiKeyId: string
+  supplierUserId: string
+  supplierAccountId: string
+  model: string
+}>
+
+export async function bootstrapDevBuyerHarness(client: DatabaseClient): Promise<DevBuyerBootstrapResult> {
+  const buyerApiKeyRepository = createBuyerApiKeyRepository(client)
+  const keyMaterial = await createBuyerApiKeyMaterial()
+  const buyerApiKeyId = crypto.randomUUID()
+
+  try {
+    await client.query('BEGIN')
+
+    await ensureBuyerFixture(client)
+    await ensureSupplierFixture(client)
+    await ensureSupplierQuotaFixture(client)
+    await lockBootstrapBuyerRow(client)
+
+    await revokeActiveBootstrapKeys(client)
+
+    await buyerApiKeyRepository.createBuyerApiKey(
+      Object.freeze({
+        id: buyerApiKeyId,
+        buyerUserId: BUYER_USER_ID,
+        keyPrefix: keyMaterial.prefix,
+        keyHash: keyMaterial.hash,
+        status: 'active',
+        name: DEV_BUYER_BOOTSTRAP_KEY_NAME,
+      }),
+    )
+
+    await client.query('COMMIT')
+  } catch (error: unknown) {
+    try {
+      await client.query('ROLLBACK')
+    } catch {
+      // Preserve original bootstrap failure and avoid leaking rollback internals.
+    }
+    throw error
+  }
+
+  return Object.freeze({
+    buyerApiKey: keyMaterial.plaintextKey,
+    buyerUserId: BUYER_USER_ID,
+    buyerApiKeyId,
+    supplierUserId: SUPPLIER_USER_ID,
+    supplierAccountId: SUPPLIER_ACCOUNT_ID,
+    model: MODEL,
+  })
+}
+
+async function lockBootstrapBuyerRow(client: DatabaseClient): Promise<void> {
+  await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [BUYER_USER_ID])
+}
+
+async function revokeActiveBootstrapKeys(client: DatabaseClient): Promise<void> {
+  await client.query(
+    `
+UPDATE buyer_api_keys
+SET status = 'revoked',
+    revoked_at = NOW()
+WHERE buyer_user_id = $1
+  AND name = $2
+  AND status = 'active'
+`,
+    [BUYER_USER_ID, DEV_BUYER_BOOTSTRAP_KEY_NAME],
+  )
+}
+
+async function ensureBuyerFixture(client: DatabaseClient): Promise<void> {
+  await client.query(
+    'INSERT INTO users (id, email, display_name, status) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING',
+    [BUYER_USER_ID, 'dev-buyer-bootstrap@example.com', 'Dev Buyer Bootstrap', 'active'],
+  )
+
+  await client.query(
+    'INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT (user_id, role_id) DO NOTHING',
+    [BUYER_USER_ID, BUYER_ROLE_ID],
+  )
+}
+
+async function ensureSupplierFixture(client: DatabaseClient): Promise<void> {
+  await client.query(
+    'INSERT INTO users (id, email, display_name, status) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING',
+    [SUPPLIER_USER_ID, 'dev-supplier-bootstrap@example.com', 'Dev Supplier Bootstrap', 'active'],
+  )
+
+  await client.query(
+    'INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT (user_id, role_id) DO NOTHING',
+    [SUPPLIER_USER_ID, SUPPLIER_ROLE_ID],
+  )
+
+  await client.query(
+    `
+INSERT INTO supplier_connector_sessions (
+  id,
+  supplier_user_id,
+  provider,
+  connector_type,
+  connector_session_ref,
+  authorization_url,
+  status,
+  expires_at
+)
+VALUES ($1, $2, 'openai', 'mock', $3, 'https://localhost:3010/mock/cliproxy/connect/openai', 'pending', '2099-01-01T00:00:00.000Z')
+ON CONFLICT (id) DO NOTHING
+`,
+    [SUPPLIER_CONNECTOR_SESSION_ID, SUPPLIER_USER_ID, 'dev-mock-session-702'],
+  )
+
+  await client.query(
+    `
+INSERT INTO supplier_accounts (
+  id,
+  connector_session_id,
+  supplier_user_id,
+  provider,
+  account_label,
+  connector_type,
+  connector_account_ref,
+  encrypted_credential_ref,
+  status,
+  health_state
+)
+VALUES ($1, $2, $3, 'openai', $4, 'cliproxy_sidecar', $5, $6, 'active', 'healthy')
+ON CONFLICT (id) DO NOTHING
+`,
+    [
+      SUPPLIER_ACCOUNT_ID,
+      SUPPLIER_CONNECTOR_SESSION_ID,
+      SUPPLIER_USER_ID,
+      'Dev Supplier Bootstrap Account',
+      'cliproxy-bootstrap-account-702',
+      'kms://dev-supplier-bootstrap-account-702',
+    ],
+  )
+}
+
+async function ensureSupplierQuotaFixture(client: DatabaseClient): Promise<void> {
+  await client.query(
+    `
+INSERT INTO supplier_quota_policies (
+  id,
+  supplier_account_id,
+  policy_version,
+  sellable_percentage,
+  period_type,
+  model_allowlist,
+  status,
+  activated_at
+)
+VALUES ($1, $2, 1, 50, 'monthly', $3::jsonb, 'active', NOW())
+ON CONFLICT (supplier_account_id) WHERE status = 'active' DO UPDATE
+SET model_allowlist = EXCLUDED.model_allowlist,
+    sellable_percentage = EXCLUDED.sellable_percentage,
+    activated_at = COALESCE(supplier_quota_policies.activated_at, EXCLUDED.activated_at)
+`,
+    [SUPPLIER_QUOTA_POLICY_ID, SUPPLIER_ACCOUNT_ID, JSON.stringify([MODEL])],
+  )
+}

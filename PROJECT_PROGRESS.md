@@ -6758,8 +6758,43 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
 
+### 209. Dev buyer bootstrap harness
+
+本轮 scope：
+
+- 文件：`app/api/auth/dev-buyer-bootstrap/route.ts`
+- 文件：`src/modules/auth/dev-buyer-bootstrap-service.ts`
+- 文件：`tests/integration/api-auth-dev-buyer-bootstrap.test.ts`
+- 目标：为 mocked-connector MVP E2E 增加 dev/test-only buyer key + supplier fixture bootstrap harness，让本地验收可直接取得 plaintext `eak_*` buyer key 并调用既有 public OpenAI-compatible routes；继续暂不做 production buyer key CRUD UX、真实 sidecar/account/credentials PoC、ledger/payment/finalizer、quota accounting 或 marketplace scoring。
+
+完成回报：
+
+- 新增 `POST /api/auth/dev-buyer-bootstrap` dev/test-only route；除 `NODE_ENV` 外还必须显式设置 `DEV_BUYER_BOOTSTRAP_ENABLED=true`，并提供非空 `DEV_BUYER_BOOTSTRAP_TOKEN` 与匹配的 `x-dev-buyer-bootstrap-token` header，否则统一返回 `404 { error: 'not_found' }`。
+- 成功响应返回 plaintext buyer API key、buyer/supplier fixture id 和 allowlisted model，并为所有 200/404/503 响应设置 `Cache-Control: no-store, max-age=0` 与 `Pragma: no-cache`，避免本地凭证响应被缓存。
+- Bootstrap service 在事务内创建确定性 buyer/supplier users、roles、supplier connector session、supplier account 和 active quota policy，并为 `gpt-5.5` 生成 fresh active buyer API key。
+- Repeated bootstrap calls 会在 deterministic buyer row lock 下 revoke 旧的同名 active bootstrap keys 后再 create 新 key，避免并发 key rotation 留下多个 active key 或返回已被撤销的 key。
+- Route/request、pool cleanup 和 rollback failure paths 均 fail closed；structured logs 只包含 stage/event，不记录 plaintext key、raw token、raw error、DB URL、buyer id 或 credentials。
+- Integration coverage 证明 bootstrap 返回的最新 key 可直接调用 `GET /api/v1/models` 和 `POST /api/v1/chat/completions`，旧 bootstrap key 在 rotation 后变为 401。
+
+验证：
+
+- RED：TDD 子代理先新增 dev bootstrap route/service integration contract、public models/chat E2E ergonomics、rotation 和 transaction/rollback tests；初始缺失实现时 targeted tests 失败。
+- Targeted tests：`npm test -- tests/integration/api-auth-dev-buyer-bootstrap.test.ts` 通过，1 file / 9 tests。
+- `npm test` 通过，66 files / 889 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 初轮 security/code review 发现仅靠 `NODE_ENV` gate、tokenless enabled route、plaintext key response 缺少 anti-cache、key sprawl、rotation race 等 CRITICAL/HIGH/MEDIUM；已通过强制 flag+token、no-store/no-cache、事务 row lock、revoke/create serialization 和 repeated-call regression 修复。
+- 初轮 review 发现 rollback failure 可能掩盖原始 create failure；已用 nested rollback catch 保留原始错误，并新增 regression test。
+- TypeScript review 发现 PGlite 直接 cast 较脆弱；已改为最小 query wrapper 后再适配 `DatabaseClient`。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM；仅保留 non-constant-time local token compare 与无单独 brute-force throttling LOW notes。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+
 ## 当前下一步
 
-用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public route 已可在 mocked connector/default supplier routing 下返回 OpenAI-compatible non-stream JSON、`stream: true` SSE 与 `GET /v1/models` model listing；下一步最短 buyer-visible gap 可转向 buyer key/bootstrap E2E ergonomics，真实 sidecar/account/credentials PoC 仍放在 mocked-connector MVP E2E buyer contract 打通后推进。
+用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public route 已可在 mocked connector/default supplier routing 下返回 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing，并可通过 dev/test bootstrap harness 获取可用 buyer key 直接串起 models + chat completions；下一步最短 buyer-visible gap 可转向一个显式 API/E2E 验收入口或 mocked-connector MVP smoke flow 文档化，真实 sidecar/account/credentials PoC 仍放在 mocked-connector MVP E2E buyer contract 打通后推进。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
