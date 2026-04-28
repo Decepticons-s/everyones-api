@@ -5026,9 +5026,38 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 157. CLIProxy refreshHealth safeMessage character fail-closed
+
+本轮 scope：
+
+- 文件：`src/modules/connector/cliproxy-sidecar-connector.ts`
+- 文件：`tests/unit/cliproxy-sidecar-connector.test.ts`
+- 目标：sidecar refreshHealth response 的 `safeMessage` 在 connector boundary 拒绝 control/format/line/paragraph separator chars，避免异常文本进入 service safe view。
+
+完成回报：
+
+- `refreshHealthResponseSchema.safeMessage` 新增 `\p{Cc}` / `\p{Cf}` / `\p{Zl}` / `\p{Zp}` fail-closed refinement。
+- 新增 tests 覆盖 CRLF、U+2028、U+2029、U+202E 均返回 generic `cliproxy_sidecar_refresh_health_failed`。
+- 错误序列化断言确认不泄漏 raw safeMessage、bearer token、connector account ref。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/connector-safety.test.ts tests/unit/supplier-service.test.ts` 通过，3 files / 312 tests。
+- `npm test` 通过，47 files / 659 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：refreshHealth `safeMessage` 初始允许 disallowed chars。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续按 manager-only 流程选择下一个最小 supplier connector / supplier account operations 小切片；如可安全并行，优先 parallel dev fan-out。
+继续提交本轮剩余 safety/redaction/account-id slices；完成后暂停并检查 PRP 对齐情况。
 
 Deferred risks：
 

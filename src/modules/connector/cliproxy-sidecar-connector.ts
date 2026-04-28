@@ -102,7 +102,12 @@ const refreshHealthResponseSchema = z.strictObject({
   checkedAt: z.string().datetime({ offset: true }),
   lastTokenRefreshAt: z.string().datetime({ offset: true }).nullable(),
   cooldownUntil: z.string().datetime({ offset: true }).nullable(),
-  safeMessage: z.string().min(1).max(1024).optional(),
+  safeMessage: z
+    .string()
+    .min(1)
+    .max(1024)
+    .refine((value) => !disallowedSidecarResponseTextCharsRegex.test(value))
+    .optional(),
 })
 
 export function createCLIProxySidecarConnector(dependencies: CLIProxySidecarConnectorDependencies): SupplierConnector {

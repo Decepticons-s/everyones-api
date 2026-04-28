@@ -339,7 +339,7 @@ describe('CLIProxy sidecar connector', () => {
           checkedAt: '2026-04-25T00:01:00.000Z',
           lastTokenRefreshAt: null,
           cooldownUntil: null,
-          safeMessage: '   \n\t   ',
+          safeMessage: '      ',
         }),
       )
       const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
@@ -352,6 +352,50 @@ describe('CLIProxy sidecar connector', () => {
       }
 
       expect(result).not.toHaveProperty('safeMessage')
+    })
+
+    test.each([
+      ['CRLF', 'sidecar degraded\r\nraw-secret'],
+      ['U+2028 line separator', 'sidecar degraded raw-secret'],
+      ['U+2029 paragraph separator', 'sidecar degraded raw-secret'],
+      ['U+202E format control', 'sidecar degraded‮raw-secret'],
+    ])('fails closed when safeMessage contains %s characters', async (_name, safeMessage) => {
+      const fetchMock = vi.fn(async () =>
+        createJsonResponse({
+          status: 'checked',
+          healthState: 'degraded',
+          supportedModels: ['gpt-5.5'],
+          checkedAt: '2026-04-25T00:01:00.000Z',
+          lastTokenRefreshAt: null,
+          cooldownUntil: null,
+          safeMessage,
+        }),
+      )
+      const connector = createCLIProxySidecarConnector({
+        config: Object.freeze({ ...sidecarConfig, bearerToken: 'sidecar-secret-token' }),
+        fetch: fetchMock,
+      })
+
+      const capturedError = await connector
+        .refreshHealth({ supplierAccountId: 'supplier-account-1', connectorAccountRef: 'connector-account-1', provider: 'openai' })
+        .then(() => null)
+        .catch((error: unknown) => error)
+
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(capturedError).toBeInstanceOf(Error)
+
+      const thrownError = capturedError as Error
+      expect(thrownError.message).toBe('cliproxy_sidecar_refresh_health_failed')
+
+      const serializedError = JSON.stringify({
+        name: thrownError.name,
+        message: thrownError.message,
+        stack: thrownError.stack,
+        cause: 'cause' in thrownError ? (thrownError as Error & { cause?: unknown }).cause : undefined,
+        ...Object.fromEntries(Object.entries(thrownError as Error & Record<string, unknown>)),
+      })
+
+      expect(serializedError).not.toMatch(/raw-secret|sidecar-secret-token|safeMessage|connector-account-1/)
     })
 
     test('trims surrounding whitespace from scrubbed safeMessage and keeps redaction', async () => {
