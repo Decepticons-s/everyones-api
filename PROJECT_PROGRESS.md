@@ -4701,9 +4701,38 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 146. CLIProxy sidecar response content-type fail-closed parity coverage
+
+本轮 scope：
+
+- 文件：`tests/unit/cliproxy-sidecar-connector.test.ts`
+- 目标：补齐 sidecar `startConnection(...)` / `completeConnection(...)` / `refreshHealth(...)` 对 2xx valid JSON 但缺失或非 JSON `content-type` 的 fail-closed parity 覆盖。
+
+完成回报：
+
+- Completion failure matrix 新增 valid JSON body with missing `content-type` 与 `application/jsonp`，确认 request-sent completion ambiguity 仍走 `ConnectorCompletionUnknownError`。
+- Start failure matrix 新增 valid JSON body with missing `content-type`，确认仍抛 generic `cliproxy_sidecar_start_failed`。
+- Refresh failure matrix 新增 valid JSON body with missing `content-type`，确认仍抛 generic `cliproxy_sidecar_refresh_health_failed`。
+- 本 slice 仅增加行为覆盖，未修改 runtime adapter code。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/supplier-service.test.ts tests/unit/cliproxy-sidecar-connector.test.ts tests/integration/supplier-connector-contract.test.ts` 通过，3 files / 238 tests。
+- `npm test` 通过，47 files / 603 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：缺失 `content-type` 的 valid JSON response 初始未被对应 failure matrix 覆盖。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续提交本轮剩余 slices：CLIProxy sidecar response content-type fail-closed parity coverage 与 supplier connector contract keyset/immutability guards。
+继续提交本轮剩余 slice：supplier connector contract keyset/immutability guards。
 
 Deferred risks：
 

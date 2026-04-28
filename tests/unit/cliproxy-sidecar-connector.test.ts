@@ -1038,6 +1038,19 @@ describe('CLIProxy sidecar connector', () => {
         }),
     ],
     [
+      'valid JSON body with missing content-type',
+      async () =>
+        createTextResponse({
+          status: 200,
+          body: JSON.stringify({
+            connectorAccountRef: 'sidecar-account-1',
+            encryptedCredentialRef: 'kms://credential-ref-1',
+            accountLabel: 'Production OpenAI',
+            connectedAt: '2026-04-25T00:00:00.000Z',
+          }),
+        }),
+    ],
+    [
       'valid JSON body with text/plain content-type',
       async () =>
         createTextResponse({
@@ -1049,6 +1062,20 @@ describe('CLIProxy sidecar connector', () => {
             connectedAt: '2026-04-25T00:00:00.000Z',
           }),
           headers: { 'content-type': 'text/plain; charset=utf-8' },
+        }),
+    ],
+    [
+      'valid JSON body with application/jsonp content-type',
+      async () =>
+        createTextResponse({
+          status: 200,
+          body: JSON.stringify({
+            connectorAccountRef: 'sidecar-account-1',
+            encryptedCredentialRef: 'kms://credential-ref-1',
+            accountLabel: 'Production OpenAI',
+            connectedAt: '2026-04-25T00:00:00.000Z',
+          }),
+          headers: { 'content-type': 'application/jsonp' },
         }),
     ],
     ['schema mismatch', async () => createJsonResponse({ connectorAccountRef: 'sidecar-account-1' })],
@@ -1254,6 +1281,18 @@ describe('CLIProxy sidecar connector', () => {
     ['non-2xx response', async () => createTextResponse({ status: 500, body: 'token=raw-secret' })],
     ['redirect response', async () => createTextResponse({ status: 302, body: '', headers: { location: 'https://evil.example.com/oauth' } })],
     ['invalid JSON', async () => createTextResponse({ status: 200, body: '{', headers: { 'content-type': 'application/json' } })],
+    [
+      'valid JSON body with missing content-type',
+      async () =>
+        createTextResponse({
+          status: 200,
+          body: JSON.stringify({
+            authorizationUrl: 'https://connect.example.com/oauth/start?state=abc',
+            connectorSessionRef: 'sidecar-session-1',
+            expiresAt: '2099-01-01T00:15:00.000Z',
+          }),
+        }),
+    ],
     [
       'valid JSON body with text/plain content-type',
       async () =>
@@ -1506,6 +1545,21 @@ describe('CLIProxy sidecar connector', () => {
     ['non-2xx response', async () => createTextResponse({ status: 500, body: 'token=raw-secret' })],
     ['redirect response', async () => createTextResponse({ status: 302, body: '', headers: { location: 'https://evil.example.com/health' } })],
     ['invalid JSON', async () => createTextResponse({ status: 200, body: '{', headers: { 'content-type': 'application/json' } })],
+    [
+      'valid JSON body with missing content-type',
+      async () =>
+        createTextResponse({
+          status: 200,
+          body: JSON.stringify({
+            status: 'checked',
+            healthState: 'healthy',
+            supportedModels: ['gpt-5.5'],
+            checkedAt: '2026-04-25T00:01:00.000Z',
+            lastTokenRefreshAt: null,
+            cooldownUntil: null,
+          }),
+        }),
+    ],
     [
       'valid JSON body with text/plain content-type',
       async () =>
