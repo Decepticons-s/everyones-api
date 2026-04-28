@@ -203,6 +203,94 @@ VALUES (
 `)
 }
 
+async function seedActiveQuotaPolicy(database: PGlite, input: { id: string; supplierAccountId: string; modelAllowlist: readonly string[]; sellablePercentage?: number }): Promise<void> {
+  const sellablePercentage = input.sellablePercentage ?? 50
+  await database.query(
+    `
+INSERT INTO supplier_quota_policies (
+  id,
+  supplier_account_id,
+  policy_version,
+  sellable_percentage,
+  period_type,
+  model_allowlist,
+  status,
+  activated_at
+)
+VALUES ($1, $2, 1, $3, 'monthly', $4::jsonb, 'active', NOW())
+`,
+    [input.id, input.supplierAccountId, sellablePercentage, JSON.stringify(input.modelAllowlist)],
+  )
+}
+
+async function seedSupplierAccountWithHealth(
+  database: PGlite,
+  input: {
+    supplierUserId: string
+    supplierEmail: string
+    supplierDisplayName: string
+    connectorSessionId: string
+    supplierAccountId: string
+    connectorSessionRef: string
+    connectorAccountRef: string
+    encryptedCredentialRef: string
+    healthState: 'healthy' | 'degraded'
+  },
+): Promise<void> {
+  await database.query('INSERT INTO users (id, email, display_name, status) VALUES ($1, $2, $3, $4)', [
+    input.supplierUserId,
+    input.supplierEmail,
+    input.supplierDisplayName,
+    'active',
+  ])
+  await database.query('INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2)', [
+    input.supplierUserId,
+    '00000000-0000-0000-0000-000000000002',
+  ])
+  await database.query(
+    `
+INSERT INTO supplier_connector_sessions (
+  id,
+  supplier_user_id,
+  provider,
+  connector_type,
+  connector_session_ref,
+  authorization_url,
+  status,
+  expires_at
+)
+VALUES ($1, $2, 'openai', 'mock', $3, 'https://localhost:3010/mock/cliproxy/connect/openai', 'pending', '2099-01-01T00:00:00.000Z')
+`,
+    [input.connectorSessionId, input.supplierUserId, input.connectorSessionRef],
+  )
+  await database.query(
+    `
+INSERT INTO supplier_accounts (
+  id,
+  connector_session_id,
+  supplier_user_id,
+  provider,
+  account_label,
+  connector_type,
+  connector_account_ref,
+  encrypted_credential_ref,
+  status,
+  health_state
+)
+VALUES ($1, $2, $3, 'openai', $4, 'cliproxy_sidecar', $5, $6, 'active', $7)
+`,
+    [
+      input.supplierAccountId,
+      input.connectorSessionId,
+      input.supplierUserId,
+      input.supplierDisplayName,
+      input.connectorAccountRef,
+      input.encryptedCredentialRef,
+      input.healthState,
+    ],
+  )
+}
+
 describe('api v1 chat completions route persistence harness', () => {
   beforeEach(() => {
     mocks.poolEnd.mockClear()
@@ -306,6 +394,232 @@ ORDER BY created_at, id
       expect(usageEventTypes).not.toContain('client_aborted')
 
       expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+    } finally {
+      await closeDatabaseIfSupported(database)
+    }
+  })
+
+  test('uses default db-backed supplier resolver when no resolver is injected', async () => {
+    const database = await createMigratedDatabase()
+    mocks.state.database = database
+
+    try {
+      const buyerKey = await seedBuyer(database)
+      await seedSupplierAccount(database)
+      await seedActiveQuotaPolicy(database, {
+        id: '30000000-0000-0000-0000-000000000502',
+        supplierAccountId: '20000000-0000-0000-0000-000000000502',
+        modelAllowlist: Object.freeze(['gpt-5.5']),
+      })
+
+      const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${buyerKey.plaintextKey}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(
+          Object.freeze({
+            model: 'gpt-5.5',
+            stream: true,
+            messages: Object.freeze([{ role: 'user', content: 'default resolver path' }]),
+          }),
+        ),
+      })
+
+      const response = await POST(request)
+      const responseBody: unknown = await response.json()
+
+      expect(response.status).toBe(200)
+      expect(isChatCompletionSuccessBody(responseBody)).toBe(true)
+    } finally {
+      await closeDatabaseIfSupported(database)
+    }
+  })
+
+  test('fails closed with 503 when default resolver finds no routable supplier account', async () => {
+    const database = await createMigratedDatabase()
+    mocks.state.database = database
+
+    try {
+      const buyerKey = await seedBuyer(database)
+
+      const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${buyerKey.plaintextKey}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(
+          Object.freeze({
+            model: 'gpt-5.5',
+            stream: true,
+            messages: Object.freeze([{ role: 'user', content: 'no supplier account available' }]),
+          }),
+        ),
+      })
+
+      const response = await POST(request)
+      const responseBody = await response.json()
+
+      expect(response.status).toBe(503)
+      expect(responseBody).toEqual(
+        Object.freeze({
+          success: false,
+          data: null,
+          error: 'upstream_unavailable',
+        }),
+      )
+    } finally {
+      await closeDatabaseIfSupported(database)
+    }
+  })
+
+  test('default resolver prefers healthy account over older degraded candidate when both are explicitly opted in', async () => {
+    const database = await createMigratedDatabase()
+    mocks.state.database = database
+
+    try {
+      const buyerKey = await seedBuyer(database)
+
+      await seedSupplierAccountWithHealth(database, {
+        supplierUserId: '10000000-0000-0000-0000-000000000511',
+        supplierEmail: 'supplier-degraded@example.com',
+        supplierDisplayName: 'Supplier Degraded',
+        connectorSessionId: '40000000-0000-0000-0000-000000000511',
+        supplierAccountId: '20000000-0000-0000-0000-000000000511',
+        connectorSessionRef: 'mock-session-511',
+        connectorAccountRef: 'cliproxy-account-511',
+        encryptedCredentialRef: 'kms://supplier-account-511',
+        healthState: 'degraded',
+      })
+      await seedActiveQuotaPolicy(database, {
+        id: '30000000-0000-0000-0000-000000000511',
+        supplierAccountId: '20000000-0000-0000-0000-000000000511',
+        modelAllowlist: Object.freeze(['gpt-5.5']),
+      })
+
+      await seedSupplierAccountWithHealth(database, {
+        supplierUserId: '10000000-0000-0000-0000-000000000512',
+        supplierEmail: 'supplier-healthy@example.com',
+        supplierDisplayName: 'Supplier Healthy',
+        connectorSessionId: '40000000-0000-0000-0000-000000000512',
+        supplierAccountId: '20000000-0000-0000-0000-000000000512',
+        connectorSessionRef: 'mock-session-512',
+        connectorAccountRef: 'cliproxy-account-512',
+        encryptedCredentialRef: 'kms://supplier-account-512',
+        healthState: 'healthy',
+      })
+      await seedActiveQuotaPolicy(database, {
+        id: '30000000-0000-0000-0000-000000000512',
+        supplierAccountId: '20000000-0000-0000-0000-000000000512',
+        modelAllowlist: Object.freeze(['gpt-5.5']),
+      })
+
+      const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${buyerKey.plaintextKey}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(
+          Object.freeze({
+            model: 'gpt-5.5',
+            stream: true,
+            messages: Object.freeze([{ role: 'user', content: 'prefer healthy route' }]),
+          }),
+        ),
+      })
+
+      const response = await POST(request)
+      expect(response.status).toBe(200)
+
+      const gatewayRows = await database.query<GatewayRequestRow>(`
+SELECT id, supplier_user_id, supplier_account_id, model, status
+FROM gateway_requests
+ORDER BY created_at, id
+`)
+      expect(gatewayRows.rows).toHaveLength(1)
+      expect(gatewayRows.rows[0]?.supplier_user_id).toBe('10000000-0000-0000-0000-000000000512')
+      expect(gatewayRows.rows[0]?.supplier_account_id).toBe('20000000-0000-0000-0000-000000000512')
+    } finally {
+      await closeDatabaseIfSupported(database)
+    }
+  })
+
+  test('default resolver requires active sellable policy allowlisting requested model and fails closed otherwise', async () => {
+    const database = await createMigratedDatabase()
+    mocks.state.database = database
+
+    try {
+      const buyerKey = await seedBuyer(database)
+      await seedSupplierAccount(database)
+
+      await seedActiveQuotaPolicy(database, {
+        id: '30000000-0000-0000-0000-000000000521',
+        supplierAccountId: '20000000-0000-0000-0000-000000000502',
+        modelAllowlist: Object.freeze(['gpt-4.1']),
+      })
+
+      const deniedRequest = new NextRequest('http://localhost/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${buyerKey.plaintextKey}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(
+          Object.freeze({
+            model: 'gpt-5.5',
+            stream: true,
+            messages: Object.freeze([{ role: 'user', content: 'allowlist gate should deny' }]),
+          }),
+        ),
+      })
+
+      const deniedResponse = await POST(deniedRequest)
+      expect(deniedResponse.status).toBe(503)
+
+      await database.query("UPDATE supplier_quota_policies SET sellable_percentage = 0 WHERE id = '30000000-0000-0000-0000-000000000521'")
+
+      await database.query("UPDATE supplier_quota_policies SET model_allowlist = '[\"gpt-5.5\"]'::jsonb, sellable_percentage = 0 WHERE id = '30000000-0000-0000-0000-000000000521'")
+
+      const zeroSellableRequest = new NextRequest('http://localhost/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${buyerKey.plaintextKey}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(
+          Object.freeze({
+            model: 'gpt-5.5',
+            stream: true,
+            messages: Object.freeze([{ role: 'user', content: 'sellable percentage gate should deny' }]),
+          }),
+        ),
+      })
+
+      const zeroSellableResponse = await POST(zeroSellableRequest)
+      expect(zeroSellableResponse.status).toBe(503)
+
+      await database.query("UPDATE supplier_quota_policies SET sellable_percentage = 50, model_allowlist = '[\"gpt-5.5\"]'::jsonb WHERE id = '30000000-0000-0000-0000-000000000521'")
+
+      const allowedRequest = new NextRequest('http://localhost/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${buyerKey.plaintextKey}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(
+          Object.freeze({
+            model: 'gpt-5.5',
+            stream: true,
+            messages: Object.freeze([{ role: 'user', content: 'allowlist gate should allow' }]),
+          }),
+        ),
+      })
+
+      const allowedResponse = await POST(allowedRequest)
+      expect(allowedResponse.status).toBe(200)
     } finally {
       await closeDatabaseIfSupported(database)
     }

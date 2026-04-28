@@ -127,6 +127,11 @@ export type SupplierUsageEventTelemetryRecord = Readonly<{
   createdAt: string
 }>
 
+export type RoutableSupplierAccount = Readonly<{
+  supplierUserId: string
+  supplierAccountId: string
+}>
+
 export type SupplierRepository = Readonly<{
   assertSupplierUserCanConnect: (supplierUserId: string) => Promise<void>
   createConnectorSession: (input: CreateConnectorSessionInput) => Promise<SupplierConnectorSessionRecord>
@@ -170,6 +175,7 @@ export type SupplierRepository = Readonly<{
   }) => Promise<void>
   listRouteAttemptsByGatewayRequestId: (gatewayRequestId: string) => Promise<readonly SupplierRouteAttemptTelemetryRecord[]>
   listUsageEventsByGatewayRequestId: (gatewayRequestId: string) => Promise<readonly SupplierUsageEventTelemetryRecord[]>
+  findOneRoutableSupplierAccountForModel: (provider: 'openai', model: string) => Promise<RoutableSupplierAccount | null>
 }>
 
 export function createSupplierRepository(client: DatabaseClient): SupplierRepository {
@@ -639,6 +645,66 @@ ORDER BY
       )
 
       return Object.freeze(result.rows.map((row) => mapUsageEventTelemetryRow(row)))
+    },
+    findOneRoutableSupplierAccountForModel: async (provider, model) => {
+      const result = await client.query<Readonly<{ supplier_user_id: string; supplier_account_id: string }>>(
+        `
+SELECT
+  supplier_accounts.supplier_user_id,
+  supplier_accounts.id AS supplier_account_id
+FROM supplier_accounts
+WHERE supplier_accounts.provider = $1
+  AND supplier_accounts.status = 'active'
+  AND supplier_accounts.health_state IN ('healthy', 'degraded')
+  AND EXISTS (
+    SELECT 1
+    FROM users
+    WHERE users.id = supplier_accounts.supplier_user_id
+      AND users.status = 'active'
+  )
+  AND EXISTS (
+    SELECT 1
+    FROM user_roles
+    WHERE user_roles.user_id = supplier_accounts.supplier_user_id
+      AND user_roles.role_id = '00000000-0000-0000-0000-000000000002'
+  )
+  AND EXISTS (
+    SELECT 1
+    FROM model_catalog
+    WHERE model_catalog.provider = supplier_accounts.provider
+      AND model_catalog.model_name = $2
+      AND model_catalog.status = 'active'
+  )
+  AND EXISTS (
+    SELECT 1
+    FROM supplier_quota_policies
+    WHERE supplier_quota_policies.supplier_account_id = supplier_accounts.id
+      AND supplier_quota_policies.status = 'active'
+      AND supplier_quota_policies.sellable_percentage > 0
+      AND supplier_quota_policies.model_allowlist @> to_jsonb(ARRAY[$2]::text[])
+  )
+ORDER BY
+  CASE supplier_accounts.health_state
+    WHEN 'healthy' THEN 0
+    WHEN 'degraded' THEN 1
+    ELSE 999
+  END,
+  supplier_accounts.created_at,
+  supplier_accounts.id
+LIMIT 1
+`,
+        [provider, model],
+      )
+      const row = result.rows[0]
+
+      if (!row) {
+        return null
+      }
+
+      return Object.freeze({
+        supplierUserId: row.supplier_user_id,
+        supplierAccountId: row.supplier_account_id,
+      })
     },
   })
 }

@@ -72,6 +72,7 @@ function createRepository(overrides: Partial<SupplierRepository> = Object.freeze
     appendUsageEvent: async () => undefined,
     listRouteAttemptsByGatewayRequestId: async () => Object.freeze([]),
     listUsageEventsByGatewayRequestId: async () => Object.freeze([]),
+    findOneRoutableSupplierAccountForModel: async () => null,
     finalizeConnection: async () => {
       throw new Error('not_used')
     },

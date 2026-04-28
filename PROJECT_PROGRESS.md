@@ -6614,8 +6614,45 @@ Review/debug 结论：
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM；仅保留 test-only hardcoded secret 与 static SQL seeding 的 LOW/non-blocking note。
 
+### 205. Default mocked supplier routing
+
+本轮 scope：
+
+- 文件：`app/api/v1/chat/completions/route.ts`
+- 文件：`src/modules/suppliers/default-supplier-route-resolver.ts`
+- 文件：`src/modules/suppliers/supplier-repository.ts`
+- 文件：`tests/integration/api-v1-chat-completions-route-persistence.test.ts`
+- 文件：`tests/unit/cliproxy-sidecar-connector.test.ts`
+- 文件：`tests/unit/supplier-service.test.ts`
+- 目标：让 public `/v1/chat/completions` 在无 test hook resolver 时，也能通过 DB-backed default resolver 选择一个显式 opt-in 的 mocked supplier account，完成 mocked-connector MVP E2E；继续不做真实 sidecar/account/credentials、OpenAI wire contract、buyer-specific contract/quota accounting、marketplace scoring 或 `/v1/models`。
+
+完成回报：
+
+- 新增 `resolveDefaultSupplierRoute(...)`，默认 resolver 使用当前 DB client 和 supplier repository 查询 routable supplier account；测试注入 resolver 仍优先于默认 resolver。
+- Supplier repository 新增 `findOneRoutableSupplierAccountForModel(...)`，只选择 provider/model 匹配、model active、supplier user active 且具备 supplier role、account active 且 health 为 `healthy` / `degraded` 的账户。
+- 默认路由要求 supplier 明确 marketplace opt-in：存在 active `supplier_quota_policies`、`sellable_percentage > 0`，且 `model_allowlist` 包含 requested model，避免任意 active supplier account 被全局路由。
+- Query 使用 `EXISTS` 避免存在性检查 join 放大；选择策略显式为 healthy 优先，再按 `created_at`、`id` 稳定排序。
+- Integration harness 新增默认 resolver 无注入成功、无候选 fail-closed 503、多候选 healthy 优先、model allowlist / sellable percentage gating 覆盖；现有 injected resolver lifecycle persistence 覆盖保留。
+- 更新 unit test repository doubles，补齐新 repository method，避免影响 cliproxy sidecar connector 与 supplier service 单测。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/api-v1-chat-completions-route-persistence.test.ts` 通过，1 file / 5 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+- `npm test` 通过，63 files / 854 tests。
+
+Review/debug 结论：
+
+- 初轮 security review 发现 global active supplier routing HIGH；已修复为 active quota policy + sellable percentage + model allowlist 显式 opt-in。
+- 初轮 code/database review 发现多候选选择策略与覆盖不足、join shape 放大风险；已修复为 healthy-first 稳定排序、补多候选/allowlist tests，并改用 `EXISTS`。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM；确认此前 HIGH 已解决。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM，仅 supplier role id hardcoded LOW note。
+- Final database review 确认 query correctness / JSONB containment / row multiplication 风险通过；仅记录项目既有 RLS/service-only DB access 假设与未来 routing index tuning，不在本 slice 引入大迁移。
+
 ## 当前下一步
 
-用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 mocked-connector MVP E2E 已覆盖 public route 到 DB-backed lifecycle persistence；下一步选择最短的可测试验收 slice，优先补齐 MVP E2E 所需的 buyer-visible contract/acceptance gap，再推进真实 sidecar/account/credentials PoC。
+用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 mocked-connector MVP E2E 已可在无 test hook supplier resolver 下通过显式 opt-in supplier policy 完成 public route → DB auth → default routing → lifecycle persistence；下一步最短 buyer-visible gap 是 OpenAI-compatible response/SSE wire contract，真实 sidecar/account/credentials PoC 仍放在 mocked-connector MVP E2E buyer contract 打通后推进。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。

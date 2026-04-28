@@ -9,6 +9,7 @@ import { createGatewayChatCompletionsService, type GatewayChatCompletionsService
 import { normalizeGatewayChatCompletionsRequest } from '@/modules/gateway/gateway-chat-completions-request-contract'
 import { createSupplierGatewayLifecycleService } from '@/modules/suppliers/supplier-gateway-lifecycle-service'
 import { createSupplierRepository } from '@/modules/suppliers/supplier-repository'
+import { resolveDefaultSupplierRoute } from '@/modules/suppliers/default-supplier-route-resolver'
 import { createSupplierStreamingService } from '@/modules/suppliers/supplier-streaming-service'
 
 type ApiFailure = Readonly<{ success: false; data: null; error: 'unauthorized' | 'invalid_request' | 'upstream_unavailable' }>
@@ -99,8 +100,10 @@ const parseBearerToken = (authorizationHeader: string | null): string | null => 
   return token && token.trim().length > 0 ? token : null
 }
 
-const defaultSupplierRouteResolver: SupplierRouteResolver = async () => {
-  return null
+function createDefaultSupplierRouteResolver(client: DatabaseClient): SupplierRouteResolver {
+  return async (input) => {
+    return await resolveDefaultSupplierRoute(client, Object.freeze({ model: input.model }))
+  }
 }
 
 const MAX_GATEWAY_FRAME_COUNT = 64
@@ -187,8 +190,8 @@ function createDefaultGatewayHandler(client: DatabaseClient): GatewayHandler {
 let supplierRouteResolverForTests: SupplierRouteResolver | null = null
 let gatewayHandlerForTests: GatewayHandler | null = null
 
-function getActiveSupplierRouteResolver(): SupplierRouteResolver {
-  return supplierRouteResolverForTests ?? defaultSupplierRouteResolver
+function getActiveSupplierRouteResolver(): SupplierRouteResolver | null {
+  return supplierRouteResolverForTests
 }
 
 function getActiveGatewayHandler(client: DatabaseClient): GatewayHandler {
@@ -276,7 +279,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         return createFailureResponse(401, 'unauthorized')
       }
 
-      const resolver = getActiveSupplierRouteResolver()
+      const resolver = getActiveSupplierRouteResolver() ?? createDefaultSupplierRouteResolver(client)
 
       let supplierRoute: unknown
       try {
