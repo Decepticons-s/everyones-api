@@ -5,6 +5,7 @@ import { createMockSupplierConnector } from '@/modules/connector/mock-supplier-c
 import type { ConnectorStreamEvent } from '@/modules/connector/supplier-connector'
 import { applyMigrations } from '@/modules/database/migration-runner'
 import { createGatewayChatCompletionsService } from '@/modules/gateway/gateway-chat-completions-service'
+import type { InternalGatewayStreamFrame } from '@/modules/gateway/gateway-stream-event-mapper'
 import type { DatabaseClient } from '@/modules/database/postgres'
 import { createSupplierRepository } from '@/modules/suppliers/supplier-repository'
 import { createSupplierGatewayLifecycleService } from '@/modules/suppliers/supplier-gateway-lifecycle-service'
@@ -231,12 +232,13 @@ ORDER BY
       throw new Error('expected valid gateway result')
     }
 
-    const events = await collectEvents(gatewayResult.stream as AsyncIterable<ConnectorStreamEvent>)
-    expect(events.map((event) => event.type)).toEqual(['first_token', 'chunk', 'chunk', 'usage_received', 'completed'])
-    expect(events.filter((event) => event.type === 'chunk').map((event) => (event.type === 'chunk' ? event.delta : ''))).toEqual([
-      'hello',
-      ' world',
-    ])
+    const frames: InternalGatewayStreamFrame[] = []
+    for await (const frame of gatewayResult.stream) {
+      frames.push(frame)
+    }
+
+    expect(frames.map((frame) => frame.type)).toEqual(['delta', 'delta', 'done'])
+    expect(frames.filter((frame) => frame.type === 'delta').map((frame) => frame.delta ?? '')).toEqual(['hello', ' world'])
 
     const gateway = await database.query<{ status: string }>('SELECT status FROM gateway_requests')
     expect(gateway.rows).toEqual([{ status: 'completed' }])

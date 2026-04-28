@@ -5472,9 +5472,44 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 170. Internal gateway chat completions safe stream frames
+
+本轮 scope：
+
+- 文件：`src/modules/gateway/gateway-chat-completions-service.ts`
+- 文件：`tests/unit/gateway-chat-completions-service.test.ts`
+- 文件：`tests/integration/supplier-gateway-lifecycle-service.test.ts`
+- 目标：将已完成的 `mapGatewayStreamEvent(...)` 接入 internal gateway chat completions adapter，让 internal service caller 收到安全 gateway stream frames，而不是 raw connector/lifecycle events；不新增 public route、buyer auth、schema migration、payment/ledger、真实 sidecar 或部署配置。
+
+完成回报：
+
+- `GatewayChatCompletionsServiceResult` 成功分支现在返回 `AsyncIterable<InternalGatewayStreamFrame>`。
+- Adapter 对 lifecycle raw stream 逐项调用 `mapGatewayStreamEvent(...)`：`chunk` -> `{ type: 'delta', delta }`，`completed` -> `{ type: 'done' }`，`upstream_failed`/malformed/unknown -> redacted `{ type: 'error', errorCode: 'gateway_upstream_failed' }`。
+- `first_token`、`usage_received` 等 persistence-only events 被过滤，不进入 returned gateway stream frames；lifecycle DB persistence 路径仍由 integration test 验证。
+- 增加 `MAX_RAW_LIFECYCLE_STREAM_EVENTS = 10_000` raw-event budget，超过后只 yield 一个 redacted safe error frame 并停止，避免 misbehaving upstream 导致无限转发/resource pinning。
+- Gateway adapter dependency boundary 改为 lifecycle-like service returning `AsyncIterable<unknown>`，同时复用真实 lifecycle request input type；测试中 malformed stream 可按 `unknown` 诚实建模，不再将 unknown fixture 伪装为 `ConnectorStreamEvent`。
+- Unit/integration tests 覆盖 chunk/completed mapping、persistence-only filtering、upstream failure redaction、malformed/unknown fail-closed、raw event budget stop，以及 mocked connector lifecycle composition path 的 safe frames + DB lifecycle persistence。
+
+验证：
+
+- RED 已观察到：新增 adapter stream mapping tests 在旧实现上失败，integration test 也暴露旧断言仍期待 raw connector events。
+- Targeted tests：`npm test -- tests/unit/gateway-chat-completions-service.test.ts tests/integration/supplier-gateway-lifecycle-service.test.ts tests/unit/gateway-stream-event-mapper.test.ts` 通过，3 files / 32 tests。
+- `grep -n "as AsyncIterable<ConnectorStreamEvent>" tests/unit/gateway-chat-completions-service.test.ts` 无匹配。
+- `npm test` 通过，54 files / 753 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD/build-fix subagents 完成，主窗口统一验收。
+- Code/security/TypeScript review findings 已全部交由 subagents 修复，包括 unbounded stream forwarding、unsafe test stream casts、过宽 `unknown[]` frame collectors。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如将 pure lifecycle guard/stream mapper 接入 internal service adapter tests，或继续 request rejection skeleton。
+继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如继续 request rejection skeleton、route_attempt/usage_event query seam，或后续在权限边界明确后再推进 public `/v1/chat/completions` route。
 
 Deferred risks：
 
