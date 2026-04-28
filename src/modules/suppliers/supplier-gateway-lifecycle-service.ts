@@ -106,6 +106,10 @@ export function createSupplierGatewayLifecycleService(dependencies: SupplierGate
 
       try {
         for await (const event of dependencies.streamingService.executeStreamingRequest(request)) {
+          if (hasTerminalState) {
+            break
+          }
+
           if (event.type === 'first_token' && !hasPersistedFirstToken) {
             hasPersistedFirstToken = true
             await dependencies.repository.appendUsageEvent({

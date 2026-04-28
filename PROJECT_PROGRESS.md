@@ -6309,6 +6309,39 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM；确认 test DB UPDATE 参数化且不扩大 runtime attack surface。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
 
+### 196. Gateway lifecycle terminal-first-wins hardening
+
+本轮 scope：
+
+- 文件：`src/modules/suppliers/supplier-gateway-lifecycle-service.ts`
+- 文件：`tests/integration/supplier-gateway-lifecycle-service.test.ts`
+- 目标：为 Phase 3 internal gateway lifecycle 增加 malformed connector stream terminal-state hardening，确保 terminal event 之后的异常后续事件不会覆盖 gateway/route terminal state、不会追加矛盾 terminal usage event，也不会继续向 caller emit；不新增 schema migration、不修改 public/admin route、不触碰 auth 权限边界、retry/retried/finalized/payment/ledger、真实凭证、真实 sidecar 或部署配置。
+
+完成回报：
+
+- 新增 integration test 覆盖 mocked connector stream `first_token` → `completed` → late `upstream_failed` 的 malformed sequence。
+- 测试断言 emitted lifecycle events 只包含 `first_token` 与 `completed`，late `upstream_failed` 不会透出给 caller。
+- 测试断言 `gateway_requests` 与 `route_attempts` 保持 `completed`，`usage_events` 只包含 `request_started`、`routed`、`first_token`、`completed`，不会追加 late `upstream_failed`。
+- 在 lifecycle stream loop 中对已进入 terminal state 的后续 connector event 直接 `break`，实现 terminal-first-wins 并避免继续消费 malformed / potentially unbounded post-terminal stream。
+- 初版实现使用 `continue` 忽略 post-terminal persistence mutation；TypeScript review 标记可能继续消费 malformed infinite stream 为 MEDIUM，已改为 `break` 并补 emitted sequence assertion。
+
+验证：
+
+- RED：TDD 子代理新增 malformed post-terminal `upstream_failed` test 后，targeted lifecycle suite 失败并暴露 late failure path 问题。
+- Targeted tests：`npm test -- tests/integration/supplier-gateway-lifecycle-service.test.ts` 通过，1 file / 17 tests。
+- `npm test` 通过，59 files / 807 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 code-architect / Explore agents 规划为 no-schema/internal-only lifecycle terminal-state hardening；避开 `retryEligible` / `retried` 等暂停边界。
+- Development 由 tdd-guide 子代理完成 RED→GREEN；主窗口统一验收并运行 targeted/full checks。
+- 初轮 code review 通过；security review 仅 LOW observability note，非阻塞；TypeScript review 的 MEDIUM 已通过 terminal 后 `break` 修复。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+
 ## 当前下一步
 
 继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 connector streaming integration 的后续内部验收、request_attempt/usage_event query seam 的后续最小消费者验收，或 focused test split / helper extraction（仅限不改变行为且不分散验收节奏）。
