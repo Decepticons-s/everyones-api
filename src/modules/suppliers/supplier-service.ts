@@ -114,11 +114,13 @@ export function createSupplierService(dependencies: SupplierServiceDependencies)
       return safeStartedConnection
     },
     completeConnection: async (request) => {
+      assertValidConnectorSessionRef(request.connectorSessionRef)
       const session = await dependencies.repository.reserveConnectorSession(request.connectorSessionRef, request.supplierUserId, request.provider)
 
       return completeReservedConnection(dependencies.repository, dependencies.connector, request, session)
     },
     reconcileConnectionCompletion: async (request) => {
+      assertValidConnectorSessionRef(request.connectorSessionRef)
       const session = await dependencies.repository.reserveUnknownConnectorSession(request.connectorSessionRef, request.supplierUserId, request.provider)
 
       return completeReservedConnection(dependencies.repository, dependencies.connector, request, session)
@@ -362,6 +364,12 @@ function isConnectorCompletionUnknownOutcome(error: unknown): boolean {
 
 function transitionTargets(...targets: readonly SupplierAccountStatus[]): readonly SupplierAccountStatus[] {
   return Object.freeze([...targets])
+}
+
+function assertValidConnectorSessionRef(connectorSessionRef: string): void {
+  if (connectorSessionRef.trim().length === 0) {
+    throw new Error('supplier_connector_session_not_found')
+  }
 }
 
 function assertValidConnectorSessionId(connectorSessionId: string): void {

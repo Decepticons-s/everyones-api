@@ -4437,18 +4437,38 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 137. Supplier connector session-ref blank input fail-closed
+
+本轮 scope：
+
+- 文件：`src/modules/suppliers/supplier-service.ts`
+- 文件：`tests/unit/supplier-service.test.ts`
+- 目标：`completeConnection(...)` 和 `reconcileConnectionCompletion(...)` 对 blank/whitespace-only `connectorSessionRef` 在 repository/connector call 前 fail closed。
+
+完成回报：
+
+- 新增 `assertValidConnectorSessionRef(...)`，对 trim 后为空的 session ref 抛出既有安全错误 `supplier_connector_session_not_found`。
+- `completeConnection(...)` 和 `reconcileConnectionCompletion(...)` 在 reserve lookup 前调用该 guard。
+- 新增 unit tests 覆盖 `''`、`'   '`、`'\n\t'`，确认不会调用 repository reserve 或 connector completion。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/supplier-service.test.ts tests/unit/cliproxy-sidecar-connector.test.ts` 通过，2 files / 183 tests。
+- `npm test` 通过，47 files / 554 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：blank/whitespace session refs 初始会进入 reserve/connector 路径。
+- Security review 仅提出 LOW defense-in-depth（未来可考虑 length/canonicalization），无阻塞。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-选择下一个 supplier/account operations slice。
-
-建议优先级：
-
-1. 继续按 manager-only 流程选择下一个最小 supplier connector / supplier account operations 小切片；如可安全并行，优先 parallel dev fan-out。
-2. 优先 security/consistency、adapter parity/test coverage、API contract/docs alignment；如果涉及 public/admin endpoint 权限边界或 schema/data migration，需要先暂停确认。
-3. 暂不建议直接做 streaming runtime；先补 supplier account 运维闭环和安全触发入口。
-
-Deferred risks：
-
-- Admin manual trigger rate limiter 当前为 in-memory per-process，不是 distributed limiter；多实例部署或严格全局限流需要 Redis/shared limiter 或 gateway-level control。
+继续串行提交本轮剩余 sidecar completion ambiguity contract slice。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。

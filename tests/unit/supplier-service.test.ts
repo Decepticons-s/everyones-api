@@ -658,6 +658,62 @@ describe('supplier service', () => {
     expect(reservedUnknown).toBe(true)
   })
 
+  test.each(['', '   ', '\n\t'])(
+    'completeConnection fails closed for blank connectorSessionRef %j before reserve/connector calls',
+    async (connectorSessionRef) => {
+      let reserveConnectorSessionCallCount = 0
+      let completeConnectionCallCount = 0
+      const service = createSupplierService({
+        repository: createRepository({
+          reserveConnectorSession: async () => {
+            reserveConnectorSessionCallCount += 1
+            throw new Error('repository_should_not_be_called')
+          },
+        }),
+        connector: createConnector({
+          completeConnection: async () => {
+            completeConnectionCallCount += 1
+            throw new Error('connector_should_not_be_called')
+          },
+        }),
+      })
+
+      await expect(service.completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef })).rejects.toThrow(
+        'supplier_connector_session_not_found',
+      )
+      expect(reserveConnectorSessionCallCount).toBe(0)
+      expect(completeConnectionCallCount).toBe(0)
+    },
+  )
+
+  test.each(['', '   ', '\n\t'])(
+    'reconcileConnectionCompletion fails closed for blank connectorSessionRef %j before reserve/connector calls',
+    async (connectorSessionRef) => {
+      let reserveUnknownConnectorSessionCallCount = 0
+      let completeConnectionCallCount = 0
+      const service = createSupplierService({
+        repository: createRepository({
+          reserveUnknownConnectorSession: async () => {
+            reserveUnknownConnectorSessionCallCount += 1
+            throw new Error('repository_should_not_be_called')
+          },
+        }),
+        connector: createConnector({
+          completeConnection: async () => {
+            completeConnectionCallCount += 1
+            throw new Error('connector_should_not_be_called')
+          },
+        }),
+      })
+
+      await expect(
+        service.reconcileConnectionCompletion({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef }),
+      ).rejects.toThrow('supplier_connector_session_not_found')
+      expect(reserveUnknownConnectorSessionCallCount).toBe(0)
+      expect(completeConnectionCallCount).toBe(0)
+    },
+  )
+
   test('keeps reconcile ambiguity in completion_unknown instead of marking failed', async () => {
     let failedSessionId: string | null = null
     let unknownSessionId: string | null = null
