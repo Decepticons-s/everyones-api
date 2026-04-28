@@ -6089,9 +6089,42 @@ Review/debug 结论：
 - Final security review 澄清通过，无 CRITICAL/HIGH/MEDIUM，且无需变更；确认 synthetic test literals 非真实 secrets，既有 canonical model test 已覆盖 request model 不覆盖 auth-approved model。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；确认 async iterator throw path、`satisfies` typing、immutable result checks 和 Vitest assertions 均可接受。
 
+### 189. Supplier telemetry read seam gateway id validation
+
+本轮 scope：
+
+- 文件：`src/modules/suppliers/supplier-repository.ts`
+- 文件：`tests/integration/supplier-repository-telemetry-read-input-validation.test.ts`
+- 目标：为 Phase 3 route_attempt / usage_event internal telemetry read seams 增加最小 input validation guard，确保 `listRouteAttemptsByGatewayRequestId(...)` 与 `listUsageEventsByGatewayRequestId(...)` 对 malformed `gatewayRequestId` fail fast，不进入 DB query；不新增 schema migration、不修改 public/admin route、不定义 HTTP/OpenAI response contract、不触碰 payment/ledger、真实凭证、真实 sidecar 或部署配置。
+
+完成回报：
+
+- 新增 focused integration test file 覆盖 telemetry read seam input validation，避免继续膨胀已超过 800 行的 gateway chat completions unit suite。
+- 新增测试证明 project UUID-like `gatewayRequestId` fixture 仍被接受并到达 repository `query`，保持与现有 supplier/admin UUID-like 约定兼容。
+- 新增测试证明 malformed `gatewayRequestId` 在 route attempts 与 usage events 两个 read seam 中都会抛出 deterministic safe error `supplier_repository_invalid_gateway_request_id`，且不会调用 DB query。
+- 在 supplier repository 的两个 telemetry read methods 入口添加 `assertGatewayRequestId(...)`，使用明确命名的 `PROJECT_UUID_LIKE_PATTERN`，避免 version/variant-specific canonical UUID regex 破坏现有 fixtures。
+- 初版 guard 过严导致既有 telemetry read seam integration tests 失败；已由 TDD fix 放宽为项目 UUID-like contract，并补充 accept-path coverage。
+- 初版 test mock 触发 `DatabaseClient['query']` generic typecheck issue；已改为 typed `DatabaseClient['query']` wrapper + Vitest spy assertions，移除 unsound double-cast。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/supplier-repository-telemetry-read-input-validation.test.ts` 通过，1 file / 4 tests。
+- Regression targeted tests：`npm test -- tests/integration/supplier-repository-gateway-telemetry-read-seam.test.ts` 通过，1 file / 4 tests。
+- `npm test` 通过，58 files / 794 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 code-architect 规划为 no-schema/internal-only telemetry read seam input validation；tdd-guide 子代理完成 RED→GREEN，主窗口统一验收。
+- 初轮验证发现 strict canonical UUID regex 破坏既有 UUID-like fixtures；已修正为项目 UUID-like pattern 并用 tests 固化兼容性。
+- 初轮 TypeScript review 发现 test helper double-cast MEDIUM；已替换为 typed query wrapper，final TypeScript review 无 CRITICAL/HIGH/MEDIUM/LOW。
+- 初轮 security review 提醒 UUID contract drift MEDIUM；已通过命名和测试明确 project UUID-like contract，final security review 无 CRITICAL/HIGH/MEDIUM/LOW 且无需变更。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW；确认 validation 在 DB query 前执行，参数化 SQL 不变。
+
 ## 当前下一步
 
-继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 connector streaming integration 的后续内部验收、request_attempt/usage_event query seam 的后续最小消费者验收、或对过大的 gateway chat completions test suite 做不改变行为的 focused split（仅在不影响当前验收节奏时）。
+继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 connector streaming integration 的后续内部验收、request_attempt/usage_event query seam 的后续最小消费者验收，或 focused test split / helper extraction（仅限不改变行为且不分散验收节奏）。
 
 Deferred risks：
 

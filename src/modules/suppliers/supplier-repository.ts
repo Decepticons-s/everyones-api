@@ -585,6 +585,8 @@ VALUES ($1, $2, $3, $4, $5, $6::jsonb)
       )
     },
     listRouteAttemptsByGatewayRequestId: async (gatewayRequestId) => {
+      assertGatewayRequestId(gatewayRequestId)
+
       const result = await client.query<SupplierRouteAttemptTelemetryRow>(
         `
 SELECT
@@ -606,6 +608,8 @@ ORDER BY created_at, id
       return Object.freeze(result.rows.map((row) => mapRouteAttemptTelemetryRow(row)))
     },
     listUsageEventsByGatewayRequestId: async (gatewayRequestId) => {
+      assertGatewayRequestId(gatewayRequestId)
+
       const result = await client.query<SupplierUsageEventTelemetryRow>(
         `
 SELECT
@@ -785,6 +789,14 @@ function mapUsageEventTelemetryRow(row: SupplierUsageEventTelemetryRow): Supplie
     occurredAt: toIsoString(row.occurred_at),
     createdAt: toIsoString(row.created_at),
   })
+}
+
+const PROJECT_UUID_LIKE_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function assertGatewayRequestId(gatewayRequestId: string): void {
+  if (!PROJECT_UUID_LIKE_PATTERN.test(gatewayRequestId)) {
+    throw new Error('supplier_repository_invalid_gateway_request_id')
+  }
 }
 
 function toIsoString(value: Date | string): string {
