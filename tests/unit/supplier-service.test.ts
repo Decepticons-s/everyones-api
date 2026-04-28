@@ -2497,4 +2497,55 @@ describe('supplier service', () => {
     expect(serialized).not.toContain('cliproxy-internal-account-1')
     expect(serialized).not.toContain('kms://supplier-account-1')
   })
+
+  test('toSupplierAccountView returns a frozen safe snapshot without token-like or request-internal fields', () => {
+    const privateConnectorAccountRef = 'sidecar://private/view/account-ref-1'
+    const privateEncryptedCredentialRef = "kms://private/view/credential-ref-1-🔥-';DROP TABLE creds;"
+    const privateRawConnectorRef = 'rawConnectorRef=view-raw-connector-ref-1'
+    const privateRawCredentialRef = 'rawCredentialRef=view-raw-credential-ref-1'
+    const privateAccessToken = 'view-access-token-1'
+    const privateRefreshToken = 'view-refresh-token-1'
+    const privateAuthorizationHeader = 'Bearer view-private-auth-header-1'
+
+    const adversarialRecord = Object.freeze({
+      ...baseSupplierAccount,
+      connectorAccountRef: privateConnectorAccountRef,
+      encryptedCredentialRef: privateEncryptedCredentialRef,
+      rawConnectorRef: privateRawConnectorRef,
+      rawCredentialRef: privateRawCredentialRef,
+      accessToken: privateAccessToken,
+      refreshToken: privateRefreshToken,
+      requestHeaders: Object.freeze({ authorization: privateAuthorizationHeader }),
+      requestBody: Object.freeze({ connectorAccountRef: privateConnectorAccountRef }),
+    } as SupplierAccountRecord)
+
+    const view = toSupplierAccountView(adversarialRecord)
+    const serialized = JSON.stringify(view)
+
+    expect(Object.isFrozen(view)).toBe(true)
+
+    const forbiddenTokens = [
+      'connectorAccountRef',
+      'encryptedCredentialRef',
+      'rawConnectorRef',
+      'rawCredentialRef',
+      'accessToken',
+      'refreshToken',
+      'authorization',
+      'requestHeaders',
+      'requestBody',
+      privateConnectorAccountRef,
+      privateEncryptedCredentialRef,
+      privateRawConnectorRef,
+      privateRawCredentialRef,
+      privateAccessToken,
+      privateRefreshToken,
+      privateAuthorizationHeader,
+      'kms://',
+    ]
+
+    for (const forbiddenToken of forbiddenTokens) {
+      expect(serialized).not.toContain(forbiddenToken)
+    }
+  })
 })

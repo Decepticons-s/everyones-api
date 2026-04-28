@@ -4788,9 +4788,38 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 149. Supplier account unit safe view redaction contract
+
+本轮 scope：
+
+- 文件：`tests/unit/supplier-service.test.ts`
+- 目标：补齐 `toSupplierAccountView(...)` safe output contract，锁定 view 不泄漏 private connector refs、credential refs、token-like/request-internal fields，并保持 frozen snapshot。
+
+完成回报：
+
+- 新增 adversarial `SupplierAccountRecord` characterization test。
+- 覆盖 `connectorAccountRef`、`encryptedCredentialRef`、raw connector/credential refs、access/refresh token bait、authorization header、request headers/body 等字段和值不出现在 serialized safe view。
+- 确认返回 view 为 frozen snapshot。
+- 本 slice 为 test-only coverage，现有 runtime 行为已满足 contract。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/supplier-service.test.ts tests/integration/supplier-connection-service.test.ts` 通过，3 files / 256 tests。
+- `npm test` 通过，47 files / 611 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagent 完成，主窗口统一验收。
+- RED 未出现：新增 test 作为 characterization coverage 首次即通过。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续提交本轮剩余 slices：supplier account unit safe view redaction/immutability coverage 与 supplier connection integration redaction parity。
+继续提交本轮剩余 slice：supplier connection integration redaction parity。
 
 Deferred risks：
 
