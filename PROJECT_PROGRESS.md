@@ -6277,6 +6277,38 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM；确认仅为 internal in-memory ordering，不扩大 input surface、endpoint exposure 或 sensitive field exposure。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW note 表示代理局部环境未找到 eslint binary，主窗口 `npm run lint` 已通过。
 
+### 195. Supplier repository usage event read ordering coverage
+
+本轮 scope：
+
+- 文件：`tests/integration/supplier-repository-gateway-telemetry-read-seam.test.ts`
+- 目标：为既有 repository `usage_events` telemetry read seam 增加 test-only deterministic ordering coverage，证明同 `occurred_at` / `created_at` tie 下仍按既有 lifecycle rank 再按 id fallback；不修改 production code、不新增 schema migration、不修改 SQL/query、不新增 public/admin route、不触碰 auth 权限边界、retry/retried/finalized/payment/ledger、真实凭证、真实 sidecar 或部署配置。
+
+完成回报：
+
+- 新增 integration test 构造单个 gateway request / route attempt，并写入既有 safe event types：`request_started`、`routed`、`usage_received`、`completed`。
+- 通过参数化 test DB `UPDATE usage_events SET created_at = $2 WHERE gateway_request_id = $1` 制造同 `created_at` tie，同时复用相同 `occurred_at`，避免改变 production read seam 排序语义。
+- 断言 read seam 输出先按 lifecycle rank 返回 `request_started`、`routed`、`usage_received`、`completed`，并在同 eventType 的 `completed` rows 中按 lexical id fallback。
+- 初始 TDD 版本曾尝试把 production ORDER BY primary key 从 `created_at` 改为 `occurred_at`；full test 暴露该变更会破坏 lifecycle integration 既有语义，已退回子代理撤销 production diff，最终提交为 test-only coverage。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/supplier-repository-gateway-telemetry-read-seam.test.ts` 通过，1 file / 5 tests。
+- Regression targeted tests：`npm test -- tests/integration/supplier-gateway-lifecycle-service.test.ts` 通过，1 file / 16 tests。
+- Related unit regression：`npm test -- tests/unit/supplier-gateway-telemetry-consumer.test.ts` 通过，1 file / 10 tests。
+- `npm test` 通过，59 files / 806 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 code-architect 重规划为 no-schema/test-only read seam ordering coverage；此前 `retried` usage event skeleton 规划因触碰 retry/retried 暂停边界被拒绝。
+- 主窗口在 full test 中发现 production `occurred_at` ORDER BY 回归，退回 TDD 子代理修复为 test-only；最终 lifecycle regression clean。
+- 初轮 code review 的 MEDIUM 仅指出 `.gitignore` / `package.json` 本地排除项仍在工作区；这些文件不会 stage/commit，不属于本 slice。LOW test-title note 已通过重命名测试标题修正。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM；确认 test DB UPDATE 参数化且不扩大 runtime attack surface。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+
 ## 当前下一步
 
 继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 connector streaming integration 的后续内部验收、request_attempt/usage_event query seam 的后续最小消费者验收，或 focused test split / helper extraction（仅限不改变行为且不分散验收节奏）。

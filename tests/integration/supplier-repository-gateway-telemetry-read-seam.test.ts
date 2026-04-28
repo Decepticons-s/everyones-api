@@ -297,6 +297,99 @@ describe('supplier repository gateway telemetry read seam', () => {
     expectTelemetryRecordsDoNotExposePrivateFields(usageEventsA)
   })
 
+  test('orders usage events deterministically on same occurred_at/created_at ties using lifecycle rank before id fallback', async () => {
+    const database = await createMigratedDatabase()
+    await seedSupplierAccount(database)
+    const repository = createSupplierRepository(database as DatabaseClient)
+
+    const gatewayRequestId = '30000000-0000-0000-0000-000000000541'
+    const routeAttemptId = '31000000-0000-0000-0000-000000000541'
+    const tiedOccurredAt = '2026-04-28T00:00:03.020Z'
+
+    await repository.createGatewayRequest({
+      id: gatewayRequestId,
+      supplierUserId: '10000000-0000-0000-0000-000000000501',
+      supplierAccountId: '20000000-0000-0000-0000-000000000501',
+      provider: 'openai',
+      model: 'gpt-5.5',
+      startedAt: '2026-04-28T00:00:03.000Z',
+    })
+
+    await repository.createRouteAttempt({
+      id: routeAttemptId,
+      gatewayRequestId,
+      connectorType: 'mock',
+      routedAt: '2026-04-28T00:00:03.010Z',
+    })
+
+    await repository.appendUsageEvent({
+      id: '32000000-0000-0000-0000-000000000543',
+      gatewayRequestId,
+      routeAttemptId,
+      eventType: 'usage_received',
+      occurredAt: tiedOccurredAt,
+      payload: Object.freeze({}),
+    })
+    await repository.appendUsageEvent({
+      id: '32000000-0000-0000-0000-000000000541',
+      gatewayRequestId,
+      routeAttemptId,
+      eventType: 'request_started',
+      occurredAt: tiedOccurredAt,
+      payload: Object.freeze({}),
+    })
+    await repository.appendUsageEvent({
+      id: '32000000-0000-0000-0000-000000000542',
+      gatewayRequestId,
+      routeAttemptId,
+      eventType: 'routed',
+      occurredAt: tiedOccurredAt,
+      payload: Object.freeze({}),
+    })
+    await repository.appendUsageEvent({
+      id: '32000000-0000-0000-0000-000000000546',
+      gatewayRequestId,
+      routeAttemptId,
+      eventType: 'completed',
+      occurredAt: tiedOccurredAt,
+      payload: Object.freeze({}),
+    })
+    await repository.appendUsageEvent({
+      id: '32000000-0000-0000-0000-000000000545',
+      gatewayRequestId,
+      routeAttemptId,
+      eventType: 'completed',
+      occurredAt: tiedOccurredAt,
+      payload: Object.freeze({}),
+    })
+
+    await database.query(
+      `
+UPDATE usage_events
+SET created_at = $2
+WHERE gateway_request_id = $1
+`,
+      [gatewayRequestId, '2026-04-28T00:00:03.999Z'],
+    )
+
+    const usageEvents = await repository.listUsageEventsByGatewayRequestId(gatewayRequestId)
+
+    expect(usageEvents.map((event) => event.eventType)).toEqual([
+      'request_started',
+      'routed',
+      'usage_received',
+      'completed',
+      'completed',
+    ])
+    expect(usageEvents.map((event) => event.id)).toEqual([
+      '32000000-0000-0000-0000-000000000541',
+      '32000000-0000-0000-0000-000000000542',
+      '32000000-0000-0000-0000-000000000543',
+      '32000000-0000-0000-0000-000000000545',
+      '32000000-0000-0000-0000-000000000546',
+    ])
+  })
+
   test('does not expose payload or sensitive bait values when reading allowed persisted upstream_failed and client_aborted usage events', async () => {
     const database = await createMigratedDatabase()
     await seedSupplierAccount(database)
