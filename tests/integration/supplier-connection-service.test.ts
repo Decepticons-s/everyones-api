@@ -998,4 +998,72 @@ WHERE supplier_user_id = '10000000-0000-0000-0000-000000000301'
 
     expect(accountViews[0]).toMatchObject({ status: 'disabled' })
   })
+
+  test('keeps private refs in DB while list and refresh account views redact private columns and raw internals', async () => {
+    const database = await createMigratedDatabase()
+    await createSupplierUser(database)
+    const connector = Object.freeze({
+      ...createMockSupplierConnector(),
+      completeConnection: async (): ReturnType<ReturnType<typeof createMockSupplierConnector>['completeConnection']> =>
+        Object.freeze({
+          status: 'connected' as const,
+          provider: 'openai' as const,
+          connectorType: 'cliproxy_sidecar' as const,
+          connectorAccountRef: 'sidecar-account-private-redaction-parity-1',
+          encryptedCredentialRef: 'kms://credential-private-redaction-parity-1',
+          accountLabel: 'Parity Account',
+          connectedAt: '2026-04-25T00:00:00.000Z',
+        }),
+      refreshHealth: async (): ReturnType<ReturnType<typeof createMockSupplierConnector>['refreshHealth']> =>
+        Object.freeze({
+          status: 'checked' as const,
+          healthState: 'healthy' as const,
+          supportedModels: Object.freeze(['gpt-5.5']),
+          checkedAt: '2026-04-25T00:01:00.000Z',
+          lastTokenRefreshAt: '2026-04-25T00:01:00.000Z',
+          cooldownUntil: null,
+          safeMessage:
+            'authorization=Bearer parity-secret token=parity-secret connectorAccountRef=sidecar-account-private-redaction-parity-1 encryptedCredentialRef=kms://credential-private-redaction-parity-1 connectorSessionRef=mock-session:parity completionReservationToken=parity-reservation-token',
+        }),
+    })
+    const service = createSupplierService({
+      repository: createSupplierRepository(database as DatabaseClient),
+      connector,
+      authorizationUrlPolicy: mockAuthorizationUrlPolicy,
+    })
+
+    const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
+    const completed = await service.completeConnection({
+      supplierUserId: '10000000-0000-0000-0000-000000000301',
+      provider: 'openai',
+      connectorSessionRef: started.connectorSessionRef,
+    })
+
+    const persistedPrivateRefs = await database.query<{ connector_account_ref: string; encrypted_credential_ref: string | null }>(
+      'SELECT connector_account_ref, encrypted_credential_ref FROM supplier_accounts WHERE id = $1',
+      [completed.account.id],
+    )
+    const listView = await service.listAccountViews('10000000-0000-0000-0000-000000000301')
+    const refreshed = await service.refreshHealthByAccountId({ supplierAccountId: completed.account.id })
+
+    expect(persistedPrivateRefs.rows[0]).toEqual({
+      connector_account_ref: 'sidecar-account-private-redaction-parity-1',
+      encrypted_credential_ref: 'kms://credential-private-redaction-parity-1',
+    })
+    expect(listView[0]).not.toHaveProperty('connectorAccountRef')
+    expect(listView[0]).not.toHaveProperty('encryptedCredentialRef')
+    expect(refreshed.account).not.toHaveProperty('connectorAccountRef')
+    expect(refreshed.account).not.toHaveProperty('encryptedCredentialRef')
+
+    const serializedListView = JSON.stringify(listView[0])
+    const serializedRefreshView = JSON.stringify(refreshed)
+
+    expect(serializedListView).not.toMatch(
+      /connector_account_ref|encrypted_credential_ref|sidecar-account-private-redaction-parity-1|kms:\/\/credential-private-redaction-parity-1|mock-session:parity|parity-reservation-token|parity-secret|Bearer\s+parity-secret/i,
+    )
+    expect(serializedRefreshView).not.toMatch(
+      /sidecar-account-private-redaction-parity-1|kms:\/\/credential-private-redaction-parity-1|mock-session:parity|parity-reservation-token|parity-secret|Bearer\s+parity-secret/i,
+    )
+    expect(refreshed.safeMessage).toContain('[redacted]')
+  })
 })

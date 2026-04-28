@@ -4817,9 +4817,44 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 150. Supplier connection integration view redaction parity
+
+本轮 scope：
+
+- 文件：`tests/integration/supplier-connection-service.test.ts`
+- 目标：补齐 integration coverage，确认 private connector refs / credential refs 已持久化在 DB 私有列时，service-facing list / refresh views 仍不泄漏这些私有值或 session/reservation/token bait。
+
+完成回报：
+
+- 新增 integration test：完成连接后直接查询 DB，确认 `connector_account_ref` 与 `encrypted_credential_ref` 私有列保存 raw refs。
+- 同一测试验证 `listAccountViews(...)` 与 `refreshHealthByAccountId(...)` 返回的 serialized safe views 不包含 raw private refs、credential refs、session refs、reservation token、bearer/token bait。
+- 验证 connector `safeMessage` 中的敏感字段通过 `[redacted]` 形式输出，允许 sanitized key names 但禁止 raw secret-like values。
+- 本 slice 为 test-only coverage，未修改 runtime code。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/supplier-service.test.ts tests/integration/supplier-connection-service.test.ts` 通过，3 files / 256 tests。
+- `npm test` 通过，47 files / 611 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：初始新增 assertion 过宽，会误伤 benign `lastTokenRefreshAt` 与允许的 scrubbed key names；已收窄为 raw leak vectors 后通过。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续提交本轮剩余 slice：supplier connection integration redaction parity。
+选择下一个 supplier/account operations slice。
+
+建议优先级：
+
+1. 继续按 manager-only 流程选择下一个最小 supplier connector / supplier account operations 小切片；如可安全并行，优先 parallel dev fan-out。
+2. 优先 security/consistency、adapter parity/test coverage、API contract/docs alignment；如果涉及 public/admin endpoint 权限边界或 schema/data migration，需要先暂停确认。
+3. 暂不建议直接做 streaming runtime；先补 supplier account 运维闭环和安全触发入口。
 
 Deferred risks：
 
