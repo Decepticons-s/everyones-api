@@ -5876,6 +5876,38 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW note：redaction substring assertions 可未来替换为更强 schema allowlist assertions。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 182. Authenticated gateway post-first-token client abort telemetry
+
+本轮 scope：
+
+- 文件：`tests/integration/supplier-gateway-lifecycle-service.test.ts`
+- 目标：为 Phase 2/3 connector streaming integration 增加 test-only internal authenticated post-first-token client abort telemetry 验收，证明 internal authenticated gateway path 在已产生首个 safe delta frame 后 consumer 提前关闭 stream 时，会持久化一致的 `client_aborted` lifecycle telemetry，且不泄露 key/hash/prompt/connector/upstream metadata；不新增 public `/v1` route、不定义 HTTP/OpenAI response contract、不触碰 schema migration、payment/ledger、真实凭证、真实 sidecar 或部署配置。
+
+完成回报：
+
+- 新增 authenticated gateway client-abort integration test，使用 mocked connector、real `createSupplierRepository(...)`、real `createSupplierStreamingService(...)`、real `createSupplierGatewayLifecycleService(...)`、internal gateway service 与 stubbed auth boundary。
+- 测试先通过 internal authenticated gateway path 获取 stream，消费首个 safe `{ type: 'delta', delta: 'safe-first' }` frame 后调用 async iterator `return()` 模拟 consumer 提前停止。
+- 新增 `waitForClientAbortedPersistence(...)` test helper，在 iterator close 后用 bounded polling 等待 `gateway_requests.status = client_aborted` 与 `usage_events` 中的 `client_aborted` terminal event 出现，修复 review 发现的异步落库竞态风险。
+- 测试断言 `gateway_requests` 与 `route_attempts` 终态为 `client_aborted`。
+- 测试断言 `usage_events` 顺序为 `request_started`、`routed`、`first_token`、`client_aborted`，且不包含 `completed` 或 `upstream_failed`。
+- 测试断言 serialized first frame 与 telemetry 不包含 `presentedKey`、`storedHash`、bait key/hash、raw prompt、connector ref、upstream request id、`upstreamRequestId`、bearer、stack 或 cause。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/supplier-gateway-lifecycle-service.test.ts` 通过，1 file / 16 tests。
+- `npm test` 通过，57 files / 784 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 planner/code-architect 方向收敛为 authenticated post-first-token client abort telemetry 验收，TDD/development subagent 完成 test-only 实现并修复 MEDIUM review finding，主窗口统一验收。
+- Scope 保持 internal-only/test-only，未修改 production code、route/app/api、HTTP status、OpenAI response shape、DB schema/migration、payment/ledger、credential storage、real sidecar/account 或 deployment config。
+- Initial code review 发现 MEDIUM reliability 风险：`iterator.return()` 后立即断言 DB telemetry 可能与 abort persistence 异步落库竞态；已通过 bounded polling helper 等待 terminal persistence 修复。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW note：polling helper 当前依赖 isolated test DB 的首行/全局 count，未来可按 `gatewayRequestId` 收窄。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW observations：helper SQL 为固定 test SQL，synthetic bait 用于 non-leak regression guard。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW note：可未来显式断言 iterator `return` function 存在。
+
 ## 当前下一步
 
 继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 gateway lifecycle 的 internal request/response skeleton 后续 hardening、buyer key/auth path 的更多 internal-only failure hardening，或 connector streaming integration 的后续内部验收。
