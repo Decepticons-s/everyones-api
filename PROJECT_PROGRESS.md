@@ -6793,8 +6793,44 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM；仅保留 non-constant-time local token compare 与无单独 brute-force throttling LOW notes。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
 
+### 210. Bootstrap streaming smoke flow
+
+本轮 scope：
+
+- 文件：`src/modules/connector/mock-supplier-connector.ts`
+- 文件：`tests/integration/api-auth-dev-buyer-bootstrap.test.ts`
+- 文件：`tests/integration/supplier-connector-contract.test.ts`
+- 目标：补齐 dev/test bootstrap-acquired buyer key 的完整 mocked-connector buyer-visible smoke flow，使同一条本地验收链覆盖 `GET /v1/models`、non-stream chat completions 和 `stream: true` SSE chat completions；继续暂不做 package script、真实 sidecar/account/credentials PoC、ledger/payment/finalizer、quota accounting 或 marketplace scoring。
+
+完成回报：
+
+- Bootstrap integration test 新增 streaming chat completions smoke coverage：使用 bootstrap 返回的 plaintext buyer key 调用 public `POST /api/v1/chat/completions` with `stream: true`，结构化解析 SSE `data:` events。
+- 新 smoke test 断言 OpenAI-compatible SSE contract：HTTP 200、`text/event-stream` content type、role delta chunk、至少一个 content delta chunk、terminal `finish_reason: 'stop'` chunk，以及最终 `data: [DONE]`。
+- 新 smoke test 对完整 SSE body 增加敏感值负断言，确保不包含 issued buyer API key、bootstrap token 或 raw `Authorization` header。
+- Mock supplier connector default streaming events 现在在 `first_token` 与 `completed` 之间输出 deterministic content `chunk`，使默认 mocked streaming path 能产生真实 buyer-visible content delta，而不是只有 role/stop shell。
+- Supplier connector contract test 已同步锁定 deterministic stream sequence `first_token` → `chunk` → `completed`，并断言默认 chunk delta 为 `mock response`。
+
+验证：
+
+- RED：TDD 子代理先新增 bootstrap-acquired-key streaming smoke test；初始失败暴露 default mocked stream 没有 content delta。
+- Targeted tests：`npm test -- tests/integration/api-auth-dev-buyer-bootstrap.test.ts` 通过，1 file / 10 tests。
+- Related route tests：`npm test -- tests/integration/api-auth-dev-buyer-bootstrap.test.ts tests/integration/api-v1-chat-completions-route.test.ts tests/integration/api-v1-chat-completions-route-persistence.test.ts tests/integration/api-v1-models-route.test.ts` 通过，4 files / 52 tests。
+- Contract regression：`npm test -- tests/integration/supplier-connector-contract.test.ts tests/integration/api-auth-dev-buyer-bootstrap.test.ts` 通过，2 files / 27 tests。
+- `npm test` 通过，66 files / 890 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 初轮 security review 发现 streaming smoke test 未显式断言 SSE body 不泄露 buyer key/bootstrap token/Authorization header 的 MEDIUM；已新增完整 body 负断言修复。
+- 初轮 code review 发现 `isStreamChunk` 对 delta shape 过严、会拒绝合法 OpenAI-compatible combined/additional delta fields 的 MEDIUM；已放宽为只校验本 slice 必需 invariant，并保留 role/content 类型 guard。
+- Full suite 首次失败暴露 `supplier-connector-contract.test.ts` 仍期待旧的 default stream sequence；已更新 contract test 期望并新增 deterministic chunk delta assertion。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 代码层面无 CRITICAL/HIGH/MEDIUM；主窗口最终 `npm run typecheck` 与 `npm run lint` 均通过，解除 reviewer 本地 ESLint 不可用的流程阻塞。
+
 ## 当前下一步
 
-用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public route 已可在 mocked connector/default supplier routing 下返回 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing，并可通过 dev/test bootstrap harness 获取可用 buyer key 直接串起 models + chat completions；下一步最短 buyer-visible gap 可转向一个显式 API/E2E 验收入口或 mocked-connector MVP smoke flow 文档化，真实 sidecar/account/credentials PoC 仍放在 mocked-connector MVP E2E buyer contract 打通后推进。
+用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing，并可通过 dev/test bootstrap harness 在同一 smoke flow 中获取 buyer key 后串起 models + non-stream + streaming chat completions；下一步可转向真实 sidecar/account/credentials PoC 的最小安全闭环，或先补一个不改 `package.json` 的手工 MVP smoke runbook/checklist。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。

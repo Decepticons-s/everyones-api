@@ -16,6 +16,7 @@ type MockSupplierConnectorOptions = Readonly<{
 
 const defaultStreamEvents: readonly ConnectorStreamEvent[] = Object.freeze([
   Object.freeze({ type: 'first_token' as const, occurredAt: '2026-04-25T00:00:00.000Z', upstreamRequestId: 'mock-upstream-request' }),
+  Object.freeze({ type: 'chunk' as const, occurredAt: '2026-04-25T00:00:00.005Z', delta: 'mock response' }),
   Object.freeze({ type: 'completed' as const, occurredAt: '2026-04-25T00:00:00.010Z' }),
 ])
 

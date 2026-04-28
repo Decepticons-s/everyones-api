@@ -21,6 +21,20 @@ type BootstrapSuccessBody = Readonly<{
   model: string
 }>
 
+type StreamChunk = Readonly<{
+  object: 'chat.completion.chunk'
+  id: string
+  created: number
+  model: string
+  choices: readonly [
+    Readonly<{
+      index: 0
+      delta: Readonly<Record<string, unknown>>
+      finish_reason: null | 'stop'
+    }>,
+  ]
+}>
+
 function asDatabaseClient(database: PGlite): DatabaseClient {
   const queryableClient: QueryableClient = Object.freeze({
     query: database.query.bind(database),
@@ -86,22 +100,63 @@ async function createMigratedDatabase(): Promise<PGlite> {
   return database
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 function isBootstrapSuccessBody(value: unknown): value is BootstrapSuccessBody {
-  if (typeof value !== 'object' || value === null) {
+  if (!isPlainObject(value)) {
     return false
   }
 
-  const candidate = value as Record<string, unknown>
-
   return (
-    typeof candidate.buyerApiKey === 'string'
-    && candidate.buyerApiKey.startsWith('eak_')
-    && typeof candidate.buyerUserId === 'string'
-    && typeof candidate.buyerApiKeyId === 'string'
-    && typeof candidate.supplierUserId === 'string'
-    && typeof candidate.supplierAccountId === 'string'
-    && typeof candidate.model === 'string'
+    typeof value.buyerApiKey === 'string'
+    && value.buyerApiKey.startsWith('eak_')
+    && typeof value.buyerUserId === 'string'
+    && typeof value.buyerApiKeyId === 'string'
+    && typeof value.supplierUserId === 'string'
+    && typeof value.supplierAccountId === 'string'
+    && typeof value.model === 'string'
   )
+}
+
+function isStreamChunk(value: unknown): value is StreamChunk {
+  if (!isPlainObject(value) || value.object !== 'chat.completion.chunk') {
+    return false
+  }
+
+  if (typeof value.id !== 'string' || typeof value.created !== 'number' || typeof value.model !== 'string') {
+    return false
+  }
+
+  if (!Array.isArray(value.choices) || value.choices.length !== 1) {
+    return false
+  }
+
+  const choice = value.choices[0]
+  if (!isPlainObject(choice) || choice.index !== 0) {
+    return false
+  }
+
+  if (choice.finish_reason !== null && choice.finish_reason !== 'stop') {
+    return false
+  }
+
+  if (!isPlainObject(choice.delta)) {
+    return false
+  }
+
+  const role = choice.delta.role
+  if (role !== undefined && typeof role !== 'string') {
+    return false
+  }
+
+  const content = choice.delta.content
+  if (content !== undefined && typeof content !== 'string') {
+    return false
+  }
+
+  return true
 }
 
 describe('api auth dev buyer bootstrap', () => {
@@ -271,6 +326,86 @@ describe('api auth dev buyer bootstrap', () => {
       expect(chatBody.choices[0]?.message?.role).toBe('assistant')
       expect(typeof chatBody.choices[0]?.message?.content).toBe('string')
       expect(mocks.poolEnd).toHaveBeenCalled()
+    } finally {
+      await closeDatabaseIfSupported(database)
+    }
+  })
+
+  test('bootstrapped buyer key works for openai-compatible streaming chat completions', async () => {
+    vi.stubEnv('NODE_ENV', 'test')
+    vi.stubEnv('DEV_BUYER_BOOTSTRAP_ENABLED', 'true')
+    vi.stubEnv('DEV_BUYER_BOOTSTRAP_TOKEN', 'dev-bootstrap-token')
+
+    const database = await createMigratedDatabase()
+    mocks.state.database = database
+
+    try {
+      const bootstrapResponse = await POST_DEV_BUYER_BOOTSTRAP(
+        new NextRequest('http://localhost/api/auth/dev-buyer-bootstrap', {
+          method: 'POST',
+          headers: {
+            'x-dev-buyer-bootstrap-token': 'dev-bootstrap-token',
+          },
+        }),
+      )
+      const bootstrapBody: unknown = await bootstrapResponse.json()
+
+      expect(bootstrapResponse.status).toBe(200)
+      expect(isBootstrapSuccessBody(bootstrapBody)).toBe(true)
+      if (!isBootstrapSuccessBody(bootstrapBody)) {
+        throw new Error('expected_bootstrap_success_body')
+      }
+
+      const chatRequest = new NextRequest('http://localhost/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${bootstrapBody.buyerApiKey}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(
+          Object.freeze({
+            model: bootstrapBody.model,
+            stream: true,
+            messages: Object.freeze([{ role: 'user', content: 'stream bootstrap e2e' }]),
+          }),
+        ),
+      })
+
+      const chatResponse = await POST_V1_CHAT_COMPLETIONS(chatRequest)
+      const streamBodyText = await chatResponse.text()
+      const authorizationHeaderValue = `Bearer ${bootstrapBody.buyerApiKey}`
+
+      expect(streamBodyText).not.toContain(bootstrapBody.buyerApiKey)
+      expect(streamBodyText).not.toContain('dev-bootstrap-token')
+      expect(streamBodyText).not.toContain(authorizationHeaderValue)
+
+      const dataLines = streamBodyText
+        .split('\n\n')
+        .filter((event) => event.length > 0)
+        .map((event) => event.split('\n').find((line) => line.startsWith('data: ')))
+
+      expect(chatResponse.status).toBe(200)
+      expect(chatResponse.headers.get('content-type')).toContain('text/event-stream')
+      expect(dataLines.at(-1)).toBe('data: [DONE]')
+
+      const chunks = dataLines.slice(0, -1).map((line) => {
+        expect(line).toBeDefined()
+        const parsedChunk: unknown = JSON.parse(line?.slice('data: '.length) ?? '')
+        if (!isStreamChunk(parsedChunk)) {
+          throw new Error('expected_stream_chunk')
+        }
+        return parsedChunk
+      })
+
+      const deltas = chunks.map((chunk) => chunk.choices[0].delta)
+      const finishReasons = chunks.map((chunk) => chunk.choices[0].finish_reason)
+
+      expect(deltas[0]).toEqual(Object.freeze({ role: 'assistant' }))
+      expect(deltas.some((delta) => typeof delta.content === 'string')).toBe(true)
+      expect(deltas.at(-1)).toEqual(Object.freeze({}))
+      expect(finishReasons.at(-1)).toBe('stop')
+      expect(finishReasons.slice(0, -1).every((reason) => reason === null)).toBe(true)
+      expect(chunks.every((chunk) => chunk.model === bootstrapBody.model)).toBe(true)
     } finally {
       await closeDatabaseIfSupported(database)
     }
