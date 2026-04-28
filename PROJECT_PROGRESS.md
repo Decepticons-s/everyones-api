@@ -4730,9 +4730,44 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 147. Supplier connector contract keyset and immutability guards
+
+本轮 scope：
+
+- 文件：`tests/integration/supplier-connector-contract.test.ts`
+- 目标：补齐 mock / sidecar / unavailable connectors 的 deterministic keyset、fresh frozen result snapshot、nested model-array immutability 与 no raw internals contract coverage。
+
+完成回报：
+
+- Mock `startConnection(...)` 新增 fresh/equal/not-same/frozen/keyset/no request internals assertions。
+- Mock `completeConnection(...)` 新增 fresh/equal/not-same/frozen/keyset/no request internals assertions。
+- Mock 与 sidecar `refreshHealth(...)` 新增 fresh/equal/not-same/frozen/keyset、`supportedModels` frozen、无 raw account refs assertions。
+- Unavailable connector start/complete/refresh 新增 deterministic unavailable shape、exact keyset 与 frozen assertions。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/supplier-service.test.ts tests/unit/cliproxy-sidecar-connector.test.ts tests/integration/supplier-connector-contract.test.ts` 通过，3 files / 238 tests。
+- `npm test` 通过，47 files / 603 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：contract suite 初始未覆盖 result keyset/frozen snapshot parity。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续提交本轮剩余 slice：supplier connector contract keyset/immutability guards。
+选择下一个 supplier/account operations slice。
+
+建议优先级：
+
+1. 继续按 manager-only 流程选择下一个最小 supplier connector / supplier account operations 小切片；如可安全并行，优先 parallel dev fan-out。
+2. 优先 security/consistency、adapter parity/test coverage、API contract/docs alignment；如果涉及 public/admin endpoint 权限边界或 schema/data migration，需要先暂停确认。
+3. 暂不建议直接做 streaming runtime；先补 supplier account 运维闭环和安全触发入口。
 
 Deferred risks：
 

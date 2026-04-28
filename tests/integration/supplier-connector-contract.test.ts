@@ -2,6 +2,7 @@ import { describe, expect, test, vi } from 'vitest'
 
 import { createCLIProxySidecarConnector } from '@/modules/connector/cliproxy-sidecar-connector'
 import { createMockSupplierConnector } from '@/modules/connector/mock-supplier-connector'
+import { createUnavailableSupplierConnector } from '@/modules/connector/unavailable-supplier-connector'
 
 const leakedSecretKeyNamePattern = /accessToken|refreshToken|authorizationHeader|cookie|apiKey/i
 const leakedSecretValuePattern = /\b(?:token|secret|api(?:_|-)key|authorization)\s*=\s*[^\s",]+/i
@@ -384,6 +385,146 @@ describe('mock supplier connector contract', () => {
 
       expect(JSON.stringify(adapterResult.refreshResult), `${adapterResult.adapterName} refresh omits request account ids`).not.toContain(sharedSupplierAccountId)
       expect(JSON.stringify(adapterResult.refreshResult), `${adapterResult.adapterName} refresh omits request connector refs`).not.toContain(sharedConnectorAccountRef)
+    }
+  })
+
+  test('returns fresh frozen start snapshots with deterministic keysets and no raw internals', async () => {
+    const connector = createMockSupplierConnector({ connectionNonce: 'nonce-contract-start-freeze' })
+    const request = Object.freeze({ supplierUserId: 'supplier-user-immutability', provider: 'openai' as const })
+
+    const firstStart = await connector.startConnection(request)
+    const repeatedStart = await connector.startConnection(request)
+
+    expect(firstStart).toEqual(repeatedStart)
+    expect(firstStart).not.toBe(repeatedStart)
+    expect(Object.isFrozen(firstStart)).toBe(true)
+    expect(Object.isFrozen(repeatedStart)).toBe(true)
+    expect(Object.keys(firstStart).sort()).toEqual([
+      'authorizationUrl',
+      'connectorSessionRef',
+      'connectorType',
+      'expiresAt',
+      'provider',
+      'status',
+    ])
+    expect(firstStart).not.toHaveProperty('supplierUserId')
+    expect(firstStart).not.toHaveProperty('connectionNonce')
+
+    expect(() => {
+      ;(firstStart as unknown as { connectorSessionRef: string }).connectorSessionRef = 'mutated'
+    }).toThrow()
+  })
+
+  test('returns fresh frozen complete snapshots with deterministic keysets and no raw internals', async () => {
+    const connector = createMockSupplierConnector()
+    const request = Object.freeze({
+      supplierUserId: 'supplier-user-immutability',
+      provider: 'openai' as const,
+      connectorSessionRef: 'mock-session:immutable-complete-1',
+    })
+
+    const firstComplete = await connector.completeConnection(request)
+    const repeatedComplete = await connector.completeConnection(request)
+
+    expect(firstComplete).toEqual(repeatedComplete)
+    expect(firstComplete).not.toBe(repeatedComplete)
+    expect(Object.isFrozen(firstComplete)).toBe(true)
+    expect(Object.isFrozen(repeatedComplete)).toBe(true)
+    expect(Object.keys(firstComplete).sort()).toEqual([
+      'accountLabel',
+      'connectedAt',
+      'connectorAccountRef',
+      'connectorType',
+      'encryptedCredentialRef',
+      'provider',
+      'status',
+    ])
+    expect(firstComplete).not.toHaveProperty('supplierUserId')
+    expect(firstComplete).not.toHaveProperty('connectorSessionRef')
+
+    expect(() => {
+      ;(firstComplete as unknown as { connectorAccountRef: string }).connectorAccountRef = 'mutated'
+    }).toThrow()
+  })
+
+  test('returns fresh frozen refresh snapshots with deterministic keysets and immutable model arrays across adapters', async () => {
+    const sharedRequest = Object.freeze({
+      supplierAccountId: 'supplier-account-immutability',
+      connectorAccountRef: 'connector-account-immutability',
+      provider: 'openai' as const,
+    })
+
+    const sidecarConnector = createCLIProxySidecarConnector({
+      config: sidecarConfig,
+      fetch: vi.fn(async () =>
+        createJsonResponse({
+          status: 'checked',
+          healthState: 'healthy',
+          supportedModels: ['gpt-5.5'],
+          checkedAt: '2026-04-25T01:02:00.000Z',
+          lastTokenRefreshAt: '2026-04-25T01:02:00.000Z',
+          cooldownUntil: null,
+        }),
+      ),
+    })
+
+    const connectors = [
+      { adapterName: 'mock', connector: createMockSupplierConnector() },
+      { adapterName: 'sidecar', connector: sidecarConnector },
+    ] as const
+
+    for (const { adapterName, connector } of connectors) {
+      const firstRefresh = await connector.refreshHealth(sharedRequest)
+      const repeatedRefresh = await connector.refreshHealth(sharedRequest)
+
+      expect(firstRefresh).toEqual(repeatedRefresh)
+      expect(firstRefresh).not.toBe(repeatedRefresh)
+      expect(Object.isFrozen(firstRefresh)).toBe(true)
+      expect(Object.isFrozen(repeatedRefresh)).toBe(true)
+      expect(Object.keys(firstRefresh).sort(), `${adapterName} refresh keyset`).toEqual([
+        'checkedAt',
+        'cooldownUntil',
+        'healthState',
+        'lastTokenRefreshAt',
+        'status',
+        'supportedModels',
+      ])
+
+      if (firstRefresh.status !== 'checked') {
+        throw new Error('expected checked refresh result')
+      }
+
+      expect(Object.isFrozen(firstRefresh.supportedModels), `${adapterName} supportedModels frozen`).toBe(true)
+      expect(() => {
+        ;(firstRefresh.supportedModels as string[]).push('gpt-6')
+      }).toThrow()
+      expect(firstRefresh).not.toHaveProperty('supplierAccountId')
+      expect(firstRefresh).not.toHaveProperty('connectorAccountRef')
+    }
+  })
+
+  test('keeps unavailable connector keyset deterministic and frozen across start/complete/refresh', async () => {
+    const unavailableConnector = createUnavailableSupplierConnector()
+
+    const startResult = await unavailableConnector.startConnection({ supplierUserId: 'supplier-user-unavailable', provider: 'openai' })
+    const completeResult = await unavailableConnector.completeConnection({
+      supplierUserId: 'supplier-user-unavailable',
+      provider: 'openai',
+      connectorSessionRef: 'unavailable-session-ref',
+    })
+    const refreshResult = await unavailableConnector.refreshHealth({
+      supplierAccountId: 'supplier-account-unavailable',
+      connectorAccountRef: 'connector-account-unavailable',
+      provider: 'openai',
+    })
+
+    for (const result of [startResult, completeResult, refreshResult]) {
+      expect(result).toEqual({ status: 'unavailable', reason: 'supplier_connector_not_configured' })
+      expect(Object.keys(result).sort()).toEqual(['reason', 'status'])
+      expect(Object.isFrozen(result)).toBe(true)
+      expect(() => {
+        ;(result as unknown as { status: string }).status = 'mutated'
+      }).toThrow()
     }
   })
 })
