@@ -248,6 +248,15 @@ export function createGatewayChatCompletionsService(
         if (!authResult.ok) {
           return Object.freeze({ ok: false, errorCode: 'gateway_internal_auth_rejected' })
         }
+
+        if (!isGatewayChatCompletionsModelAllowed(authResult.model)) {
+          return Object.freeze({
+            ok: false,
+            errorCode: 'gateway_chat_completions_model_not_allowed',
+          })
+        }
+
+        return runLifecycleRequest(input, authResult.model, parseResult.value.messages)
       } catch {
         dependencies.emitDiagnostic?.(
           Object.freeze({
@@ -256,8 +265,6 @@ export function createGatewayChatCompletionsService(
         )
         return Object.freeze({ ok: false, errorCode: 'gateway_internal_auth_rejected' })
       }
-
-      return runLifecycleRequest(input, parseResult.value.model, parseResult.value.messages)
     },
   })
 }

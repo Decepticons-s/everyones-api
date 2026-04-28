@@ -552,6 +552,92 @@ describe('gateway chat completions service', () => {
     expect(result.ok).toBe(true)
   })
 
+  test('internal authenticated entrypoint rejects auth-returned disallowed model and does not call lifecycle', async () => {
+    const executeInternalStreamingRequest = vi.fn()
+    const authenticateInternalRequest: GatewayInternalAuthDependency = vi.fn(
+      async () => Object.freeze({ ok: true, model: 'not-allowed-model' } satisfies ComposeGatewayInternalAuthResult),
+    )
+
+    const service = createGatewayChatCompletionsService({
+      lifecycleService: Object.freeze({
+        executeInternalStreamingRequest,
+      }) satisfies GatewayLifecycleServiceDependency,
+      authenticateInternalRequest,
+    })
+
+    const result = await service.handleInternalAuthenticatedRequest({
+      rawBody: {
+        model: '  gpt-5.5  ',
+        messages: [{ role: 'user', content: 'hello' }],
+      },
+      supplierUserId: 'user-auth-disallowed-returned-model',
+      supplierAccountId: 'account-auth-disallowed-returned-model',
+      presentedKey: 'ek_test_123',
+      storedHash: 'hash_123',
+      buyerApiKeyStatus: 'active',
+    })
+
+    expect(result).toEqual({
+      ok: false,
+      errorCode: 'gateway_chat_completions_model_not_allowed',
+    })
+    expect(Object.isFrozen(result)).toBe(true)
+    expect(authenticateInternalRequest).toHaveBeenCalledTimes(1)
+    expect(authenticateInternalRequest).toHaveBeenCalledWith({
+      presentedKey: 'ek_test_123',
+      storedHash: 'hash_123',
+      buyerApiKeyStatus: 'active',
+      model: 'gpt-5.5',
+    })
+    expect(executeInternalStreamingRequest).not.toHaveBeenCalled()
+  })
+
+  test('internal authenticated entrypoint delegates lifecycle using auth-approved canonical model', async () => {
+    const lifecycleStream: AsyncIterable<ConnectorStreamEvent> = {
+      async *[Symbol.asyncIterator](): AsyncIterableIterator<ConnectorStreamEvent> {
+        yield { type: 'completed', occurredAt: '2026-01-01T00:00:01.000Z' }
+      },
+    }
+    const executeInternalStreamingRequest = vi.fn(() => lifecycleStream)
+    const authenticateInternalRequest: GatewayInternalAuthDependency = vi.fn(
+      async () => Object.freeze({ ok: true, model: 'gpt-5.3-codex' } satisfies ComposeGatewayInternalAuthResult),
+    )
+
+    const service = createGatewayChatCompletionsService({
+      lifecycleService: Object.freeze({
+        executeInternalStreamingRequest,
+      }) satisfies GatewayLifecycleServiceDependency,
+      authenticateInternalRequest,
+    })
+
+    await service.handleInternalAuthenticatedRequest({
+      rawBody: {
+        model: 'gpt-5.5',
+        messages: [{ role: 'user', content: 'hello' }],
+      },
+      supplierUserId: 'user-auth-canonical-model',
+      supplierAccountId: 'account-auth-canonical-model',
+      presentedKey: 'ek_test_123',
+      storedHash: 'hash_123',
+      buyerApiKeyStatus: 'active',
+    })
+
+    expect(authenticateInternalRequest).toHaveBeenCalledTimes(1)
+    expect(authenticateInternalRequest).toHaveBeenCalledWith({
+      presentedKey: 'ek_test_123',
+      storedHash: 'hash_123',
+      buyerApiKeyStatus: 'active',
+      model: 'gpt-5.5',
+    })
+    expect(executeInternalStreamingRequest).toHaveBeenCalledTimes(1)
+    expect(executeInternalStreamingRequest).toHaveBeenCalledWith({
+      supplierUserId: 'user-auth-canonical-model',
+      supplierAccountId: 'account-auth-canonical-model',
+      model: 'gpt-5.3-codex',
+      messages: [{ role: 'user', content: 'hello' }],
+    })
+  })
+
   test('internal authenticated entrypoint fails closed and does not call lifecycle on auth rejection', async () => {
     const executeInternalStreamingRequest = vi.fn()
     const authenticateInternalRequest: GatewayInternalAuthDependency = vi.fn(

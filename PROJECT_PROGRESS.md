@@ -6030,6 +6030,37 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM；确认非 string hostile upstream id 不会传播到返回事件，也不扩大 credential/public/admin/schema/payment/sidecar 风险。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；确认 `unknown` 入参加 runtime narrowing 更符合边界防御，测试中的 `as unknown as string` 用于模拟 hostile connector data 可接受。
 
+### 187. Authenticated gateway auth-approved canonical model guard
+
+本轮 scope：
+
+- 文件：`src/modules/gateway/gateway-chat-completions-service.ts`
+- 文件：`tests/unit/gateway-chat-completions-service.test.ts`
+- 目标：为 Phase 3 internal authenticated gateway skeleton 增加最小 auth/model seam hardening，确保 authenticated entrypoint 在 auth success 后使用 auth-approved canonical model 进入 lifecycle，同时对 auth 返回 model 再做 allowlist re-validation；不新增 schema migration、不修改 public/admin route、不定义 HTTP/OpenAI response contract、不触碰 payment/ledger、真实凭证、真实 sidecar 或部署配置。
+
+完成回报：
+
+- 新增 unit test 覆盖 auth 返回 disallowed model 的 failure path，断言返回 `gateway_chat_completions_model_not_allowed`、结果 frozen，且不调用 lifecycle。
+- 新增 unit test 覆盖 auth-approved canonical model delegation，断言 request body model 先被 normalize 后交给 auth，而 lifecycle 使用 auth success 返回的 canonical model。
+- TDD RED 已观察到：canonical model 测试初始失败，因为 lifecycle 使用 parsed request model；security review 后追加 disallowed auth-returned model guard，防止 misconfigured/buggy auth composer 绕过 model policy。
+- `handleInternalAuthenticatedRequest(...)` 在 auth success 后先 re-check `isGatewayChatCompletionsModelAllowed(authResult.model)`，不通过则 fail closed；通过后调用 `runLifecycleRequest(input, authResult.model, parseResult.value.messages)`。
+- Scope 限定在 internal authenticated service seam 与单元测试，不改变 lifecycle persistence、connector invocation contract、route/app/api、schema/type union、retry/routing 或外部 API contract。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/gateway-chat-completions-service.test.ts -t "auth-returned disallowed model|auth-approved canonical model|delegates once on auth success"` 通过，1 file / 3 tests matched。
+- `npm test` 通过，57 files / 788 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 planner/code-architect 收敛为 no-schema/internal-only auth model seam；tdd-guide 子代理完成 RED→GREEN，主窗口统一验收。
+- 初轮 security review 发现 MEDIUM：auth success 返回 model 未在 service seam 再次 allowlist 校验，理论上 misconfigured/buggy auth dependency 可造成 model policy bypass；已由 TDD fix 关闭。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM；确认 canonical model delegation 与 disallowed auth-returned model fail-closed 行为由 tests 覆盖。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM；确认 MEDIUM 已关闭，且未引入 credential/public/admin/schema/payment/sidecar 风险。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；确认 dependency return type 与 service seam runtime guard 保持 type-safe、immutable。
+
 ## 当前下一步
 
 继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 gateway lifecycle 的 internal request/response skeleton 后续 hardening、buyer key/auth path 的更多 internal-only failure hardening、connector streaming integration 的后续内部验收，或 request_attempt/usage_event payload/read seam 的后续最小骨架。
