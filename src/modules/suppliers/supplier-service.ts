@@ -67,6 +67,8 @@ const defaultAuthorizationUrlPolicy = Object.freeze({
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const expectedCompletionConnectorType = 'cliproxy_sidecar'
+const connectorSessionRefMaxLength = 512
+const connectorSessionRefControlCharacterPattern = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
 
 const allowedTransitions: Readonly<Record<SupplierAccountStatus, readonly SupplierAccountStatus[]>> = Object.freeze({
   pending_connection: transitionTargets('connected', 'disabled', 'revoked', 'error'),
@@ -368,6 +370,14 @@ function transitionTargets(...targets: readonly SupplierAccountStatus[]): readon
 
 function assertValidConnectorSessionRef(connectorSessionRef: string): void {
   if (connectorSessionRef.trim().length === 0) {
+    throw new Error('supplier_connector_session_not_found')
+  }
+
+  if (connectorSessionRef.length > connectorSessionRefMaxLength) {
+    throw new Error('supplier_connector_session_not_found')
+  }
+
+  if (connectorSessionRefControlCharacterPattern.test(connectorSessionRef)) {
     throw new Error('supplier_connector_session_not_found')
   }
 }
