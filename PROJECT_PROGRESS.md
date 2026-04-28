@@ -5234,16 +5234,51 @@ Review/debug 结论：
 - Final TypeScript re-review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final database re-review 通过，无 CRITICAL/HIGH/MEDIUM；仅剩 constraint-name drift LOW note，非本 slice 阻塞项。
 
+### 163. Internal chat completions request contract skeleton
+
+本轮 scope：
+
+- 文件：`src/modules/gateway/gateway-chat-completions-request-contract.ts`
+- 文件：`tests/unit/gateway-chat-completions-request-contract.test.ts`
+- 目标：沿 PRP Phase 3 验收链路新增 OpenAI-compatible `/v1/chat/completions` internal request contract skeleton，不挂载 public route、不实现 buyer auth、不触碰 DB/供应商调用。
+
+完成回报：
+
+- 新增 internal `normalizeGatewayChatCompletionsRequest(...)`，解析 unknown raw body 并归一化最小 chat completions request contract。
+- 支持 MVP 字段：`model`、`messages`、可选 `stream`；message role 限定为 `system`、`user`、`assistant`，content 为 string。
+- 对 model/content 做 trim；`stream` 缺省为 `false`；保留 message order；返回结构和 message 对象均 freeze。
+- 增加 named limits：model length、messages count、content length，并覆盖 exact max boundary 与 over-limit rejection。
+- 错误路径返回稳定 internal error codes，不回显 raw request body。
+- trust-boundary hardening：仅接受 `Object.prototype` 或 null-prototype JSON-like objects，并要求 `model`、`messages`、`stream`、message `role/content` 为 own properties，拒绝 inherited prototype-chain values。
+- 本切片不新增 `app/api/v1/chat/completions/route.ts`、buyer API key/auth、DB migration、supplier/sidecar call、ledger/finalizer、支付、部署或 public/admin 权限边界决策。
+
+验证：
+
+- RED 已观察到：新增 unit tests 初始因缺少 `@/modules/gateway/gateway-chat-completions-request-contract` module 失败；review-fix 阶段 inherited property tests 初始失败。
+- Targeted tests：`npm test -- tests/unit/gateway-chat-completions-request-contract.test.ts` 通过，1 file / 13 tests。
+- `npm test` 通过，50 files / 709 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagent 完成，主窗口统一验收。
+- Code/security/TypeScript review 中发现的 CRITICAL/HIGH/MEDIUM 均已交由 subagent 修复。
+- 修复内容包括 prototype-chain own-property hardening 和 exact max-boundary positive tests。
+- Final code re-review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security re-review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript re-review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/权限决策的 OpenAI-compatible `/v1/chat/completions` internal test skeleton，或 buyer API key/auth skeleton 的 internal-only 最小 slice。
+继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 buyer API key/auth primitives internal-only slice，或继续扩展 gateway internal service adapter skeleton。
 
 Deferred risks：
 
 - Admin manual trigger rate limiter 当前为 in-memory per-process，不是 distributed limiter；多实例部署或严格全局限流需要 Redis/shared limiter 或 gateway-level control。
 - `safeMessage` normalization alias set 与 shared scrubber alias set 需要后续保持同步；当前 review 仅 LOW note，非本 slice 阻塞项。
 - Sidecar `safeMessage` schema-level control/format filtering、bearer token config-time trimming、authorization URL canonical decoded path comparison 为 security review LOW notes，非本轮阻塞项。
-- Gateway lifecycle skeleton 目前仍是 internal-only/mock-backed；public `/v1/chat/completions`、buyer API key auth、ledger finalizer 和 real sidecar streaming 仍待后续切片。
+- Gateway lifecycle skeleton 目前仍是 internal-only/mock-backed；public `/v1/chat/completions` route、buyer API key auth、ledger finalizer 和 real sidecar streaming 仍待后续切片。
 - `0005_gateway_lifecycle_client_aborted` 已降低 constraint-name fragility，但 arbitrary manual schema drift 仍可能带来 LOW 级 migration drift friction。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。

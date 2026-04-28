@@ -1,0 +1,194 @@
+import { describe, expect, test } from 'vitest'
+
+import {
+  GATEWAY_CHAT_COMPLETIONS_MAX_MESSAGES,
+  GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH,
+  GATEWAY_CHAT_COMPLETIONS_MAX_MODEL_LENGTH,
+  normalizeGatewayChatCompletionsRequest,
+} from '@/modules/gateway/gateway-chat-completions-request-contract'
+
+describe('gateway chat completions request contract', () => {
+  test('normalizes valid request and defaults stream to false', () => {
+    const result = normalizeGatewayChatCompletionsRequest({
+      model: '  gpt-4o-mini  ',
+      messages: [
+        { role: 'system', content: '  policy  ' },
+        { role: 'user', content: ' hello ' },
+        { role: 'assistant', content: ' world  ' },
+      ],
+    })
+
+    expect(result).toEqual({
+      ok: true,
+      value: {
+        model: 'gpt-4o-mini',
+        stream: false,
+        messages: [
+          { role: 'system', content: 'policy' },
+          { role: 'user', content: 'hello' },
+          { role: 'assistant', content: 'world' },
+        ],
+      },
+    })
+  })
+
+  test('preserves message order and freezes returned structures', () => {
+    const result = normalizeGatewayChatCompletionsRequest({
+      model: 'gpt-4o-mini',
+      stream: true,
+      messages: [
+        { role: 'assistant', content: 'three' },
+        { role: 'system', content: 'one' },
+        { role: 'user', content: 'two' },
+      ],
+    })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) {
+      throw new Error('expected success')
+    }
+
+    expect(result.value.messages.map((message) => message.content)).toEqual(['three', 'one', 'two'])
+    expect(Object.isFrozen(result)).toBe(true)
+    expect(Object.isFrozen(result.value)).toBe(true)
+    expect(Object.isFrozen(result.value.messages)).toBe(true)
+    expect(Object.isFrozen(result.value.messages[0])).toBe(true)
+  })
+
+  test.each([
+    [null, 'gateway_chat_completions_body_not_object'],
+    [undefined, 'gateway_chat_completions_body_not_object'],
+    ['text', 'gateway_chat_completions_body_not_object'],
+    [[], 'gateway_chat_completions_body_not_object'],
+  ])('rejects non-object body: %o', (body, errorCode) => {
+    const result = normalizeGatewayChatCompletionsRequest(body)
+
+    expect(result).toEqual({ ok: false, errorCode })
+  })
+
+  test('rejects missing, non-string, blank, and overlong model', () => {
+    const overlongModel = 'm'.repeat(GATEWAY_CHAT_COMPLETIONS_MAX_MODEL_LENGTH + 1)
+    const invalidBodies = [
+      { messages: [{ role: 'user', content: 'hello' }] },
+      { model: 123, messages: [{ role: 'user', content: 'hello' }] },
+      { model: '   ', messages: [{ role: 'user', content: 'hello' }] },
+      { model: overlongModel, messages: [{ role: 'user', content: 'hello' }] },
+    ]
+
+    const expectedCodes = [
+      'gateway_chat_completions_model_missing',
+      'gateway_chat_completions_model_not_string',
+      'gateway_chat_completions_model_blank',
+      'gateway_chat_completions_model_too_long',
+    ]
+
+    const results = invalidBodies.map((body) => normalizeGatewayChatCompletionsRequest(body))
+
+    expect(results).toEqual(expectedCodes.map((errorCode) => ({ ok: false, errorCode })))
+  })
+
+  test('rejects missing, non-array, empty, and overlong messages arrays', () => {
+    const overlongMessages = Array.from({ length: GATEWAY_CHAT_COMPLETIONS_MAX_MESSAGES + 1 }, () => ({
+      role: 'user',
+      content: 'hello',
+    }))
+
+    const invalidBodies = [
+      { model: 'gpt-4o-mini' },
+      { model: 'gpt-4o-mini', messages: 'x' },
+      { model: 'gpt-4o-mini', messages: [] },
+      { model: 'gpt-4o-mini', messages: overlongMessages },
+    ]
+
+    const expectedCodes = [
+      'gateway_chat_completions_messages_missing',
+      'gateway_chat_completions_messages_not_array',
+      'gateway_chat_completions_messages_empty',
+      'gateway_chat_completions_messages_too_many',
+    ]
+
+    const results = invalidBodies.map((body) => normalizeGatewayChatCompletionsRequest(body))
+
+    expect(results).toEqual(expectedCodes.map((errorCode) => ({ ok: false, errorCode })))
+  })
+
+  test('rejects invalid message role and content variants', () => {
+    const overlongContent = 'x'.repeat(GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH + 1)
+
+    const cases: Array<{ body: unknown; errorCode: string }> = [
+      {
+        body: { model: 'gpt-4o-mini', messages: [{ role: 'tool', content: 'hello' }] },
+        errorCode: 'gateway_chat_completions_message_role_invalid',
+      },
+      {
+        body: { model: 'gpt-4o-mini', messages: [{ role: 'user', content: 7 }] },
+        errorCode: 'gateway_chat_completions_message_content_not_string',
+      },
+      {
+        body: { model: 'gpt-4o-mini', messages: [{ role: 'user', content: '   ' }] },
+        errorCode: 'gateway_chat_completions_message_content_blank',
+      },
+      {
+        body: { model: 'gpt-4o-mini', messages: [{ role: 'user', content: overlongContent }] },
+        errorCode: 'gateway_chat_completions_message_content_too_long',
+      },
+      {
+        body: { model: 'gpt-4o-mini', messages: [null] },
+        errorCode: 'gateway_chat_completions_message_not_object',
+      },
+    ]
+
+    for (const entry of cases) {
+      const result = normalizeGatewayChatCompletionsRequest(entry.body)
+      expect(result).toEqual({ ok: false, errorCode: entry.errorCode })
+    }
+  })
+
+  test('accepts exact max boundaries for model length, content length, and messages count', () => {
+    const modelAtMax = 'm'.repeat(GATEWAY_CHAT_COMPLETIONS_MAX_MODEL_LENGTH)
+    const contentAtMax = 'c'.repeat(GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH)
+    const messagesAtMax = Array.from({ length: GATEWAY_CHAT_COMPLETIONS_MAX_MESSAGES }, () => ({
+      role: 'user' as const,
+      content: contentAtMax,
+    }))
+
+    const result = normalizeGatewayChatCompletionsRequest({
+      model: modelAtMax,
+      messages: messagesAtMax,
+    })
+
+    expect(result.ok).toBe(true)
+  })
+
+  test('rejects inherited model and messages properties on request body', () => {
+    const inheritedBody = Object.create({
+      model: 'gpt-4o-mini',
+      messages: [{ role: 'user', content: 'hello' }],
+    }) as unknown
+
+    const result = normalizeGatewayChatCompletionsRequest(inheritedBody)
+
+    expect(result).toEqual({ ok: false, errorCode: 'gateway_chat_completions_body_not_object' })
+  })
+
+  test('rejects inherited role and content properties on message objects', () => {
+    const inheritedMessage = Object.create({ role: 'user', content: 'hello' })
+
+    const result = normalizeGatewayChatCompletionsRequest({
+      model: 'gpt-4o-mini',
+      messages: [inheritedMessage],
+    })
+
+    expect(result).toEqual({ ok: false, errorCode: 'gateway_chat_completions_message_not_object' })
+  })
+
+  test('rejects non-boolean stream when provided', () => {
+    const result = normalizeGatewayChatCompletionsRequest({
+      model: 'gpt-4o-mini',
+      stream: 'true',
+      messages: [{ role: 'user', content: 'hello' }],
+    })
+
+    expect(result).toEqual({ ok: false, errorCode: 'gateway_chat_completions_stream_not_boolean' })
+  })
+})
