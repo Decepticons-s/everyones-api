@@ -5780,6 +5780,37 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 179. Internal authenticated gateway auth-throw integration hardening
+
+本轮 scope：
+
+- 文件：`tests/integration/supplier-gateway-lifecycle-service.test.ts`
+- 目标：为 Phase 3 buyer gateway skeleton 增加 test-only internal authenticated auth-throw integration 验收，证明 `handleInternalAuthenticatedRequest(...)` 在 auth seam 抛出含敏感 bait 的异常时 fail closed，且不启动 lifecycle/connector、不持久化 gateway/route/usage rows、不泄露 key/hash/error detail；不新增 public `/v1` route、不定义 HTTP/OpenAI response contract、不触碰 schema migration、payment/ledger、真实凭证、真实 sidecar 或部署配置。
+
+完成回报：
+
+- 新增 authenticated auth-throw integration test，使用 real `createSupplierRepository(...)`、real `createSupplierGatewayLifecycleService(...)` 与 internal gateway service，同时在 `streamingService.executeStreamingRequest` 边界设置 spy。
+- Auth seam 注入 `authenticateInternalRequest` throw path，异常 message 包含 synthetic `presentedKey`、`storedHash` 与 raw internal auth detail bait。
+- 测试断言返回结果为 safe `{ ok: false, errorCode: 'gateway_internal_auth_rejected' }`，auth seam 被调用一次，streaming execution boundary 未被调用。
+- 测试断言 auth throw 后无 lifecycle DB side effects：`gateway_requests`、`route_attempts`、`usage_events` 均为 0。
+- 测试断言 serialized rejected result 不包含 `presentedKey`、`storedHash`、bait key/hash 原值、thrown message 或 raw internal auth detail。
+
+验证：
+
+- 本 slice 为 test-hardening GREEN-on-current-runtime：新增 auth-throw integration test 在当前 runtime 首次 targeted run 即通过，未修改 production code。
+- Targeted tests：`npm test -- tests/integration/supplier-gateway-lifecycle-service.test.ts tests/unit/gateway-chat-completions-service.test.ts tests/unit/gateway-internal-auth-composer.test.ts` 通过，3 files / 38 tests。
+- `npm test` 通过，57 files / 781 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 planner/code-architect 分析后收窄为最小 test-only authenticated auth-throw integration hardening，TDD/development subagent 完成实现，主窗口统一验收。
+- Scope 保持 internal-only/test-only，未修改 production code、route/app/api、HTTP status、OpenAI response shape、DB schema/migration、payment/ledger、credential storage、real sidecar/account 或 deployment config。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 route_attempt / usage_event query seam 的内部消费者验收、connector streaming integration 的后续内部验收，或 gateway lifecycle 的 internal request/response skeleton 后续 hardening。

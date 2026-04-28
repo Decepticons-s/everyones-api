@@ -382,6 +382,62 @@ ORDER BY
     expect(usageCount.rows[0]?.count).toBe('0')
   })
 
+  test('returns internal auth rejected without leaking sensitive auth throw details and persists no lifecycle rows', async () => {
+    const database = await createMigratedDatabase()
+    await seedSupplierAccount(database)
+
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const executeStreamingRequestSpy = vi.fn(async function* (): AsyncIterable<ConnectorStreamEvent> {
+      yield Object.freeze({ type: 'completed' as const, occurredAt: '2026-04-27T00:00:00.000Z' })
+    })
+    const streamingService = {
+      executeStreamingRequest: executeStreamingRequestSpy,
+    }
+    const lifecycleService = createSupplierGatewayLifecycleService({ repository, streamingService })
+
+    const baitPresentedKey = 'eak_test_presented_key_throw_bait'
+    const baitStoredHash = 'stored_hash_throw_bait'
+    const rawInternalAuthDetail = 'raw_internal_auth_error_detail=forbidden'
+    const thrownMessage = `internal auth throw with presentedKey=${baitPresentedKey} storedHash=${baitStoredHash} ${rawInternalAuthDetail}`
+    const authenticateInternalRequest = vi.fn(async () => {
+      throw new Error(thrownMessage)
+    })
+    const gatewayService = createGatewayChatCompletionsService({ lifecycleService, authenticateInternalRequest })
+
+    const rejectedResult = await gatewayService.handleInternalAuthenticatedRequest({
+      rawBody: {
+        model: 'gpt-5.5',
+        messages: [{ role: 'user', content: 'hello' }],
+      },
+      supplierUserId: '10000000-0000-0000-0000-000000000401',
+      supplierAccountId: '20000000-0000-0000-0000-000000000401',
+      presentedKey: baitPresentedKey,
+      storedHash: baitStoredHash,
+      buyerApiKeyStatus: 'active',
+    })
+
+    expect(rejectedResult).toEqual({ ok: false, errorCode: 'gateway_internal_auth_rejected' })
+    expect(authenticateInternalRequest).toHaveBeenCalledTimes(1)
+    expect(executeStreamingRequestSpy).not.toHaveBeenCalled()
+
+    const serializedRejectedResult = JSON.stringify(rejectedResult)
+    expect(serializedRejectedResult).not.toContain('presentedKey')
+    expect(serializedRejectedResult).not.toContain('storedHash')
+    expect(serializedRejectedResult).not.toContain(baitPresentedKey)
+    expect(serializedRejectedResult).not.toContain(baitStoredHash)
+    expect(serializedRejectedResult).not.toContain(thrownMessage)
+    expect(serializedRejectedResult).not.toContain(rawInternalAuthDetail)
+
+    const gatewayCount = await database.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM gateway_requests')
+    expect(gatewayCount.rows[0]?.count).toBe('0')
+
+    const routeCount = await database.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM route_attempts')
+    expect(routeCount.rows[0]?.count).toBe('0')
+
+    const usageCount = await database.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM usage_events')
+    expect(usageCount.rows[0]?.count).toBe('0')
+  })
+
   test('does not persist lifecycle rows when model is disallowed by gateway', async () => {
     const database = await createMigratedDatabase()
     await seedSupplierAccount(database)
