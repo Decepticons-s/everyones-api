@@ -5579,9 +5579,42 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM；仅保留 LOW note：diagnostic 中的 internal supplier ids 后续可考虑 hash/tokenize 降低 observability sink 敏感度。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 173. Internal gateway buyer API key verifier seam
+
+本轮 scope：
+
+- 文件：`src/modules/gateway/gateway-buyer-api-key-verifier.ts`
+- 文件：`tests/unit/gateway-buyer-api-key-verifier.test.ts`
+- 目标：为 Phase 3 buyer gateway auth 增加纯 internal、gateway-facing 的 API key verification seam，复用现有 buyer key hash primitive，并输出有限 typed rejection result；不新增 `/v1` public route、不定义 HTTP/OpenAI error contract、不触碰 schema migration、payment/ledger、真实凭证、真实 sidecar 或部署配置。
+
+完成回报：
+
+- 新增 frozen `GATEWAY_BUYER_API_KEY_REJECTION_CODES`，包含 missing、malformed、hash_missing、invalid 四类 internal rejection code，并由 const list 派生 `GatewayBuyerApiKeyRejectionCode`。
+- 新增 `VerifyGatewayBuyerApiKeyInput`，在 gateway boundary 使用 `unknown` 接收 `presentedKey` / `storedHash`，显式收窄后才调用 `verifyBuyerApiKey(...)`。
+- 新增 `VerifyGatewayBuyerApiKeyResult`，返回 frozen `{ ok: true }` 或 frozen `{ ok: false, errorCode }`，调用方无需捕获 primitive 异常。
+- 输入校验覆盖 missing/null/undefined/blank、non-string、trim-drift、缺少 `eak_` prefix、prefix-only key、missing/blank/non-string/trim-drift hash。
+- wrong key、tampered hash 和 primitive throw/reject 均 fail closed 为 `gateway_buyer_api_key_invalid`，不暴露 key/hash 细节。
+- Tests 覆盖 rejection code list 的 frozen/finite/unique/string-only 属性、valid generated material 成功路径、presented key/hash boundary failures、wrong key/tampered hash invalid 路径。
+
+验证：
+
+- RED 已观察到：新增 verifier test 在旧实现上失败，报找不到 `@/modules/gateway/gateway-buyer-api-key-verifier`。
+- Targeted tests：`npm test -- tests/unit/gateway-buyer-api-key-verifier.test.ts tests/unit/buyer-api-key-primitives.test.ts` 通过，2 files / 14 tests。
+- `npm test` 通过，55 files / 763 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagent 完成，主窗口统一验收。
+- Scope 已从可能触及 public 401/OpenAI response contract 的 gateway preflight route 收窄为 internal-only verifier seam，避免权限边界暂停条件。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 internal OpenAI-compatible request test skeleton、buyer key auth 的纯内部 seam（不开放 public route），或继续 route_attempt / usage_event 查询 seam 的内部消费者验收。
+继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 internal OpenAI-compatible request test skeleton、buyer key auth 的后续纯内部消费者 seam（仍不开放 public route），或继续 route_attempt / usage_event query seam 的内部消费者验收。
 
 Deferred risks：
 
