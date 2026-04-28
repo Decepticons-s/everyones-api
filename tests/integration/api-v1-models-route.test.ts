@@ -1,0 +1,527 @@
+import { NextRequest } from 'next/server'
+import type { DatabaseClient } from '@/modules/database/postgres'
+import { beforeEach, describe, expect, test, vi } from 'vitest'
+
+const mocks = vi.hoisted(() => {
+  const poolEnd = vi.fn(async () => undefined)
+
+  return {
+    loadConfig: vi.fn(),
+    createDatabasePool: vi.fn(() => Object.freeze({ end: poolEnd })),
+    withDatabaseClient: vi.fn(),
+    createBuyerApiKeyRepository: vi.fn(),
+    createGatewayBuyerKeyDbAuthService: vi.fn(),
+    createStructuredLog: vi.fn(() => 'structured-log'),
+    poolEnd,
+  }
+})
+
+vi.mock('@/config/env', () => ({
+  loadConfig: mocks.loadConfig,
+}))
+
+vi.mock('@/modules/database/postgres', () => ({
+  createDatabasePool: mocks.createDatabasePool,
+  withDatabaseClient: mocks.withDatabaseClient,
+}))
+
+vi.mock('@/modules/buyer-keys/buyer-api-key-repository', () => ({
+  createBuyerApiKeyRepository: mocks.createBuyerApiKeyRepository,
+}))
+
+vi.mock('@/modules/gateway/gateway-buyer-key-db-auth-service', () => ({
+  createGatewayBuyerKeyDbAuthService: mocks.createGatewayBuyerKeyDbAuthService,
+}))
+
+vi.mock('@/modules/observability/logger', () => ({
+  createStructuredLog: mocks.createStructuredLog,
+}))
+
+import { GET, resetApiV1ModelsRouteRateLimiterForTests } from '../../app/api/v1/models/route'
+
+describe('api v1 models route', () => {
+  beforeEach(() => {
+    resetApiV1ModelsRouteRateLimiterForTests()
+    mocks.loadConfig.mockReset()
+    mocks.createDatabasePool.mockReset()
+    mocks.withDatabaseClient.mockReset()
+    mocks.createBuyerApiKeyRepository.mockReset()
+    mocks.createGatewayBuyerKeyDbAuthService.mockReset()
+    mocks.createStructuredLog.mockReset()
+    mocks.poolEnd.mockClear()
+
+    mocks.loadConfig.mockReturnValue(
+      Object.freeze({
+        databaseUrl: 'postgres://test',
+        redisUrl: 'redis://test',
+        authSessionSecret: 'a'.repeat(32),
+        nodeEnv: 'test',
+        cliproxySidecar: null,
+      }),
+    )
+
+    mocks.withDatabaseClient.mockImplementation(async (_pool: object, callback: (client: DatabaseClient) => Promise<unknown>) => {
+      const databaseClient: DatabaseClient = Object.freeze({
+        query: vi.fn(async () => Object.freeze({ rows: [] })),
+      })
+
+      return await callback(databaseClient)
+    })
+
+    mocks.createBuyerApiKeyRepository.mockReturnValue(Object.freeze({ findActiveForVerificationByPrefix: vi.fn() }))
+
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+      Object.freeze({
+        authenticate: vi.fn(async () => Object.freeze({ ok: false, errorCode: 'gateway_buyer_key_auth_rejected' })),
+      }),
+    )
+
+    mocks.createStructuredLog.mockReturnValue('structured-log')
+  })
+
+  test('returns 401 for missing Authorization and does not allocate DB', async () => {
+    const request = new NextRequest('http://localhost/api/v1/models', { method: 'GET' })
+
+    const response = await GET(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(401)
+    expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+  })
+
+  test('returns 401 for malformed Authorization and does not allocate DB', async () => {
+    const request = new NextRequest('http://localhost/api/v1/models', {
+      method: 'GET',
+      headers: { authorization: 'Token abc' },
+    })
+
+    const response = await GET(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(401)
+    expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+  })
+
+  test('rate limits repeated missing Authorization requests before DB allocation', async () => {
+    const request = new NextRequest('http://localhost/api/v1/models', { method: 'GET' })
+
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const response = await GET(request)
+      const body = await response.json()
+
+      expect(response.status).toBe(401)
+      expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
+    }
+
+    const response = await GET(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(429)
+    expect(body).toEqual({ success: false, data: null, error: 'rate_limited' })
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+  })
+
+  test('rate limits malformed or missing auth regardless of forwarded header rotation and never allocates DB', async () => {
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const request = new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+        headers: Object.freeze({
+          'x-forwarded-for': `203.0.113.${attempt}`,
+          'x-real-ip': `198.51.100.${attempt}`,
+          ...(attempt % 2 === 0 ? Object.freeze({ authorization: 'Token malformed' }) : Object.freeze({})),
+        }),
+      })
+
+      const response = await GET(request)
+      const body = await response.json()
+
+      expect(response.status).toBe(401)
+      expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
+    }
+
+    const blockedRequest = new NextRequest('http://localhost/api/v1/models', {
+      method: 'GET',
+      headers: {
+        'x-forwarded-for': '203.0.113.250',
+        'x-real-ip': '198.51.100.250',
+      },
+    })
+
+    const blockedResponse = await GET(blockedRequest)
+    const blockedBody = await blockedResponse.json()
+
+    expect(blockedResponse.status).toBe(429)
+    expect(blockedBody).toEqual({ success: false, data: null, error: 'rate_limited' })
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+  })
+
+  test('accepts lowercase bearer auth scheme with valid key', async () => {
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+      Object.freeze({
+        authenticate: vi.fn(async ({ model }: { model: string }) => {
+          if (model === 'gpt-5.4') {
+            return Object.freeze({
+              ok: true,
+              model: 'gpt-5.4',
+              buyerApiKeyId: 'buyer-key-id',
+              buyerUserId: 'buyer-user-id',
+            })
+          }
+
+          return Object.freeze({ ok: false, errorCode: 'gateway_buyer_key_auth_rejected' })
+        }),
+      }),
+    )
+
+    const request = new NextRequest('http://localhost/api/v1/models', {
+      method: 'GET',
+      headers: { authorization: 'bearer eak_valid_one_model' },
+    })
+
+    const response = await GET(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body).toEqual({
+      object: 'list',
+      data: [{ id: 'gpt-5.4', object: 'model', created: 0, owned_by: 'everyones-api' }],
+    })
+    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+  })
+
+  test('returns 401 on auth rejection and closes pool', async () => {
+    const request = new NextRequest('http://localhost/api/v1/models', {
+      method: 'GET',
+      headers: { authorization: 'Bearer eak_invalid' },
+    })
+
+    const response = await GET(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(401)
+    expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
+    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+  })
+
+  test('returns only models that authenticate for the presented buyer key', async () => {
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+      Object.freeze({
+        authenticate: vi.fn(async ({ model }: { model: string }) => {
+          if (model === 'gpt-5.4') {
+            return Object.freeze({
+              ok: true,
+              model: 'gpt-5.4',
+              buyerApiKeyId: 'buyer-key-id',
+              buyerUserId: 'buyer-user-id',
+            })
+          }
+
+          return Object.freeze({ ok: false, errorCode: 'gateway_buyer_key_auth_rejected' })
+        }),
+      }),
+    )
+
+    const request = new NextRequest('http://localhost/api/v1/models', {
+      method: 'GET',
+      headers: { authorization: 'Bearer eak_valid_one_model' },
+    })
+
+    const response = await GET(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body).toEqual({
+      object: 'list',
+      data: [{ id: 'gpt-5.4', object: 'model', created: 0, owned_by: 'everyones-api' }],
+    })
+    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+  })
+
+  test('returns authenticated models when one candidate auth probe throws, logs sanitized probe warning, and closes pool', async () => {
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+      Object.freeze({
+        authenticate: vi.fn(async ({ model }: { model: string }) => {
+          if (model === 'gpt-5.5') {
+            throw new Error('probe failure')
+          }
+
+          if (model === 'gpt-5.4') {
+            return Object.freeze({
+              ok: true,
+              model: 'gpt-5.4',
+              buyerApiKeyId: 'buyer-key-id',
+              buyerUserId: 'buyer-user-id',
+            })
+          }
+
+          return Object.freeze({ ok: false, errorCode: 'gateway_buyer_key_auth_rejected' })
+        }),
+      }),
+    )
+
+    const request = new NextRequest('http://localhost/api/v1/models', {
+      method: 'GET',
+      headers: { authorization: 'Bearer eak_probe_partial_failure' },
+    })
+
+    const response = await GET(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body).toEqual({
+      object: 'list',
+      data: [{ id: 'gpt-5.4', object: 'model', created: 0, owned_by: 'everyones-api' }],
+    })
+    expect(mocks.createStructuredLog).toHaveBeenCalledWith({
+      level: 'warn',
+      event: 'api_v1_models_auth_probe_failed',
+      metadata: { stage: 'auth_probe' },
+    })
+    expect(mocks.createStructuredLog).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: 'error',
+        event: 'api_v1_models_unavailable',
+      }),
+    )
+    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+  })
+
+  test('rate limits repeated valid token requests', async () => {
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+      Object.freeze({
+        authenticate: vi.fn(async ({ model }: { model: string }) =>
+          Object.freeze({
+            ok: true,
+            model,
+            buyerApiKeyId: 'buyer-key-id',
+            buyerUserId: 'buyer-user-id',
+          }),
+        ),
+      }),
+    )
+
+    const request = new NextRequest('http://localhost/api/v1/models', {
+      method: 'GET',
+      headers: { authorization: 'Bearer eak_valid_rate_limited' },
+    })
+
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const response = await GET(request)
+      expect(response.status).toBe(200)
+    }
+
+    const response = await GET(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(429)
+    expect(body).toEqual({ success: false, data: null, error: 'rate_limited' })
+  })
+
+  test('rate limits rotating syntactically valid bearer tokens before DB allocation via global limiter', async () => {
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+      Object.freeze({
+        authenticate: vi.fn(async () => Object.freeze({ ok: false, errorCode: 'gateway_buyer_key_auth_rejected' })),
+      }),
+    )
+
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const request = new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+        headers: { authorization: `Bearer eak_random_${attempt}` },
+      })
+
+      const response = await GET(request)
+      const body = await response.json()
+
+      expect(response.status).toBe(401)
+      expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
+    }
+
+    expect(mocks.createDatabasePool).toHaveBeenCalledTimes(20)
+
+    const blockedRequest = new NextRequest('http://localhost/api/v1/models', {
+      method: 'GET',
+      headers: { authorization: 'Bearer eak_random_21' },
+    })
+
+    const blockedResponse = await GET(blockedRequest)
+    const blockedBody = await blockedResponse.json()
+
+    expect(blockedResponse.status).toBe(429)
+    expect(blockedBody).toEqual({ success: false, data: null, error: 'rate_limited' })
+    expect(mocks.createDatabasePool).toHaveBeenCalledTimes(20)
+  })
+
+  test('returns all allowed models when key authenticates for each model', async () => {
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+      Object.freeze({
+        authenticate: vi.fn(async ({ model }: { model: string }) =>
+          Object.freeze({
+            ok: true,
+            model,
+            buyerApiKeyId: 'buyer-key-id',
+            buyerUserId: 'buyer-user-id',
+          }),
+        ),
+      }),
+    )
+
+    const request = new NextRequest('http://localhost/api/v1/models', {
+      method: 'GET',
+      headers: { authorization: 'Bearer eak_valid_all_models' },
+    })
+
+    const response = await GET(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body).toEqual({
+      object: 'list',
+      data: [
+        { id: 'gpt-5.5', object: 'model', created: 0, owned_by: 'everyones-api' },
+        { id: 'gpt-5.4', object: 'model', created: 0, owned_by: 'everyones-api' },
+        { id: 'gpt-5.3-codex', object: 'model', created: 0, owned_by: 'everyones-api' },
+        { id: 'gpt-5.3-codex-spark', object: 'model', created: 0, owned_by: 'everyones-api' },
+      ],
+    })
+    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+  })
+
+  test('deduplicates models when auth normalizes multiple probes to one model id', async () => {
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+      Object.freeze({
+        authenticate: vi.fn(async ({ model }: { model: string }) => {
+          if (model === 'gpt-5.5' || model === 'gpt-5.4') {
+            return Object.freeze({
+              ok: true,
+              model: 'gpt-5.5',
+              buyerApiKeyId: 'buyer-key-id',
+              buyerUserId: 'buyer-user-id',
+            })
+          }
+
+          return Object.freeze({ ok: false, errorCode: 'gateway_buyer_key_auth_rejected' })
+        }),
+      }),
+    )
+
+    const request = new NextRequest('http://localhost/api/v1/models', {
+      method: 'GET',
+      headers: { authorization: 'Bearer eak_valid_normalized' },
+    })
+
+    const response = await GET(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body).toEqual({
+      object: 'list',
+      data: [{ id: 'gpt-5.5', object: 'model', created: 0, owned_by: 'everyones-api' }],
+    })
+    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+  })
+
+  test('returns 503 when withDatabaseClient throws', async () => {
+    mocks.withDatabaseClient.mockRejectedValueOnce(new Error('db offline'))
+
+    const request = new NextRequest('http://localhost/api/v1/models', {
+      method: 'GET',
+      headers: { authorization: 'Bearer eak_valid' },
+    })
+
+    const response = await GET(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(503)
+    expect(body).toEqual({ success: false, data: null, error: 'upstream_unavailable' })
+    expect(mocks.createStructuredLog).toHaveBeenCalledWith({
+      level: 'error',
+      event: 'api_v1_models_unavailable',
+      metadata: { stage: 'request' },
+    })
+    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+  })
+
+  test('returns 503 when loadConfig throws and does not call pool.end', async () => {
+    mocks.loadConfig.mockImplementationOnce(() => {
+      throw new Error('bad config')
+    })
+
+    const request = new NextRequest('http://localhost/api/v1/models', {
+      method: 'GET',
+      headers: { authorization: 'Bearer eak_valid' },
+    })
+
+    const response = await GET(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(503)
+    expect(body).toEqual({ success: false, data: null, error: 'upstream_unavailable' })
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+    expect(mocks.poolEnd).not.toHaveBeenCalled()
+  })
+
+  test('returns 503 when createDatabasePool throws and does not call pool.end', async () => {
+    mocks.createDatabasePool.mockImplementationOnce(() => {
+      throw new Error('pool create failed')
+    })
+
+    const request = new NextRequest('http://localhost/api/v1/models', {
+      method: 'GET',
+      headers: { authorization: 'Bearer eak_valid' },
+    })
+
+    const response = await GET(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(503)
+    expect(body).toEqual({ success: false, data: null, error: 'upstream_unavailable' })
+    expect(mocks.poolEnd).not.toHaveBeenCalled()
+  })
+
+  test('preserves successful model-list response when pool end fails and logs sanitized cleanup diagnostics', async () => {
+    mocks.poolEnd.mockRejectedValueOnce(new Error('close failed'))
+
+    const authenticate = vi.fn(async ({ model }: { model: string }) =>
+      Object.freeze({
+        ok: true,
+        model,
+        buyerApiKeyId: 'buyer-key-id',
+        buyerUserId: 'buyer-user-id',
+      }),
+    )
+
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+      Object.freeze({
+        authenticate,
+      }),
+    )
+
+    const request = new NextRequest('http://localhost/api/v1/models', {
+      method: 'GET',
+      headers: { authorization: 'Bearer eak_valid' },
+    })
+
+    const response = await GET(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body).toEqual({
+      object: 'list',
+      data: [
+        { id: 'gpt-5.5', object: 'model', created: 0, owned_by: 'everyones-api' },
+        { id: 'gpt-5.4', object: 'model', created: 0, owned_by: 'everyones-api' },
+        { id: 'gpt-5.3-codex', object: 'model', created: 0, owned_by: 'everyones-api' },
+        { id: 'gpt-5.3-codex-spark', object: 'model', created: 0, owned_by: 'everyones-api' },
+      ],
+    })
+    expect(authenticate).toHaveBeenCalledTimes(4)
+    expect(mocks.createStructuredLog).toHaveBeenCalledWith({
+      level: 'warn',
+      event: 'api_v1_models_pool_cleanup_failed',
+      metadata: { stage: 'pool_end' },
+    })
+  })
+})

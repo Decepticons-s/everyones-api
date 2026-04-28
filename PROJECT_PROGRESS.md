@@ -6722,8 +6722,44 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM；仅保留 SSE proxy hardening headers LOW note 和环境无法执行 npm audit/security plugin 的 process note。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
 
+### 208. OpenAI models listing contract
+
+本轮 scope：
+
+- 文件：`app/api/v1/models/route.ts`
+- 文件：`src/modules/gateway/gateway-chat-completions-model-allowlist.ts`
+- 文件：`tests/integration/api-v1-models-route.test.ts`
+- 目标：为 mocked-connector MVP E2E 的 buyer-visible contract 增加 OpenAI-compatible `GET /api/v1/models` model listing；继续暂不做 buyer key CRUD/bootstrap UX、ledger/payment/finalizer、真实 sidecar/account/credentials、quota accounting 或 marketplace scoring。
+
+完成回报：
+
+- 新增 public `GET /api/v1/models` route，成功响应返回 OpenAI-compatible `{ object: 'list', data: [...] }`，失败保持 `{ success, data, error }` envelope。
+- Route 复用 DB-backed buyer API key auth service，对每个 allowlisted model 并发探测授权，只返回当前 buyer key 实际可用且仍在 allowlist 内的 normalized model，并去重。
+- Missing/malformed auth、无授权模型、infra failure、rate limit 分别 fail closed 为 `401 unauthorized`、`401 unauthorized`、`503 upstream_unavailable`、`429 rate_limited`。
+- 新增全局 pre-DB limiter 与 per-token/per-anonymous limiter：token limiter 使用 SHA-256 token key，anonymous 使用固定 route key，不信任 `x-forwarded-for` / `x-real-ip`；token rotation 不再能绕过 pre-DB 限流触发无界 DB fan-out。
+- Per-model auth probe throw 只影响该候选模型，并输出 sanitized `api_v1_models_auth_probe_failed` warning；route-level request/pool cleanup failure 也只输出 stage-only structured diagnostics，不记录 raw token、raw error、DB URL、buyer id 或 secrets。
+- Allowlist module 增加 literal-preserving getter 与 `GatewayChatCompletionsAllowedModel` type guard，供 route 和 tests 复用。
+
+验证：
+
+- RED：TDD 子代理先新增 `/v1/models` route contract、entitlement filtering、rate limit、cleanup/error-path tests；初始实现缺失或行为不匹配时 targeted tests 失败。
+- Targeted tests：`npm test -- tests/integration/api-v1-models-route.test.ts` 通过，1 file / 16 tests。
+- `npm test` 通过，65 files / 880 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 初轮 code/security review 发现用单个 sentinel model 鉴权后返回全 allowlist 会过度暴露 model entitlement；已改为 per-allowlisted-model 探测、只返回 authenticated normalized models、无授权则 401。
+- 初轮 review 发现 per-probe throw、pool cleanup failure 和 bare catch 诊断不足；已改为 per-probe fail-closed + sanitized warning、pool cleanup warning 不覆盖成功响应、request infra failure sanitized 503。
+- Security review 发现 token-only limiter 可被随机 Bearer token rotation 绕过并触发 DB fan-out，且 anonymous limiter 信任可伪造 forwarding headers；已增加 global pre-DB limiter、固定 anonymous key 和对应 regression tests。
+- TypeScript review 发现 per-probe catch 仍是 silent failure；已新增 sanitized `api_v1_models_auth_probe_failed` warning，并在 integration test 中锁定不走 route-level unavailable error。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+
 ## 当前下一步
 
-用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public route 已可在 mocked connector/default supplier routing 下返回 OpenAI-compatible non-stream JSON 与 `stream: true` SSE；下一步最短 buyer-visible gap 可转向 `/v1/models` OpenAI-compatible model listing 或 buyer key/bootstrap E2E ergonomics，真实 sidecar/account/credentials PoC 仍放在 mocked-connector MVP E2E buyer contract 打通后推进。
+用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public route 已可在 mocked connector/default supplier routing 下返回 OpenAI-compatible non-stream JSON、`stream: true` SSE 与 `GET /v1/models` model listing；下一步最短 buyer-visible gap 可转向 buyer key/bootstrap E2E ergonomics，真实 sidecar/account/credentials PoC 仍放在 mocked-connector MVP E2E buyer contract 打通后推进。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
