@@ -81,6 +81,15 @@ describe('environment config', () => {
     ).toThrow(/Invalid environment configuration/)
   })
 
+  test('fails fast when synthetic sidecar bearer token contains CR/LF characters', () => {
+    expect(() =>
+      loadConfig({
+        ...sidecarEnv,
+        CLIPROXY_SIDECAR_BEARER_TOKEN: 'abc\r\nx:y',
+      }),
+    ).toThrow(/Invalid environment configuration/)
+  })
+
   test('omits sidecar bearer token when env var is unset and preserves existing sidecar parsing', () => {
     const config = loadConfig({
       ...sidecarEnv,

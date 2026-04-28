@@ -4257,15 +4257,45 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 131. CLIProxy env bearer token CRLF parity
+
+本轮 scope：
+
+- 文件：`src/config/env.ts`
+- 文件：`tests/unit/config.test.ts`
+- 目标：让 env boundary 与 direct sidecar config 一致拒绝 `CLIPROXY_SIDECAR_BEARER_TOKEN` 中的 CR/LF，避免 header injection token 通过环境配置进入 runtime。
+
+完成回报：
+
+- `CLIPROXY_SIDECAR_BEARER_TOKEN` schema 保留 `.trim().min(1)` 行为，并新增 CR/LF refine validation。
+- 新增 config test 覆盖 `abc\r\nx:y` 会走既有 generic `Invalid environment configuration` failure path。
+- 保持 valid surrounding whitespace trimming 与 whitespace-only rejection 语义不变。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/config.test.ts tests/unit/supplier-service.test.ts tests/unit/unavailable-supplier-connector.test.ts tests/unit/connector-boundary.test.ts` 通过，4 files / 113 tests。
+- `npm test` 通过，47 files / 537 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：env CR/LF bearer token 初始未被拒绝。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-选择下一个 supplier/account operations slice。
+继续提交本轮剩余 scoped supplier connector/account operations slices：completion safe account view adversarial projection coverage、unavailable connector fresh snapshot consistency。
 
 建议优先级：
 
-1. 继续按 manager-only 流程选择下一个最小 supplier connector / supplier account operations 小切片；如可安全并行，优先 parallel dev fan-out。
-2. 优先 security/consistency、adapter parity/test coverage、API contract/docs alignment；如果涉及 public/admin endpoint 权限边界或 schema/data migration，需要先暂停确认。
-3. 暂不建议直接做 streaming runtime；先补 supplier account 运维闭环和安全触发入口。
+1. 先按本轮已验证 diff 串行记录并提交剩余两个小切片。
+2. 提交完成后再选择下一个最小 supplier connector / supplier account operations 小切片；如可安全并行，优先 parallel dev fan-out。
+3. 优先 security/consistency、adapter parity/test coverage、API contract/docs alignment；如果涉及 public/admin endpoint 权限边界或 schema/data migration，需要先暂停确认。
+4. 暂不建议直接做 streaming runtime；先补 supplier account 运维闭环和安全触发入口。
 
 Deferred risks：
 
