@@ -5088,9 +5088,40 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 159. User-scoped refreshHealth account id fail-fast
+
+本轮 scope：
+
+- 文件：`src/modules/suppliers/supplier-service.ts`
+- 文件：`tests/unit/supplier-service.test.ts`
+- 目标：user-scoped `refreshHealth(...)` 对明显 malformed `supplierAccountId` 在 repository/connector 调用前 fail fast。
+
+完成回报：
+
+- `refreshHealth(...)` 开始处调用 `assertValidSupplierAccountIdForUserScopedLookup(...)`。
+- 新增 boundary checks：blank、trim drift、control/format/line/paragraph separator chars、超过 256 chars 均返回 `supplier_account_not_found`。
+- 保留当前内部 ID 兼容性：`supplier-account-1` 与 UUID 格式仍进入 repository lookup，由 ownership/not-found 逻辑处理。
+- 新增 tests 验证 malformed IDs 不调用 repository，也不调用 connector；valid existing formats 不被 fail-fast 误伤。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/connector-safety.test.ts tests/unit/supplier-service.test.ts` 通过，3 files / 312 tests。
+- `npm test` 通过，47 files / 659 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：malformed account id 初始会进入 repository lookup。
+- Code review MEDIUM 已修复：user-scoped account id guard 不再只检查 blank/outer whitespace。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续提交本轮剩余 slice：user-scoped refreshHealth malformed account id fail-fast；完成后暂停并检查 PRP 对齐情况。
+按用户要求暂停 loop，检查当前推进是否符合 `.claude/PRPs/plans/ai-subscription-quota-marketplace.prp.md`。
 
 Deferred risks：
 
