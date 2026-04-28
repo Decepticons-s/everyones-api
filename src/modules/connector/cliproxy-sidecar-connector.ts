@@ -34,6 +34,7 @@ type CLIProxySidecarConnectorDependencies = Readonly<{
 
 const connectorRefMaxLength = 512
 const accountLabelMaxLength = 256
+const supportedModelMaxLength = 256
 const disallowedSidecarResponseTextCharsRegex = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
 
 const startResponseSchema = z.strictObject({
@@ -83,7 +84,16 @@ const refreshHealthPath = '/supplier-accounts/refresh-health'
 const refreshHealthResponseSchema = z.strictObject({
   status: z.literal('checked'),
   healthState: z.enum(['unknown', 'healthy', 'degraded', 'unhealthy', 'cooldown']),
-  supportedModels: z.array(z.string()).optional(),
+  supportedModels: z
+    .array(
+      z
+        .string()
+        .min(1)
+        .max(supportedModelMaxLength)
+        .refine((value) => value.trim().length > 0)
+        .refine((value) => !disallowedSidecarResponseTextCharsRegex.test(value)),
+    )
+    .optional(),
   checkedAt: z.string().datetime({ offset: true }),
   lastTokenRefreshAt: z.string().datetime({ offset: true }).nullable(),
   cooldownUntil: z.string().datetime({ offset: true }).nullable(),

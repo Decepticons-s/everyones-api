@@ -1627,6 +1627,42 @@ describe('CLIProxy sidecar connector', () => {
         }),
     ],
     [
+      'blank supported model entry',
+      async () =>
+        createJsonResponse({
+          status: 'checked',
+          healthState: 'healthy',
+          supportedModels: ['gpt-5.5', '   \n\t   '],
+          checkedAt: '2026-04-25T00:01:00.000Z',
+          lastTokenRefreshAt: null,
+          cooldownUntil: null,
+        }),
+    ],
+    [
+      'overlong supported model entry',
+      async () =>
+        createJsonResponse({
+          status: 'checked',
+          healthState: 'healthy',
+          supportedModels: [`gpt-${'x'.repeat(300)}`],
+          checkedAt: '2026-04-25T00:01:00.000Z',
+          lastTokenRefreshAt: null,
+          cooldownUntil: null,
+        }),
+    ],
+    [
+      'supported model entry with unicode line separator',
+      async () =>
+        createJsonResponse({
+          status: 'checked',
+          healthState: 'healthy',
+          supportedModels: ['gpt-5.5 raw-model-secret'],
+          checkedAt: '2026-04-25T00:01:00.000Z',
+          lastTokenRefreshAt: null,
+          cooldownUntil: null,
+        }),
+    ],
+    [
       'invalid timestamp format',
       async () =>
         createJsonResponse({
@@ -1745,6 +1781,42 @@ describe('CLIProxy sidecar connector', () => {
           lastTokenRefreshAt: null,
           connectorAccountRef: 'acct-ref-raw',
           token: 'raw-secret',
+        }),
+    ],
+    [
+      'checked payload with blank supported model entry',
+      async () =>
+        createJsonResponse({
+          status: 'checked',
+          healthState: 'healthy',
+          supportedModels: ['gpt-5.5', '   \n\t   raw-model-secret   '],
+          checkedAt: '2026-04-25T00:01:00.000Z',
+          lastTokenRefreshAt: null,
+          cooldownUntil: null,
+        }),
+    ],
+    [
+      'checked payload with overlong supported model entry',
+      async () =>
+        createJsonResponse({
+          status: 'checked',
+          healthState: 'healthy',
+          supportedModels: [`gpt-${'x'.repeat(300)}raw-model-secret`],
+          checkedAt: '2026-04-25T00:01:00.000Z',
+          lastTokenRefreshAt: null,
+          cooldownUntil: null,
+        }),
+    ],
+    [
+      'checked payload with unicode line separator in supported model entry',
+      async () =>
+        createJsonResponse({
+          status: 'checked',
+          healthState: 'healthy',
+          supportedModels: ['gpt-5.5 raw-model-secret'],
+          checkedAt: '2026-04-25T00:01:00.000Z',
+          lastTokenRefreshAt: null,
+          cooldownUntil: null,
         }),
     ],
     [
