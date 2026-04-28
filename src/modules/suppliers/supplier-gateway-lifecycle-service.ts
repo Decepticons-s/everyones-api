@@ -92,7 +92,11 @@ export function createSupplierGatewayLifecycleService(dependencies: SupplierGate
         routeAttemptId,
         eventType: 'routed',
         occurredAt: startedAt,
-        payload: Object.freeze({}),
+        payload: Object.freeze({
+          attemptNumber: 1,
+          routeReason: 'initial_attempt',
+          retryEligible: true,
+        }),
       })
 
       let hasPersistedFirstToken = false

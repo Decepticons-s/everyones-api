@@ -904,8 +904,8 @@ ORDER BY
     const route = await database.query<{ status: string }>('SELECT status FROM route_attempts')
     expect(route.rows).toEqual([{ status: 'completed' }])
 
-    const usage = await database.query<{ event_type: string }>(`
-SELECT event_type
+    const usage = await database.query<{ event_type: string; payload: unknown }>(`
+SELECT event_type, payload
 FROM usage_events
 ORDER BY
   created_at,
@@ -922,6 +922,13 @@ ORDER BY
   id
 `)
     expect(usage.rows.map((row) => row.event_type)).toEqual(['request_started', 'routed', 'first_token', 'usage_received', 'completed'])
+
+    const routedUsageEvent = usage.rows.find((row) => row.event_type === 'routed')
+    expect(routedUsageEvent?.payload).toEqual({
+      attemptNumber: 1,
+      routeReason: 'initial_attempt',
+      retryEligible: true,
+    })
   })
 
   test('persists upstream failure lifecycle without completed event', async () => {

@@ -5908,9 +5908,39 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW observations：helper SQL 为固定 test SQL，synthetic bait 用于 non-leak regression guard。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW note：可未来显式断言 iterator `return` function 存在。
 
+### 183. Routed usage event attempt skeleton metadata
+
+本轮 scope：
+
+- 文件：`src/modules/suppliers/supplier-gateway-lifecycle-service.ts`
+- 文件：`tests/integration/supplier-gateway-lifecycle-service.test.ts`
+- 目标：为 Phase 2/3 request-attempt/usage telemetry seam 增加最小 internal-only routed event payload skeleton，在既有 `usage_events.event_type = 'routed'` JSONB payload 中持久化固定 first-attempt metadata，为后续 retry/routing finalization 留出稳定内部读 seam；不新增 schema migration、不实现 retry/routing 产品逻辑、不新增 public/admin route、不定义 HTTP/OpenAI response contract、不触碰 payment/ledger、真实凭证、真实 sidecar 或部署配置。
+
+完成回报：
+
+- 在 lifecycle service 写入既有 `routed` usage event 时，将 payload 从空对象扩展为 frozen minimal skeleton：`attemptNumber: 1`、`routeReason: 'initial_attempt'`、`retryEligible: true`。
+- 在 successful internal streamed lifecycle integration test 中读取 `usage_events.payload`，断言 `routed` event 包含上述固定 first-attempt skeleton，同时保持原有 event 顺序：`request_started`、`routed`、`first_token`、`usage_received`、`completed`。
+- TDD RED 已观察到：新增 payload 断言时当前 runtime 返回 `{}`；实现 lifecycle payload 后 targeted test 转绿。
+- Scope 保持在现有 JSONB payload 与 integration assertion 内，未增加新表/字段/约束，也未引入真实 retry、多供应商路由、产品策略或外部 API contract。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/supplier-gateway-lifecycle-service.test.ts` 通过，1 file / 16 tests。
+- `npm test` 通过，57 files / 784 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 code-architect 规划为 minimal routed-event payload skeleton，TDD/development subagent 完成 RED→GREEN 实现，主窗口统一验收。
+- Scope 保持 internal-only/minimal production seam，未修改 route/app/api、HTTP status、OpenAI response shape、DB schema/migration、payment/ledger、credential storage、real sidecar/account 或 deployment config。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW note：exact payload assertion 会把内部 DB event shape 固化为 contract，当前与 stable minimal payload 目标一致。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM/LOW；payload 为静态非敏 metadata，不含 supplier/buyer/account/upstream/request body/tokens/PII，也不引入 injection surface。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW notes：未来可用 `as const`/named payload type 固化 literal type，并可先显式断言 routed event 存在以改善测试失败信息。
+
 ## 当前下一步
 
-继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 gateway lifecycle 的 internal request/response skeleton 后续 hardening、buyer key/auth path 的更多 internal-only failure hardening，或 connector streaming integration 的后续内部验收。
+继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 gateway lifecycle 的 internal request/response skeleton 后续 hardening、buyer key/auth path 的更多 internal-only failure hardening、connector streaming integration 的后续内部验收，或 request_attempt/usage_event payload/read seam 的后续最小骨架。
 
 Deferred risks：
 
