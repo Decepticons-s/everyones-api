@@ -5507,9 +5507,45 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 171. Internal gateway lifecycle telemetry query seam
+
+本轮 scope：
+
+- 文件：`src/modules/suppliers/supplier-repository.ts`
+- 文件：`tests/integration/supplier-gateway-lifecycle-service.test.ts`
+- 文件：`tests/unit/cliproxy-sidecar-connector.test.ts`
+- 文件：`tests/unit/supplier-service.test.ts`
+- 目标：为 Phase 3 basic request lifecycle / route_attempt / usage_event 验收增加 internal read-only repository query seam，让内部测试/服务可按 gateway request id 查询 persisted route attempts 和 usage events；不新增 schema migration、public route、buyer auth、ledger/finalizer、真实 sidecar 或部署配置。
+
+完成回报：
+
+- 新增 `SupplierRouteAttemptTelemetryRecord` / `SupplierUsageEventTelemetryRecord` 及对应 literal union event/status types。
+- `SupplierRepository` 新增 `listRouteAttemptsByGatewayRequestId(...)` 和 `listUsageEventsByGatewayRequestId(...)`。
+- 查询使用参数化 `$1`，只返回 telemetry metadata（ids、status/event type、timestamps、connector type），不返回 payload、connector refs、credentials、failureCode、safeMessage 或 raw internals。
+- 返回值为 frozen readonly arrays + frozen records；timestamp 经 `toIsoString(...)` 统一。
+- 查询排序确定性：route attempts 按 `created_at, id`；usage events 按 `created_at` + lifecycle event precedence + `id`。
+- 现有 migrations 已包含匹配查询形态的索引：`idx_route_attempts_gateway_request_created` 和 `idx_usage_events_gateway_request_created`，无需本轮 schema 变更。
+- mocked connector/lifecycle integration test 改用 repository seam 验证 route attempt 与 usage events；unit test mock repositories 仅补齐新增接口。
+
+验证：
+
+- RED 已观察到：新增 integration test 在旧 repository 上失败，报 `repository.listRouteAttemptsByGatewayRequestId is not a function`。
+- Targeted tests：`npm test -- tests/integration/supplier-gateway-lifecycle-service.test.ts tests/unit/supplier-service.test.ts tests/unit/cliproxy-sidecar-connector.test.ts` 通过，3 files / 284 tests。
+- `npm run typecheck` 通过。
+- `npm test` 通过，54 files / 753 tests。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagent 完成，主窗口统一验收。
+- Database review 提示若缺少复合索引会有 MEDIUM 性能风险；主窗口核对 migrations 后确认既有索引已覆盖，无需 schema 变更。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如继续 request rejection skeleton、route_attempt/usage_event query seam，或后续在权限边界明确后再推进 public `/v1/chat/completions` route。
+继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 request rejection skeleton、internal OpenAI-compatible request test skeleton，或继续 buyer key auth 的纯内部 seam（不开放 public route）。
 
 Deferred risks：
 

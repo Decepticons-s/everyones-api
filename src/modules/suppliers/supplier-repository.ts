@@ -39,6 +39,26 @@ type SupplierConnectorSessionRow = Readonly<{
   completed_at: Date | string | null
 }>
 
+type SupplierRouteAttemptTelemetryRow = Readonly<{
+  id: string
+  gateway_request_id: string
+  connector_type: 'cliproxy_sidecar' | 'mock'
+  status: SupplierRouteAttemptEventType
+  routed_at: Date | string
+  completed_at: Date | string | null
+  failed_at: Date | string | null
+  created_at: Date | string
+}>
+
+type SupplierUsageEventTelemetryRow = Readonly<{
+  id: string
+  gateway_request_id: string
+  route_attempt_id: string
+  event_type: SupplierUsageEventType
+  occurred_at: Date | string
+  created_at: Date | string
+}>
+
 export type CreateConnectorSessionInput = Readonly<{
   id: string
   supplierUserId: string
@@ -74,6 +94,37 @@ export type FinalizeConnectionInput = Readonly<{
   connectorSessionId: string
   completionReservationToken: string
   account: CreateSupplierAccountInput
+}>
+
+export type SupplierRouteAttemptEventType = 'routed' | 'completed' | 'upstream_failed' | 'client_aborted'
+
+export type SupplierUsageEventType =
+  | 'request_started'
+  | 'routed'
+  | 'first_token'
+  | 'usage_received'
+  | 'completed'
+  | 'upstream_failed'
+  | 'client_aborted'
+
+export type SupplierRouteAttemptTelemetryRecord = Readonly<{
+  id: string
+  gatewayRequestId: string
+  connectorType: 'cliproxy_sidecar' | 'mock'
+  status: SupplierRouteAttemptEventType
+  routedAt: string
+  completedAt: string | null
+  failedAt: string | null
+  createdAt: string
+}>
+
+export type SupplierUsageEventTelemetryRecord = Readonly<{
+  id: string
+  gatewayRequestId: string
+  routeAttemptId: string
+  eventType: SupplierUsageEventType
+  occurredAt: string
+  createdAt: string
 }>
 
 export type SupplierRepository = Readonly<{
@@ -117,6 +168,8 @@ export type SupplierRepository = Readonly<{
     occurredAt: string
     payload: Readonly<Record<string, unknown>>
   }) => Promise<void>
+  listRouteAttemptsByGatewayRequestId: (gatewayRequestId: string) => Promise<readonly SupplierRouteAttemptTelemetryRecord[]>
+  listUsageEventsByGatewayRequestId: (gatewayRequestId: string) => Promise<readonly SupplierUsageEventTelemetryRecord[]>
 }>
 
 export function createSupplierRepository(client: DatabaseClient): SupplierRepository {
@@ -531,6 +584,58 @@ VALUES ($1, $2, $3, $4, $5, $6::jsonb)
         [input.id, input.gatewayRequestId, input.routeAttemptId, input.eventType, input.occurredAt, JSON.stringify(input.payload)],
       )
     },
+    listRouteAttemptsByGatewayRequestId: async (gatewayRequestId) => {
+      const result = await client.query<SupplierRouteAttemptTelemetryRow>(
+        `
+SELECT
+  id,
+  gateway_request_id,
+  connector_type,
+  status,
+  routed_at,
+  completed_at,
+  failed_at,
+  created_at
+FROM route_attempts
+WHERE gateway_request_id = $1
+ORDER BY created_at, id
+`,
+        [gatewayRequestId],
+      )
+
+      return Object.freeze(result.rows.map((row) => mapRouteAttemptTelemetryRow(row)))
+    },
+    listUsageEventsByGatewayRequestId: async (gatewayRequestId) => {
+      const result = await client.query<SupplierUsageEventTelemetryRow>(
+        `
+SELECT
+  id,
+  gateway_request_id,
+  route_attempt_id,
+  event_type,
+  occurred_at,
+  created_at
+FROM usage_events
+WHERE gateway_request_id = $1
+ORDER BY
+  created_at,
+  CASE event_type
+    WHEN 'request_started' THEN 1
+    WHEN 'routed' THEN 2
+    WHEN 'first_token' THEN 3
+    WHEN 'usage_received' THEN 4
+    WHEN 'completed' THEN 5
+    WHEN 'upstream_failed' THEN 6
+    WHEN 'client_aborted' THEN 7
+    ELSE 999
+  END,
+  id
+`,
+        [gatewayRequestId],
+      )
+
+      return Object.freeze(result.rows.map((row) => mapUsageEventTelemetryRow(row)))
+    },
   })
 }
 
@@ -655,6 +760,30 @@ function mapSupplierAccountRow(row: SupplierAccountRow): SupplierAccountRecord {
     createdAt: toIsoString(row.created_at),
     updatedAt: toIsoString(row.updated_at),
     disabledAt: row.disabled_at ? toIsoString(row.disabled_at) : null,
+  })
+}
+
+function mapRouteAttemptTelemetryRow(row: SupplierRouteAttemptTelemetryRow): SupplierRouteAttemptTelemetryRecord {
+  return Object.freeze({
+    id: row.id,
+    gatewayRequestId: row.gateway_request_id,
+    connectorType: row.connector_type,
+    status: row.status,
+    routedAt: toIsoString(row.routed_at),
+    completedAt: row.completed_at ? toIsoString(row.completed_at) : null,
+    failedAt: row.failed_at ? toIsoString(row.failed_at) : null,
+    createdAt: toIsoString(row.created_at),
+  })
+}
+
+function mapUsageEventTelemetryRow(row: SupplierUsageEventTelemetryRow): SupplierUsageEventTelemetryRecord {
+  return Object.freeze({
+    id: row.id,
+    gatewayRequestId: row.gateway_request_id,
+    routeAttemptId: row.route_attempt_id,
+    eventType: row.event_type,
+    occurredAt: toIsoString(row.occurred_at),
+    createdAt: toIsoString(row.created_at),
   })
 }
 

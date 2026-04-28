@@ -240,30 +240,21 @@ ORDER BY
     expect(frames.map((frame) => frame.type)).toEqual(['delta', 'delta', 'done'])
     expect(frames.filter((frame) => frame.type === 'delta').map((frame) => frame.delta ?? '')).toEqual(['hello', ' world'])
 
-    const gateway = await database.query<{ status: string }>('SELECT status FROM gateway_requests')
-    expect(gateway.rows).toEqual([{ status: 'completed' }])
+    const gateway = await database.query<{ id: string; status: string }>('SELECT id, status FROM gateway_requests')
+    expect(gateway.rows).toHaveLength(1)
+    expect(gateway.rows[0]?.status).toBe('completed')
 
-    const route = await database.query<{ status: string }>('SELECT status FROM route_attempts')
-    expect(route.rows).toEqual([{ status: 'completed' }])
+    const gatewayRequestId = gateway.rows[0]?.id
+    expect(gatewayRequestId).toBeTruthy()
+    if (!gatewayRequestId) {
+      throw new Error('expected gateway request id')
+    }
 
-    const usage = await database.query<{ event_type: string }>(`
-SELECT event_type
-FROM usage_events
-ORDER BY
-  created_at,
-  CASE event_type
-    WHEN 'request_started' THEN 1
-    WHEN 'routed' THEN 2
-    WHEN 'first_token' THEN 3
-    WHEN 'usage_received' THEN 4
-    WHEN 'completed' THEN 5
-    WHEN 'upstream_failed' THEN 6
-    WHEN 'client_aborted' THEN 7
-    ELSE 999
-  END,
-  id
-`)
-    expect(usage.rows.map((row) => row.event_type)).toEqual(['request_started', 'routed', 'first_token', 'usage_received', 'completed'])
+    const routeAttempts = await repository.listRouteAttemptsByGatewayRequestId(gatewayRequestId)
+    expect(routeAttempts.map((row) => row.status)).toEqual(['completed'])
+
+    const usageEvents = await repository.listUsageEventsByGatewayRequestId(gatewayRequestId)
+    expect(usageEvents.map((row) => row.eventType)).toEqual(['request_started', 'routed', 'first_token', 'usage_received', 'completed'])
   })
 
   test('does not persist lifecycle rows when model is disallowed by gateway', async () => {
