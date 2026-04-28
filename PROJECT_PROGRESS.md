@@ -6122,6 +6122,36 @@ Review/debug 结论：
 - 初轮 security review 提醒 UUID contract drift MEDIUM；已通过命名和测试明确 project UUID-like contract，final security review 无 CRITICAL/HIGH/MEDIUM/LOW 且无需变更。
 - Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW；确认 validation 在 DB query 前执行，参数化 SQL 不变。
 
+### 190. Gateway lifecycle stream event-limit diagnostic
+
+本轮 scope：
+
+- 文件：`src/modules/gateway/gateway-chat-completions-service.ts`
+- 文件：`tests/unit/gateway-chat-completions-service.test.ts`
+- 目标：为 Phase 3 internal gateway streaming error/observability seam 增加最小 diagnostic hardening，确保 lifecycle stream 超过 raw event limit 时仍返回 safe `gateway_upstream_failed` frame，同时 emit deterministic constant-only diagnostic；不新增 schema migration、不修改 public/admin route、不定义 HTTP/OpenAI response contract、不触碰 retry/finalized/payment/ledger、真实凭证、真实 sidecar 或部署配置。
+
+完成回报：
+
+- 在 `GatewayLifecycleDiagnostic` union 中新增 `gateway_lifecycle_stream_event_limit_exceeded` 诊断码。
+- 在 `mapLifecycleStreamToInternalFrames(...)` 的 `consumedRawEventCount > MAX_RAW_LIFECYCLE_STREAM_EVENTS` 分支中，在 yield safe error frame 前 emit frozen diagnostic object。
+- 新增 focused unit test 覆盖 internal authenticated stream 超过 raw lifecycle event limit 的路径，断言只输出 `{ type: 'error', errorCode: 'gateway_upstream_failed' }`，并 emit 一次 deterministic diagnostic。
+- 测试同时断言 diagnostic calls 不包含 hostile/upstream id bait（`upstream-auth-*`），确保新增 observability signal 不扩大敏感信息泄漏面。
+- 初始 planner 提议的 `retried` transition slice 被主窗口拒绝并要求重规划，因为 retry/finalized/payment semantics 属于暂停风险区域；本 slice 改为 internal-only event-limit diagnostic，不触碰该边界。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/gateway-chat-completions-service.test.ts -t "internal authenticated entrypoint emits diagnostic when lifecycle stream exceeds raw event limit"` 通过，1 file / 1 test matched。
+- `npm test` 通过，58 files / 795 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 code-architect 在重规划后收敛为 no-schema/internal-only stream event-limit diagnostic；tdd-guide 子代理完成 RED→GREEN，主窗口统一验收。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW；确认 constant-only diagnostic 与 safe error frame 行为保持一致。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW note 建议避免 stringification-based leak assertion、可用命名常量提升测试可读性，非阻塞。
+- Final security review 澄清通过，无 CRITICAL/HIGH/MEDIUM 需要本 slice 代码变更；早先 diagnostic amplification note 降级为模块外 operational consideration。
+
 ## 当前下一步
 
 继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 connector streaming integration 的后续内部验收、request_attempt/usage_event query seam 的后续最小消费者验收，或 focused test split / helper extraction（仅限不改变行为且不分散验收节奏）。

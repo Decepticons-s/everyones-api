@@ -72,6 +72,9 @@ type GatewayLifecycleDiagnostic =
       code: 'gateway_lifecycle_stream_iteration_failed'
     }>
   | Readonly<{
+      code: 'gateway_lifecycle_stream_event_limit_exceeded'
+    }>
+  | Readonly<{
       code: 'gateway_internal_auth_invocation_failed'
     }>
 
@@ -113,6 +116,11 @@ function mapLifecycleStreamToInternalFrames(
         for await (const event of stream) {
           consumedRawEventCount += 1
           if (consumedRawEventCount > MAX_RAW_LIFECYCLE_STREAM_EVENTS) {
+            emitDiagnostic?.(
+              Object.freeze({
+                code: 'gateway_lifecycle_stream_event_limit_exceeded',
+              }),
+            )
             yield Object.freeze({ type: 'error', errorCode: 'gateway_upstream_failed' })
             return
           }

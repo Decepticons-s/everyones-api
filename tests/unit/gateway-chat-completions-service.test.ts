@@ -802,6 +802,64 @@ describe('gateway chat completions service', () => {
     })
   })
 
+  test('internal authenticated entrypoint emits diagnostic when lifecycle stream exceeds raw event limit', async () => {
+    const lifecycleStream = {
+      async *[Symbol.asyncIterator](): AsyncIterableIterator<ConnectorStreamEvent> {
+        for (let eventIndex = 0; eventIndex < 10_001; eventIndex += 1) {
+          yield {
+            type: 'first_token',
+            occurredAt: '2026-01-01T00:00:00.000Z',
+            upstreamRequestId: `upstream-auth-${String(eventIndex)}`,
+          }
+        }
+      },
+    }
+    const emitDiagnostic = vi.fn()
+    const executeInternalStreamingRequest = vi.fn(() => lifecycleStream)
+    const authenticateInternalRequest: GatewayInternalAuthDependency = vi.fn(
+      async () => Object.freeze({ ok: true, model: 'gpt-5.5' } satisfies ComposeGatewayInternalAuthResult),
+    )
+
+    const service = createGatewayChatCompletionsService({
+      lifecycleService: Object.freeze({
+        executeInternalStreamingRequest,
+      }) satisfies GatewayLifecycleServiceDependency,
+      authenticateInternalRequest,
+      emitDiagnostic,
+    })
+
+    const result = await service.handleInternalAuthenticatedRequest({
+      rawBody: {
+        model: 'gpt-5.5',
+        messages: [{ role: 'user', content: 'hello' }],
+      },
+      supplierUserId: 'user-auth-stream-limit',
+      supplierAccountId: 'account-auth-stream-limit',
+      presentedKey: 'ek_test_123',
+      storedHash: 'hash_123',
+      buyerApiKeyStatus: 'active',
+    })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) {
+      throw new Error('expected valid result')
+    }
+
+    const frames: InternalGatewayStreamFrame[] = []
+    for await (const frame of result.stream) {
+      frames.push(frame)
+    }
+
+    expect(frames).toEqual([{ type: 'error', errorCode: 'gateway_upstream_failed' }])
+    expect(authenticateInternalRequest).toHaveBeenCalledTimes(1)
+    expect(executeInternalStreamingRequest).toHaveBeenCalledTimes(1)
+    expect(emitDiagnostic).toHaveBeenCalledTimes(1)
+    expect(emitDiagnostic).toHaveBeenCalledWith({
+      code: 'gateway_lifecycle_stream_event_limit_exceeded',
+    })
+    expect(JSON.stringify(emitDiagnostic.mock.calls)).not.toContain('upstream-auth-')
+  })
+
   test('caller-owned raw body mutation after call does not affect delegated messages', () => {
     const lifecycleStream: AsyncIterable<ConnectorStreamEvent> = {
       async *[Symbol.asyncIterator](): AsyncIterableIterator<ConnectorStreamEvent> {
