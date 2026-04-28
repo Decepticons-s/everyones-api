@@ -334,4 +334,22 @@ describe('supplier connector boundary', () => {
 
     expect(() => assertConnectorResultHasNoFinancialTruth(cyclicPayload)).not.toThrow()
   })
+
+  test('fails closed when connector payload contains symbol-keyed own properties', () => {
+    const symbolKey = Symbol('non-string-key')
+    const payload = {
+      connectorAccountRef: 'account-1',
+    }
+
+    Object.defineProperty(payload, symbolKey, {
+      value: 'hidden-financial-truth-like-surface',
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    })
+
+    expect(() => assertConnectorResultHasNoFinancialTruth(payload)).toThrow(
+      'connector_result_contains_marketplace_financial_truth',
+    )
+  })
 })

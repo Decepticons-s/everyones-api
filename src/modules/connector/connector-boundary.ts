@@ -62,6 +62,7 @@ function assertAllowedConnectorKeys(value: unknown): void {
 
     const ownPropertyDescriptors = getOwnPropertyDescriptorsOrThrow(currentValue)
     assertNoAccessorDescriptors(ownPropertyDescriptors)
+    assertNoSymbolKeys(currentValue)
 
     if (Array.isArray(currentValue)) {
       for (const [key, descriptor] of Object.entries(ownPropertyDescriptors)) {
@@ -105,6 +106,16 @@ function assertNoAccessorDescriptors(descriptors: PropertyDescriptorMap): void {
     if (descriptor.get || descriptor.set) {
       throwConnectorBoundaryError()
     }
+  }
+}
+
+function assertNoSymbolKeys(value: object): void {
+  try {
+    if (Object.getOwnPropertySymbols(value).length > 0) {
+      throwConnectorBoundaryError()
+    }
+  } catch {
+    throwConnectorBoundaryError()
   }
 }
 

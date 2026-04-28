@@ -4997,9 +4997,38 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 156. Connector boundary symbol-key fail-closed
+
+本轮 scope：
+
+- 文件：`src/modules/connector/connector-boundary.ts`
+- 文件：`tests/unit/connector-boundary.test.ts`
+- 目标：connector result boundary 对 symbol-keyed own properties fail closed，关闭非 string key 隐藏 payload surface。
+
+完成回报：
+
+- `assertAllowedConnectorKeys(...)` traversal 在 descriptor/accessor 检查后新增 symbol-key own property 检查。
+- `assertNoSymbolKeys(...)` 对任何 own symbol key 或 symbol introspection failure 均抛出 `connector_result_contains_marketplace_financial_truth`。
+- 新增 unit test 覆盖 connector payload 携带 enumerable symbol-keyed own property 时 fail closed。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/supplier-service.test.ts tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/connector-boundary.test.ts` 通过，3 files / 273 tests。
+- `npm test` 通过，47 files / 643 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：symbol-keyed own properties 初始未被 connector boundary 拒绝。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续提交本轮剩余 slice：connector boundary symbol-key fail-closed。
+继续按 manager-only 流程选择下一个最小 supplier connector / supplier account operations 小切片；如可安全并行，优先 parallel dev fan-out。
 
 Deferred risks：
 
