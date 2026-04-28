@@ -6520,8 +6520,41 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
 
+### 202. Public chat completions route shell
+
+本轮 scope：
+
+- 文件：`app/api/v1/chat/completions/route.ts`
+- 文件：`tests/integration/api-v1-chat-completions-route.test.ts`
+- 目标：新增 public `/v1/chat/completions` route shell，绑定 DB-backed buyer key auth service，并保留窄的 supplier route resolver / gateway handler seam；本 slice 不发明真实 marketplace routing/supplier selection，不做 SSE streaming、不做 `/v1/models`、buyer key CRUD、ledger/payment/finalizer、真实 sidecar/account/credentials。
+
+完成回报：
+
+- 新增 `POST /api/v1/chat/completions` route shell，先解析 `Authorization: Bearer <token>`，缺失或 malformed 时返回 sanitized `401 unauthorized`，且不分配 DB。
+- 使用既有 `normalizeGatewayChatCompletionsRequest(...)` 在 DB 分配前校验 chat completions body；invalid JSON、非对象、缺失/非法 `messages` 等返回 sanitized `400 invalid_request`，且不分配 DB。
+- Valid preflight 后通过 `loadConfig`、`createDatabasePool`、`withDatabaseClient`、`createBuyerApiKeyRepository` 和 `createGatewayBuyerKeyDbAuthService` 执行 DB-backed buyer key auth。
+- Auth reject 返回 sanitized `401 unauthorized`；`loadConfig`、pool creation、`withDatabaseClient`、resolver、gateway handler、`pool.end()` failure 均映射为 sanitized `503 upstream_unavailable`，不泄露 bearer/plaintext key/hash/raw error。
+- 默认 supplier resolver 返回 unavailable，避免在本 slice 发明真实 supplier selection；测试环境可注入 resolver 与 gateway handler，用于证明 route shell 会把 buyer identity、supplier ids、raw body 和 presented key 交给下一层 seam。
+- Resolver 输出增加 runtime guard，要求 `supplierUserId` / `supplierAccountId` 为非空 trim-stable internal-safe string；malformed resolver output fail closed 且不调用 gateway handler。
+- Test injection hooks 仅在 `NODE_ENV=test` 可用，生产环境调用会抛出并不改变 route behavior。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/api-v1-chat-completions-route.test.ts` 通过，1 file / 15 tests。
+- `npm test` 通过，62 files / 847 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 初轮 code/security review 发现并已修复 bootstrap/DB cleanup error 可能逃逸 sanitized envelope、resolver output 未校验、test hook 全局 mutation 风险。
+- 额外硬化修复：去除 malformed resolver test 的 unsafe cast，并覆盖 `pool.end()` throw 的 sanitized 503 行为。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+
 ## 当前下一步
 
-用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。下一步按最短路径推进：public `/v1/chat/completions` route shell（绑定 DB-backed buyer key auth service，但先保持 mocked connector/in-process path）→ mocked connector streaming route integration → lifecycle persistence E2E harness。真实 sidecar/account/credentials PoC 放在 mocked-connector MVP E2E 打通之后继续推进。
+用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。下一步按最短路径推进：mocked connector streaming route integration（把 route shell 的 gateway handler seam 接到既有 internal mocked connector/lifecycle path）→ lifecycle persistence E2E harness。真实 sidecar/account/credentials PoC 放在 mocked-connector MVP E2E 打通之后继续推进。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
