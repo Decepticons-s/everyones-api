@@ -98,6 +98,11 @@ export function assertPublicSidecarPath(pathname: string): void {
 
 export function assertSafeConnectorAuthorizationUrl(authorizationUrl: string, policy: ConnectorAuthorizationUrlPolicy): void {
   const parsedUrl = parseConnectorAuthorizationUrl(authorizationUrl)
+  const hasEmbeddedUserInfo = parsedUrl.username.length > 0 || parsedUrl.password.length > 0
+  if (hasEmbeddedUserInfo) {
+    throw new Error('supplier_connector_authorization_url_not_allowed')
+  }
+
   const allowedHttpsHosts = new Set(policy.allowedHttpsHosts.map((host) => host.trim().toLowerCase()))
   const hostname = parsedUrl.hostname.toLowerCase()
   const isAllowedHttpsUrl = parsedUrl.protocol === 'https:' && allowedHttpsHosts.has(hostname)

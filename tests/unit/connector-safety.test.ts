@@ -126,6 +126,17 @@ describe('connector safety', () => {
     )
   })
 
+  test('rejects connector authorization URLs with embedded userinfo', () => {
+    const policy = Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: true })
+
+    expect(() => assertSafeConnectorAuthorizationUrl('https://user:pass@connect.example.com/oauth', policy)).toThrow(
+      'supplier_connector_authorization_url_not_allowed',
+    )
+    expect(() => assertSafeConnectorAuthorizationUrl('https://user@connect.example.com/oauth', policy)).toThrow(
+      'supplier_connector_authorization_url_not_allowed',
+    )
+  })
+
   test('requires HTTPS when local authorization URLs are disabled', () => {
     const policy = Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: false })
 
