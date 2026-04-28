@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest'
 
 import {
   createOpenAiChatCompletionResponse,
+  createOpenAiChatCompletionSseEvents,
   type GatewayResponseFrame,
 } from '@/modules/gateway/gateway-openai-chat-completion-formatter'
 
@@ -97,6 +98,48 @@ describe('gateway openai chat completion formatter', () => {
         nowUnixSeconds: 1_700_000_300,
         id: 'chatcmpl_test_overflow',
       })
+    }).toThrowError('upstream_unavailable')
+  })
+
+  test('serializes buffered stream frames into OpenAI-compatible SSE events with stable id and created', () => {
+    const events = createOpenAiChatCompletionSseEvents(
+      Object.freeze({
+        id: 'chatcmpl_stream_123',
+        model: 'gpt-5.5',
+        nowUnixSeconds: 1_700_000_400,
+        frames: Object.freeze([
+          Object.freeze({ type: 'delta', delta: 'hello ' }),
+          Object.freeze({ type: 'delta', delta: 'world' }),
+          Object.freeze({ type: 'done' }),
+          Object.freeze({ type: 'delta', delta: 'ignored-after-done' }),
+        ]),
+      }),
+    )
+
+    expect(events).toEqual(
+      Object.freeze([
+        'data: {"id":"chatcmpl_stream_123","object":"chat.completion.chunk","created":1700000400,"model":"gpt-5.5","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}\n\n',
+        'data: {"id":"chatcmpl_stream_123","object":"chat.completion.chunk","created":1700000400,"model":"gpt-5.5","choices":[{"index":0,"delta":{"content":"hello "},"finish_reason":null}]}\n\n',
+        'data: {"id":"chatcmpl_stream_123","object":"chat.completion.chunk","created":1700000400,"model":"gpt-5.5","choices":[{"index":0,"delta":{"content":"world"},"finish_reason":null}]}\n\n',
+        'data: {"id":"chatcmpl_stream_123","object":"chat.completion.chunk","created":1700000400,"model":"gpt-5.5","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n',
+        'data: [DONE]\n\n',
+      ]),
+    )
+  })
+
+  test('throws for stream serialization when content bound is exceeded', () => {
+    expect(() => {
+      createOpenAiChatCompletionSseEvents(
+        Object.freeze({
+          id: 'chatcmpl_stream_overflow',
+          model: 'gpt-5.5',
+          nowUnixSeconds: 1_700_000_500,
+          frames: Object.freeze([
+            Object.freeze({ type: 'delta', delta: 'a'.repeat(131_073) }),
+            Object.freeze({ type: 'done' }),
+          ]),
+        }),
+      )
     }).toThrowError('upstream_unavailable')
   })
 })

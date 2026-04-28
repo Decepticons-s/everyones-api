@@ -23,6 +23,13 @@ type CreateOpenAiChatCompletionResponseInput = Readonly<{
   usage?: OpenAiUsage
 }>
 
+type CreateOpenAiChatCompletionSseEventsInput = Readonly<{
+  id: string
+  model: string
+  nowUnixSeconds: number
+  frames: readonly GatewayResponseFrame[]
+}>
+
 export type OpenAiChatCompletionResponse = Readonly<{
   id: string
   object: 'chat.completion'
@@ -42,7 +49,23 @@ export type OpenAiChatCompletionResponse = Readonly<{
   }>
 }>
 
-const MAX_ASSISTANT_CONTENT_LENGTH = 128 * 1024
+export type OpenAiChatCompletionChunk = Readonly<{
+  id: string
+  object: 'chat.completion.chunk'
+  created: number
+  model: string
+  choices: readonly [
+    Readonly<{
+      index: 0
+      delta: Readonly<{ role: 'assistant' }> | Readonly<{ content: string }> | Readonly<Record<string, never>>
+      finish_reason: null | 'stop'
+    }>,
+  ]
+}>
+
+type OpenAiChatCompletionChunkChoice = OpenAiChatCompletionChunk['choices'][0]
+
+export const MAX_OPENAI_ASSISTANT_CONTENT_LENGTH = 128 * 1024
 
 function collectAssistantContent(frames: readonly GatewayResponseFrame[]): string {
   const chunks: string[] = []
@@ -54,7 +77,7 @@ function collectAssistantContent(frames: readonly GatewayResponseFrame[]): strin
     }
 
     totalContentLength += frame.delta.length
-    if (totalContentLength > MAX_ASSISTANT_CONTENT_LENGTH) {
+    if (totalContentLength > MAX_OPENAI_ASSISTANT_CONTENT_LENGTH) {
       throw new Error('upstream_unavailable')
     }
 
@@ -62,6 +85,80 @@ function collectAssistantContent(frames: readonly GatewayResponseFrame[]): strin
   }
 
   return chunks.join('')
+}
+
+function createSseDataLine(payload: string): string {
+  return `data: ${payload}\n\n`
+}
+
+export function createOpenAiChatCompletionSseEvents(input: CreateOpenAiChatCompletionSseEventsInput): readonly string[] {
+  const events: string[] = []
+
+  const roleChoices: OpenAiChatCompletionChunk['choices'] = Object.freeze([
+    Object.freeze<OpenAiChatCompletionChunkChoice>({
+      index: 0,
+      delta: Object.freeze({ role: 'assistant' }),
+      finish_reason: null,
+    }),
+  ])
+
+  const roleChunk: OpenAiChatCompletionChunk = Object.freeze({
+    id: input.id,
+    object: 'chat.completion.chunk',
+    created: input.nowUnixSeconds,
+    model: input.model,
+    choices: roleChoices,
+  })
+  events.push(createSseDataLine(JSON.stringify(roleChunk)))
+
+  let totalContentLength = 0
+  for (const frame of input.frames) {
+    if (frame.type === 'done') {
+      break
+    }
+
+    totalContentLength += frame.delta.length
+    if (totalContentLength > MAX_OPENAI_ASSISTANT_CONTENT_LENGTH) {
+      throw new Error('upstream_unavailable')
+    }
+
+    const deltaChoices: OpenAiChatCompletionChunk['choices'] = Object.freeze([
+      Object.freeze<OpenAiChatCompletionChunkChoice>({
+        index: 0,
+        delta: Object.freeze({ content: frame.delta }),
+        finish_reason: null,
+      }),
+    ])
+
+    const deltaChunk: OpenAiChatCompletionChunk = Object.freeze({
+      id: input.id,
+      object: 'chat.completion.chunk',
+      created: input.nowUnixSeconds,
+      model: input.model,
+      choices: deltaChoices,
+    })
+    events.push(createSseDataLine(JSON.stringify(deltaChunk)))
+  }
+
+  const doneChoices: OpenAiChatCompletionChunk['choices'] = Object.freeze([
+    Object.freeze<OpenAiChatCompletionChunkChoice>({
+      index: 0,
+      delta: Object.freeze({}),
+      finish_reason: 'stop',
+    }),
+  ])
+
+  const doneChunk: OpenAiChatCompletionChunk = Object.freeze({
+    id: input.id,
+    object: 'chat.completion.chunk',
+    created: input.nowUnixSeconds,
+    model: input.model,
+    choices: doneChoices,
+  })
+  events.push(createSseDataLine(JSON.stringify(doneChunk)))
+  events.push(createSseDataLine('[DONE]'))
+
+  return Object.freeze(events)
 }
 
 export function createOpenAiChatCompletionResponse(input: CreateOpenAiChatCompletionResponseInput): OpenAiChatCompletionResponse {

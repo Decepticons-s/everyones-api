@@ -7,7 +7,11 @@ import { createDatabasePool, withDatabaseClient, type DatabaseClient } from '@/m
 import { createGatewayBuyerKeyDbAuthService } from '@/modules/gateway/gateway-buyer-key-db-auth-service'
 import { createGatewayChatCompletionsService, type GatewayChatCompletionsServiceResult } from '@/modules/gateway/gateway-chat-completions-service'
 import { normalizeGatewayChatCompletionsRequest } from '@/modules/gateway/gateway-chat-completions-request-contract'
-import { createOpenAiChatCompletionResponse } from '@/modules/gateway/gateway-openai-chat-completion-formatter'
+import {
+  createOpenAiChatCompletionResponse,
+  createOpenAiChatCompletionSseEvents,
+  MAX_OPENAI_ASSISTANT_CONTENT_LENGTH,
+} from '@/modules/gateway/gateway-openai-chat-completion-formatter'
 import { createSupplierGatewayLifecycleService } from '@/modules/suppliers/supplier-gateway-lifecycle-service'
 import { createSupplierRepository } from '@/modules/suppliers/supplier-repository'
 import { resolveDefaultSupplierRoute } from '@/modules/suppliers/default-supplier-route-resolver'
@@ -143,6 +147,8 @@ async function collectGatewayFrames(result: GatewayChatCompletionsServiceResult)
   }
 
   const frames: GatewayResponseFrame[] = []
+  let totalContentLength = 0
+
   for await (const frame of result.stream) {
     if (frames.length >= MAX_GATEWAY_FRAME_COUNT) {
       return null
@@ -155,6 +161,13 @@ async function collectGatewayFrames(result: GatewayChatCompletionsServiceResult)
     const safeFrame = toGatewayResponseFrame(frame)
     if (safeFrame === null) {
       return null
+    }
+
+    if (safeFrame.type === 'delta') {
+      totalContentLength += safeFrame.delta.length
+      if (totalContentLength > MAX_OPENAI_ASSISTANT_CONTENT_LENGTH) {
+        return null
+      }
     }
 
     frames.push(safeFrame)
@@ -313,26 +326,48 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           }),
         )
 
-        if (normalizedRequest.value.stream) {
-          return NextResponse.json(
-            Object.freeze({
-              success: true,
-              data: gatewayResult.data,
-              error: null,
-            }),
-            { status: 200 },
-          )
-        }
-
         if (gatewayResult.data === null || !Array.isArray(gatewayResult.data.frames)) {
           return createFailureResponse(503, 'upstream_unavailable')
         }
 
+        const responseId = `chatcmpl_${crypto.randomUUID()}`
+        const responseCreated = Math.floor(Date.now() / 1000)
+
+        if (normalizedRequest.value.stream) {
+          const sseEvents = createOpenAiChatCompletionSseEvents(
+            Object.freeze({
+              id: responseId,
+              model: authResult.model,
+              nowUnixSeconds: responseCreated,
+              frames: gatewayResult.data.frames,
+            }),
+          )
+
+          const encoder = new TextEncoder()
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              for (const event of sseEvents) {
+                controller.enqueue(encoder.encode(event))
+              }
+
+              controller.close()
+            },
+          })
+
+          return new NextResponse(stream, {
+            status: 200,
+            headers: Object.freeze({
+              'content-type': 'text/event-stream; charset=utf-8',
+              'cache-control': 'no-cache, no-transform',
+            }),
+          })
+        }
+
         const openAiResponse = createOpenAiChatCompletionResponse(
           Object.freeze({
-            id: `chatcmpl_${crypto.randomUUID()}`,
+            id: responseId,
             model: authResult.model,
-            nowUnixSeconds: Math.floor(Date.now() / 1000),
+            nowUnixSeconds: responseCreated,
             frames: gatewayResult.data.frames,
           }),
         )

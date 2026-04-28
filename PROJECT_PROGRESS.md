@@ -6686,8 +6686,44 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
 
+### 207. OpenAI chat SSE wire contract
+
+本轮 scope：
+
+- 文件：`app/api/v1/chat/completions/route.ts`
+- 文件：`src/modules/gateway/gateway-openai-chat-completion-formatter.ts`
+- 文件：`tests/unit/gateway-openai-chat-completion-formatter.test.ts`
+- 文件：`tests/integration/api-v1-chat-completions-route.test.ts`
+- 目标：为 mocked-connector MVP E2E 的 buyer-visible contract 增加 `stream: true` OpenAI-compatible SSE response；继续暂不做真实 incremental upstream/network streaming、`/v1/models`、buyer key CRUD、ledger/payment/finalizer、真实 sidecar/account/credentials、quota accounting 或 marketplace scoring。
+
+完成回报：
+
+- `stream: true` success path 现在返回 `text/event-stream; charset=utf-8`，以 OpenAI `chat.completion.chunk` SSE events 输出 role chunk、content delta chunks、final stop chunk 和 `data: [DONE]`。
+- SSE 使用同一个 stable `chatcmpl_*` id 和 created timestamp；non-stream JSON path 继续保持既有 OpenAI `chat.completion` contract。
+- 新增 `createOpenAiChatCompletionSseEvents(...)`、`OpenAiChatCompletionChunk` 类型和共享 `MAX_OPENAI_ASSISTANT_CONTENT_LENGTH` 上限。
+- Default gateway frame collection 现在在收集阶段也按共享 128 KiB assistant content cap fail closed，避免只靠 formatter 后置限制。
+- SSE response 使用 `ReadableStream<Uint8Array>` 逐 event enqueue，避免 `join('')` 额外整串 materialization；本 slice 仍是 buffered frames → SSE output，不声称真实上游增量 streaming。
+- Route integration test 结构化解析 SSE `data:` events，复用 formatter chunk 类型并通过 runtime guard narrowing 断言 role/content/done/[DONE] 顺序；新增 default collector overflow sanitized 503 coverage。
+
+验证：
+
+- RED：TDD 子代理先新增 SSE formatter / route tests，targeted tests 因 formatter export 缺失和 stream route 仍返回 internal envelope 失败。
+- Targeted tests：`npm test -- tests/unit/gateway-openai-chat-completion-formatter.test.ts tests/integration/api-v1-chat-completions-route.test.ts tests/integration/api-v1-chat-completions-route-persistence.test.ts` 通过，3 files / 32 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+- `npm test` 通过，64 files / 864 tests。
+
+Review/debug 结论：
+
+- 初轮 security review 发现 collector 只按 frame count 限制、SSE `join('')` 二次 materialization 等 HIGH/MEDIUM；已通过 collect 阶段共享 content cap、ReadableStream 输出和 default collector overflow regression 修复。
+- 初轮 TypeScript review 发现 SSE chunk contract runtime-only、integration test substring-only；已通过 exported typed chunk tuple、无 cast typed choices、结构化 SSE parsing 和 source type reuse 修复。
+- 初轮 TypeScript 复审又发现 test-only `as SseChunk` 和 duplicated chunk type HIGH/MEDIUM；已改为导入 `OpenAiChatCompletionChunk` 并用 runtime guard control-flow narrowing，无 unsafe return cast。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM；仅保留 SSE proxy hardening headers LOW note 和环境无法执行 npm audit/security plugin 的 process note。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+
 ## 当前下一步
 
-用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public route 已可在 mocked connector/default supplier routing 下返回 OpenAI-compatible non-stream JSON；下一步最短 buyer-visible gap 是 `stream: true` 的 OpenAI-compatible SSE wire contract，真实 sidecar/account/credentials PoC 仍放在 mocked-connector MVP E2E buyer contract 打通后推进。
+用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public route 已可在 mocked connector/default supplier routing 下返回 OpenAI-compatible non-stream JSON 与 `stream: true` SSE；下一步最短 buyer-visible gap 可转向 `/v1/models` OpenAI-compatible model listing 或 buyer key/bootstrap E2E ergonomics，真实 sidecar/account/credentials PoC 仍放在 mocked-connector MVP E2E buyer contract 打通后推进。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。

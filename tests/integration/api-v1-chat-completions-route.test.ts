@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
+import type { OpenAiChatCompletionChunk } from '@/modules/gateway/gateway-openai-chat-completion-formatter'
 
 const mocks = vi.hoisted(() => {
   const poolEnd = vi.fn(async () => undefined)
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => {
     createBuyerApiKeyRepository: vi.fn(),
     createGatewayBuyerKeyDbAuthService: vi.fn(),
     createSupplierRepository: vi.fn(),
+    createMockSupplierConnector: vi.fn(),
     poolEnd,
   }
 })
@@ -36,6 +38,10 @@ vi.mock('@/modules/suppliers/supplier-repository', () => ({
   createSupplierRepository: mocks.createSupplierRepository,
 }))
 
+vi.mock('@/modules/connector/mock-supplier-connector', () => ({
+  createMockSupplierConnector: mocks.createMockSupplierConnector,
+}))
+
 import {
   POST,
   resetV1ChatCompletionsRouteStateForTests,
@@ -44,6 +50,49 @@ import {
 } from '../../app/api/v1/chat/completions/route'
 
 type InjectedGatewayHandler = Parameters<typeof setV1ChatCompletionsGatewayHandlerForTests>[0]
+type SseChunk = OpenAiChatCompletionChunk
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isSseChunk(value: unknown): value is SseChunk {
+  if (!isPlainObject(value) || value.object !== 'chat.completion.chunk') {
+    return false
+  }
+
+  if (typeof value.id !== 'string' || typeof value.created !== 'number' || typeof value.model !== 'string') {
+    return false
+  }
+
+  if (!Array.isArray(value.choices) || value.choices.length !== 1) {
+    return false
+  }
+
+  const choice = value.choices[0]
+  if (!isPlainObject(choice) || choice.index !== 0) {
+    return false
+  }
+
+  if (choice.finish_reason !== null && choice.finish_reason !== 'stop') {
+    return false
+  }
+
+  if (!isPlainObject(choice.delta)) {
+    return false
+  }
+
+  const deltaKeys = Object.keys(choice.delta)
+  if (deltaKeys.length === 0) {
+    return true
+  }
+
+  if (deltaKeys.length !== 1) {
+    return false
+  }
+
+  return choice.delta.role === 'assistant' || typeof choice.delta.content === 'string'
+}
 
 describe('api v1 chat completions route', () => {
   beforeEach(() => {
@@ -53,6 +102,7 @@ describe('api v1 chat completions route', () => {
     mocks.createBuyerApiKeyRepository.mockReset()
     mocks.createGatewayBuyerKeyDbAuthService.mockReset()
     mocks.createSupplierRepository.mockReset()
+    mocks.createMockSupplierConnector.mockReset()
     mocks.poolEnd.mockClear()
 
     resetV1ChatCompletionsRouteStateForTests()
@@ -92,6 +142,18 @@ describe('api v1 chat completions route', () => {
         failRouteAttempt: vi.fn(async () => undefined),
         abortRouteAttempt: vi.fn(async () => undefined),
         appendUsageEvent: vi.fn(async () => undefined),
+      }),
+    )
+    mocks.createMockSupplierConnector.mockReturnValue(
+      Object.freeze({
+        executeStreamingRequest: async function* () {
+          yield Object.freeze({
+            type: 'first_token' as const,
+            occurredAt: '2026-04-25T00:00:00.000Z',
+            upstreamRequestId: 'mock-upstream-request',
+          })
+          yield Object.freeze({ type: 'completed' as const, occurredAt: '2026-04-25T00:00:00.010Z' })
+        },
       }),
     )
     mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
@@ -351,6 +413,88 @@ describe('api v1 chat completions route', () => {
     expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
   })
 
+  test('returns OpenAI-compatible SSE for stream=true and not internal envelope', async () => {
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+      Object.freeze({
+        authenticate: vi.fn(async () =>
+          Object.freeze({
+            ok: true,
+            model: 'gpt-4.1',
+            buyerApiKeyId: 'buyer-key-id',
+            buyerUserId: 'buyer-user-id',
+          }),
+        ),
+      }),
+    )
+
+    setV1ChatCompletionsSupplierRouteResolverForTests(async () =>
+      Object.freeze({
+        supplierUserId: 'supplier-user-id',
+        supplierAccountId: 'supplier-account-id',
+      }),
+    )
+
+    setV1ChatCompletionsGatewayHandlerForTests(async () =>
+      Object.freeze({
+        success: true,
+        data: Object.freeze({
+          frames: Object.freeze([
+            Object.freeze({ type: 'delta', delta: 'hello' }),
+            Object.freeze({ type: 'delta', delta: 'world' }),
+            Object.freeze({ type: 'done' }),
+          ]),
+        }),
+      }),
+    )
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer eak_valid',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ model: 'gpt-4.1', stream: true, messages: [{ role: 'user', content: 'hi' }] }),
+    })
+
+    const response = await POST(request)
+    const bodyText = await response.text()
+
+    const dataLines = bodyText
+      .split('\n\n')
+      .filter((event) => event.length > 0)
+      .map((event) => event.split('\n').find((line) => line.startsWith('data: ')))
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toContain('text/event-stream')
+    expect(response.headers.get('cache-control')).toContain('no-cache')
+    expect(dataLines.at(-1)).toBe('data: [DONE]')
+
+    const chunks = dataLines.slice(0, -1).map((line) => {
+      expect(line).toBeDefined()
+      const parsedChunk: unknown = JSON.parse(line?.slice('data: '.length) ?? '')
+
+      if (!isSseChunk(parsedChunk)) {
+        throw new Error('expected_sse_chunk')
+      }
+
+      return parsedChunk
+    })
+
+    expect(chunks.map((chunk) => chunk.choices[0].delta)).toEqual(
+      Object.freeze([
+        Object.freeze({ role: 'assistant' }),
+        Object.freeze({ content: 'hello' }),
+        Object.freeze({ content: 'world' }),
+        Object.freeze({}),
+      ]),
+    )
+    expect(chunks.map((chunk) => chunk.choices[0].finish_reason)).toEqual([null, null, null, 'stop'])
+    expect(bodyText).not.toContain('"success":true')
+    expect(bodyText).not.toContain('"error":null')
+    expect(JSON.stringify(bodyText)).not.toContain('eak_valid')
+    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+  })
+
   test('invokes injected gateway handler once with expected inputs and returns success', async () => {
     mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
       Object.freeze({
@@ -375,12 +519,14 @@ describe('api v1 chat completions route', () => {
     const injectedGatewayHandler = vi.fn<InjectedGatewayHandler>(async () => {
       return Object.freeze({
         success: true,
-        data: null,
+        data: Object.freeze({
+          frames: Object.freeze([Object.freeze({ type: 'done' })]),
+        }),
       })
     })
     setV1ChatCompletionsGatewayHandlerForTests(injectedGatewayHandler)
 
-    const rawBody = Object.freeze({ model: 'gpt-4.1', stream: true, messages: [{ role: 'user', content: 'hi' }] })
+    const rawBody = Object.freeze({ model: 'gpt-4.1', stream: false, messages: [{ role: 'user', content: 'hi' }] })
 
     const request = new NextRequest('http://localhost/api/v1/chat/completions', {
       method: 'POST',
@@ -395,7 +541,7 @@ describe('api v1 chat completions route', () => {
     const body = await response.json()
 
     expect(response.status).toBe(200)
-    expect(body.success).toBe(true)
+    expect(body.object).toBe('chat.completion')
     expect(injectedGatewayHandler).toHaveBeenCalledTimes(1)
     expect(injectedGatewayHandler).toHaveBeenCalledWith(
       Object.freeze({
@@ -495,6 +641,105 @@ describe('api v1 chat completions route', () => {
 
     expect(response.status).toBe(503)
     expect(body).toEqual({ success: false, data: null, error: 'upstream_unavailable' })
+    expect(JSON.stringify(body)).not.toContain('eak_valid')
+    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+  })
+
+  test('returns sanitized 503 when default gateway collector content exceeds max bound', async () => {
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+      Object.freeze({
+        authenticate: vi.fn(async () =>
+          Object.freeze({
+            ok: true,
+            model: 'gpt-5.5',
+            buyerApiKeyId: 'buyer-key-id',
+            buyerUserId: 'buyer-user-id',
+          }),
+        ),
+      }),
+    )
+
+    const repository = Object.freeze({
+      findSupplierAccountById: vi.fn(async () =>
+        Object.freeze({
+          id: 'supplier-account-id',
+          supplierUserId: 'supplier-user-id',
+          provider: 'openai',
+          connectorType: 'cliproxy_sidecar',
+          connectorAccountRef: 'connector-account-ref',
+        }),
+      ),
+      createGatewayRequest: vi.fn(async () => undefined),
+      completeGatewayRequest: vi.fn(async () => undefined),
+      failGatewayRequest: vi.fn(async () => undefined),
+      abortGatewayRequest: vi.fn(async () => undefined),
+      createRouteAttempt: vi.fn(async () => undefined),
+      completeRouteAttempt: vi.fn(async () => undefined),
+      failRouteAttempt: vi.fn(async () => undefined),
+      abortRouteAttempt: vi.fn(async () => undefined),
+      appendUsageEvent: vi.fn(async () => undefined),
+    })
+    mocks.createSupplierRepository.mockReturnValue(repository)
+    mocks.createMockSupplierConnector.mockReturnValue(
+      Object.freeze({
+        executeStreamingRequest: async function* () {
+          yield Object.freeze({
+            type: 'first_token' as const,
+            occurredAt: '2026-04-25T00:00:00.000Z',
+            upstreamRequestId: 'mock-upstream-request',
+          })
+          yield Object.freeze({
+            type: 'chunk' as const,
+            occurredAt: '2026-04-25T00:00:00.001Z',
+            delta: 'a'.repeat(32_000),
+          })
+          yield Object.freeze({
+            type: 'chunk' as const,
+            occurredAt: '2026-04-25T00:00:00.002Z',
+            delta: 'b'.repeat(32_000),
+          })
+          yield Object.freeze({
+            type: 'chunk' as const,
+            occurredAt: '2026-04-25T00:00:00.003Z',
+            delta: 'c'.repeat(32_000),
+          })
+          yield Object.freeze({
+            type: 'chunk' as const,
+            occurredAt: '2026-04-25T00:00:00.004Z',
+            delta: 'd'.repeat(32_000),
+          })
+          yield Object.freeze({
+            type: 'chunk' as const,
+            occurredAt: '2026-04-25T00:00:00.005Z',
+            delta: 'e'.repeat(32_000),
+          })
+          yield Object.freeze({ type: 'completed' as const, occurredAt: '2026-04-25T00:00:00.010Z' })
+        },
+      }),
+    )
+
+    setV1ChatCompletionsSupplierRouteResolverForTests(async () =>
+      Object.freeze({
+        supplierUserId: 'supplier-user-id',
+        supplierAccountId: 'supplier-account-id',
+      }),
+    )
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer eak_valid',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ model: 'gpt-5.5', stream: false, messages: [{ role: 'user', content: 'hi' }] }),
+    })
+
+    const response = await POST(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(503)
+    expect(body).toEqual({ success: false, data: null, error: 'upstream_unavailable' })
+    expect(repository.completeGatewayRequest).not.toHaveBeenCalled()
     expect(JSON.stringify(body)).not.toContain('eak_valid')
     expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
   })
