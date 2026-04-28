@@ -6185,6 +6185,38 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW note 建议 consumer 边界可选增加 gatewayRequestId format validation，非阻塞，因为 repository seam 已负责 read input validation 且本 slice 不直接构造 SQL。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW notes 建议用结构化 key assertion 替代 stringification leak check、可导出 dependency type 提升 API clarity，非阻塞。
 
+### 192. Supplier gateway telemetry consumer id validation
+
+本轮 scope：
+
+- 文件：`src/modules/suppliers/supplier-gateway-telemetry-consumer.ts`
+- 文件：`tests/unit/supplier-gateway-telemetry-consumer.test.ts`
+- 目标：为 Phase 3 internal telemetry consumer 增加 gatewayRequestId boundary validation，确保 malformed / blank / whitespace-padded id 在调用 repository read seams 前 fail fast；不新增 schema migration、不修改 SQL/query、不新增 public/admin route、不触碰 auth 权限边界、retry/finalized/payment/ledger、真实凭证、真实 sidecar 或部署配置。
+
+完成回报：
+
+- 在 consumer boundary 新增 `PROJECT_UUID_LIKE_GATEWAY_REQUEST_ID_PATTERN`，沿用项目 UUID-like contract（8-4-4-4-12 hex groups，不强制 RFC version/variant）。
+- 新增 deterministic safe error `supplier_gateway_telemetry_consumer_invalid_gateway_request_id`。
+- `listTimelineByGatewayRequestId(...)` 在调用 `listRouteAttemptsByGatewayRequestId(...)` 和 `listUsageEventsByGatewayRequestId(...)` 前执行 validation。
+- 新增 unit tests 覆盖 malformed id、blank/whitespace-only id、leading/trailing whitespace-padded UUID-like id 均拒绝且不调用任何 repository seam。
+- 保持 project UUID-like accept path、deterministic timeline ordering、immutability 与 truncation marker 行为不变。
+
+验证：
+
+- RED：TDD 子代理新增 padded UUID-like input test 后，`npm test -- tests/unit/supplier-gateway-telemetry-consumer.test.ts` 失败，证明原实现 trim 后会错误接受 padded id。
+- Targeted tests：`npm test -- tests/unit/supplier-gateway-telemetry-consumer.test.ts` 通过，1 file / 6 tests。
+- Regression targeted tests：`npm test -- tests/integration/supplier-repository-telemetry-read-input-validation.test.ts` 通过，1 file / 4 tests。
+- `npm test` 通过，59 files / 801 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 code-architect 规划为 no-schema/internal-only telemetry consumer boundary hardening；tdd-guide 子代理完成 RED→GREEN，主窗口发现 padded id gap 后退回同代理补充 RED→GREEN 修正。
+- 初轮 TypeScript review 标记 regex contract ambiguity 为 MEDIUM；已通过 `PROJECT_UUID_LIKE_GATEWAY_REQUEST_ID_PATTERN` 命名和 accept-path test title 明确 project UUID-like contract，final TypeScript review 确认 MEDIUM resolved 且无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM；确认 invalid input 在 repository seams 前 fail fast，且 deterministic error 不泄露敏感信息。
+
 ## 当前下一步
 
 继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 connector streaming integration 的后续内部验收、request_attempt/usage_event query seam 的后续最小消费者验收，或 focused test split / helper extraction（仅限不改变行为且不分散验收节奏）。

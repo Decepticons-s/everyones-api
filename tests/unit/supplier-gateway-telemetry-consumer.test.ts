@@ -33,7 +33,58 @@ function createUsageEvent(overrides: Partial<SupplierUsageEventTelemetryRecord>)
 }
 
 describe('supplier gateway telemetry consumer', () => {
-  test('calls both repository seams once and returns deterministic immutable safe timeline', async () => {
+  test('throws deterministic error and does not call seams when gatewayRequestId is malformed', async () => {
+    const listRouteAttemptsByGatewayRequestId = vi.fn(async () => Object.freeze([]))
+    const listUsageEventsByGatewayRequestId = vi.fn(async () => Object.freeze([]))
+    const consumer = createSupplierGatewayTelemetryConsumer({
+      listRouteAttemptsByGatewayRequestId,
+      listUsageEventsByGatewayRequestId,
+    })
+
+    await expect(consumer.listTimelineByGatewayRequestId('not-a-uuid')).rejects.toThrow(
+      'supplier_gateway_telemetry_consumer_invalid_gateway_request_id',
+    )
+
+    expect(listRouteAttemptsByGatewayRequestId).not.toHaveBeenCalled()
+    expect(listUsageEventsByGatewayRequestId).not.toHaveBeenCalled()
+  })
+
+  test('throws deterministic error and does not call seams when gatewayRequestId is blank or whitespace', async () => {
+    const listRouteAttemptsByGatewayRequestId = vi.fn(async () => Object.freeze([]))
+    const listUsageEventsByGatewayRequestId = vi.fn(async () => Object.freeze([]))
+    const consumer = createSupplierGatewayTelemetryConsumer({
+      listRouteAttemptsByGatewayRequestId,
+      listUsageEventsByGatewayRequestId,
+    })
+
+    await expect(consumer.listTimelineByGatewayRequestId('')).rejects.toThrow(
+      'supplier_gateway_telemetry_consumer_invalid_gateway_request_id',
+    )
+    await expect(consumer.listTimelineByGatewayRequestId('   \t\n  ')).rejects.toThrow(
+      'supplier_gateway_telemetry_consumer_invalid_gateway_request_id',
+    )
+
+    expect(listRouteAttemptsByGatewayRequestId).not.toHaveBeenCalled()
+    expect(listUsageEventsByGatewayRequestId).not.toHaveBeenCalled()
+  })
+
+  test('throws deterministic error and does not call seams when gatewayRequestId has leading or trailing whitespace', async () => {
+    const listRouteAttemptsByGatewayRequestId = vi.fn(async () => Object.freeze([]))
+    const listUsageEventsByGatewayRequestId = vi.fn(async () => Object.freeze([]))
+    const consumer = createSupplierGatewayTelemetryConsumer({
+      listRouteAttemptsByGatewayRequestId,
+      listUsageEventsByGatewayRequestId,
+    })
+
+    await expect(consumer.listTimelineByGatewayRequestId(' 20000000-0000-0000-0000-000000000002 ')).rejects.toThrow(
+      'supplier_gateway_telemetry_consumer_invalid_gateway_request_id',
+    )
+
+    expect(listRouteAttemptsByGatewayRequestId).not.toHaveBeenCalled()
+    expect(listUsageEventsByGatewayRequestId).not.toHaveBeenCalled()
+  })
+
+  test('accepts project UUID-like gatewayRequestId and calls both repository seams once', async () => {
     const gatewayRequestId = '20000000-0000-0000-0000-000000000002'
     const listRouteAttemptsByGatewayRequestId = vi.fn(async () =>
       Object.freeze([

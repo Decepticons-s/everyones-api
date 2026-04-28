@@ -6,6 +6,8 @@ import type {
 } from '@/modules/suppliers/supplier-repository'
 
 const MAX_TIMELINE_RECORDS = 5
+const PROJECT_UUID_LIKE_GATEWAY_REQUEST_ID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
+const INVALID_GATEWAY_REQUEST_ID_ERROR = 'supplier_gateway_telemetry_consumer_invalid_gateway_request_id'
 
 type SupplierGatewayTelemetryConsumerDependencies = Readonly<{
   listRouteAttemptsByGatewayRequestId: (gatewayRequestId: string) => Promise<readonly SupplierRouteAttemptTelemetryRecord[]>
@@ -48,6 +50,8 @@ export function createSupplierGatewayTelemetryConsumer(
 ): SupplierGatewayTelemetryConsumer {
   return Object.freeze({
     listTimelineByGatewayRequestId: async (gatewayRequestId: string) => {
+      validateGatewayRequestId(gatewayRequestId)
+
       const [routeAttempts, usageEvents] = await Promise.all([
         dependencies.listRouteAttemptsByGatewayRequestId(gatewayRequestId),
         dependencies.listUsageEventsByGatewayRequestId(gatewayRequestId),
@@ -115,4 +119,10 @@ function compareTimelineEntries(a: RouteAttemptTimelineEntry | UsageEventTimelin
 
 function getSortTimestamp(entry: RouteAttemptTimelineEntry | UsageEventTimelineEntry): string {
   return entry.kind === 'route_attempt' ? entry.routedAt : entry.occurredAt
+}
+
+function validateGatewayRequestId(gatewayRequestId: string): void {
+  if (!PROJECT_UUID_LIKE_GATEWAY_REQUEST_ID_PATTERN.test(gatewayRequestId)) {
+    throw new Error(INVALID_GATEWAY_REQUEST_ID_ERROR)
+  }
 }
