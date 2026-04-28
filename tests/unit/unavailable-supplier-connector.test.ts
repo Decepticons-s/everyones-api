@@ -3,6 +3,57 @@ import { describe, expect, test } from 'vitest'
 import { createUnavailableSupplierConnector } from '@/modules/connector/unavailable-supplier-connector'
 
 describe('createUnavailableSupplierConnector parity and safety', () => {
+  test('returns equal but distinct fresh frozen unavailable results per method call', async () => {
+    // Arrange
+    const connector = createUnavailableSupplierConnector()
+
+    // Act
+    const startedA = await connector.startConnection({ supplierUserId: 'u-a', provider: 'openai' })
+    const startedB = await connector.startConnection({ supplierUserId: 'u-b', provider: 'openai' })
+    const completedA = await connector.completeConnection({
+      supplierUserId: 'u-c',
+      provider: 'openai',
+      connectorSessionRef: 's-c',
+    })
+    const refreshedA = await connector.refreshHealth({
+      supplierAccountId: 'a-d',
+      connectorAccountRef: 'c-d',
+      provider: 'openai',
+    })
+
+    // Assert
+    const expectedUnavailable = {
+      status: 'unavailable',
+      reason: 'supplier_connector_not_configured',
+    }
+
+    expect(startedA).toEqual(expectedUnavailable)
+    expect(startedB).toEqual(expectedUnavailable)
+    expect(completedA).toEqual(expectedUnavailable)
+    expect(refreshedA).toEqual(expectedUnavailable)
+
+    expect(startedA).not.toBe(startedB)
+    expect(startedA).not.toBe(completedA)
+    expect(startedA).not.toBe(refreshedA)
+    expect(completedA).not.toBe(refreshedA)
+
+    expect(Object.isFrozen(startedA)).toBe(true)
+    expect(Object.isFrozen(startedB)).toBe(true)
+    expect(Object.isFrozen(completedA)).toBe(true)
+    expect(Object.isFrozen(refreshedA)).toBe(true)
+
+    expect(Object.keys(startedA).sort()).toEqual(['reason', 'status'])
+    expect(Object.keys(completedA).sort()).toEqual(['reason', 'status'])
+    expect(Object.keys(refreshedA).sort()).toEqual(['reason', 'status'])
+
+    expect(JSON.stringify(startedA)).not.toContain('u-a')
+    expect(JSON.stringify(startedB)).not.toContain('u-b')
+    expect(JSON.stringify(completedA)).not.toContain('u-c')
+    expect(JSON.stringify(completedA)).not.toContain('s-c')
+    expect(JSON.stringify(refreshedA)).not.toContain('a-d')
+    expect(JSON.stringify(refreshedA)).not.toContain('c-d')
+  })
+
   test('returns frozen safe unavailable shapes and does not leak request internals for account operations', async () => {
     // Arrange
     const connector = createUnavailableSupplierConnector()

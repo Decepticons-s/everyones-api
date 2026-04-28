@@ -46,7 +46,7 @@ describe('supplier connector boundary', () => {
     expect(streamEvents).toEqual([])
   })
 
-  test('returns an immutable unavailable result with stable reference across repeated calls', async () => {
+  test('returns immutable unavailable results with equal shape and fresh references across repeated calls', async () => {
     const connector: SupplierConnector = createUnavailableSupplierConnector()
 
     const startResult = await connector.startConnection({ supplierUserId: 'supplier-1', provider: 'openai' })
@@ -62,14 +62,23 @@ describe('supplier connector boundary', () => {
       provider: 'openai',
     })
 
-    expect(startResult).toBe(secondStartResult)
-    expect(startResult).toBe(completeResult)
-    expect(startResult).toBe(healthResult)
+    expect(startResult).not.toBe(secondStartResult)
+    expect(startResult).not.toBe(completeResult)
+    expect(startResult).not.toBe(healthResult)
     expect(startResult).toEqual({
       status: 'unavailable',
       reason: 'supplier_connector_not_configured',
     })
+    expect(secondStartResult).toEqual(startResult)
+    expect(completeResult).toEqual(startResult)
+    expect(healthResult).toEqual(startResult)
     expect(Object.isFrozen(startResult)).toBe(true)
+    expect(Object.isFrozen(secondStartResult)).toBe(true)
+    expect(Object.isFrozen(completeResult)).toBe(true)
+    expect(Object.isFrozen(healthResult)).toBe(true)
+    expect(Object.keys(startResult).sort()).toEqual(['reason', 'status'])
+    expect(Object.keys(completeResult).sort()).toEqual(['reason', 'status'])
+    expect(Object.keys(healthResult).sort()).toEqual(['reason', 'status'])
   })
 
   test('prevents mutation side effects on unavailable result shape', async () => {
@@ -87,11 +96,16 @@ describe('supplier connector boundary', () => {
       connectorSessionRef: 'session-1',
     })
 
-    expect(resultAfterMutationAttempt).toBe(unavailableResult)
+    expect(resultAfterMutationAttempt).not.toBe(unavailableResult)
+    expect(resultAfterMutationAttempt).toEqual(unavailableResult)
     expect(resultAfterMutationAttempt).toEqual({
       status: 'unavailable',
       reason: 'supplier_connector_not_configured',
     })
+    expect(Object.isFrozen(unavailableResult)).toBe(true)
+    expect(Object.isFrozen(resultAfterMutationAttempt)).toBe(true)
+    expect(Object.keys(unavailableResult).sort()).toEqual(['reason', 'status'])
+    expect(Object.keys(resultAfterMutationAttempt).sort()).toEqual(['reason', 'status'])
   })
 
   test('rejects connector results that try to carry marketplace financial truth', () => {

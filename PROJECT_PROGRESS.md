@@ -4315,16 +4315,46 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 133. Unavailable connector fresh snapshot consistency
+
+本轮 scope：
+
+- 文件：`src/modules/connector/unavailable-supplier-connector.ts`
+- 文件：`tests/unit/unavailable-supplier-connector.test.ts`
+- 文件：`tests/unit/connector-boundary.test.ts`
+- 目标：让 unavailable supplier connector 的 account operations 返回 equal but distinct fresh frozen unavailable result snapshots，避免 shared-reference coupling。
+
+完成回报：
+
+- 用 `createUnavailableResult()` 替代 shared singleton unavailable result。
+- `startConnection(...)`、`completeConnection(...)`、`refreshHealth(...)` 每次调用都返回新的 frozen `{ status: 'unavailable', reason: 'supplier_connector_not_configured' }`。
+- 新增 unavailable connector test 覆盖 repeated/mixed method calls 的 equal shape、fresh references、frozen shape、无 request leakage。
+- 更新旧 connector-boundary tests：从 stable reference contract 改为 fresh snapshot contract，同时保留 frozen/equal/safe keyset/mutation attempt assertions。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/config.test.ts tests/unit/supplier-service.test.ts tests/unit/unavailable-supplier-connector.test.ts tests/unit/connector-boundary.test.ts` 通过，4 files / 113 tests。
+- `npm test` 通过，47 files / 537 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：new fresh snapshot test 初始因 singleton reference 失败；全量测试也暴露旧 connector-boundary stable reference assertions，需要同步更新 contract。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续提交本轮剩余 scoped supplier connector/account operations slice：unavailable connector fresh snapshot consistency。
+选择下一个 supplier/account operations slice。
 
 建议优先级：
 
-1. 先按本轮已验证 diff 记录并提交剩余 unavailable connector 小切片。
-2. 提交完成后再选择下一个最小 supplier connector / supplier account operations 小切片；如可安全并行，优先 parallel dev fan-out。
-3. 优先 security/consistency、adapter parity/test coverage、API contract/docs alignment；如果涉及 public/admin endpoint 权限边界或 schema/data migration，需要先暂停确认。
-4. 暂不建议直接做 streaming runtime；先补 supplier account 运维闭环和安全触发入口。
+1. 继续按 manager-only 流程选择下一个最小 supplier connector / supplier account operations 小切片；如可安全并行，优先 parallel dev fan-out。
+2. 优先 security/consistency、adapter parity/test coverage、API contract/docs alignment；如果涉及 public/admin endpoint 权限边界或 schema/data migration，需要先暂停确认。
+3. 暂不建议直接做 streaming runtime；先补 supplier account 运维闭环和安全触发入口。
 
 Deferred risks：
 
