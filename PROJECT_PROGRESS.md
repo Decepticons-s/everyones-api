@@ -6000,6 +6000,36 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM；确认未引入真实 secrets、credential usage、外部调用、public/admin exposure、schema risk 或敏感输出泄漏。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；确认 test-only change type-safe、deterministic，并符合 immutable patterns。
 
+### 186. Supplier streaming upstream request id type guard
+
+本轮 scope：
+
+- 文件：`src/modules/suppliers/supplier-streaming-service.ts`
+- 文件：`tests/unit/supplier-streaming-service.test.ts`
+- 目标：为 Phase 2 supplier connector stream event capture contract 增加最小 internal-only hardening，确保 connector 在 `first_token.upstreamRequestId` 返回非 string hostile value 时，streaming service fail-open redacts 为 `[redacted]`，而不是把整条 stream 转成 generic connector failure；不新增 schema migration、不修改 public/admin route、不定义 HTTP/OpenAI response contract、不触碰 payment/ledger、真实凭证、真实 sidecar 或部署配置。
+
+完成回报：
+
+- 新增 unit test 覆盖 non-string `upstreamRequestId` 的 `first_token` event，断言 stream 正常返回单个 sanitized `first_token`，且 `upstreamRequestId` 为 `[redacted]`。
+- TDD RED 已观察到：新增测试初始失败，当前 runtime 对 non-string `upstreamRequestId` fail-closed 为 `supplier_connector_operation_failed`。
+- 将 `sanitizeUpstreamRequestId` 入参从 `string` 收窄前置改为 `unknown`，非 string 直接返回 `[redacted]`；既有 string trim、长度和 allowlist pattern 校验保持不变。
+- Scope 限定在 connector stream event sanitizer 与单元测试，不改变 lifecycle persistence、gateway response mapping、schema/type union、retry/routing 或外部 API contract。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/supplier-streaming-service.test.ts -t "upstreamRequestId"` 通过，1 file / 2 tests matched。
+- `npm test` 通过，57 files / 786 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 tdd-guide 子代理识别为 connector streaming first_token sanitizer 缺口并完成 RED→GREEN；主窗口统一验收。
+- Scope 保持 internal-only/minimal production hardening，未修改 route/app/api、HTTP status、OpenAI response shape、DB schema/migration、payment/ledger、credential storage、real sidecar/account 或 deployment config。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM；确认测试覆盖 stream path 中的 fail-open redaction 行为。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM；确认非 string hostile upstream id 不会传播到返回事件，也不扩大 credential/public/admin/schema/payment/sidecar 风险。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；确认 `unknown` 入参加 runtime narrowing 更符合边界防御，测试中的 `as unknown as string` 用于模拟 hostile connector data 可接受。
+
 ## 当前下一步
 
 继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 gateway lifecycle 的 internal request/response skeleton 后续 hardening、buyer key/auth path 的更多 internal-only failure hardening、connector streaming integration 的后续内部验收，或 request_attempt/usage_event payload/read seam 的后续最小骨架。

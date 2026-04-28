@@ -275,7 +275,11 @@ function sanitizeFailureCode(failureCode: unknown): string {
   return trimmedFailureCode
 }
 
-function sanitizeUpstreamRequestId(upstreamRequestId: string): string {
+function sanitizeUpstreamRequestId(upstreamRequestId: unknown): string {
+  if (typeof upstreamRequestId !== 'string') {
+    return REDACTED_VALUE
+  }
+
   const trimmedRequestId = upstreamRequestId.trim()
 
   if (

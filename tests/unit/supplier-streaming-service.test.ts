@@ -428,6 +428,42 @@ describe('supplier streaming service', () => {
     ])
   })
 
+  test('sanitizes non-string upstreamRequestId on first token events without failing stream', async () => {
+    const executeStreamingRequest = vi.fn(async function* () {
+      const firstTokenBase = {
+        type: 'first_token',
+        occurredAt: '2026-04-27T00:00:00.000Z',
+        upstreamRequestId: 12345 as unknown as string,
+      } satisfies Extract<ConnectorStreamEvent, { type: 'first_token' }>
+
+      yield createHostileStreamEvent(firstTokenBase, {
+        connectorAccountRef: 'private-connector-account-ref-stream-2',
+      })
+    })
+
+    const service = createSupplierStreamingService({
+      repository: createRepository(),
+      connector: createConnector({ executeStreamingRequest }),
+    })
+
+    const events = await collectEvents(
+      service.executeStreamingRequest({
+        supplierUserId: 'supplier-user-1',
+        supplierAccountId: 'supplier-account-1',
+        model: 'gpt-5.5',
+        messages: [{ role: 'user', content: 'hello' }],
+      }),
+    )
+
+    expect(events).toEqual([
+      {
+        type: 'first_token',
+        occurredAt: '2026-04-27T00:00:00.000Z',
+        upstreamRequestId: '[redacted]',
+      },
+    ])
+  })
+
   test('fails closed with generic connector error when usage_received usage is missing', async () => {
     const executeStreamingRequest = vi.fn(async function* () {
       const usageBase = {
