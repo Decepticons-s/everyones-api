@@ -4286,13 +4286,42 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 132. Completion safe account view adversarial projection coverage
+
+本轮 scope：
+
+- 文件：`tests/unit/supplier-service.test.ts`
+- 目标：锁定 `completeConnection(...)` 对 repository finalize 输出的 safe account projection，即使 repository 返回带 connector/private 字段的 adversarial account-like object，也不能泄漏到 `SupplierAccountView`。
+
+完成回报：
+
+- 新增 test 覆盖 `completeConnection(...)` finalize output 携带 `connectorAccountRef`、`encryptedCredentialRef`、`credentialRef`、`connectorSessionRef`、raw token text、`kms://` bait 时，返回 account 仍是 frozen safe view。
+- 断言返回 keyset 只包含 safe `SupplierAccountView` 字段，serialized JSON 不包含 private field names 或 private values。
+- TypeScript review 初次发现 unsafe `as SupplierAccountRecord` cast；已改为 `satisfies SupplierAccountRecord` base fixture，再 immutable spread extra adversarial fields，保留 required-field structural checks。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/config.test.ts tests/unit/supplier-service.test.ts tests/unit/unavailable-supplier-connector.test.ts tests/unit/connector-boundary.test.ts` 通过，4 files / 113 tests。
+- `npm test` 通过，47 files / 537 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 未观察到：现有 `toSupplierAccountView(...)` 已正确投影；本 slice 为 regression coverage。
+- 初次 TypeScript review 发现 HIGH unsafe cast，已由 subagent 修复。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续提交本轮剩余 scoped supplier connector/account operations slices：completion safe account view adversarial projection coverage、unavailable connector fresh snapshot consistency。
+继续提交本轮剩余 scoped supplier connector/account operations slice：unavailable connector fresh snapshot consistency。
 
 建议优先级：
 
-1. 先按本轮已验证 diff 串行记录并提交剩余两个小切片。
+1. 先按本轮已验证 diff 记录并提交剩余 unavailable connector 小切片。
 2. 提交完成后再选择下一个最小 supplier connector / supplier account operations 小切片；如可安全并行，优先 parallel dev fan-out。
 3. 优先 security/consistency、adapter parity/test coverage、API contract/docs alignment；如果涉及 public/admin endpoint 权限边界或 schema/data migration，需要先暂停确认。
 4. 暂不建议直接做 streaming runtime；先补 supplier account 运维闭环和安全触发入口。

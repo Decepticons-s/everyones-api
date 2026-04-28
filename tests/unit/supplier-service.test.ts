@@ -750,6 +750,84 @@ describe('supplier service', () => {
     expect(first.account).not.toBe(second.account)
   })
 
+  test('completeConnection projects adversarial finalized account into safe frozen SupplierAccountView', async () => {
+    const privateConnectorAccountRef = 'adversarial-sidecar-account-ref-complete-88'
+    const privateEncryptedCredentialRef = "kms://adversarial-credential-ref-complete-88-🔥-';DROP TABLE creds;"
+    const privateCredentialRef = 'credentialRef=raw-credential-ref-complete-88'
+    const privateConnectorSessionRef = 'adversarial-connector-session-ref-complete-88'
+    const rawTokenText = 'raw_token_text=tok_live_complete_88'
+    const kmsBait = 'kms://bait/completeConnection-88'
+
+    const service = createSupplierService({
+      repository: createRepository({
+        finalizeConnection: async () => {
+          const finalizedAccountBase = {
+            ...baseSupplierAccount,
+            accountLabel: 'Adversarial finalize output',
+            connectorAccountRef: privateConnectorAccountRef,
+            encryptedCredentialRef: privateEncryptedCredentialRef,
+          } satisfies SupplierAccountRecord
+
+          return Object.freeze({
+            ...finalizedAccountBase,
+            credentialRef: privateCredentialRef,
+            connectorSessionRef: privateConnectorSessionRef,
+            rawTokenText,
+            kmsBait,
+          })
+        },
+      }),
+      connector: createConnector({
+        completeConnection: async () =>
+          Object.freeze({
+            status: 'connected' as const,
+            provider: 'openai' as const,
+            connectorType: 'cliproxy_sidecar' as const,
+            connectorAccountRef: privateConnectorAccountRef,
+            encryptedCredentialRef: privateEncryptedCredentialRef,
+            accountLabel: 'Adversarial finalize output',
+            connectedAt: '2026-04-25T00:00:00.000Z',
+          }),
+      }),
+    })
+
+    const result = await service.completeConnection({
+      supplierUserId: 'supplier-user-1',
+      provider: 'openai',
+      connectorSessionRef: 'connector-session-ref-1',
+    })
+
+    const serialized = JSON.stringify(result.account)
+    const safeAccountViewKeys = [
+      'id',
+      'supplierUserId',
+      'provider',
+      'accountLabel',
+      'connectorType',
+      'status',
+      'healthState',
+      'lastHealthCheckAt',
+      'lastTokenRefreshAt',
+      'cooldownUntil',
+      'failureCountRecent',
+      'latencyEwmaMs',
+      'createdAt',
+      'updatedAt',
+      'disabledAt',
+    ]
+
+    expect(Object.isFrozen(result.account)).toBe(true)
+    expect(result.account.accountLabel).toBe('Adversarial finalize output')
+    expect(Object.keys(result.account).sort()).toEqual([...safeAccountViewKeys].sort())
+    expect(serialized).not.toMatch(/connectorAccountRef|encryptedCredentialRef|credentialRef|connectorSessionRef|rawTokenText|kms:\/\//)
+    expect(serialized).not.toContain(privateConnectorAccountRef)
+    expect(serialized).not.toContain(privateEncryptedCredentialRef)
+    expect(serialized).not.toContain(privateCredentialRef)
+    expect(serialized).not.toContain(privateConnectorSessionRef)
+    expect(serialized).not.toContain(rawTokenText)
+    expect(serialized).not.toContain(kmsBait)
+  })
+
   test.each(['not-a-session-id', '', '   ', '40000000-0000-0000-0000-000000000001 '])(
     'does not query repository or call connector completion for malformed session id %s',
     async (connectorSessionId) => {
