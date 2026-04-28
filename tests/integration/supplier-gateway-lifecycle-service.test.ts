@@ -6,6 +6,7 @@ import type { ConnectorStreamEvent } from '@/modules/connector/supplier-connecto
 import { applyMigrations } from '@/modules/database/migration-runner'
 import { createGatewayChatCompletionsService } from '@/modules/gateway/gateway-chat-completions-service'
 import type { InternalGatewayStreamFrame } from '@/modules/gateway/gateway-stream-event-mapper'
+import { createBuyerApiKeyMaterial } from '@/modules/buyer-keys/buyer-api-key-primitives'
 import type { DatabaseClient } from '@/modules/database/postgres'
 import { createSupplierRepository } from '@/modules/suppliers/supplier-repository'
 import { createSupplierGatewayLifecycleService } from '@/modules/suppliers/supplier-gateway-lifecycle-service'
@@ -374,6 +375,137 @@ ORDER BY
 
     const usageEvents = await repository.listUsageEventsByGatewayRequestId(gatewayRequestId)
     expect(usageEvents.map((row) => row.eventType)).toEqual(['request_started', 'routed', 'first_token', 'usage_received', 'completed'])
+  })
+
+  test('uses default internal auth composer with real buyer key material and persists completed lifecycle', async () => {
+    const database = await createMigratedDatabase()
+    await seedSupplierAccount(database)
+
+    const material = await createBuyerApiKeyMaterial()
+    const connector = createMockSupplierConnector({
+      streamEvents: Object.freeze([
+        Object.freeze({ type: 'first_token' as const, occurredAt: '2026-04-27T00:00:05.000Z', upstreamRequestId: 'upstream-425' }),
+        Object.freeze({ type: 'chunk' as const, occurredAt: '2026-04-27T00:00:05.001Z', delta: 'auth' }),
+        Object.freeze({ type: 'chunk' as const, occurredAt: '2026-04-27T00:00:05.002Z', delta: ' ok' }),
+        Object.freeze({
+          type: 'usage_received' as const,
+          occurredAt: '2026-04-27T00:00:05.003Z',
+          usage: Object.freeze({ inputTokens: 4, outputTokens: 5, billableUnits: 9 }),
+        }),
+        Object.freeze({ type: 'completed' as const, occurredAt: '2026-04-27T00:00:05.004Z' }),
+      ]),
+    })
+
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const streamingService = createSupplierStreamingService({ repository, connector })
+    const lifecycleService = createSupplierGatewayLifecycleService({ repository, streamingService })
+    const gatewayService = createGatewayChatCompletionsService({ lifecycleService })
+
+    const gatewayResult = await gatewayService.handleInternalAuthenticatedRequest({
+      rawBody: {
+        model: 'gpt-5.5',
+        stream: true,
+        messages: [{ role: 'user', content: 'default auth path' }],
+      },
+      supplierUserId: '10000000-0000-0000-0000-000000000401',
+      supplierAccountId: '20000000-0000-0000-0000-000000000401',
+      presentedKey: material.plaintextKey,
+      storedHash: material.hash,
+      buyerApiKeyStatus: 'active',
+    })
+
+    expect(gatewayResult.ok).toBe(true)
+    if (!gatewayResult.ok) {
+      throw new Error('expected valid internal authenticated gateway result via default auth composer')
+    }
+
+    const frames = await collectGatewayFrames(gatewayResult.stream)
+    expect(frames).toEqual([
+      { type: 'delta', delta: 'auth' },
+      { type: 'delta', delta: ' ok' },
+      { type: 'done' },
+    ])
+
+    const gatewayRows = await database.query<{ id: string; status: string }>('SELECT id, status FROM gateway_requests ORDER BY created_at, id')
+    expect(gatewayRows.rows).toHaveLength(1)
+    expect(gatewayRows.rows[0]?.status).toBe('completed')
+
+    const gatewayRequestId = gatewayRows.rows[0]?.id
+    expect(gatewayRequestId).toBeTruthy()
+    if (!gatewayRequestId) {
+      throw new Error('expected gateway request id')
+    }
+
+    const routeAttempts = await repository.listRouteAttemptsByGatewayRequestId(gatewayRequestId)
+    expect(routeAttempts.map((row) => row.status)).toEqual(['completed'])
+
+    const usageEvents = await repository.listUsageEventsByGatewayRequestId(gatewayRequestId)
+    expect(usageEvents.map((row) => row.eventType)).toEqual(['request_started', 'routed', 'first_token', 'usage_received', 'completed'])
+
+    const serializedFrames = JSON.stringify(frames)
+    expect(serializedFrames).not.toContain(material.plaintextKey)
+    expect(serializedFrames).not.toContain(material.hash)
+    expect(serializedFrames).not.toContain('upstream-425')
+    expect(serializedFrames).not.toContain('upstreamRequestId')
+
+    const serializedRouteAttempts = JSON.stringify(routeAttempts)
+    expect(serializedRouteAttempts).not.toContain(material.plaintextKey)
+    expect(serializedRouteAttempts).not.toContain(material.hash)
+    expect(serializedRouteAttempts).not.toContain('upstream-425')
+
+    const serializedUsageEvents = JSON.stringify(usageEvents)
+    expect(serializedUsageEvents).not.toContain(material.plaintextKey)
+    expect(serializedUsageEvents).not.toContain(material.hash)
+    expect(serializedUsageEvents).not.toContain('upstream-425')
+  })
+
+  test('rejects default internal auth when presented key is invalid and skips connector execution', async () => {
+    const database = await createMigratedDatabase()
+    await seedSupplierAccount(database)
+
+    const material = await createBuyerApiKeyMaterial()
+    const baseConnector = createMockSupplierConnector({
+      streamEvents: Object.freeze([
+        Object.freeze({ type: 'first_token' as const, occurredAt: '2026-04-27T00:00:06.000Z', upstreamRequestId: 'upstream-426' }),
+        Object.freeze({ type: 'completed' as const, occurredAt: '2026-04-27T00:00:06.001Z' }),
+      ]),
+    })
+    const executeStreamingRequestSpy = vi.fn((request) => baseConnector.executeStreamingRequest(request))
+
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const streamingService = createSupplierStreamingService({
+      repository,
+      connector: {
+        executeStreamingRequest: executeStreamingRequestSpy,
+      },
+    })
+    const lifecycleService = createSupplierGatewayLifecycleService({ repository, streamingService })
+    const gatewayService = createGatewayChatCompletionsService({ lifecycleService })
+
+    const rejectedResult = await gatewayService.handleInternalAuthenticatedRequest({
+      rawBody: {
+        model: 'gpt-5.5',
+        stream: true,
+        messages: [{ role: 'user', content: 'default auth rejection path' }],
+      },
+      supplierUserId: '10000000-0000-0000-0000-000000000401',
+      supplierAccountId: '20000000-0000-0000-0000-000000000401',
+      presentedKey: `${material.plaintextKey}_wrong`,
+      storedHash: material.hash,
+      buyerApiKeyStatus: 'active',
+    })
+
+    expect(rejectedResult).toEqual({ ok: false, errorCode: 'gateway_internal_auth_rejected' })
+    expect(executeStreamingRequestSpy).not.toHaveBeenCalled()
+
+    const gatewayCount = await database.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM gateway_requests')
+    expect(gatewayCount.rows[0]?.count).toBe('0')
+
+    const routeCount = await database.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM route_attempts')
+    expect(routeCount.rows[0]?.count).toBe('0')
+
+    const usageCount = await database.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM usage_events')
+    expect(usageCount.rows[0]?.count).toBe('0')
   })
 
   test('internal consumer read seams return filtered telemetry for authenticated gateway request id (stubbed auth boundary)', async () => {

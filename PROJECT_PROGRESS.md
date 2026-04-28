@@ -1,6 +1,6 @@
 # 项目进度
 
-最后更新：2026-04-27
+最后更新：2026-04-28
 
 ## 协作模式
 
@@ -6374,9 +6374,39 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW observability note：post-terminal iterator failures 被有意吞掉但当前不额外记录。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；同样仅 LOW observability note，非阻塞。
 
+### 198. Internal authenticated gateway default auth verifier acceptance
+
+本轮 scope：
+
+- 文件：`tests/integration/supplier-gateway-lifecycle-service.test.ts`
+- 目标：为 Phase 3 internal gateway skeleton 增加 default internal auth composer/verifier acceptance coverage，证明真实生成的 buyer API key material 可通过 `composeGatewayInternalAuth` → `verifyGatewayBuyerApiKey` → `verifyBuyerApiKey` 串联到 mocked connector streaming 与 lifecycle persistence；不新增 schema migration、不修改 public/admin route、不触碰 buyer key CRUD/public permission boundary、retry/retried/finalized/payment/ledger、真实凭证、真实 sidecar 或部署配置。
+
+完成回报：
+
+- 新增 integration test 使用 `createBuyerApiKeyMaterial()` 生成内存态 plaintext/hash，并创建不注入 `authenticateInternalRequest` stub 的 gateway service，覆盖默认 auth composer/verifier 路径。
+- Valid key path 断言 internal authenticated gateway 返回 safe `delta`/`done` frames，`gateway_requests` 与 `route_attempts` 持久化为 `completed`，`usage_events` 为 `request_started`、`routed`、`first_token`、`usage_received`、`completed`。
+- Valid key path 额外断言 frames、route attempt read seam、usage event read seam 不泄露 plaintext key、stored hash 或 upstream request id。
+- Invalid key path 断言返回 generic `gateway_internal_auth_rejected`，connector streaming 不执行，且不创建 `gateway_requests`、`route_attempts`、`usage_events` lifecycle rows。
+- 本 slice 为 test-only acceptance coverage；新增测试后未观察到 RED，说明 production 行为已具备，保留该覆盖以关闭 stubbed-auth 与真实 verifier 之间的验收缺口。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/supplier-gateway-lifecycle-service.test.ts` 通过，1 file / 20 tests。
+- `npm test` 通过，59 files / 810 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 code-architect / planner agents 规划为 no-schema/internal-only mocked connector acceptance；避免 public `/v1`、buyer key persistence/CRUD、schema migration、retry/finalized/payment/ledger、真实 sidecar/account/credentials 边界。
+- Development 由 tdd-guide 子代理完成；初始 review notes 中可落地项已修复：增强 persisted read seam 非泄露断言，并把 invalid-key connector spy 改为 forwarding wrapper，避免方法绑定脆弱性。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW notes 指向既有日志脱敏覆盖缺口和 synthetic secret-like test bait false-positive 风险，非本 slice 阻塞。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+
 ## 当前下一步
 
-继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 connector streaming integration 的后续内部验收、request_attempt/usage_event query seam 的后续最小消费者验收，或 focused test split / helper extraction（仅限不改变行为且不分散验收节奏）。
+继续沿 PRP Phase 3 验收链路推进；当前已覆盖 internal authenticated gateway + default verifier + mocked connector lifecycle acceptance。下一步若继续自动化，只能选择不改变语义的 test-only/internal-only seam coverage；更有价值的下一阶段需要用户先决定 public `/v1/chat/completions` / `/v1/models` 边界、buyer API key persistence/CRUD、schema migration、retry/finalized/payment/ledger 或真实 sidecar/account PoC 中开放哪一条。
 
 Deferred risks：
 
