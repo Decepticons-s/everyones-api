@@ -43,7 +43,7 @@ VALUES (
   'openai',
   'mock',
   'mock-session-401',
-  'http://localhost:3010/mock/cliproxy/connect/openai',
+  'https://localhost:3010/mock/cliproxy/connect/openai',
   'pending',
   '2099-01-01T00:00:00.000Z'
 )
@@ -332,6 +332,136 @@ ORDER BY
 
     const usageEvents = await repository.listUsageEventsByGatewayRequestId(gatewayRequestId)
     expect(usageEvents.map((row) => row.eventType)).toEqual(['request_started', 'routed', 'first_token', 'usage_received', 'completed'])
+  })
+
+  test('internal consumer read seams return filtered telemetry for authenticated gateway request id (stubbed auth boundary)', async () => {
+    const database = await createMigratedDatabase()
+    await seedSupplierAccount(database)
+
+    const connector = createMockSupplierConnector({
+      streamEvents: Object.freeze([
+        Object.freeze({ type: 'first_token' as const, occurredAt: '2026-04-27T00:00:10.000Z', upstreamRequestId: 'upstream-430' }),
+        Object.freeze({ type: 'chunk' as const, occurredAt: '2026-04-27T00:00:10.001Z', delta: 'internal' }),
+        Object.freeze({ type: 'chunk' as const, occurredAt: '2026-04-27T00:00:10.002Z', delta: ' telemetry' }),
+        Object.freeze({
+          type: 'usage_received' as const,
+          occurredAt: '2026-04-27T00:00:10.003Z',
+          usage: Object.freeze({ inputTokens: 7, outputTokens: 8, billableUnits: 15 }),
+        }),
+        Object.freeze({ type: 'completed' as const, occurredAt: '2026-04-27T00:00:10.004Z' }),
+      ]),
+    })
+
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const streamingService = createSupplierStreamingService({ repository, connector })
+    const lifecycleService = createSupplierGatewayLifecycleService({ repository, streamingService })
+    const authenticateInternalRequest = vi.fn(async () => Object.freeze({ ok: true as const, model: 'gpt-5.5' as const }))
+    const gatewayService = createGatewayChatCompletionsService({ lifecycleService, authenticateInternalRequest })
+
+    const baitPresentedKey = 'eak_test_presented_key_read_bait'
+    const baitStoredHash = 'stored_hash_read_bait'
+
+    const gatewayResult = await gatewayService.handleInternalAuthenticatedRequest({
+      rawBody: {
+        model: ' gpt-5.5 ',
+        stream: true,
+        messages: [{ role: 'user', content: ' hello internal telemetry consumer ' }],
+      },
+      supplierUserId: '10000000-0000-0000-0000-000000000401',
+      supplierAccountId: '20000000-0000-0000-0000-000000000401',
+      presentedKey: baitPresentedKey,
+      storedHash: baitStoredHash,
+      buyerApiKeyStatus: 'active',
+    })
+
+    expect(gatewayResult.ok).toBe(true)
+    expect(authenticateInternalRequest).toHaveBeenCalledTimes(1)
+    if (!gatewayResult.ok) {
+      throw new Error('expected valid internal authenticated gateway result')
+    }
+
+    const frames: InternalGatewayStreamFrame[] = []
+    for await (const frame of gatewayResult.stream) {
+      frames.push(frame)
+    }
+    expect(frames.map((frame) => frame.type)).toEqual(['delta', 'delta', 'done'])
+
+    const gatewayRows = await database.query<{ id: string; status: string }>('SELECT id, status FROM gateway_requests ORDER BY created_at, id')
+    expect(gatewayRows.rows).toHaveLength(1)
+
+    const gatewayRequestId = gatewayRows.rows[0]?.id
+    expect(gatewayRequestId).toBeTruthy()
+    expect(gatewayRows.rows[0]?.status).toBe('completed')
+    if (!gatewayRequestId) {
+      throw new Error('expected gateway request id')
+    }
+
+    const unrelatedGatewayRequestId = '30000000-0000-0000-0000-000000000431'
+    const unrelatedRouteAttemptId = '31000000-0000-0000-0000-000000000431'
+    await repository.createGatewayRequest({
+      id: unrelatedGatewayRequestId,
+      supplierUserId: '10000000-0000-0000-0000-000000000401',
+      supplierAccountId: '20000000-0000-0000-0000-000000000401',
+      provider: 'openai',
+      model: 'gpt-5.5',
+      startedAt: '2026-04-27T00:00:11.000Z',
+    })
+    await repository.createRouteAttempt({
+      id: unrelatedRouteAttemptId,
+      gatewayRequestId: unrelatedGatewayRequestId,
+      connectorType: 'mock',
+      routedAt: '2026-04-27T00:00:11.001Z',
+    })
+    await repository.completeRouteAttempt(unrelatedRouteAttemptId, '2026-04-27T00:00:11.002Z')
+    await repository.appendUsageEvent({
+      id: '32000000-0000-0000-0000-000000000431',
+      gatewayRequestId: unrelatedGatewayRequestId,
+      routeAttemptId: unrelatedRouteAttemptId,
+      eventType: 'request_started',
+      occurredAt: '2026-04-27T00:00:11.003Z',
+      payload: Object.freeze({ presentedKey: baitPresentedKey, storedHash: baitStoredHash }),
+    })
+
+    const routeAttempts = await repository.listRouteAttemptsByGatewayRequestId(gatewayRequestId)
+    const usageEvents = await repository.listUsageEventsByGatewayRequestId(gatewayRequestId)
+
+    expect(routeAttempts).toHaveLength(1)
+    expect(routeAttempts.every((row) => row.gatewayRequestId === gatewayRequestId)).toBe(true)
+    expect(routeAttempts.map((row) => row.status)).toEqual(['completed'])
+
+    expect(usageEvents).toHaveLength(5)
+    expect(usageEvents.every((row) => row.gatewayRequestId === gatewayRequestId)).toBe(true)
+    const targetEventTypes = usageEvents.map((row) => row.eventType)
+    expect(targetEventTypes).toEqual(['request_started', 'routed', 'first_token', 'usage_received', 'completed'])
+    expect(targetEventTypes.filter((eventType) => eventType === 'completed')).toHaveLength(1)
+    expect(targetEventTypes[targetEventTypes.length - 1]).toBe('completed')
+    expect(targetEventTypes).not.toContain('upstream_failed')
+    expect(targetEventTypes).not.toContain('client_aborted')
+
+    const rawUsageRows = await database.query<{ event_type: string; payload: unknown }>(`
+SELECT event_type, payload
+FROM usage_events
+WHERE gateway_request_id = $1
+ORDER BY created_at, id
+`, [gatewayRequestId])
+    expect(rawUsageRows.rows).toHaveLength(5)
+
+    const serializedRawUsageRows = JSON.stringify(rawUsageRows.rows)
+    expect(serializedRawUsageRows).not.toContain('presentedKey')
+    expect(serializedRawUsageRows).not.toContain('storedHash')
+    expect(serializedRawUsageRows).not.toContain(baitPresentedKey)
+    expect(serializedRawUsageRows).not.toContain(baitStoredHash)
+    expect(serializedRawUsageRows).toContain('upstreamRequestId')
+    expect(serializedRawUsageRows).toContain('upstream-430')
+    expect(serializedRawUsageRows).not.toContain('hello internal telemetry consumer')
+    expect(serializedRawUsageRows).not.toContain('10000000-0000-0000-0000-000000000401')
+    expect(serializedRawUsageRows).not.toContain('20000000-0000-0000-0000-000000000401')
+
+    const serializedTelemetry = JSON.stringify(Object.freeze({ routeAttempts, usageEvents }))
+    expect(serializedTelemetry).not.toContain('presentedKey')
+    expect(serializedTelemetry).not.toContain('storedHash')
+    expect(serializedTelemetry).not.toContain(baitPresentedKey)
+    expect(serializedTelemetry).not.toContain(baitStoredHash)
   })
 
   test('returns internal auth rejected and persists no lifecycle rows when authenticated path auth rejects', async () => {
@@ -716,11 +846,13 @@ ORDER BY
     })
 
     const stderrMessages: string[] = []
-    const originalStderrWrite = process.stderr.write.bind(process.stderr)
-    process.stderr.write = ((chunk: string | Uint8Array): boolean => {
-      stderrMessages.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'))
+    const stderrWriteSpy = vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array): boolean => {
+      const message = typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8')
+      if (message.includes('supplier_gateway_client_aborted_persistence_failed')) {
+        stderrMessages.push(message)
+      }
       return true
-    }) as typeof process.stderr.write
+    })
 
     const lifecycleService = createSupplierGatewayLifecycleService({ repository: repositoryWithAbortFailure, streamingService })
 
@@ -741,7 +873,7 @@ ORDER BY
       } catch (error: unknown) {
         return Object.freeze({ seen: 0, error: toError(error) })
       } finally {
-        process.stderr.write = originalStderrWrite
+        stderrWriteSpy.mockRestore()
       }
     })()
 

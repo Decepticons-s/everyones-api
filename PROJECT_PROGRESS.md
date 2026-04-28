@@ -5811,9 +5811,42 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 180. Internal telemetry read seam consumer acceptance
+
+本轮 scope：
+
+- 文件：`tests/integration/supplier-gateway-lifecycle-service.test.ts`
+- 目标：为 Phase 3 buyer gateway skeleton 增加 test-only internal telemetry consumer 验收，证明 internal authenticated gateway streaming request 产生的 `gateway_request_id` 可被内部消费者通过 `listRouteAttemptsByGatewayRequestId(...)` 与 `listUsageEventsByGatewayRequestId(...)` 安全读取，并验证过滤、terminal consistency 与敏感字段不泄露；不新增 public `/v1` route、不定义 HTTP/OpenAI response contract、不触碰 schema migration、payment/ledger、真实凭证、真实 sidecar 或部署配置。
+
+完成回报：
+
+- 新增 internal telemetry read seam acceptance test，使用 mocked connector、real `createSupplierRepository(...)`、real `createSupplierGatewayLifecycleService(...)`、internal gateway service 与 stubbed auth boundary。
+- 测试先执行 internal authenticated streaming request 并消费 safe frames，再从 `gateway_requests` 获取目标 `gateway_request_id`，随后插入 unrelated gateway/route/usage bait rows 验证 read seams 只返回目标 request telemetry。
+- 测试断言 route attempt 仅包含目标 `gateway_request_id` 且状态为 `completed`，usage events 顺序为 `request_started`、`routed`、`first_token`、`usage_received`、`completed`。
+- 测试断言 terminal consistency：仅一个 `completed` terminal event、terminal event 位于最后，且不与 `upstream_failed` 或 `client_aborted` 共存。
+- 测试断言 raw target `usage_events` payload 与 repository projection 均不包含 `presentedKey`、`storedHash`、bait key/hash、raw prompt content 或 supplier account/user IDs，同时保留非密的 operational upstream request metadata。
+- 顺手收敛同一测试文件内既有 test fixture：将 seeded connector authorization URL 从 HTTP fixture 改为 HTTPS fixture，并用 filtered `vi.spyOn(process.stderr, 'write')` + `finally` restore 替换直接覆写 `process.stderr.write`，降低 test-only stderr capture 风险。
+
+验证：
+
+- 本 slice 为 test-hardening GREEN-on-current-runtime：新增 telemetry read seam acceptance test 在当前 runtime 首次 targeted run 即通过，未修改 production code。
+- Targeted tests：`npm test -- tests/integration/supplier-gateway-lifecycle-service.test.ts` 通过，1 file / 14 tests。
+- `npm test` 通过，57 files / 782 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 planner/code-architect 分析后选择 route_attempt / usage_event query seam 的内部消费者验收，TDD/development subagents 完成 test-only 实现与 MEDIUM review finding 修复，主窗口统一验收。
+- Scope 保持 internal-only/test-only，未修改 production code、route/app/api、HTTP status、OpenAI response shape、DB schema/migration、payment/ledger、credential storage、real sidecar/account 或 deployment config。
+- Initial review 发现 MEDIUM false-confidence 风险：auth seam stub 可能被误读为真实 verifier 覆盖、敏感字段检查偏窄、terminal consistency 断言不够强；已通过重命名 stubbed auth boundary、增加 auth seam delegation、raw DB payload 检查、prompt/key/hash/ID leakage 检查、single terminal/last terminal/no conflicting terminal assertions 修复。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW note：新增 acceptance test 较大，可未来按行为拆分。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW note：stderr spy 仍是 process-scope test seam，但已过滤并在 finally restore。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 route_attempt / usage_event query seam 的内部消费者验收、connector streaming integration 的后续内部验收，或 gateway lifecycle 的 internal request/response skeleton 后续 hardening。
+继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 connector streaming integration 的后续内部验收、gateway lifecycle 的 internal request/response skeleton 后续 hardening，或 buyer key/auth path 的更多 internal-only failure hardening。
 
 Deferred risks：
 
