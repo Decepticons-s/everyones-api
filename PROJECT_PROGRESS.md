@@ -5648,9 +5648,41 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM；仅保留 LOW note：`emitDiagnostic` 若自身抛错，后续可考虑 nested guard，避免诊断 sink 影响 auth fallback。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 175. Internal gateway telemetry read seam hardening
+
+本轮 scope：
+
+- 文件：`tests/integration/supplier-repository-gateway-telemetry-read-seam.test.ts`
+- 目标：为 Phase 3 route_attempt / usage_event 内部 read seam 增加 test-only 验收覆盖，验证 repository telemetry 查询只返回指定 gateway request 的安全、冻结、确定性记录；不修改 production code、不新增 public route/HTTP contract、不触碰 schema migration、payment/ledger、真实凭证、真实 sidecar 或部署配置。
+
+完成回报：
+
+- 新增 PGlite integration test 覆盖 unknown gateway request id 返回 frozen empty arrays。
+- 覆盖 interleaved gateway A/B route attempts，断言只返回 gateway A records、按当前 seam 顺序返回 expected ids/statuses、array 与每条 record 均 frozen。
+- 覆盖 interleaved gateway A/B usage events，断言只返回 gateway A records、按当前 seam 顺序返回 expected ids/event types、array 与每条 record 均 frozen。
+- 新增 all-record private/raw field guard，逐条断言 telemetry records 不暴露 `payload`、`rawPayload`、`raw_payload`、`raw`、connector account/session refs 或 encrypted credential refs 的 camelCase/snake_case 变体。
+- 测试 fixture 显式关闭每个 PGlite database，避免 integration test handle leak；移除了不稳定的 created_at tie-case 假设，仅验证当前 repository seam 可稳定表达的行为。
+
+验证：
+
+- RED 已观察到：新增 test 文件在旧工作树下首次 targeted run 报 “No test files found”。
+- Targeted tests：`npm test -- tests/integration/supplier-repository-gateway-telemetry-read-seam.test.ts` 通过，1 file / 3 tests。
+- `npm test` 通过，57 files / 773 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagent 完成，主窗口统一验收；production repository/query/schema 未改动。
+- Initial TypeScript/code/database/security review 中关于 PGlite teardown、non-null assertion、all-record frozen/private-field assertions、raw/private field variants 的 HIGH/MEDIUM/MEDIUM findings 已由 subagents 修复并重新验证。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM；仅保留 LOW scope hygiene note：`.gitignore`、`package.json` 等本地改动需继续排除提交。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final database review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 internal OpenAI-compatible request/response test skeleton（不开放 route）、auth composer 的后续纯内部消费者 seam，或继续 route_attempt / usage_event query seam 的内部消费者验收。
+继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 internal OpenAI-compatible request/response test skeleton（不开放 route）、auth composer 的后续纯内部消费者 seam，或 mocked connector streaming integration 的后续内部验收。
 
 Deferred risks：
 
