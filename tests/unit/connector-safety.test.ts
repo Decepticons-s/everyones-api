@@ -305,6 +305,33 @@ describe('connector safety', () => {
     )
   })
 
+  test('redacts additional account-operation aliases in plain safe connector messages', () => {
+    const message =
+      'connectorSessionRef=session-private-1 completionReservationToken=reservation-private-1 trace=safe-trace status=401'
+
+    expect(scrubSafeConnectorMessage(message)).toBe(
+      'connectorSessionRef=[redacted] completionReservationToken=[redacted] trace=safe-trace status=401',
+    )
+  })
+
+  test('redacts additional account-operation aliases in encoded callback fragments', () => {
+    const message =
+      'redirect=https%3A%2F%2Fexample.test%2Fcb%3Fconnector_session_ref%3Dsession-private-1%26completion-reservation-token%3Dreservation-private-1%26trace%3Dsafe-trace'
+
+    expect(scrubSafeConnectorMessage(message)).toBe(
+      'redirect=https%3A%2F%2Fexample.test%2Fcb%3Fconnector_session_ref%3D[redacted]%26completion-reservation-token%3D[redacted]%26trace%3Dsafe-trace',
+    )
+  })
+
+  test('does not over-redact supersets of additional account-operation aliases', () => {
+    const message =
+      'connectorSessionRefCount=2 completionReservationTokenStatus=ok connector_session_ref_count=2 completion-reservation-token-status=ok trace=safe-trace'
+
+    expect(scrubSafeConnectorMessage(message)).toBe(
+      'connectorSessionRefCount=2 completionReservationTokenStatus=ok connector_session_ref_count=2 completion-reservation-token-status=ok trace=safe-trace',
+    )
+  })
+
   test('redacts double-encoded snake_case connector-private aliases', () => {
     const message =
       'redirect=https%253A%252F%252Fexample.test%252Fcb%253Fcredential_ref%253Dcredential-private-1%2526trace%253Dsafe-trace'

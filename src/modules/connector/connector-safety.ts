@@ -30,12 +30,18 @@ const safeMessageOnlySecretAliases = Object.freeze([
   'connectorAccountRef',
   'encryptedCredentialRef',
   'credentialRef',
+  'connectorSessionRef',
+  'completionReservationToken',
   'connector-account-ref',
   'encrypted-credential-ref',
   'credential-ref',
+  'connector-session-ref',
+  'completion-reservation-token',
   'connector_account_ref',
   'encrypted_credential_ref',
   'credential_ref',
+  'connector_session_ref',
+  'completion_reservation_token',
 ])
 
 const secretKeyPattern = new RegExp(`^(?:${buildAliasAlternation(connectorSecretAliases)})$`, 'i')

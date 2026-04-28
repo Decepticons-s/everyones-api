@@ -4554,8 +4554,47 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 141. Connector safeMessage account-operation alias redaction
+
+本轮 scope：
+
+- 文件：`src/modules/connector/connector-safety.ts`
+- 文件：`tests/unit/connector-safety.test.ts`
+- 目标：扩大 `scrubSafeConnectorMessage(...)` 对 supplier account-operation internals 的 redaction coverage，避免 `connectorSessionRef` 和 completion reservation token aliases 泄漏。
+
+完成回报：
+
+- `safeMessageOnlySecretAliases` 新增 camelCase / snake_case / hyphen-case aliases：`connectorSessionRef`、`connector_session_ref`、`connector-session-ref`、`completionReservationToken`、`completion_reservation_token`、`completion-reservation-token`。
+- 新增 tests 覆盖 plain safe message aliases、URL-encoded callback fragments，以及 superset alias names 不被过度 redacted。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/mock-supplier-connector.test.ts tests/integration/supplier-connector-contract.test.ts tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/connector-safety.test.ts` 通过，4 files / 174 tests。
+- `npm test` 通过，47 files / 562 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：新增 account-operation aliases 初始未全部 redacted。
+- Review LOW note：encoded decode depth 仍为有限防 DoS 设计，非本 slice 阻塞项。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续串行提交本轮剩余 safeMessage redaction slice。
+选择下一个 supplier/account operations slice。
+
+建议优先级：
+
+1. 继续按 manager-only 流程选择下一个最小 supplier connector / supplier account operations 小切片；如可安全并行，优先 parallel dev fan-out。
+2. 优先 security/consistency、adapter parity/test coverage、API contract/docs alignment；如果涉及 public/admin endpoint 权限边界或 schema/data migration，需要先暂停确认。
+3. 暂不建议直接做 streaming runtime；先补 supplier account 运维闭环和安全触发入口。
+
+Deferred risks：
+
+- Admin manual trigger rate limiter 当前为 in-memory per-process，不是 distributed limiter；多实例部署或严格全局限流需要 Redis/shared limiter 或 gateway-level control。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
