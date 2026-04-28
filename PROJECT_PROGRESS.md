@@ -6584,8 +6584,38 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
 - Final TypeScript review scoped code 通过，无 CRITICAL/HIGH/MEDIUM/LOW；其直接调用全局 `eslint` 的环境阻塞不适用，主窗口按项目命令 `npm run lint` 已通过。
 
+### 204. Lifecycle persistence E2E harness
+
+本轮 scope：
+
+- 文件：`tests/integration/api-v1-chat-completions-route-persistence.test.ts`
+- 目标：新增 public route 到真实 DB-backed lifecycle persistence 的 integration harness，证明 buyer key auth、supplier resolver seam、默认 mocked connector gateway handler、supplier lifecycle service 和 supplier repository 可以在 PGlite 迁移库中串通；本 slice 不引入真实 marketplace routing/supplier selection，不做真实 sidecar/account/credentials、ledger/payment/finalizer、buyer key CRUD 或 OpenAI/SSE wire contract。
+
+完成回报：
+
+- 新增 PGlite integration harness，执行真实 migrations，并通过真实 buyer API key repository 创建可验证 buyer key。
+- 测试仅 mock config 与 database pool/client 边界，让 public route 在测试中使用同一个 PGlite database；未注入 gateway handler，确保走默认 mocked connector/lifecycle path。
+- Seed active buyer、supplier connector session 与 active supplier account，并通过 test-only supplier resolver 指向该 supplier account。
+- 调用 `POST /api/v1/chat/completions` 后断言 response 为 sanitized success envelope，包含 `done` frame，且不泄露 buyer plaintext key、buyer key hash、supplier credential ref 或 upstream request id variants。
+- 直接查询 `gateway_requests` 并通过 supplier repository read seams 验证 route attempt completed，usage events 顺序为 `request_started`、`routed`、`first_token`、`completed`，且无 `upstream_failed` / `client_aborted`。
+- Harness 增加 response JSON runtime narrowing、集中 PGlite-to-`DatabaseClient` cast、可选 PGlite cleanup，并继续断言 route pool cleanup。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/api-v1-chat-completions-route-persistence.test.ts` 通过，1 file / 1 test。
+- `npm test` 通过，63 files / 850 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 初轮 code/security/typescript review 发现并已修复 response JSON 未 runtime narrow、重复 PGlite cast、upstream id leak assertion 过窄、PGlite 未显式 cleanup 等问题。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM；仅保留 test-only hardcoded secret 与 static SQL seeding 的 LOW/non-blocking note。
+
 ## 当前下一步
 
-用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。下一步按最短路径推进：lifecycle persistence E2E harness；真实 sidecar/account/credentials PoC 放在 mocked-connector MVP E2E 打通之后继续推进。
+用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 mocked-connector MVP E2E 已覆盖 public route 到 DB-backed lifecycle persistence；下一步选择最短的可测试验收 slice，优先补齐 MVP E2E 所需的 buyer-visible contract/acceptance gap，再推进真实 sidecar/account/credentials PoC。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
