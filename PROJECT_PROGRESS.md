@@ -6487,8 +6487,41 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 201. Buyer key DB auth binding
+
+本轮 scope：
+
+- 文件：`src/modules/gateway/gateway-buyer-key-db-auth-service.ts`
+- 文件：`tests/unit/gateway-buyer-key-db-auth-service.test.ts`
+- 目标：完成 buyer API key persistence foundation 之后的最小 auth binding，接收 presented plaintext buyer key 和 model，从 key 派生 display prefix，查 `buyer_api_keys` verification record，并复用既有 internal auth composer/verifier 完成 hash/status/model 校验；本 slice 不做 public `/v1/chat/completions` route、buyer key CRUD、ledger/payment、real sidecar/account/credentials。
+
+完成回报：
+
+- 新增 `createGatewayBuyerKeyDbAuthService(...)`，服务边界接收 `unknown` request，成功时返回 frozen `{ ok: true, model, buyerApiKeyId, buyerUserId }`。
+- 对 malformed top-level input、hostile getters、invalid `presentedKey`、invalid `model`、repository miss、hash mismatch、disallowed model、prefix derivation failure、repository throw、internal composer throw 全部 fail closed，返回统一 frozen `gateway_buyer_key_auth_rejected`。
+- `presentedKey` 先做 `eak_` prefix、最大长度和 allowlist 字符校验，再派生 display prefix；`model` 先做非空 trimmed、最大长度和 model name allowlist 校验。
+- DB lookup 仅通过 `buyerApiKeyRepository.findActiveForVerificationByPrefix(...)` 完成，不在 service 内拼 SQL。
+- Hash/status/model 验证委托 `composeGatewayInternalAuth(...)`，避免重复实现 buyer key verifier 逻辑。
+- Reporter 回调只接收固定 frozen diagnostic code object；caller-visible failure 不暴露 diagnostic、plaintext key、stored hash 或 raw error message。
+- Reporter throw 与 fallback reporter throw 都被隔离，不能打破 auth fail-closed 行为。
+- 新增 unit tests 覆盖 valid success、repository miss、malformed input、model boundary、hash mismatch、disallowed model、DB throw、reporter throw/fallback、composer throw、hostile getters、invalid key boundary、fallback reporter throw、prefix derivation throw。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/gateway-buyer-key-db-auth-service.test.ts` 通过，1 file / 14 tests。
+- `npm test` 通过，61 files / 832 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 初轮 code/security/typescript review 发现并已修复 fail-closed composer exception、reporter throw、raw Error 泄露、caller-visible diagnostic 泄露、prefix derivation exception、malformed request/hostile getter、boundary validation 与 presentedKey charset allowlist 等问题。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+
 ## 当前下一步
 
-用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。下一步按最短路径推进：buyer key auth binding（从 presented key 提取 prefix、查 `buyer_api_keys` verification record、复用 verifier/composer）→ public `/v1/chat/completions` route shell → mocked connector streaming route integration → lifecycle persistence E2E harness。真实 sidecar/account/credentials PoC 放在 mocked-connector MVP E2E 打通之后继续推进。
+用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。下一步按最短路径推进：public `/v1/chat/completions` route shell（绑定 DB-backed buyer key auth service，但先保持 mocked connector/in-process path）→ mocked connector streaming route integration → lifecycle persistence E2E harness。真实 sidecar/account/credentials PoC 放在 mocked-connector MVP E2E 打通之后继续推进。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
