@@ -4968,9 +4968,38 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 155. CLIProxy start authorizationUrl payload quality hardening
+
+本轮 scope：
+
+- 文件：`src/modules/connector/cliproxy-sidecar-connector.ts`
+- 文件：`tests/unit/cliproxy-sidecar-connector.test.ts`
+- 目标：sidecar start response 的 `authorizationUrl` 在返回 service 前执行 payload quality fail-closed checks，避免 abusive URL text 进入后续流程。
+
+完成回报：
+
+- `startResponseSchema.authorizationUrl` 新增 8192 长度上限和 control/format/line/paragraph separator 拒绝。
+- 新增 tests 覆盖 overlong URL、Unicode format control、line separator、paragraph separator 均 fail closed，错误保持 `cliproxy_sidecar_start_failed` 且不泄漏 raw URL 或 bearer token。
+- 新增 test 验证约 7k chars 的 allowlisted realistic OAuth URL 可通过，修复 review 中 4096 cap 可能过度阻断的问题。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/supplier-service.test.ts tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/connector-boundary.test.ts` 通过，3 files / 273 tests。
+- `npm test` 通过，47 files / 643 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：abusive `authorizationUrl` 初始未被 schema quality gate 拒绝；4096 cap 对 realistic long URL 初始过度阻断。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续提交本轮剩余 slices：CLIProxy authorizationUrl payload quality 与 connector boundary symbol-key fail-closed。
+继续提交本轮剩余 slice：connector boundary symbol-key fail-closed。
 
 Deferred risks：
 

@@ -2161,6 +2161,66 @@ describe('CLIProxy sidecar connector', () => {
     await expect(connector.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })).rejects.toThrow('cliproxy_sidecar_start_failed')
   })
 
+  test('allows realistically long allowlisted authorizationUrl payloads above 4096 bytes', async () => {
+    const longAuthorizationUrl = `https://connect.example.com/oauth/start?state=${'x'.repeat(6_900)}`
+    const connector = createCLIProxySidecarConnector({
+      config: sidecarConfig,
+      fetch: vi.fn(async () =>
+        createJsonResponse({
+          authorizationUrl: longAuthorizationUrl,
+          connectorSessionRef: 'sidecar-session-1',
+          expiresAt: '2099-01-01T00:15:00.000Z',
+        }),
+      ),
+    })
+
+    await expect(connector.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })).resolves.toMatchObject({
+      authorizationUrl: longAuthorizationUrl,
+    })
+  })
+
+  test.each([
+    ['overlong authorizationUrl', `https://connect.example.com/oauth/start?state=${'x'.repeat(10_000)}`],
+    ['authorizationUrl with unicode format control', 'https://connect.example.com/oauth/start?state=abc‮raw-secret'],
+    ['authorizationUrl with unicode line separator', 'https://connect.example.com/oauth/start?state=abc raw-secret'],
+    ['authorizationUrl with unicode paragraph separator', 'https://connect.example.com/oauth/start?state=abc raw-secret'],
+  ])('fails closed for abusive start authorization URL payload: %s', async (_name, authorizationUrl) => {
+    const fetchMock = vi.fn(async () =>
+      createJsonResponse({
+        authorizationUrl,
+        connectorSessionRef: 'sidecar-session-1',
+        expiresAt: '2099-01-01T00:15:00.000Z',
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({ ...sidecarConfig, bearerToken: 'sidecar-secret-token' }),
+      fetch: fetchMock,
+    })
+
+    const capturedError = await connector
+      .startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })
+      .then(() => null)
+      .catch((error: unknown) => error)
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(capturedError).toBeInstanceOf(Error)
+
+    const thrownError = capturedError as Error
+    expect(thrownError.message).toBe('cliproxy_sidecar_start_failed')
+
+    const serializedError = JSON.stringify({
+      name: thrownError.name,
+      message: thrownError.message,
+      stack: thrownError.stack,
+      cause: 'cause' in thrownError ? (thrownError as Error & { cause?: unknown }).cause : undefined,
+      ...Object.fromEntries(Object.entries(thrownError as Error & Record<string, unknown>)),
+    })
+
+    expect(serializedError).not.toContain('raw-secret')
+    expect(serializedError).not.toContain('sidecar-secret-token')
+    expect(serializedError).not.toContain(authorizationUrl)
+  })
+
   test('service sanitizes sidecar raw errors and does not create a pending session on failure', async () => {
     let createSessionCallCount = 0
     const connector = createCLIProxySidecarConnector({

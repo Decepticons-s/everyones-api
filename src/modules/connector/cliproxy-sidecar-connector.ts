@@ -35,10 +35,15 @@ type CLIProxySidecarConnectorDependencies = Readonly<{
 const connectorRefMaxLength = 512
 const accountLabelMaxLength = 256
 const supportedModelMaxLength = 256
+const authorizationUrlMaxLength = 8192
 const disallowedSidecarResponseTextCharsRegex = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
 
 const startResponseSchema = z.strictObject({
-  authorizationUrl: z.string().min(1),
+  authorizationUrl: z
+    .string()
+    .min(1)
+    .max(authorizationUrlMaxLength)
+    .refine((value) => !disallowedSidecarResponseTextCharsRegex.test(value)),
   connectorSessionRef: z
     .string()
     .min(1)
