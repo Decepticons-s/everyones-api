@@ -155,6 +155,9 @@ export function createSupplierGatewayLifecycleService(dependencies: SupplierGate
               eventType: 'upstream_failed',
               occurredAt: event.occurredAt,
               payload: Object.freeze({
+                attemptNumber: 1,
+                routeReason: 'initial_attempt',
+                retryEligible: event.retryable && !event.afterFirstToken,
                 retryable: event.retryable,
                 afterFirstToken: event.afterFirstToken,
                 failureCode: sanitizeFailureCode(event.failureCode),
@@ -182,6 +185,9 @@ export function createSupplierGatewayLifecycleService(dependencies: SupplierGate
               eventType: 'upstream_failed',
               occurredAt: failedAt,
               payload: Object.freeze({
+                attemptNumber: 1,
+                routeReason: 'initial_attempt',
+                retryEligible: false,
                 retryable: false,
                 afterFirstToken: hasPersistedFirstToken,
                 failureCode: 'stream_iteration_failed',

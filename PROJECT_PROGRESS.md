@@ -5938,6 +5938,38 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM/LOW；payload 为静态非敏 metadata，不含 supplier/buyer/account/upstream/request body/tokens/PII，也不引入 injection surface。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW notes：未来可用 `as const`/named payload type 固化 literal type，并可先显式断言 routed event 存在以改善测试失败信息。
 
+### 184. Upstream failed usage event attempt skeleton metadata
+
+本轮 scope：
+
+- 文件：`src/modules/suppliers/supplier-gateway-lifecycle-service.ts`
+- 文件：`tests/integration/supplier-gateway-lifecycle-service.test.ts`
+- 目标：为 Phase 2/3 request-attempt/usage telemetry seam 增加最小 internal-only `upstream_failed` event payload skeleton，在既有 `usage_events.event_type = 'upstream_failed'` JSONB payload 中持久化 first-attempt metadata，并保持 connector-emitted failure 与 lifecycle catch-path synthetic failure 一致；不新增 schema migration、不实现 retry/routing 产品逻辑、不新增 public/admin route、不定义 HTTP/OpenAI response contract、不触碰 payment/ledger、真实凭证、真实 sidecar 或部署配置。
+
+完成回报：
+
+- 在 connector-emitted `upstream_failed` lifecycle branch 中，为 payload 增加 `attemptNumber: 1`、`routeReason: 'initial_attempt'`、`retryEligible: event.retryable && !event.afterFirstToken`，保留既有 `retryable`、`afterFirstToken`、`failureCode`、`safeMessage` 字段。
+- 在 stream iteration catch-path synthetic `upstream_failed` persistence 中，为 payload 增加同样的 first-attempt skeleton，并固定 `retryEligible: false`，保持与 `retryable: false` 和 no retry orchestration 一致。
+- 在 `persists upstream failure lifecycle without completed event` integration test 中断言 connector-emitted `upstream_failed` payload 包含 skeleton metadata 与既有 sanitized failure fields。
+- 在 `marks gateway and route upstream_failed when stream throws mid-stream and rethrows generic error` integration test 中断言 synthetic catch-path `upstream_failed` payload 包含 skeleton metadata 与 synthetic failure fields。
+- TDD RED 已观察到：新增 payload assertions 时当前 runtime 缺少 metadata；补齐 lifecycle payload 后 targeted lifecycle integration 转绿。
+- Scope 保持在现有 JSONB payload 与 integration assertions 内，未增加新表/字段/约束，也未引入真实 retry、多供应商路由、产品策略或外部 API contract。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/supplier-gateway-lifecycle-service.test.ts` 通过，1 file / 16 tests。
+- `npm test` 通过，57 files / 784 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 code-architect 规划为 upstream_failed first-attempt metadata skeleton，TDD/development subagent 完成 connector-emitted path 的 RED→GREEN 后，主窗口发现 catch-path synthetic `upstream_failed` 一致性缺口并让同一 subagent 补齐；主窗口统一验收。
+- Scope 保持 internal-only/minimal production seam，未修改 route/app/api、HTTP status、OpenAI response shape、DB schema/migration、payment/ledger、credential storage、real sidecar/account 或 deployment config。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW note：`safeMessage` 仍依赖 upstream safe contract 且本 slice 未扩大该风险。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW notes：未来可抽 shared constant/type 降低 repeated literal drift，test row payload 可用更窄 JSON payload type 提升 compile-time guarantee。
+
 ## 当前下一步
 
 继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 gateway lifecycle 的 internal request/response skeleton 后续 hardening、buyer key/auth path 的更多 internal-only failure hardening、connector streaming integration 的后续内部验收，或 request_attempt/usage_event payload/read seam 的后续最小骨架。

@@ -205,8 +205,8 @@ describe('supplier gateway lifecycle service', () => {
     const route = await database.query<{ status: string }>('SELECT status FROM route_attempts')
     expect(route.rows).toEqual([{ status: 'upstream_failed' }])
 
-    const usage = await database.query<{ event_type: string }>(`
-SELECT event_type
+    const usage = await database.query<{ event_type: string; payload: unknown }>(`
+SELECT event_type, payload
 FROM usage_events
 ORDER BY
   created_at,
@@ -223,6 +223,17 @@ ORDER BY
   id
 `)
     expect(usage.rows.map((row) => row.event_type)).toEqual(['request_started', 'routed', 'first_token', 'upstream_failed'])
+
+    const upstreamFailedUsageEvent = usage.rows.find((row) => row.event_type === 'upstream_failed')
+    expect(upstreamFailedUsageEvent?.payload).toEqual({
+      attemptNumber: 1,
+      routeReason: 'initial_attempt',
+      retryEligible: false,
+      retryable: false,
+      afterFirstToken: true,
+      failureCode: 'stream_iteration_failed',
+      safeMessage: 'stream iteration failed',
+    })
   })
 
   test('streams through gateway chat completions adapter into lifecycle with mocked connector', async () => {
@@ -965,8 +976,8 @@ ORDER BY
 
     expect(events.map((event) => event.type)).toEqual(['first_token', 'chunk', 'upstream_failed'])
 
-    const usage = await database.query<{ event_type: string }>(`
-SELECT event_type
+    const usage = await database.query<{ event_type: string; payload: unknown }>(`
+SELECT event_type, payload
 FROM usage_events
 ORDER BY
   created_at,
@@ -983,6 +994,17 @@ ORDER BY
   id
 `)
     expect(usage.rows.map((row) => row.event_type)).toEqual(['request_started', 'routed', 'first_token', 'upstream_failed'])
+
+    const upstreamFailedUsageEvent = usage.rows.find((row) => row.event_type === 'upstream_failed')
+    expect(upstreamFailedUsageEvent?.payload).toEqual({
+      attemptNumber: 1,
+      routeReason: 'initial_attempt',
+      retryEligible: false,
+      retryable: true,
+      afterFirstToken: true,
+      failureCode: 'upstream_timeout',
+      safeMessage: 'timeout',
+    })
 
     const completed = await database.query<{ count: string }>("SELECT COUNT(*)::text AS count FROM usage_events WHERE event_type = 'completed'")
     expect(completed.rows[0]?.count).toBe('0')
