@@ -100,6 +100,8 @@ describe('CLIProxy sidecar connector', () => {
     ['blank hostname', Object.freeze({ protocol: 'https:' as const, hostname: '   ', pathPrefix: '/oauth' })],
     ['non-numeric port', Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', port: 'abc', pathPrefix: '/oauth' })],
     ['path prefix includes query', Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth?next=1' })],
+    ['path prefix with leading whitespace', Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: ' /oauth' })],
+    ['path prefix with trailing whitespace', Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth ' })],
   ])('rejects direct sidecar config with invalid authorization allowlist entry: %s', (_name, invalidEntry) => {
     expect(() =>
       createCLIProxySidecarConnector({
@@ -1661,6 +1663,8 @@ describe('CLIProxy sidecar connector', () => {
     ['disallowed path', 'https://connect.example.com/dashboard'],
     ['encoded management path', 'https://connect.example.com/oauth/%2e%2e/management'],
     ['userinfo host confusion', 'https://connect.example.com@evil.example.com/oauth/start'],
+    ['embedded username and password', 'https://user:pass@connect.example.com/oauth/start'],
+    ['embedded username', 'https://user@connect.example.com/oauth/start'],
     ['case-normalized host and path block', 'https://CONNECT.EXAMPLE.COM/METRICS'],
     ['trailing slash outside prefix', 'https://connect.example.com/oauth2/'],
   ])('fails closed for %s authorization URLs', async (_name, authorizationUrl) => {

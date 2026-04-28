@@ -298,6 +298,10 @@ function assertAllowedAuthorizationUrl(authorizationUrl: string, allowlist: read
   const parsedUrl = parseAuthorizationUrl(authorizationUrl)
   const hostname = parsedUrl.hostname.toLowerCase()
 
+  if (parsedUrl.username || parsedUrl.password) {
+    throw new Error('cliproxy_sidecar_authorization_url_not_allowed')
+  }
+
   assertPublicSidecarPath(parsedUrl.pathname)
 
   const isAllowed = allowlist.some((entry) => {
@@ -414,6 +418,10 @@ function normalizeAllowlistHostname(hostname: string): string {
 }
 
 function normalizeAllowlistPathPrefix(pathPrefix: string): string {
+  if (pathPrefix.trim() !== pathPrefix) {
+    throw new Error('cliproxy_sidecar_config_invalid')
+  }
+
   const normalizedPathPrefix = pathPrefix.startsWith('/') ? pathPrefix : `/${pathPrefix}`
 
   if (normalizedPathPrefix.includes('?') || normalizedPathPrefix.includes('#')) {
