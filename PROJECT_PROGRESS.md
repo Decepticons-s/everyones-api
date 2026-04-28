@@ -6404,9 +6404,41 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW notes 指向既有日志脱敏覆盖缺口和 synthetic secret-like test bait false-positive 风险，非本 slice 阻塞。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
 
+### 199. Telemetry consumer gateway request id seam guard
+
+本轮 scope：
+
+- 文件：`src/modules/suppliers/supplier-gateway-telemetry-consumer.ts`
+- 文件：`tests/unit/supplier-gateway-telemetry-consumer.test.ts`
+- 目标：为 Phase 3 internal telemetry consumer 增加 seam-boundary fail-closed guard，确保 repository read seam 若回归并返回非请求 `gatewayRequestId` 的 `route_attempt` / `usage_event` records，consumer 不会拼出跨请求 timeline；不新增 telemetry kind/alias、不修改 schema/query/public route、不触碰 retry/retried/finalized/payment/ledger、真实 sidecar/account/credentials 或 gateway frame contract。
+
+完成回报：
+
+- 新增 route attempt mismatch unit test：repository seam 返回 requested id 与 foreign id 混合记录时，consumer 以 deterministic `supplier_gateway_telemetry_consumer_gateway_request_id_mismatch` 失败。
+- 新增 usage event mismatch unit test：usage seam 返回 foreign `gatewayRequestId` 时同样 fail closed。
+- 两个测试均断言 seam 仍只以 requested id 调用一次，避免误读为多请求聚合行为。
+- 在 seam fetch 之后、mapping/sorting/truncation 之前新增 `validateRecordGatewayRequestIds(...)`，对 `routeAttempts` 与 `usageEvents` 的 `gatewayRequestId` 做严格等值校验。
+- 保持现有 `route_attempt` / `usage_event` / `truncated` timeline contract、排序、truncation、frozen output 与 safe field whitelist 行为不变。
+
+验证：
+
+- RED：TDD 子代理新增两个 mismatch tests 后，targeted telemetry consumer suite 失败并暴露当前 consumer 会接受跨请求 seam rows。
+- Targeted tests：`npm test -- tests/unit/supplier-gateway-telemetry-consumer.test.ts` 通过，1 file / 12 tests。
+- `npm test` 通过，59 files / 812 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 code-architect 规划为 no-schema/internal-only seam guard；planner 提出的 `completeConnection` adversarial projection 候选已被现有 unit tests 覆盖，因此未采用。
+- Development 由 tdd-guide 子代理完成 RED→GREEN；主窗口统一验收 diff 并运行 targeted/full checks。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW notes 指向未来 ID format 兼容性与上层 observability，非本 slice 阻塞。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+
 ## 当前下一步
 
-继续沿 PRP Phase 3 验收链路推进；当前已覆盖 internal authenticated gateway + default verifier + mocked connector lifecycle acceptance。下一步若继续自动化，只能选择不改变语义的 test-only/internal-only seam coverage；更有价值的下一阶段需要用户先决定 public `/v1/chat/completions` / `/v1/models` 边界、buyer API key persistence/CRUD、schema migration、retry/finalized/payment/ledger 或真实 sidecar/account PoC 中开放哪一条。
+继续沿 PRP Phase 3 验收链路推进；当前已覆盖 internal authenticated gateway + default verifier + mocked connector lifecycle acceptance，以及 telemetry consumer 对 repository read seam 的 `gatewayRequestId` fail-closed guard。下一步若继续自动化，只能选择不改变语义的 test-only/internal-only seam coverage；更有价值的下一阶段需要用户先决定 public `/v1/chat/completions` / `/v1/models` 边界、buyer API key persistence/CRUD、schema migration、retry/finalized/payment/ledger 或真实 sidecar/account PoC 中开放哪一条。
 
 Deferred risks：
 

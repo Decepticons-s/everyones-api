@@ -207,6 +207,54 @@ describe('supplier gateway telemetry consumer', () => {
     expect(Object.isFrozen(timeline)).toBe(true)
   })
 
+  test('throws deterministic error when route attempt seam returns mismatched gatewayRequestId', async () => {
+    const gatewayRequestId = '50000000-0000-0000-0000-000000000005'
+    const listRouteAttemptsByGatewayRequestId = vi.fn(async () =>
+      Object.freeze([
+        createRouteAttempt({ id: 'route-ok', gatewayRequestId }),
+        createRouteAttempt({ id: 'route-bad', gatewayRequestId: '59999999-0000-0000-0000-000000000005' }),
+      ]),
+    )
+    const listUsageEventsByGatewayRequestId = vi.fn(async () => Object.freeze([]))
+    const consumer = createSupplierGatewayTelemetryConsumer({
+      listRouteAttemptsByGatewayRequestId,
+      listUsageEventsByGatewayRequestId,
+    })
+
+    await expect(consumer.listTimelineByGatewayRequestId(gatewayRequestId)).rejects.toThrow(
+      'supplier_gateway_telemetry_consumer_gateway_request_id_mismatch',
+    )
+
+    expect(listRouteAttemptsByGatewayRequestId).toHaveBeenCalledTimes(1)
+    expect(listRouteAttemptsByGatewayRequestId).toHaveBeenCalledWith(gatewayRequestId)
+    expect(listUsageEventsByGatewayRequestId).toHaveBeenCalledTimes(1)
+    expect(listUsageEventsByGatewayRequestId).toHaveBeenCalledWith(gatewayRequestId)
+  })
+
+  test('throws deterministic error when usage event seam returns mismatched gatewayRequestId', async () => {
+    const gatewayRequestId = '60000000-0000-0000-0000-000000000006'
+    const listRouteAttemptsByGatewayRequestId = vi.fn(async () => Object.freeze([]))
+    const listUsageEventsByGatewayRequestId = vi.fn(async () =>
+      Object.freeze([
+        createUsageEvent({ id: 'usage-ok', gatewayRequestId }),
+        createUsageEvent({ id: 'usage-bad', gatewayRequestId: '69999999-0000-0000-0000-000000000006' }),
+      ]),
+    )
+    const consumer = createSupplierGatewayTelemetryConsumer({
+      listRouteAttemptsByGatewayRequestId,
+      listUsageEventsByGatewayRequestId,
+    })
+
+    await expect(consumer.listTimelineByGatewayRequestId(gatewayRequestId)).rejects.toThrow(
+      'supplier_gateway_telemetry_consumer_gateway_request_id_mismatch',
+    )
+
+    expect(listRouteAttemptsByGatewayRequestId).toHaveBeenCalledTimes(1)
+    expect(listRouteAttemptsByGatewayRequestId).toHaveBeenCalledWith(gatewayRequestId)
+    expect(listUsageEventsByGatewayRequestId).toHaveBeenCalledTimes(1)
+    expect(listUsageEventsByGatewayRequestId).toHaveBeenCalledWith(gatewayRequestId)
+  })
+
   test('orders same-timestamp mixed entries deterministically by kind then id', async () => {
     const gatewayRequestId = '41000000-0000-0000-0000-000000000004'
     const tiedTimestamp = '2026-04-28T00:00:10.000Z'

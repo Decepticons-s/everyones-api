@@ -8,6 +8,7 @@ import type {
 const MAX_TIMELINE_RECORDS = 5
 const PROJECT_UUID_LIKE_GATEWAY_REQUEST_ID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
 const INVALID_GATEWAY_REQUEST_ID_ERROR = 'supplier_gateway_telemetry_consumer_invalid_gateway_request_id'
+const GATEWAY_REQUEST_ID_MISMATCH_ERROR = 'supplier_gateway_telemetry_consumer_gateway_request_id_mismatch'
 
 type SupplierGatewayTelemetryConsumerDependencies = Readonly<{
   listRouteAttemptsByGatewayRequestId: (gatewayRequestId: string) => Promise<readonly SupplierRouteAttemptTelemetryRecord[]>
@@ -56,6 +57,8 @@ export function createSupplierGatewayTelemetryConsumer(
         dependencies.listRouteAttemptsByGatewayRequestId(gatewayRequestId),
         dependencies.listUsageEventsByGatewayRequestId(gatewayRequestId),
       ])
+
+      validateRecordGatewayRequestIds(routeAttempts, usageEvents, gatewayRequestId)
 
       const timeline = Object.freeze(
         [
@@ -141,5 +144,23 @@ function getSortTimestamp(entry: RouteAttemptTimelineEntry | UsageEventTimelineE
 function validateGatewayRequestId(gatewayRequestId: string): void {
   if (!PROJECT_UUID_LIKE_GATEWAY_REQUEST_ID_PATTERN.test(gatewayRequestId)) {
     throw new Error(INVALID_GATEWAY_REQUEST_ID_ERROR)
+  }
+}
+
+function validateRecordGatewayRequestIds(
+  routeAttempts: readonly SupplierRouteAttemptTelemetryRecord[],
+  usageEvents: readonly SupplierUsageEventTelemetryRecord[],
+  gatewayRequestId: string,
+): void {
+  for (const attempt of routeAttempts) {
+    if (attempt.gatewayRequestId !== gatewayRequestId) {
+      throw new Error(GATEWAY_REQUEST_ID_MISMATCH_ERROR)
+    }
+  }
+
+  for (const event of usageEvents) {
+    if (event.gatewayRequestId !== gatewayRequestId) {
+      throw new Error(GATEWAY_REQUEST_ID_MISMATCH_ERROR)
+    }
   }
 }
