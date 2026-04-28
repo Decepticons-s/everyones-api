@@ -88,6 +88,88 @@ describe('connector safety', () => {
     })
   })
 
+  test('redacts connector-private aliases in nested objects and arrays', () => {
+    expect(
+      redactConnectorSecrets({
+        connectorAccountRef: 'account-private-1',
+        nested: {
+          encryptedCredentialRef: 'kms://credential-private-1',
+          values: [
+            { credentialRef: 'credential-private-1' },
+            {
+              connectorSessionRef: 'session-private-1',
+              completionReservationToken: 'reservation-private-1',
+            },
+            {
+              connector_account_ref: 'account-private-2',
+              'encrypted-credential-ref': 'kms://credential-private-2',
+              'credential-ref': 'credential-private-2',
+              connector_session_ref: 'session-private-2',
+              'completion-reservation-token': 'reservation-private-2',
+            },
+          ],
+        },
+      }),
+    ).toEqual({
+      connectorAccountRef: '[redacted]',
+      nested: {
+        encryptedCredentialRef: '[redacted]',
+        values: [
+          { credentialRef: '[redacted]' },
+          {
+            connectorSessionRef: '[redacted]',
+            completionReservationToken: '[redacted]',
+          },
+          {
+            connector_account_ref: '[redacted]',
+            'encrypted-credential-ref': '[redacted]',
+            'credential-ref': '[redacted]',
+            connector_session_ref: '[redacted]',
+            'completion-reservation-token': '[redacted]',
+          },
+        ],
+      },
+    })
+  })
+
+  test('keeps connector-private superset diagnostic keys visible in structured metadata', () => {
+    expect(
+      redactConnectorSecrets({
+        connectorAccountRefCount: 2,
+        encryptedCredentialRefStatus: 'ok',
+        credentialRefHash: 'hash-safe',
+        connectorSessionRefCount: 1,
+        completionReservationTokenStatus: 'ok',
+        connector_account_ref_count: 2,
+        encrypted_credential_ref_status: 'ok',
+        credential_ref_hash: 'hash-safe',
+        connector_session_ref_count: 1,
+        completion_reservation_token_status: 'ok',
+        'connector-account-ref-count': 2,
+        'encrypted-credential-ref-status': 'ok',
+        'credential-ref-hash': 'hash-safe',
+        'connector-session-ref-count': 1,
+        'completion-reservation-token-status': 'ok',
+      }),
+    ).toEqual({
+      connectorAccountRefCount: 2,
+      encryptedCredentialRefStatus: 'ok',
+      credentialRefHash: 'hash-safe',
+      connectorSessionRefCount: 1,
+      completionReservationTokenStatus: 'ok',
+      connector_account_ref_count: 2,
+      encrypted_credential_ref_status: 'ok',
+      credential_ref_hash: 'hash-safe',
+      connector_session_ref_count: 1,
+      completion_reservation_token_status: 'ok',
+      'connector-account-ref-count': 2,
+      'encrypted-credential-ref-status': 'ok',
+      'credential-ref-hash': 'hash-safe',
+      'connector-session-ref-count': 1,
+      'completion-reservation-token-status': 'ok',
+    })
+  })
+
   test('blocks public exposure of CLIProxyAPI management endpoints', () => {
     expect(() => assertPublicSidecarPath('/v1/chat/completions')).not.toThrow()
     expect(() => assertPublicSidecarPath('/api/management/oauth/callback')).toThrow('cliproxy_management_endpoint_not_public')

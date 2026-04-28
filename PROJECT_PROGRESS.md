@@ -4846,20 +4846,43 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 151. Structured connector-private redaction parity
+
+本轮 scope：
+
+- 文件：`src/modules/connector/connector-safety.ts`
+- 文件：`tests/unit/connector-safety.test.ts`
+- 目标：`redactConnectorSecrets(...)` structured metadata redaction 与 safeMessage connector-private aliases 保持一致，避免 nested objects/arrays 中的 connector refs / credential refs / reservation tokens 泄漏。
+
+完成回报：
+
+- `connectorSecretAliases` 新增 exact connector-private aliases：`connectorAccountRef`、`encryptedCredentialRef`、`credentialRef`、`connectorSessionRef`、`completionReservationToken` 及 snake_case / kebab-case variants。
+- 新增 tests 覆盖 nested object/array 中 exact aliases 均 redacted。
+- 新增 tests 确认 superset diagnostic keys（如 `connectorAccountRefCount`、`credential_ref_hash`）保持可见，避免过度 redaction。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/connector-safety.test.ts tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/supplier-service.test.ts` 通过，3 files / 282 tests。
+- `npm test` 通过，47 files / 628 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：structured nested/array connector-private aliases 初始未被 redacted。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-选择下一个 supplier/account operations slice。
-
-建议优先级：
-
-1. 继续按 manager-only 流程选择下一个最小 supplier connector / supplier account operations 小切片；如可安全并行，优先 parallel dev fan-out。
-2. 优先 security/consistency、adapter parity/test coverage、API contract/docs alignment；如果涉及 public/admin endpoint 权限边界或 schema/data migration，需要先暂停确认。
-3. 暂不建议直接做 streaming runtime；先补 supplier account 运维闭环和安全触发入口。
+继续提交本轮剩余 slices：CLIProxy allowlist protocol/local-http fail-fast 与 supplier completion result text validation。
 
 Deferred risks：
 
 - Admin manual trigger rate limiter 当前为 in-memory per-process，不是 distributed limiter；多实例部署或严格全局限流需要 Redis/shared limiter 或 gateway-level control。
 - `safeMessage` normalization alias set 与 shared scrubber alias set 需要后续保持同步；当前 review 仅 LOW note，非本 slice 阻塞项。
-- Sidecar `safeMessage` schema-level control/format filtering 与 bearer token config-time trimming 为 security review LOW notes，非本轮阻塞项。
+- Sidecar `safeMessage` schema-level control/format filtering、bearer token config-time trimming、authorization URL canonical decoded path comparison 为 security review LOW notes，非本轮阻塞项。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
