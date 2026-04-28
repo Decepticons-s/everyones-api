@@ -4612,6 +4612,37 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 143. CLIProxy sidecar completion response text boundary hardening
+
+本轮 scope：
+
+- 文件：`src/modules/connector/cliproxy-sidecar-connector.ts`
+- 文件：`tests/unit/cliproxy-sidecar-connector.test.ts`
+- 目标：sidecar `startConnection(...)` / `completeConnection(...)` response boundary 对 connector refs 与 account label 做一致的 fail-closed text validation，避免 malformed refs/labels 进入 supplier account state。
+
+完成回报：
+
+- 新增 `disallowedSidecarResponseTextCharsRegex = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u`，覆盖 ASCII controls、Unicode format controls、line separators、paragraph separators。
+- `startResponseSchema.connectorSessionRef` 复用该规则，拒绝 Unicode bidi / separator controls。
+- `completeResponseSchema.connectorAccountRef`、`encryptedCredentialRef`、`accountLabel` 现在要求 non-empty、trim 后非空、长度上限，并拒绝上述 disallowed Unicode text chars。
+- 新增 tests 覆盖 whitespace-only、overlong、CR/LF、accountLabel malformed、U+202E、U+2028；completion 2xx malformed payload 仍保持 `ConnectorCompletionUnknownError` ambiguity semantics，start failure 仍保持 generic `cliproxy_sidecar_start_failed`，并确认不泄漏 raw body/token/field names。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/supplier-service.test.ts tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/connector-safety.test.ts` 通过，3 files / 240 tests。
+- `npm test` 通过，47 files / 581 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagents 完成，主窗口统一验收。
+- RED 已观察到：malformed refs/labels 初始会被 accepted 或 resolved，而非 fail closed / completion_unknown。
+- 初次 security review 发现 MEDIUM：`accountLabel` 与 Unicode control handling 不完整；已由 subagents 修复并复验。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
 继续串行提交本轮剩余 supplier/account operations slices。

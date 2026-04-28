@@ -1073,6 +1073,66 @@ describe('CLIProxy sidecar connector', () => {
           connectedAt: '2026-04-25T00:00:00.000Z',
         }),
     ],
+    [
+      'whitespace-only connectorAccountRef',
+      async () =>
+        createJsonResponse({
+          connectorAccountRef: '   \n\t   ',
+          encryptedCredentialRef: 'kms://credential-ref-1',
+          accountLabel: 'Production OpenAI',
+          connectedAt: '2026-04-25T00:00:00.000Z',
+        }),
+    ],
+    [
+      'overlong encryptedCredentialRef',
+      async () =>
+        createJsonResponse({
+          connectorAccountRef: 'sidecar-account-1',
+          encryptedCredentialRef: `kms://${'x'.repeat(600)}`,
+          accountLabel: 'Production OpenAI',
+          connectedAt: '2026-04-25T00:00:00.000Z',
+        }),
+    ],
+    [
+      'control characters in connectorAccountRef',
+      async () =>
+        createJsonResponse({
+          connectorAccountRef: 'sidecar-account-1\r\ninjected',
+          encryptedCredentialRef: 'kms://credential-ref-1',
+          accountLabel: 'Production OpenAI',
+          connectedAt: '2026-04-25T00:00:00.000Z',
+        }),
+    ],
+    [
+      'control characters in encryptedCredentialRef',
+      async () =>
+        createJsonResponse({
+          connectorAccountRef: 'sidecar-account-1',
+          encryptedCredentialRef: 'kms://credential-ref-1\r\ninjected',
+          accountLabel: 'Production OpenAI',
+          connectedAt: '2026-04-25T00:00:00.000Z',
+        }),
+    ],
+    [
+      'whitespace-only accountLabel',
+      async () =>
+        createJsonResponse({
+          connectorAccountRef: 'sidecar-account-1',
+          encryptedCredentialRef: 'kms://credential-ref-1',
+          accountLabel: '   \n\t   ',
+          connectedAt: '2026-04-25T00:00:00.000Z',
+        }),
+    ],
+    [
+      'control characters in accountLabel',
+      async () =>
+        createJsonResponse({
+          connectorAccountRef: 'sidecar-account-1',
+          encryptedCredentialRef: 'kms://credential-ref-1',
+          accountLabel: 'Production OpenAI\r\ninjected',
+          connectedAt: '2026-04-25T00:00:00.000Z',
+        }),
+    ],
     ['oversized body', async () => createTextResponse({ status: 200, body: JSON.stringify({ data: 'x'.repeat(70_000) }) })],
   ])('classifies request-sent completion ambiguity as unknown for %s', async (_name, responseFactory) => {
     const fetchMock = vi.fn(responseFactory)
@@ -1130,6 +1190,55 @@ describe('CLIProxy sidecar connector', () => {
     await expect(
       connector.completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'sidecar-session-1' }),
     ).rejects.not.toThrow(/sidecar-secret-token|raw-body-secret/)
+  })
+
+  test.each([
+    [
+      'unicode format control in connectorAccountRef',
+      Object.freeze({
+        connectorAccountRef: 'sidecar-account-1‮raw-secret',
+        encryptedCredentialRef: 'kms://credential-ref-1',
+        accountLabel: 'Production OpenAI',
+      }),
+    ],
+    [
+      'unicode line separator in accountLabel',
+      Object.freeze({
+        connectorAccountRef: 'sidecar-account-1',
+        encryptedCredentialRef: 'kms://credential-ref-1',
+        accountLabel: 'Production OpenAI raw-secret',
+      }),
+    ],
+  ])('classifies unicode trust-boundary control characters as unknown for %s without leakage', async (_name, payload) => {
+    const fetchMock = vi.fn(async () =>
+      createJsonResponse({
+        ...payload,
+        connectedAt: '2026-04-25T00:00:00.000Z',
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({ ...sidecarConfig, bearerToken: 'sidecar-secret-token' }),
+      fetch: fetchMock,
+    })
+
+    const capturedError = await connector
+      .completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'sidecar-session-1' })
+      .then(() => null)
+      .catch((error: unknown) => error)
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(capturedError).toBeInstanceOf(ConnectorCompletionUnknownError)
+
+    const thrownError = capturedError as Error
+    const serializedError = JSON.stringify({
+      name: thrownError.name,
+      message: thrownError.message,
+      stack: thrownError.stack,
+      cause: 'cause' in thrownError ? (thrownError as Error & { cause?: unknown }).cause : undefined,
+      ...Object.fromEntries(Object.entries(thrownError as Error & Record<string, unknown>)),
+    })
+
+    expect(serializedError).not.toMatch(/raw-secret|sidecar-secret-token|connectorAccountRef|accountLabel|kms:\/\//)
   })
 
   test('does not leak configured bearer token when sidecar fails', async () => {
@@ -1319,6 +1428,44 @@ describe('CLIProxy sidecar connector', () => {
     })
 
     expect(serializedError).not.toMatch(/raw-secret|sidecar-secret-token|connectorSessionRef|authorizationUrl|expiresAt|token=|injected/)
+  })
+
+  test.each([
+    ['unicode format control U+202E', 'sidecar-session-1‮raw-secret'],
+    ['unicode line separator U+2028', 'sidecar-session-1 raw-secret'],
+  ])('fails closed for connectorSessionRef containing %s without leakage', async (_name, connectorSessionRef) => {
+    const fetchMock = vi.fn(async () =>
+      createJsonResponse({
+        authorizationUrl: 'https://connect.example.com/oauth/start?state=abc&token=raw-secret',
+        connectorSessionRef,
+        expiresAt: '2099-01-01T00:15:00.000Z',
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({ ...sidecarConfig, bearerToken: 'sidecar-secret-token' }),
+      fetch: fetchMock,
+    })
+
+    const capturedError = await connector
+      .startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })
+      .then(() => null)
+      .catch((error: unknown) => error)
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(capturedError).toBeInstanceOf(Error)
+
+    const thrownError = capturedError as Error
+    expect(thrownError.message).toBe('cliproxy_sidecar_start_failed')
+
+    const serializedError = JSON.stringify({
+      name: thrownError.name,
+      message: thrownError.message,
+      stack: thrownError.stack,
+      cause: 'cause' in thrownError ? (thrownError as Error & { cause?: unknown }).cause : undefined,
+      ...Object.fromEntries(Object.entries(thrownError as Error & Record<string, unknown>)),
+    })
+
+    expect(serializedError).not.toMatch(/raw-secret|sidecar-secret-token|connectorSessionRef|authorizationUrl|expiresAt|token=|sidecar-session-1/)
   })
 
   test('keeps startConnection failures generic and scrubbed without raw sidecar body leakage', async () => {

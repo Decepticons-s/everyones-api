@@ -34,6 +34,7 @@ type CLIProxySidecarConnectorDependencies = Readonly<{
 
 const connectorRefMaxLength = 512
 const accountLabelMaxLength = 256
+const disallowedSidecarResponseTextCharsRegex = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
 
 const startResponseSchema = z.strictObject({
   authorizationUrl: z.string().min(1),
@@ -42,14 +43,29 @@ const startResponseSchema = z.strictObject({
     .min(1)
     .max(connectorRefMaxLength)
     .refine((value) => value.trim().length > 0)
-    .refine((value) => !/[\x00-\x1F\x7F]/.test(value)),
+    .refine((value) => !disallowedSidecarResponseTextCharsRegex.test(value)),
   expiresAt: z.string().datetime({ offset: true }),
 })
 
 const completeResponseSchema = z.strictObject({
-  connectorAccountRef: z.string().min(1).max(connectorRefMaxLength),
-  encryptedCredentialRef: z.string().min(1).max(connectorRefMaxLength),
-  accountLabel: z.string().min(1).max(accountLabelMaxLength),
+  connectorAccountRef: z
+    .string()
+    .min(1)
+    .max(connectorRefMaxLength)
+    .refine((value) => value.trim().length > 0)
+    .refine((value) => !disallowedSidecarResponseTextCharsRegex.test(value)),
+  encryptedCredentialRef: z
+    .string()
+    .min(1)
+    .max(connectorRefMaxLength)
+    .refine((value) => value.trim().length > 0)
+    .refine((value) => !disallowedSidecarResponseTextCharsRegex.test(value)),
+  accountLabel: z
+    .string()
+    .min(1)
+    .max(accountLabelMaxLength)
+    .refine((value) => value.trim().length > 0)
+    .refine((value) => !disallowedSidecarResponseTextCharsRegex.test(value)),
   connectedAt: z.string().datetime({ offset: true }),
 })
 
