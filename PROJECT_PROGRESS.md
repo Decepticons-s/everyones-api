@@ -5612,9 +5612,45 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 174. Internal gateway auth composer seam
+
+本轮 scope：
+
+- 文件：`src/modules/gateway/gateway-internal-auth-composer.ts`
+- 文件：`tests/unit/gateway-internal-auth-composer.test.ts`
+- 目标：为 Phase 3 buyer gateway auth 增加纯 internal auth composition seam，组合已完成的 buyer API key verifier 与 chat completions model allowlist，输出有限 typed internal auth result；不新增 `/v1` public route、不定义 HTTP/OpenAI error contract、不触碰 schema migration、payment/ledger、真实凭证、真实 sidecar 或部署配置。
+
+完成回报：
+
+- 新增 frozen `GATEWAY_INTERNAL_AUTH_REJECTION_CODES`，组合 buyer verifier rejection codes 与 internal-only `gateway_buyer_api_key_inactive`、`gateway_auth_model_not_allowed`。
+- 新增 `ComposeGatewayInternalAuthInput`，在 internal gateway boundary 使用 `unknown` 接收 `presentedKey`、`storedHash`、`buyerApiKeyStatus`、`model`。
+- 新增 `ComposeGatewayInternalAuthResult`，成功返回 frozen `{ ok: true, model }`，失败返回 frozen `{ ok: false, errorCode }`。
+- Status 校验要求 exactly `active`；revoked/disabled/inactive/non-string/blank/trim-drift 均 fail closed 为 `gateway_buyer_api_key_inactive`。
+- Model 校验要求 non-blank/no-trim-drift string 且通过 existing chat completions allowlist；否则返回 `gateway_auth_model_not_allowed`。
+- Key/hash 校验委托 `verifyGatewayBuyerApiKey(...)`，missing/malformed/hash_missing/invalid 等有限 code 透传到 auth composer result。
+- Verifier throw/reject path fail closed 为 `gateway_buyer_api_key_invalid`，并通过 optional `emitDiagnostic(...)` 发出 redacted frozen diagnostic `{ code: 'gateway_internal_auth_verifier_failed', verifierStatus: 'threw' }`，不包含 key/hash/error/message。
+- Tests 覆盖 rejection code list 的 frozen/finite/unique/string-only 属性、成功路径、buyer verifier code 透传、status/model boundary failures、tampered hash、verifier throw diagnostic redaction。
+
+验证：
+
+- RED 已观察到：新增 composer test 在旧实现上失败，报找不到 `@/modules/gateway/gateway-internal-auth-composer`；diagnostic test 在未支持 injection 前失败。
+- Targeted tests：`npm test -- tests/unit/gateway-internal-auth-composer.test.ts tests/unit/gateway-buyer-api-key-verifier.test.ts tests/unit/buyer-api-key-primitives.test.ts` 通过，3 files / 21 tests。
+- `npm test` 通过，56 files / 770 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagent 完成，主窗口统一验收。
+- Scope 保持 internal-only，未修改 route/app/api、gateway chat service、DB schema、connector payload、HTTP status 或 OpenAI response contract。
+- Initial TypeScript review 的 MEDIUM（verifier catch 缺少内部诊断）已由 subagent 修复并重新验证。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM；仅保留 LOW note：`emitDiagnostic` 若自身抛错，后续可考虑 nested guard，避免诊断 sink 影响 auth fallback。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 internal OpenAI-compatible request test skeleton、buyer key auth 的后续纯内部消费者 seam（仍不开放 public route），或继续 route_attempt / usage_event query seam 的内部消费者验收。
+继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 internal OpenAI-compatible request/response test skeleton（不开放 route）、auth composer 的后续纯内部消费者 seam，或继续 route_attempt / usage_event query seam 的内部消费者验收。
 
 Deferred risks：
 
