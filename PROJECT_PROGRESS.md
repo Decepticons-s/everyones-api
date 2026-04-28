@@ -6061,9 +6061,37 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM；确认 MEDIUM 已关闭，且未引入 credential/public/admin/schema/payment/sidecar 风险。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；确认 dependency return type 与 service seam runtime guard 保持 type-safe、immutable。
 
+### 188. Authenticated gateway lifecycle failure test-only guard
+
+本轮 scope：
+
+- 文件：`tests/unit/gateway-chat-completions-service.test.ts`
+- 目标：为 Phase 3 internal authenticated gateway skeleton 增加 test-only acceptance coverage，证明 auth success 后 lifecycle invocation throw 与 lifecycle stream iteration throw 都会 fail closed / emit safe error frame，且不会把敏感 exception detail 暴露给 caller；不修改 production code、schema migration、public/admin route、HTTP/OpenAI response contract、payment/ledger、真实凭证、真实 sidecar 或部署配置。
+
+完成回报：
+
+- 新增 unit test 覆盖 `handleInternalAuthenticatedRequest(...)` 在 auth success 后 lifecycle invocation throw 的路径，断言返回 frozen `{ ok: false, errorCode: 'gateway_upstream_failed' }`，并只 emit safe diagnostic metadata。
+- 新增 unit test 覆盖 auth success 后 lifecycle stream iteration throw 的路径，断言已产生的 safe delta 可继续输出，随后只输出 `{ type: 'error', errorCode: 'gateway_upstream_failed' }`，且 response frames 不包含敏感 thrown message。
+- TDD 子代理发现既有 production service 已满足目标；新增测试首次运行即通过，因此本 slice 为 test-only guard，不改 runtime behavior。
+- Scope 限定在 internal authenticated gateway unit tests，不改变 lifecycle persistence、connector invocation contract、route/app/api、schema/type union、retry/routing 或外部 API contract。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/gateway-chat-completions-service.test.ts -t "internal authenticated entrypoint fails closed with safe rejection when lifecycle invocation throws after auth success|internal authenticated entrypoint emits one safe error frame when lifecycle stream iteration throws after auth success"` 通过，1 file / 2 tests matched。
+- `npm test` 通过，57 files / 790 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 code-architect 规划为 no-schema/internal-only lifecycle failure guard；tdd-guide 子代理添加 test-only coverage，主窗口统一验收。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW note 指出 `gateway-chat-completions-service.test.ts` 已超过 800 行，后续可考虑拆分 authenticated/internal lifecycle tests。
+- Final security review 澄清通过，无 CRITICAL/HIGH/MEDIUM，且无需变更；确认 synthetic test literals 非真实 secrets，既有 canonical model test 已覆盖 request model 不覆盖 auth-approved model。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；确认 async iterator throw path、`satisfies` typing、immutable result checks 和 Vitest assertions 均可接受。
+
 ## 当前下一步
 
-继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 gateway lifecycle 的 internal request/response skeleton 后续 hardening、buyer key/auth path 的更多 internal-only failure hardening、connector streaming integration 的后续内部验收，或 request_attempt/usage_event payload/read seam 的后续最小骨架。
+继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 connector streaming integration 的后续内部验收、request_attempt/usage_event query seam 的后续最小消费者验收、或对过大的 gateway chat completions test suite 做不改变行为的 focused split（仅在不影响当前验收节奏时）。
 
 Deferred risks：
 

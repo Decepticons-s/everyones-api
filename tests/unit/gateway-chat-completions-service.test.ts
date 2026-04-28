@@ -704,6 +704,104 @@ describe('gateway chat completions service', () => {
     })
   })
 
+  test('internal authenticated entrypoint fails closed with safe rejection when lifecycle invocation throws after auth success', async () => {
+    const emitDiagnostic = vi.fn()
+    const executeInternalStreamingRequest = vi.fn(() => {
+      throw new Error('sensitive authenticated lifecycle invocation failure')
+    })
+    const authenticateInternalRequest: GatewayInternalAuthDependency = vi.fn(
+      async () => Object.freeze({ ok: true, model: 'gpt-5.5' } satisfies ComposeGatewayInternalAuthResult),
+    )
+
+    const service = createGatewayChatCompletionsService({
+      lifecycleService: Object.freeze({
+        executeInternalStreamingRequest,
+      }) satisfies GatewayLifecycleServiceDependency,
+      authenticateInternalRequest,
+      emitDiagnostic,
+    })
+
+    const result = await service.handleInternalAuthenticatedRequest({
+      rawBody: {
+        model: 'gpt-5.5',
+        messages: [{ role: 'user', content: 'hello' }],
+      },
+      supplierUserId: 'user-auth-lifecycle-throw',
+      supplierAccountId: 'account-auth-lifecycle-throw',
+      presentedKey: 'ek_test_123',
+      storedHash: 'hash_123',
+      buyerApiKeyStatus: 'active',
+    })
+
+    expect(result).toEqual({ ok: false, errorCode: 'gateway_upstream_failed' })
+    expect(Object.isFrozen(result)).toBe(true)
+    expect(JSON.stringify(result)).not.toContain('sensitive authenticated lifecycle invocation failure')
+    expect(authenticateInternalRequest).toHaveBeenCalledTimes(1)
+    expect(executeInternalStreamingRequest).toHaveBeenCalledTimes(1)
+    expect(emitDiagnostic).toHaveBeenCalledTimes(1)
+    expect(emitDiagnostic).toHaveBeenCalledWith({
+      code: 'gateway_lifecycle_invocation_failed',
+      supplierUserId: 'user-auth-lifecycle-throw',
+      supplierAccountId: 'account-auth-lifecycle-throw',
+    })
+  })
+
+  test('internal authenticated entrypoint emits one safe error frame when lifecycle stream iteration throws after auth success', async () => {
+    const lifecycleStream = {
+      async *[Symbol.asyncIterator](): AsyncIterableIterator<ConnectorStreamEvent> {
+        yield { type: 'chunk', occurredAt: '2026-01-01T00:00:00.000Z', delta: 'before-auth-stream-error' }
+        throw new Error('sensitive authenticated lifecycle stream iteration failure')
+      },
+    }
+    const emitDiagnostic = vi.fn()
+    const executeInternalStreamingRequest = vi.fn(() => lifecycleStream)
+    const authenticateInternalRequest: GatewayInternalAuthDependency = vi.fn(
+      async () => Object.freeze({ ok: true, model: 'gpt-5.5' } satisfies ComposeGatewayInternalAuthResult),
+    )
+
+    const service = createGatewayChatCompletionsService({
+      lifecycleService: Object.freeze({
+        executeInternalStreamingRequest,
+      }) satisfies GatewayLifecycleServiceDependency,
+      authenticateInternalRequest,
+      emitDiagnostic,
+    })
+
+    const result = await service.handleInternalAuthenticatedRequest({
+      rawBody: {
+        model: 'gpt-5.5',
+        messages: [{ role: 'user', content: 'hello' }],
+      },
+      supplierUserId: 'user-auth-stream-throw',
+      supplierAccountId: 'account-auth-stream-throw',
+      presentedKey: 'ek_test_123',
+      storedHash: 'hash_123',
+      buyerApiKeyStatus: 'active',
+    })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) {
+      throw new Error('expected valid result')
+    }
+
+    const frames: InternalGatewayStreamFrame[] = []
+    for await (const frame of result.stream) {
+      frames.push(frame)
+    }
+
+    expect(frames).toEqual([
+      { type: 'delta', delta: 'before-auth-stream-error' },
+      { type: 'error', errorCode: 'gateway_upstream_failed' },
+    ])
+    expect(JSON.stringify(frames)).not.toContain('sensitive authenticated lifecycle stream iteration failure')
+    expect(authenticateInternalRequest).toHaveBeenCalledTimes(1)
+    expect(executeInternalStreamingRequest).toHaveBeenCalledTimes(1)
+    expect(emitDiagnostic).toHaveBeenCalledTimes(1)
+    expect(emitDiagnostic).toHaveBeenCalledWith({
+      code: 'gateway_lifecycle_stream_iteration_failed',
+    })
+  })
+
   test('caller-owned raw body mutation after call does not affect delegated messages', () => {
     const lifecycleStream: AsyncIterable<ConnectorStreamEvent> = {
       async *[Symbol.asyncIterator](): AsyncIterableIterator<ConnectorStreamEvent> {
