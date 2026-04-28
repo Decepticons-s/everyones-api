@@ -211,6 +211,84 @@ describe('supplier service', () => {
     },
   )
 
+  test.each(['', '   ', '\n\t', 'supplier-account-1 ', ' 40000000-0000-0000-0000-000000000001'])(
+    'user-scoped refresh fails fast with supplier_account_not_found for malformed account id %s',
+    async (supplierAccountId) => {
+      let findSupplierAccountByIdCallCount = 0
+      let refreshHealthCallCount = 0
+      const service = createSupplierService({
+        repository: createRepository({
+          findSupplierAccountById: async () => {
+            findSupplierAccountByIdCallCount += 1
+            throw new Error('repository_should_not_be_called')
+          },
+        }),
+        connector: createConnector({
+          refreshHealth: async () => {
+            refreshHealthCallCount += 1
+            throw new Error('connector_should_not_be_called')
+          },
+        }),
+      })
+
+      await expect(service.refreshHealth({ supplierUserId: 'supplier-user-1', supplierAccountId })).rejects.toThrow('supplier_account_not_found')
+      expect(findSupplierAccountByIdCallCount).toBe(0)
+      expect(refreshHealthCallCount).toBe(0)
+    },
+  )
+
+  test.each([
+    'supplier-account\u0000-1',
+    'supplier-account‎-1',
+    'supplier-account -1',
+    'supplier-account -1',
+    'a'.repeat(257),
+  ])(
+    'user-scoped refresh fails fast for account id containing control/format/separator chars or unreasonable length %j',
+    async (supplierAccountId) => {
+      let findSupplierAccountByIdCallCount = 0
+      let refreshHealthCallCount = 0
+      const service = createSupplierService({
+        repository: createRepository({
+          findSupplierAccountById: async () => {
+            findSupplierAccountByIdCallCount += 1
+            throw new Error('repository_should_not_be_called')
+          },
+        }),
+        connector: createConnector({
+          refreshHealth: async () => {
+            refreshHealthCallCount += 1
+            throw new Error('connector_should_not_be_called')
+          },
+        }),
+      })
+
+      await expect(service.refreshHealth({ supplierUserId: 'supplier-user-1', supplierAccountId })).rejects.toThrow('supplier_account_not_found')
+      expect(findSupplierAccountByIdCallCount).toBe(0)
+      expect(refreshHealthCallCount).toBe(0)
+    },
+  )
+
+  test.each(['supplier-account-1', '40000000-0000-0000-0000-000000000001'])(
+    'user-scoped refresh still allows existing valid account id formats (%s)',
+    async (supplierAccountId) => {
+      let findSupplierAccountByIdCallCount = 0
+      const service = createSupplierService({
+        repository: createRepository({
+          findSupplierAccountById: async () => {
+            findSupplierAccountByIdCallCount += 1
+            return null
+          },
+        }),
+
+        connector: createConnector(),
+      })
+
+      await expect(service.refreshHealth({ supplierUserId: 'supplier-user-1', supplierAccountId })).rejects.toThrow('supplier_account_not_found')
+      expect(findSupplierAccountByIdCallCount).toBe(1)
+    },
+  )
+
   test('allows the expected connection and health-check status path', () => {
     expect(() => assertSupplierStatusTransition('pending_connection', 'connected')).not.toThrow()
     expect(() => assertSupplierStatusTransition('connected', 'health_checking')).not.toThrow()
@@ -1950,6 +2028,9 @@ describe('supplier service', () => {
       'raw-set-cookie-hyphen-1',
       'raw-x-api-key-ascii-1',
       'raw-x-api-key-underscore-1',
+      'raw-completion-reserved-until-ascii-1',
+      'raw-completion-reserved-until-underscore-1',
+      'raw-completion-reserved-until-hyphen-1',
     ])
     const safeMessage = [
       `refresh token=${rawValues[0]}`,
@@ -1961,6 +2042,9 @@ describe('supplier service', () => {
       `set-cookie=${rawValues[6]}`,
       `x api key=${rawValues[7]}`,
       `x_api_key=${rawValues[8]}`,
+      `completion reserved until=${rawValues[9]}`,
+      `completion_reserved_until=${rawValues[10]}`,
+      `completion-reserved-until=${rawValues[11]}`,
     ].join(' ')
 
     const service = createSupplierService({
@@ -1992,6 +2076,7 @@ describe('supplier service', () => {
     expect(result.safeMessage).toContain('authorization=[redacted]')
     expect(result.safeMessage).toContain('set-cookie=[redacted]')
     expect(result.safeMessage).toContain('x_api_key=[redacted]')
+    expect(result.safeMessage).toContain('completionReservedUntil=[redacted]')
 
     for (const rawValue of rawValues) {
       expect(result.safeMessage).not.toContain(rawValue)
@@ -2005,6 +2090,9 @@ describe('supplier service', () => {
       'raw-authorization-unicode-1',
       'raw-set-cookie-unicode-1',
       'raw-x-api-key-unicode-1',
+      'raw-completion-reserved-until-unicode-1',
+      'raw-completion-reserved-until-unicode-2',
+      'raw-completion-reserved-until-unicode-3',
     ])
     const safeMessage = [
       `refresh​token=${rawValues[0]}`,
@@ -2012,6 +2100,9 @@ describe('supplier service', () => {
       `authoriza​tion=${rawValues[2]}`,
       `set​cookie=${rawValues[3]}`,
       `x​api​key=${rawValues[4]}`,
+      `completion​reserved​until=${rawValues[5]}`,
+      `completion​_reserved​_until=${rawValues[6]}`,
+      `completion​-reserved​-until=${rawValues[7]}`,
     ].join(' ')
 
     const service = createSupplierService({
@@ -2043,6 +2134,7 @@ describe('supplier service', () => {
     expect(result.safeMessage).toContain('authorization=[redacted]')
     expect(result.safeMessage).toContain('set-cookie=[redacted]')
     expect(result.safeMessage).toContain('x_api_key=[redacted]')
+    expect(result.safeMessage).toContain('completionReservedUntil=[redacted]')
 
     for (const rawValue of rawValues) {
       expect(result.safeMessage).not.toContain(rawValue)

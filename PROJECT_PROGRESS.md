@@ -5055,9 +5055,42 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 158. Completion reservation time redaction parity
+
+本轮 scope：
+
+- 文件：`src/modules/connector/connector-safety.ts`
+- 文件：`tests/unit/connector-safety.test.ts`
+- 文件：`src/modules/suppliers/supplier-service.ts`
+- 文件：`tests/unit/supplier-service.test.ts`
+- 目标：将 `completionReservedUntil` 作为 account-operation internal metadata，与 reservation token/session ref 等 connector-private aliases 保持 redaction parity。
+
+完成回报：
+
+- `redactConnectorSecrets(...)` structured alias set 新增 `completionReservedUntil`、`completion_reserved_until`、`completion-reserved-until`。
+- `scrubSafeConnectorMessage(...)` alias set 同步新增以上 variants，覆盖 plain 与 encoded callback fragments。
+- `safeMessageSplitAliasCanonicalEntries` 同步新增以上 variants，修复 split/Unicode-obfuscated alias path 的 review blocker。
+- 新增 tests 覆盖 nested/array structured metadata、superset diagnostic keys、plain/encoded safeMessage、ASCII 与 Unicode split-alias redaction parity。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/connector-safety.test.ts tests/unit/supplier-service.test.ts` 通过，3 files / 312 tests。
+- `npm test` 通过，47 files / 659 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：`completionReservedUntil` 初始未在 structured/safeMessage/split-alias paths 全部 redacted。
+- Security/TypeScript MEDIUM review blocker 已修复：service split-alias canonical list 与 connector-safety aliases 同步。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续提交本轮剩余 safety/redaction/account-id slices；完成后暂停并检查 PRP 对齐情况。
+继续提交本轮剩余 slice：user-scoped refreshHealth malformed account id fail-fast；完成后暂停并检查 PRP 对齐情况。
 
 Deferred risks：
 

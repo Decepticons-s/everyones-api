@@ -70,7 +70,9 @@ const expectedCompletionConnectorType = 'cliproxy_sidecar'
 const connectorSessionRefMaxLength = 512
 const completionConnectorRefMaxLength = 512
 const completionAccountLabelMaxLength = 256
+const supplierAccountIdMaxLength = 256
 const connectorSessionRefControlCharacterPattern = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
+const supplierAccountIdDisallowedCharacterPattern = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
 const isoTimestampWithOffsetPattern =
   /^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})T(?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2})(?:\.(?<fraction>\d{1,9}))?(?<offset>Z|[+-]\d{2}:\d{2})$/
 const safeMessageControlAndFormatCharacterClass = '\\p{Cc}\\p{Cf}'
@@ -124,6 +126,9 @@ const safeMessageSplitAliasCanonicalEntries = Object.freeze([
   'completion_reservation_token',
   'completionReservationToken',
   'completion-reservation-token',
+  'completionReservedUntil',
+  'completion_reserved_until',
+  'completion-reserved-until',
 ])
 const safeMessageSplitAliasCanonicalMap: ReadonlyMap<string, string> = buildSafeMessageSplitAliasCanonicalMap(
   safeMessageSplitAliasCanonicalEntries,
@@ -207,6 +212,7 @@ export function createSupplierService(dependencies: SupplierServiceDependencies)
       )
     },
     refreshHealth: async (request) => {
+      assertValidSupplierAccountIdForUserScopedLookup(request.supplierAccountId)
       const account = await dependencies.repository.findSupplierAccountById(request.supplierAccountId)
 
       if (!account || account.supplierUserId !== request.supplierUserId) {
@@ -573,6 +579,24 @@ function isValidCompletedConnectionTextRef(value: unknown, maxLength: number): b
 
 function assertValidSupplierAccountIdForLookup(supplierAccountId: string): void {
   if (!uuidPattern.test(supplierAccountId)) {
+    throw new Error('supplier_account_not_found')
+  }
+}
+
+function assertValidSupplierAccountIdForUserScopedLookup(supplierAccountId: string): void {
+  if (supplierAccountId.trim().length === 0) {
+    throw new Error('supplier_account_not_found')
+  }
+
+  if (supplierAccountId !== supplierAccountId.trim()) {
+    throw new Error('supplier_account_not_found')
+  }
+
+  if (supplierAccountId.length > supplierAccountIdMaxLength) {
+    throw new Error('supplier_account_not_found')
+  }
+
+  if (supplierAccountIdDisallowedCharacterPattern.test(supplierAccountId)) {
     throw new Error('supplier_account_not_found')
   }
 }

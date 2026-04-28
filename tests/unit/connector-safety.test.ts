@@ -99,13 +99,18 @@ describe('connector safety', () => {
             {
               connectorSessionRef: 'session-private-1',
               completionReservationToken: 'reservation-private-1',
+              completionReservedUntil: '2026-04-28T00:00:00.000Z',
             },
             {
               connector_account_ref: 'account-private-2',
               'encrypted-credential-ref': 'kms://credential-private-2',
               'credential-ref': 'credential-private-2',
               connector_session_ref: 'session-private-2',
+              completion_reserved_until: '2026-04-28T00:05:00.000Z',
               'completion-reservation-token': 'reservation-private-2',
+            },
+            {
+              'completion-reserved-until': '2026-04-28T00:10:00.000Z',
             },
           ],
         },
@@ -119,13 +124,18 @@ describe('connector safety', () => {
           {
             connectorSessionRef: '[redacted]',
             completionReservationToken: '[redacted]',
+            completionReservedUntil: '[redacted]',
           },
           {
             connector_account_ref: '[redacted]',
             'encrypted-credential-ref': '[redacted]',
             'credential-ref': '[redacted]',
             connector_session_ref: '[redacted]',
+            completion_reserved_until: '[redacted]',
             'completion-reservation-token': '[redacted]',
+          },
+          {
+            'completion-reserved-until': '[redacted]',
           },
         ],
       },
@@ -140,16 +150,19 @@ describe('connector safety', () => {
         credentialRefHash: 'hash-safe',
         connectorSessionRefCount: 1,
         completionReservationTokenStatus: 'ok',
+        completionReservedUntilStatus: 'ok',
         connector_account_ref_count: 2,
         encrypted_credential_ref_status: 'ok',
         credential_ref_hash: 'hash-safe',
         connector_session_ref_count: 1,
         completion_reservation_token_status: 'ok',
+        completion_reserved_until_count: 3,
         'connector-account-ref-count': 2,
         'encrypted-credential-ref-status': 'ok',
         'credential-ref-hash': 'hash-safe',
         'connector-session-ref-count': 1,
         'completion-reservation-token-status': 'ok',
+        'completion-reserved-until-status': 'ok',
       }),
     ).toEqual({
       connectorAccountRefCount: 2,
@@ -157,16 +170,19 @@ describe('connector safety', () => {
       credentialRefHash: 'hash-safe',
       connectorSessionRefCount: 1,
       completionReservationTokenStatus: 'ok',
+      completionReservedUntilStatus: 'ok',
       connector_account_ref_count: 2,
       encrypted_credential_ref_status: 'ok',
       credential_ref_hash: 'hash-safe',
       connector_session_ref_count: 1,
       completion_reservation_token_status: 'ok',
+      completion_reserved_until_count: 3,
       'connector-account-ref-count': 2,
       'encrypted-credential-ref-status': 'ok',
       'credential-ref-hash': 'hash-safe',
       'connector-session-ref-count': 1,
       'completion-reservation-token-status': 'ok',
+      'completion-reserved-until-status': 'ok',
     })
   })
 
@@ -400,19 +416,19 @@ describe('connector safety', () => {
 
   test('redacts additional account-operation aliases in plain safe connector messages', () => {
     const message =
-      'connectorSessionRef=session-private-1 completionReservationToken=reservation-private-1 trace=safe-trace status=401'
+      'connectorSessionRef=session-private-1 completionReservationToken=reservation-private-1 completionReservedUntil=2026-04-28T00:00:00.000Z completion_reserved_until=2026-04-28T00:05:00.000Z completion-reserved-until=2026-04-28T00:10:00.000Z trace=safe-trace status=401'
 
     expect(scrubSafeConnectorMessage(message)).toBe(
-      'connectorSessionRef=[redacted] completionReservationToken=[redacted] trace=safe-trace status=401',
+      'connectorSessionRef=[redacted] completionReservationToken=[redacted] completionReservedUntil=[redacted] completion_reserved_until=[redacted] completion-reserved-until=[redacted] trace=safe-trace status=401',
     )
   })
 
   test('redacts additional account-operation aliases in encoded callback fragments', () => {
     const message =
-      'redirect=https%3A%2F%2Fexample.test%2Fcb%3Fconnector_session_ref%3Dsession-private-1%26completion-reservation-token%3Dreservation-private-1%26trace%3Dsafe-trace'
+      'redirect=https%3A%2F%2Fexample.test%2Fcb%3Fconnector_session_ref%3Dsession-private-1%26completion-reservation-token%3Dreservation-private-1%26completionReservedUntil%3D2026-04-28T00%253A00%253A00.000Z%26completion_reserved_until%3D2026-04-28T00%253A05%253A00.000Z%26completion-reserved-until%3D2026-04-28T00%253A10%253A00.000Z%26trace%3Dsafe-trace'
 
     expect(scrubSafeConnectorMessage(message)).toBe(
-      'redirect=https%3A%2F%2Fexample.test%2Fcb%3Fconnector_session_ref%3D[redacted]%26completion-reservation-token%3D[redacted]%26trace%3Dsafe-trace',
+      'redirect=https%3A%2F%2Fexample.test%2Fcb%3Fconnector_session_ref%3D[redacted]%26completion-reservation-token%3D[redacted]%26completionReservedUntil%3D[redacted]%26completion_reserved_until%3D[redacted]%26completion-reserved-until%3D[redacted]%26trace%3Dsafe-trace',
     )
   })
 
