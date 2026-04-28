@@ -37,7 +37,12 @@ const accountLabelMaxLength = 256
 
 const startResponseSchema = z.strictObject({
   authorizationUrl: z.string().min(1),
-  connectorSessionRef: z.string().min(1),
+  connectorSessionRef: z
+    .string()
+    .min(1)
+    .max(connectorRefMaxLength)
+    .refine((value) => value.trim().length > 0)
+    .refine((value) => !/[\x00-\x1F\x7F]/.test(value)),
   expiresAt: z.string().datetime({ offset: true }),
 })
 

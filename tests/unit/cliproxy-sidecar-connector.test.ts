@@ -1216,6 +1216,111 @@ describe('CLIProxy sidecar connector', () => {
     await expect(connector.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })).rejects.toThrow('cliproxy_sidecar_start_failed')
   })
 
+  test('fails closed for whitespace-only connectorSessionRef without leaking sidecar response internals', async () => {
+    const fetchMock = vi.fn(async () =>
+      createJsonResponse({
+        authorizationUrl: 'https://connect.example.com/oauth/start?state=abc&token=raw-secret',
+        connectorSessionRef: '   \n\t  ',
+        expiresAt: '2099-01-01T00:15:00.000Z',
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({ ...sidecarConfig, bearerToken: 'sidecar-secret-token' }),
+      fetch: fetchMock,
+    })
+
+    const capturedError = await connector
+      .startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })
+      .then(() => null)
+      .catch((error: unknown) => error)
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(capturedError).toBeInstanceOf(Error)
+
+    const thrownError = capturedError as Error
+    expect(thrownError.message).toBe('cliproxy_sidecar_start_failed')
+
+    const serializedError = JSON.stringify({
+      name: thrownError.name,
+      message: thrownError.message,
+      stack: thrownError.stack,
+      cause: 'cause' in thrownError ? (thrownError as Error & { cause?: unknown }).cause : undefined,
+      ...Object.fromEntries(Object.entries(thrownError as Error & Record<string, unknown>)),
+    })
+
+    expect(serializedError).not.toMatch(/raw-secret|sidecar-secret-token|connectorSessionRef|authorizationUrl|expiresAt|token=/)
+  })
+
+  test('fails closed for overlong connectorSessionRef and keeps failure generic', async () => {
+    const fetchMock = vi.fn(async () =>
+      createJsonResponse({
+        authorizationUrl: 'https://connect.example.com/oauth/start?state=abc&token=raw-secret',
+        connectorSessionRef: `sidecar-session-${'x'.repeat(600)}`,
+        expiresAt: '2099-01-01T00:15:00.000Z',
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({ ...sidecarConfig, bearerToken: 'sidecar-secret-token' }),
+      fetch: fetchMock,
+    })
+
+    const capturedError = await connector
+      .startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })
+      .then(() => null)
+      .catch((error: unknown) => error)
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(capturedError).toBeInstanceOf(Error)
+
+    const thrownError = capturedError as Error
+    expect(thrownError.message).toBe('cliproxy_sidecar_start_failed')
+
+    const serializedError = JSON.stringify({
+      name: thrownError.name,
+      message: thrownError.message,
+      stack: thrownError.stack,
+      cause: 'cause' in thrownError ? (thrownError as Error & { cause?: unknown }).cause : undefined,
+      ...Object.fromEntries(Object.entries(thrownError as Error & Record<string, unknown>)),
+    })
+
+    expect(serializedError).not.toMatch(/raw-secret|sidecar-secret-token|connectorSessionRef|authorizationUrl|expiresAt|token=|sidecar-session-/)
+  })
+
+  test('fails closed for connectorSessionRef with control characters and keeps failure generic', async () => {
+    const fetchMock = vi.fn(async () =>
+      createJsonResponse({
+        authorizationUrl: 'https://connect.example.com/oauth/start?state=abc&token=raw-secret',
+        connectorSessionRef: 'sidecar-session-1\r\ninjected',
+        expiresAt: '2099-01-01T00:15:00.000Z',
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({ ...sidecarConfig, bearerToken: 'sidecar-secret-token' }),
+      fetch: fetchMock,
+    })
+
+    const capturedError = await connector
+      .startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })
+      .then(() => null)
+      .catch((error: unknown) => error)
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(capturedError).toBeInstanceOf(Error)
+
+    const thrownError = capturedError as Error
+    expect(thrownError.message).toBe('cliproxy_sidecar_start_failed')
+
+    const serializedError = JSON.stringify({
+      name: thrownError.name,
+      message: thrownError.message,
+      stack: thrownError.stack,
+      cause: 'cause' in thrownError ? (thrownError as Error & { cause?: unknown }).cause : undefined,
+      ...Object.fromEntries(Object.entries(thrownError as Error & Record<string, unknown>)),
+    })
+
+    expect(serializedError).not.toMatch(/raw-secret|sidecar-secret-token|connectorSessionRef|authorizationUrl|expiresAt|token=|injected/)
+  })
+
   test('keeps startConnection failures generic and scrubbed without raw sidecar body leakage', async () => {
     const fetchMock = vi.fn(async () =>
       createTextResponse({

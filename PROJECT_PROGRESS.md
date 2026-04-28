@@ -4524,8 +4524,38 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 140. CLIProxy sidecar start connectorSessionRef boundary hardening
+
+本轮 scope：
+
+- 文件：`src/modules/connector/cliproxy-sidecar-connector.ts`
+- 文件：`tests/unit/cliproxy-sidecar-connector.test.ts`
+- 目标：sidecar `startConnection(...)` response boundary 对 `connectorSessionRef` 做 fail-closed validation，避免 blank、oversized、control-character refs 进入后续状态流。
+
+完成回报：
+
+- `startResponseSchema.connectorSessionRef` 现在要求 non-empty、trim 后非空、最大 `connectorRefMaxLength`，并拒绝 ASCII control chars。
+- 新增 tests 覆盖 whitespace-only、overlong、CR/LF/control-char `connectorSessionRef`。
+- failure 仍保持 generic `cliproxy_sidecar_start_failed`，测试确认不泄漏 raw sidecar body、token、response field names 或 injected content。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/mock-supplier-connector.test.ts tests/integration/supplier-connector-contract.test.ts tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/connector-safety.test.ts` 通过，4 files / 174 tests。
+- `npm test` 通过，47 files / 562 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 parallel dev/TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：whitespace/overlong/control-char connectorSessionRef 初始未全部 fail closed。
+- 初次 security/typescript review 发现 MEDIUM：start response `connectorSessionRef` 缺少长度和控制字符约束；已由 subagent 修复并复验。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续串行提交本轮剩余 sidecar start response hardening 和 safeMessage redaction slices。
+继续串行提交本轮剩余 safeMessage redaction slice。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
