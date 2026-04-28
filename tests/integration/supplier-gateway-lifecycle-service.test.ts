@@ -176,6 +176,7 @@ ORDER BY
     WHEN 'usage_received' THEN 4
     WHEN 'completed' THEN 5
     WHEN 'upstream_failed' THEN 6
+    WHEN 'client_aborted' THEN 7
     ELSE 999
   END,
   id
@@ -234,6 +235,7 @@ ORDER BY
     WHEN 'usage_received' THEN 4
     WHEN 'completed' THEN 5
     WHEN 'upstream_failed' THEN 6
+    WHEN 'client_aborted' THEN 7
     ELSE 999
   END,
   id
@@ -287,6 +289,7 @@ ORDER BY
     WHEN 'usage_received' THEN 4
     WHEN 'completed' THEN 5
     WHEN 'upstream_failed' THEN 6
+    WHEN 'client_aborted' THEN 7
     ELSE 999
   END,
   id
@@ -295,5 +298,142 @@ ORDER BY
 
     const completed = await database.query<{ count: string }>("SELECT COUNT(*)::text AS count FROM usage_events WHERE event_type = 'completed'")
     expect(completed.rows[0]?.count).toBe('0')
+  })
+
+  test('persists client_aborted terminal state when consumer stops early', async () => {
+    const database = await createMigratedDatabase()
+    await seedSupplierAccount(database)
+
+    const connector = createMockSupplierConnector({
+      streamEvents: Object.freeze([
+        Object.freeze({ type: 'first_token' as const, occurredAt: '2026-04-27T00:00:00.000Z', upstreamRequestId: 'upstream-403' }),
+        Object.freeze({ type: 'chunk' as const, occurredAt: '2026-04-27T00:00:00.001Z', delta: 'x' }),
+        Object.freeze({ type: 'completed' as const, occurredAt: '2026-04-27T00:00:00.002Z' }),
+      ]),
+    })
+
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const streamingService = createSupplierStreamingService({ repository, connector })
+    const lifecycleService = createSupplierGatewayLifecycleService({ repository, streamingService })
+
+    for await (const event of lifecycleService.executeInternalStreamingRequest({
+      supplierUserId: '10000000-0000-0000-0000-000000000401',
+      supplierAccountId: '20000000-0000-0000-0000-000000000401',
+      model: 'gpt-5.5',
+      messages: Object.freeze([{ role: 'user', content: 'hello' }]),
+    })) {
+      expect(event.type).toBe('first_token')
+      break
+    }
+
+    const gateway = await database.query<{ status: string }>('SELECT status FROM gateway_requests')
+    expect(gateway.rows).toEqual([{ status: 'client_aborted' }])
+
+    const route = await database.query<{ status: string }>('SELECT status FROM route_attempts')
+    expect(route.rows).toEqual([{ status: 'client_aborted' }])
+
+    const usage = await database.query<{ event_type: string }>(`
+SELECT event_type
+FROM usage_events
+ORDER BY
+  created_at,
+  CASE event_type
+    WHEN 'request_started' THEN 1
+    WHEN 'routed' THEN 2
+    WHEN 'first_token' THEN 3
+    WHEN 'usage_received' THEN 4
+    WHEN 'completed' THEN 5
+    WHEN 'upstream_failed' THEN 6
+    WHEN 'client_aborted' THEN 7
+    ELSE 999
+  END,
+  id
+`)
+    expect(usage.rows.map((row) => row.event_type)).toEqual(['request_started', 'routed', 'first_token', 'client_aborted'])
+  })
+
+  test('does not persist client_aborted when stream ends naturally without terminal event', async () => {
+    const database = await createMigratedDatabase()
+    await seedSupplierAccount(database)
+
+    const streamingService = Object.freeze({
+      executeStreamingRequest: async function* (): AsyncIterable<ConnectorStreamEvent> {
+        yield Object.freeze({ type: 'first_token' as const, occurredAt: '2026-04-27T00:00:00.000Z', upstreamRequestId: 'upstream-404' })
+      },
+    })
+
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const lifecycleService = createSupplierGatewayLifecycleService({ repository, streamingService })
+
+    const events = await collectEvents(
+      lifecycleService.executeInternalStreamingRequest({
+        supplierUserId: '10000000-0000-0000-0000-000000000401',
+        supplierAccountId: '20000000-0000-0000-0000-000000000401',
+        model: 'gpt-5.5',
+        messages: Object.freeze([{ role: 'user', content: 'hello' }]),
+      }),
+    )
+
+    expect(events.map((event) => event.type)).toEqual(['first_token'])
+
+    const aborted = await database.query<{ count: string }>("SELECT COUNT(*)::text AS count FROM usage_events WHERE event_type = 'client_aborted'")
+    expect(aborted.rows[0]?.count).toBe('0')
+  })
+
+  test('does not leak repository errors when client_aborted persistence fails during iterator close', async () => {
+    const database = await createMigratedDatabase()
+    await seedSupplierAccount(database)
+
+    const streamingService = Object.freeze({
+      executeStreamingRequest: async function* (): AsyncIterable<ConnectorStreamEvent> {
+        yield Object.freeze({ type: 'first_token' as const, occurredAt: '2026-04-27T00:00:00.000Z', upstreamRequestId: 'upstream-405' })
+        yield Object.freeze({ type: 'chunk' as const, occurredAt: '2026-04-27T00:00:00.001Z', delta: 'x' })
+      },
+    })
+
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const repositoryWithAbortFailure = Object.freeze({
+      ...repository,
+      abortRouteAttempt: async () => {
+        throw new Error('raw_db_internal: abort route')
+      },
+      abortGatewayRequest: async () => {
+        throw new Error('raw_db_internal: abort gateway')
+      },
+    })
+
+    const stderrMessages: string[] = []
+    const originalStderrWrite = process.stderr.write.bind(process.stderr)
+    process.stderr.write = ((chunk: string | Uint8Array): boolean => {
+      stderrMessages.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'))
+      return true
+    }) as typeof process.stderr.write
+
+    const lifecycleService = createSupplierGatewayLifecycleService({ repository: repositoryWithAbortFailure, streamingService })
+
+    const closeResult = await (async () => {
+      try {
+        let seen = 0
+        for await (const event of lifecycleService.executeInternalStreamingRequest({
+          supplierUserId: '10000000-0000-0000-0000-000000000401',
+          supplierAccountId: '20000000-0000-0000-0000-000000000401',
+          model: 'gpt-5.5',
+          messages: Object.freeze([{ role: 'user', content: 'hello' }]),
+        })) {
+          void event
+          seen += 1
+          break
+        }
+        return Object.freeze({ seen, error: null as Error | null })
+      } catch (error: unknown) {
+        return Object.freeze({ seen: 0, error: error as Error })
+      } finally {
+        process.stderr.write = originalStderrWrite
+      }
+    })()
+
+    expect(closeResult.seen).toBe(1)
+    expect(closeResult.error).toBeNull()
+    expect(stderrMessages.join('')).toContain('supplier_gateway_client_aborted_persistence_failed')
   })
 })

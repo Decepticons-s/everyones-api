@@ -99,6 +99,7 @@ export type SupplierRepository = Readonly<{
   }) => Promise<void>
   completeGatewayRequest: (gatewayRequestId: string, completedAt: string) => Promise<void>
   failGatewayRequest: (gatewayRequestId: string, failedAt: string) => Promise<void>
+  abortGatewayRequest: (gatewayRequestId: string, abortedAt: string) => Promise<void>
   createRouteAttempt: (input: {
     id: string
     gatewayRequestId: string
@@ -107,11 +108,12 @@ export type SupplierRepository = Readonly<{
   }) => Promise<void>
   completeRouteAttempt: (routeAttemptId: string, completedAt: string) => Promise<void>
   failRouteAttempt: (routeAttemptId: string, failedAt: string) => Promise<void>
+  abortRouteAttempt: (routeAttemptId: string, abortedAt: string) => Promise<void>
   appendUsageEvent: (input: {
     id: string
     gatewayRequestId: string
     routeAttemptId: string
-    eventType: 'request_started' | 'routed' | 'first_token' | 'usage_received' | 'completed' | 'upstream_failed'
+    eventType: 'request_started' | 'routed' | 'first_token' | 'usage_received' | 'completed' | 'upstream_failed' | 'client_aborted'
     occurredAt: string
     payload: Readonly<Record<string, unknown>>
   }) => Promise<void>
@@ -438,6 +440,21 @@ RETURNING id
         throw new Error('supplier_repository_expected_row')
       }
     },
+    abortGatewayRequest: async (gatewayRequestId, abortedAt) => {
+      const result = await client.query<{ id: string }>(
+        `
+UPDATE gateway_requests
+SET status = 'client_aborted', failed_at = $2, updated_at = NOW()
+WHERE id = $1
+RETURNING id
+`,
+        [gatewayRequestId, abortedAt],
+      )
+
+      if (result.rows.length === 0) {
+        throw new Error('supplier_repository_expected_row')
+      }
+    },
     createRouteAttempt: async (input) => {
       await client.query(
         `
@@ -477,6 +494,21 @@ WHERE id = $1
 RETURNING id
 `,
         [routeAttemptId, failedAt],
+      )
+
+      if (result.rows.length === 0) {
+        throw new Error('supplier_repository_expected_row')
+      }
+    },
+    abortRouteAttempt: async (routeAttemptId, abortedAt) => {
+      const result = await client.query<{ id: string }>(
+        `
+UPDATE route_attempts
+SET status = 'client_aborted', failed_at = $2, updated_at = NOW()
+WHERE id = $1
+RETURNING id
+`,
+        [routeAttemptId, abortedAt],
       )
 
       if (result.rows.length === 0) {

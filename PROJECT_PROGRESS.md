@@ -5191,15 +5191,59 @@ Review/debug 结论：
 - Final focused TypeScript re-review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final focused security re-review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 162. Internal client_aborted lifecycle capture
+
+本轮 scope：
+
+- 文件：`src/modules/database/migrations.ts`
+- 文件：`src/modules/suppliers/supplier-repository.ts`
+- 文件：`src/modules/suppliers/supplier-gateway-lifecycle-service.ts`
+- 文件：`tests/integration/supplier-gateway-lifecycle-service.test.ts`
+- 文件：`tests/integration/migration.test.ts`
+- 文件：`tests/integration/migration-rollback.test.ts`
+- 文件：`tests/unit/cliproxy-sidecar-connector.test.ts`
+- 文件：`tests/unit/supplier-service.test.ts`
+- 目标：沿 PRP Phase 3 验收链路新增 internal-only `client_aborted` lifecycle capture，用 mocked streaming early-close 验证 gateway/route/usage terminal persistence。
+
+完成回报：
+
+- 新增 `0005_gateway_lifecycle_client_aborted` migration，将 `gateway_requests.status`、`route_attempts.status` 和 `usage_events.event_type` 扩展为允许 `client_aborted`。
+- `0005` 起为 lifecycle terminal CHECK 使用显式 constraint 名称，并兼容清理 0004 的 auto-generated constraint names。
+- `0005` rollback 不再删除 `client_aborted` usage history，而是 remap 为 legacy `upstream_failed` 并保留 `legacyEventType: clientAborted` payload marker。
+- `SupplierRepository` 新增 `abortGatewayRequest(...)` 和 `abortRouteAttempt(...)`，使用 parameterized SQL 与 `RETURNING id` guard。
+- `createSupplierGatewayLifecycleService(...)` 在 consumer early close 且尚无 terminal state 时 best-effort 持久化 `client_aborted` usage event，并将 gateway/route 标为 `client_aborted`。
+- early close 与 stream throw、natural non-terminal stream exhaustion 区分处理；clean abort 不转换为 `supplier_connector_operation_failed`。
+- abort persistence 失败不会向 caller 泄露 raw repository/DB error，并新增 structured warning telemetry 供 audit/observability 使用。
+- 本切片不新增 public `/v1` route、buyer API key CRUD、ledger/finalizer、真实 sidecar/凭证、支付、部署或 admin/public 权限边界。
+
+验证：
+
+- RED 已观察到：新增 `client_aborted` lifecycle/migration tests 初始因 schema/service 未支持而失败。
+- Targeted tests：`npm test -- tests/integration/supplier-gateway-lifecycle-service.test.ts tests/integration/migration.test.ts tests/integration/migration-rollback.test.ts` 通过，3 files / 14 tests。
+- `npm test` 通过，49 files / 696 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagents 完成，主窗口统一验收。
+- Code/security/TypeScript/database review 中发现的 CRITICAL/HIGH/MEDIUM 均已交由 subagent 修复。
+- 修复内容包括 natural stream exhaustion 不误记 `client_aborted`、abort persistence failure telemetry、rollback history preservation、显式 CHECK constraint names 和 abort failure test 覆盖。
+- Final code re-review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security re-review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript re-review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final database re-review 通过，无 CRITICAL/HIGH/MEDIUM；仅剩 constraint-name drift LOW note，非本 slice 阻塞项。
+
 ## 当前下一步
 
-继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/权限决策的 OpenAI-compatible `/v1/chat/completions` 内部测试骨架、client_aborted lifecycle capture，或 buyer API key/auth skeleton 的 internal-only 最小 slice。
+继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/权限决策的 OpenAI-compatible `/v1/chat/completions` internal test skeleton，或 buyer API key/auth skeleton 的 internal-only 最小 slice。
 
 Deferred risks：
 
 - Admin manual trigger rate limiter 当前为 in-memory per-process，不是 distributed limiter；多实例部署或严格全局限流需要 Redis/shared limiter 或 gateway-level control。
 - `safeMessage` normalization alias set 与 shared scrubber alias set 需要后续保持同步；当前 review 仅 LOW note，非本 slice 阻塞项。
 - Sidecar `safeMessage` schema-level control/format filtering、bearer token config-time trimming、authorization URL canonical decoded path comparison 为 security review LOW notes，非本轮阻塞项。
-- Gateway lifecycle skeleton 目前仍是 internal-only/mock-backed；public `/v1/chat/completions`、buyer API key auth、ledger finalizer、client_aborted 语义和 real sidecar streaming 仍待后续切片。
+- Gateway lifecycle skeleton 目前仍是 internal-only/mock-backed；public `/v1/chat/completions`、buyer API key auth、ledger finalizer 和 real sidecar streaming 仍待后续切片。
+- `0005_gateway_lifecycle_client_aborted` 已降低 constraint-name fragility，但 arbitrary manual schema drift 仍可能带来 LOW 级 migration drift friction。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。

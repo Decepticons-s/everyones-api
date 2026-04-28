@@ -1,5 +1,7 @@
 import type { ConnectorChatMessage, ConnectorStreamEvent } from '@/modules/connector/supplier-connector'
 
+import { createStructuredLog } from '@/modules/observability/logger'
+
 import type { SupplierRepository } from './supplier-repository'
 import type { SupplierStreamingService } from './supplier-streaming-service'
 
@@ -21,9 +23,11 @@ type SupplierGatewayLifecycleDependencies = Readonly<{
     | 'createGatewayRequest'
     | 'completeGatewayRequest'
     | 'failGatewayRequest'
+    | 'abortGatewayRequest'
     | 'createRouteAttempt'
     | 'completeRouteAttempt'
     | 'failRouteAttempt'
+    | 'abortRouteAttempt'
     | 'appendUsageEvent'
   >
   streamingService: Pick<SupplierStreamingService, 'executeStreamingRequest'>
@@ -93,6 +97,8 @@ export function createSupplierGatewayLifecycleService(dependencies: SupplierGate
 
       let hasPersistedFirstToken = false
       let hasTerminalState = false
+      let didStreamThrow = false
+      let didStreamCompleteNaturally = false
 
       try {
         for await (const event of dependencies.streamingService.executeStreamingRequest(request)) {
@@ -158,7 +164,9 @@ export function createSupplierGatewayLifecycleService(dependencies: SupplierGate
 
           yield event
         }
+        didStreamCompleteNaturally = true
       } catch {
+        didStreamThrow = true
         if (!hasTerminalState) {
           const failedAt = now()
 
@@ -194,9 +202,57 @@ export function createSupplierGatewayLifecycleService(dependencies: SupplierGate
         }
 
         throw new Error(CONNECTOR_OPERATION_FAILED_ERROR)
+      } finally {
+        if (!hasTerminalState && !didStreamThrow && !didStreamCompleteNaturally) {
+          const abortedAt = now()
+
+          try {
+            await dependencies.repository.appendUsageEvent({
+              id: createId(),
+              gatewayRequestId,
+              routeAttemptId,
+              eventType: 'client_aborted',
+              occurredAt: abortedAt,
+              payload: Object.freeze({}),
+            })
+          } catch {
+            writeClientAbortedPersistenceFailureTelemetry('append_usage_event_failed', gatewayRequestId, routeAttemptId)
+          }
+
+          try {
+            await dependencies.repository.abortRouteAttempt(routeAttemptId, abortedAt)
+          } catch {
+            writeClientAbortedPersistenceFailureTelemetry('abort_route_attempt_failed', gatewayRequestId, routeAttemptId)
+          }
+
+          try {
+            await dependencies.repository.abortGatewayRequest(gatewayRequestId, abortedAt)
+          } catch {
+            writeClientAbortedPersistenceFailureTelemetry('abort_gateway_request_failed', gatewayRequestId, routeAttemptId)
+          }
+        }
       }
     },
   })
+}
+
+type ClientAbortedPersistenceFailureCode =
+  | 'append_usage_event_failed'
+  | 'abort_route_attempt_failed'
+  | 'abort_gateway_request_failed'
+
+function writeClientAbortedPersistenceFailureTelemetry(
+  failureCode: ClientAbortedPersistenceFailureCode,
+  gatewayRequestId: string,
+  routeAttemptId: string,
+): void {
+  process.stderr.write(
+    `${createStructuredLog({
+      level: 'warn',
+      event: 'supplier_gateway_client_aborted_persistence_failed',
+      metadata: Object.freeze({ failureCode, gatewayRequestId, routeAttemptId }),
+    })}\n`,
+  )
 }
 
 function sanitizeUpstreamRequestId(value: unknown): string {

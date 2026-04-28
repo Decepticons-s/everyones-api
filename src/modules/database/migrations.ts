@@ -268,4 +268,102 @@ DROP TABLE IF EXISTS gateway_requests;
 DROP INDEX IF EXISTS idx_supplier_accounts_id_user_provider;
 `,
   },
+  {
+    id: '0005_gateway_lifecycle_client_aborted',
+    up: `
+ALTER TABLE gateway_requests
+DROP CONSTRAINT IF EXISTS gateway_requests_status_check;
+ALTER TABLE gateway_requests
+DROP CONSTRAINT IF EXISTS gateway_requests_check;
+ALTER TABLE gateway_requests
+DROP CONSTRAINT IF EXISTS gateway_requests_check1;
+ALTER TABLE gateway_requests
+DROP CONSTRAINT IF EXISTS gateway_requests_completed_status_check;
+ALTER TABLE gateway_requests
+DROP CONSTRAINT IF EXISTS gateway_requests_failed_status_check;
+ALTER TABLE gateway_requests
+ADD CONSTRAINT gateway_requests_status_check
+CHECK (status IN ('started', 'completed', 'upstream_failed', 'client_aborted'));
+ALTER TABLE gateway_requests
+ADD CONSTRAINT gateway_requests_completed_status_check
+CHECK ((status = 'completed' AND completed_at IS NOT NULL AND failed_at IS NULL) OR (status <> 'completed'));
+ALTER TABLE gateway_requests
+ADD CONSTRAINT gateway_requests_failed_status_check
+CHECK (((status = 'upstream_failed' OR status = 'client_aborted') AND failed_at IS NOT NULL AND completed_at IS NULL) OR (status <> 'upstream_failed' AND status <> 'client_aborted'));
+
+ALTER TABLE route_attempts
+DROP CONSTRAINT IF EXISTS route_attempts_status_check;
+ALTER TABLE route_attempts
+DROP CONSTRAINT IF EXISTS route_attempts_check;
+ALTER TABLE route_attempts
+DROP CONSTRAINT IF EXISTS route_attempts_check1;
+ALTER TABLE route_attempts
+DROP CONSTRAINT IF EXISTS route_attempts_completed_status_check;
+ALTER TABLE route_attempts
+DROP CONSTRAINT IF EXISTS route_attempts_failed_status_check;
+ALTER TABLE route_attempts
+ADD CONSTRAINT route_attempts_status_check
+CHECK (status IN ('routed', 'completed', 'upstream_failed', 'client_aborted'));
+ALTER TABLE route_attempts
+ADD CONSTRAINT route_attempts_completed_status_check
+CHECK ((status = 'completed' AND completed_at IS NOT NULL AND failed_at IS NULL) OR (status <> 'completed'));
+ALTER TABLE route_attempts
+ADD CONSTRAINT route_attempts_failed_status_check
+CHECK (((status = 'upstream_failed' OR status = 'client_aborted') AND failed_at IS NOT NULL AND completed_at IS NULL) OR (status <> 'upstream_failed' AND status <> 'client_aborted'));
+
+ALTER TABLE usage_events
+DROP CONSTRAINT IF EXISTS usage_events_event_type_check;
+ALTER TABLE usage_events
+ADD CONSTRAINT usage_events_event_type_check
+CHECK (event_type IN ('request_started', 'routed', 'first_token', 'usage_received', 'completed', 'upstream_failed', 'client_aborted'));
+`,
+    down: `
+UPDATE route_attempts
+SET status = 'upstream_failed', updated_at = NOW()
+WHERE status = 'client_aborted';
+
+UPDATE gateway_requests
+SET status = 'upstream_failed', updated_at = NOW()
+WHERE status = 'client_aborted';
+
+UPDATE usage_events
+SET event_type = 'upstream_failed',
+    payload = payload || '{"legacyEventType":"clientAborted"}'::jsonb
+WHERE event_type = 'client_aborted';
+
+ALTER TABLE usage_events
+DROP CONSTRAINT IF EXISTS usage_events_event_type_check;
+ALTER TABLE usage_events
+ADD CONSTRAINT usage_events_event_type_check
+CHECK (event_type IN ('request_started', 'routed', 'first_token', 'usage_received', 'completed', 'upstream_failed'));
+
+ALTER TABLE route_attempts
+DROP CONSTRAINT IF EXISTS route_attempts_status_check;
+ALTER TABLE route_attempts
+ADD CONSTRAINT route_attempts_status_check
+CHECK (status IN ('routed', 'completed', 'upstream_failed'));
+
+ALTER TABLE route_attempts
+DROP CONSTRAINT IF EXISTS route_attempts_check1;
+ALTER TABLE route_attempts
+DROP CONSTRAINT IF EXISTS route_attempts_failed_status_check;
+ALTER TABLE route_attempts
+ADD CONSTRAINT route_attempts_failed_status_check
+CHECK ((status = 'upstream_failed' AND failed_at IS NOT NULL AND completed_at IS NULL) OR (status <> 'upstream_failed'));
+
+ALTER TABLE gateway_requests
+DROP CONSTRAINT IF EXISTS gateway_requests_status_check;
+ALTER TABLE gateway_requests
+ADD CONSTRAINT gateway_requests_status_check
+CHECK (status IN ('started', 'completed', 'upstream_failed'));
+
+ALTER TABLE gateway_requests
+DROP CONSTRAINT IF EXISTS gateway_requests_check1;
+ALTER TABLE gateway_requests
+DROP CONSTRAINT IF EXISTS gateway_requests_failed_status_check;
+ALTER TABLE gateway_requests
+ADD CONSTRAINT gateway_requests_failed_status_check
+CHECK ((status = 'upstream_failed' AND failed_at IS NOT NULL AND completed_at IS NULL) OR (status <> 'upstream_failed'));
+`,
+  },
 ])

@@ -181,6 +181,7 @@ VALUES (
       '0002_supplier_connector_spike',
       '0003_supplier_completion_unknown',
       '0004_gateway_lifecycle_skeleton',
+      '0005_gateway_lifecycle_client_aborted',
     ])
 
     await applyMigrations(database as DatabaseClient)
