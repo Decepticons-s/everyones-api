@@ -5844,9 +5844,41 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW note：stderr spy 仍是 process-scope test seam，但已过滤并在 finally restore。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 181. Authenticated gateway pre-first-token connector failure telemetry
+
+本轮 scope：
+
+- 文件：`tests/integration/supplier-gateway-lifecycle-service.test.ts`
+- 目标：为 Phase 2/3 connector streaming integration 增加 test-only internal authenticated pre-first-token failure telemetry 验收，证明 internal authenticated gateway path 在 connector stream 未发出 `first_token` / chunk 前抛出含敏感 bait 的异常时，只暴露 safe generic failure frame，并持久化一致的 `upstream_failed` lifecycle telemetry；不新增 public `/v1` route、不定义 HTTP/OpenAI response contract、不触碰 schema migration、payment/ledger、真实凭证、真实 sidecar 或部署配置。
+
+完成回报：
+
+- 新增 `collectGatewayFrames(...)` test helper，用 `InternalGatewayStreamFrame` 类型收集 internal gateway stream，避免把 gateway frame 误当作 connector event。
+- 新增 authenticated gateway pre-first-token connector throw integration test，使用 real repository/lifecycle、stubbed auth boundary 与 test-only streaming service，在 connector stream 开始前抛出包含 key/hash/prompt/connectorRef/bearer bait 的异常。
+- 测试断言 gateway service 返回 ok stream，stream 内容为 safe `{ type: 'error', errorCode: 'gateway_upstream_failed' }`，不抛 raw connector error。
+- 测试断言 `gateway_requests` 与 `route_attempts` 终态为 `upstream_failed`。
+- 测试断言 `usage_events` 顺序为 `request_started`、`routed`、`upstream_failed`，且不包含 `first_token`、`completed` 或 `client_aborted`。
+- 测试断言 serialized stream outcome 与 telemetry 不泄露 `presentedKey`、`storedHash`、bait key/hash、prompt bait、connector ref、`upstreamRequestId`、stack/cause 或 sidecar/admin/bearer bait。
+
+验证：
+
+- RED 已观察到：初始测试将 internal gateway stream 期望为 throw path，但当前 runtime 返回 safe error frame；随后调整为匹配 internal gateway contract 的 safe frame 断言。
+- Targeted tests：`npm test -- tests/integration/supplier-gateway-lifecycle-service.test.ts` 通过，1 file / 15 tests。
+- `npm test` 通过，57 files / 783 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 planner/code-architect 分析后选择 connector streaming pre-first-token failure telemetry 验收，TDD/development subagent 完成 test-only 实现，build-error-resolver 修复 TypeScript collector 类型错误，主窗口统一验收。
+- Scope 保持 internal-only/test-only，未修改 production code、route/app/api、HTTP status、OpenAI response shape、DB schema/migration、payment/ledger、credential storage、real sidecar/account 或 deployment config。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW note：`collectGatewayFrames(...)` 与 `collectEvents(...)` collector 逻辑可未来合并为泛型 helper。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW note：redaction substring assertions 可未来替换为更强 schema allowlist assertions。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 connector streaming integration 的后续内部验收、gateway lifecycle 的 internal request/response skeleton 后续 hardening，或 buyer key/auth path 的更多 internal-only failure hardening。
+继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 gateway lifecycle 的 internal request/response skeleton 后续 hardening、buyer key/auth path 的更多 internal-only failure hardening，或 connector streaming integration 的后续内部验收。
 
 Deferred risks：
 

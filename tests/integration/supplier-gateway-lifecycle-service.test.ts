@@ -84,6 +84,14 @@ async function collectEvents(stream: AsyncIterable<ConnectorStreamEvent>): Promi
   return Object.freeze(events)
 }
 
+async function collectGatewayFrames(stream: AsyncIterable<InternalGatewayStreamFrame>): Promise<readonly InternalGatewayStreamFrame[]> {
+  const frames: InternalGatewayStreamFrame[] = []
+  for await (const frame of stream) {
+    frames.push(frame)
+  }
+  return Object.freeze(frames)
+}
+
 function toError(error: unknown): Error {
   if (error instanceof Error) {
     return error
@@ -462,6 +470,109 @@ ORDER BY created_at, id
     expect(serializedTelemetry).not.toContain('storedHash')
     expect(serializedTelemetry).not.toContain(baitPresentedKey)
     expect(serializedTelemetry).not.toContain(baitStoredHash)
+  })
+
+  test('marks authenticated gateway telemetry upstream_failed for pre-first-token connector throw with safe generic failure', async () => {
+    const database = await createMigratedDatabase()
+    await seedSupplierAccount(database)
+
+    const baitPresentedKey = 'eak_test_presented_key_prefirst_fail_bait'
+    const baitStoredHash = 'stored_hash_prefirst_fail_bait'
+    const baitPrompt = 'prompt_leak_bait_prefirst_fail'
+    const rawConnectorRef = 'cliproxy-account-401'
+    const connectorThrowDetail = `connector_prefirst_throw presentedKey=${baitPresentedKey} storedHash=${baitStoredHash} prompt=${baitPrompt} connectorRef=${rawConnectorRef} bearer=sk-live-bait`
+
+    const streamingService = Object.freeze({
+      executeStreamingRequest: async function* (): AsyncIterable<ConnectorStreamEvent> {
+        throw new Error(connectorThrowDetail)
+      },
+    })
+
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const lifecycleService = createSupplierGatewayLifecycleService({ repository, streamingService })
+    const authenticateInternalRequest = vi.fn(async () => Object.freeze({ ok: true as const, model: 'gpt-5.5' as const }))
+    const gatewayService = createGatewayChatCompletionsService({ lifecycleService, authenticateInternalRequest })
+
+    const gatewayResult = await gatewayService.handleInternalAuthenticatedRequest({
+      rawBody: {
+        model: ' gpt-5.5 ',
+        stream: true,
+        messages: [{ role: 'user', content: baitPrompt }],
+      },
+      supplierUserId: '10000000-0000-0000-0000-000000000401',
+      supplierAccountId: '20000000-0000-0000-0000-000000000401',
+      presentedKey: baitPresentedKey,
+      storedHash: baitStoredHash,
+      buyerApiKeyStatus: 'active',
+    })
+
+    expect(gatewayResult.ok).toBe(true)
+    expect(authenticateInternalRequest).toHaveBeenCalledTimes(1)
+    if (!gatewayResult.ok) {
+      throw new Error('expected valid internal authenticated gateway result')
+    }
+
+    const streamOutcome = await collectGatewayFrames(gatewayResult.stream).then(
+      (events) => Object.freeze({ events, error: null as Error | null }),
+      (error: unknown) => Object.freeze({ events: Object.freeze([]) as readonly InternalGatewayStreamFrame[], error: toError(error) }),
+    )
+
+    expect(streamOutcome.error).toBeNull()
+    expect(streamOutcome.events).toEqual([{ type: 'error', errorCode: 'gateway_upstream_failed' }])
+
+    const serializedStreamOutcome = JSON.stringify(streamOutcome)
+    expect(serializedStreamOutcome).not.toContain('presentedKey')
+    expect(serializedStreamOutcome).not.toContain('storedHash')
+    expect(serializedStreamOutcome).not.toContain(baitPresentedKey)
+    expect(serializedStreamOutcome).not.toContain(baitStoredHash)
+    expect(serializedStreamOutcome).not.toContain(baitPrompt)
+    expect(serializedStreamOutcome).not.toContain(rawConnectorRef)
+    expect(serializedStreamOutcome).not.toContain('connector_prefirst_throw')
+    expect(serializedStreamOutcome).not.toContain('bearer=')
+    expect(serializedStreamOutcome).not.toContain('stack')
+    expect(serializedStreamOutcome).not.toContain('cause')
+
+    const gateway = await database.query<{ id: string; status: string }>('SELECT id, status FROM gateway_requests')
+    expect(gateway.rows).toHaveLength(1)
+    expect(gateway.rows[0]?.status).toBe('upstream_failed')
+
+    const route = await database.query<{ status: string }>('SELECT status FROM route_attempts')
+    expect(route.rows).toEqual([{ status: 'upstream_failed' }])
+
+    const usage = await database.query<{ event_type: string; payload: unknown }>(`
+SELECT event_type, payload
+FROM usage_events
+ORDER BY
+  created_at,
+  CASE event_type
+    WHEN 'request_started' THEN 1
+    WHEN 'routed' THEN 2
+    WHEN 'first_token' THEN 3
+    WHEN 'usage_received' THEN 4
+    WHEN 'completed' THEN 5
+    WHEN 'upstream_failed' THEN 6
+    WHEN 'client_aborted' THEN 7
+    ELSE 999
+  END,
+  id
+`)
+    const usageEventTypes = usage.rows.map((row) => row.event_type)
+    expect(usageEventTypes).toEqual(['request_started', 'routed', 'upstream_failed'])
+    expect(usageEventTypes).not.toContain('first_token')
+    expect(usageEventTypes).not.toContain('completed')
+    expect(usageEventTypes).not.toContain('client_aborted')
+
+    const serializedUsageRows = JSON.stringify(usage.rows)
+    expect(serializedUsageRows).not.toContain('presentedKey')
+    expect(serializedUsageRows).not.toContain('storedHash')
+    expect(serializedUsageRows).not.toContain(baitPresentedKey)
+    expect(serializedUsageRows).not.toContain(baitStoredHash)
+    expect(serializedUsageRows).not.toContain(baitPrompt)
+    expect(serializedUsageRows).not.toContain(rawConnectorRef)
+    expect(serializedUsageRows).not.toContain('upstreamRequestId')
+    expect(serializedUsageRows).not.toContain('sidecar')
+    expect(serializedUsageRows).not.toContain('admin')
+    expect(serializedUsageRows).not.toContain('bearer')
   })
 
   test('returns internal auth rejected and persists no lifecycle rows when authenticated path auth rejects', async () => {
