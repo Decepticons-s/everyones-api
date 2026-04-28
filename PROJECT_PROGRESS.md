@@ -5714,9 +5714,43 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 177. Internal gateway auth composer consumer seam
+
+本轮 scope：
+
+- 文件：`src/modules/gateway/gateway-chat-completions-service.ts`
+- 文件：`tests/unit/gateway-chat-completions-service.test.ts`
+- 目标：为 Phase 3 buyer gateway skeleton 增加纯 internal authenticated chat completions seam，让现有 `composeGatewayInternalAuth(...)` 在 gateway chat completions lifecycle 前被消费；不新增 public `/v1` route、不定义 HTTP/OpenAI response contract、不触碰 schema migration、payment/ledger、真实凭证、真实 sidecar 或部署配置。
+
+完成回报：
+
+- 新增 `handleInternalAuthenticatedRequest(...)` internal entrypoint，接收现有 internal request body / supplier ids 以及 `presentedKey`、`storedHash`、`buyerApiKeyStatus`，在 lifecycle/connector 前执行 auth preflight。
+- 新增 optional `authenticateInternalRequest` DI seam，默认使用 `composeGatewayInternalAuth(...)`，便于 unit test 验证 auth success/rejection/throw 行为且不开放 public route。
+- 抽出 internal `runLifecycleRequest(...)`，让原 `handleInternalRequest(...)` 与 authenticated path 共享 lifecycle invocation、stream mapping、invocation failure diagnostic 与 safe fallback。
+- Authenticated path 在 parse、supplier id 校验、service-level model allowlist gate 均通过后才调用 auth；auth rejection/throw 均 fail closed 为 frozen `{ ok: false, errorCode: 'gateway_internal_auth_rejected' }`，且不启动 lifecycle/connector。
+- 新增 safe diagnostic `{ code: 'gateway_internal_auth_invocation_failed' }` 覆盖 auth hook throw path，不包含 key/hash/error/message/supplier ids。
+- Tests 覆盖 authenticated disallowed model 在 auth/lifecycle 前被拒绝、auth success 只 delegate lifecycle 一次、auth rejection 不调用 lifecycle、auth hook throw 不泄露 sensitive message 且不调用 lifecycle。
+
+验证：
+
+- RED 已观察到：新增 authenticated entrypoint tests 首次 targeted run 报 `service.handleInternalAuthenticatedRequest is not a function`；后续 disallowed-model regression test 在修复前观察到返回 `ok: true` stream 而非 expected rejection。
+- Targeted tests：`npm test -- tests/unit/gateway-chat-completions-service.test.ts tests/unit/gateway-internal-auth-composer.test.ts tests/unit/gateway-buyer-api-key-verifier.test.ts` 通过，3 files / 31 tests。
+- `npm test` 通过，57 files / 778 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 planner/code-architect 确认最小安全范围，TDD/development subagents 完成实现，主窗口统一验收。
+- Scope 保持 internal-only，未修改 route/app/api、HTTP status、OpenAI response shape、DB schema/migration、payment/ledger、credential storage、real sidecar/account 或 deployment config。
+- Initial code/security review 发现 HIGH：authenticated path 缺少 service-level model allowlist gate；已由 subagent 添加 regression test 与最小修复，重新验证通过。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM；仅保留 staging hygiene note：`.gitignore`、`package.json`、`.claude/*` 本地改动需继续排除提交。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 auth composer 的后续纯内部消费者 seam、gateway lifecycle 的 internal request/response skeleton，或 connector streaming integration 的后续内部验收。
+继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 gateway lifecycle 的 internal request/response skeleton、connector streaming integration 的后续内部验收，或 route_attempt / usage_event query seam 的内部消费者验收。
 
 Deferred risks：
 

@@ -4,6 +4,10 @@ import {
   normalizeGatewayChatCompletionsRequest,
   type GatewayChatCompletionsParseErrorCode,
 } from '@/modules/gateway/gateway-chat-completions-request-contract'
+import {
+  composeGatewayInternalAuth,
+  type ComposeGatewayInternalAuthResult,
+} from '@/modules/gateway/gateway-internal-auth-composer'
 import { mapGatewayStreamEvent, type InternalGatewayStreamFrame } from '@/modules/gateway/gateway-stream-event-mapper'
 import type { SupplierGatewayLifecycleService } from '@/modules/suppliers/supplier-gateway-lifecycle-service'
 
@@ -13,10 +17,18 @@ export type HandleGatewayInternalRequestInput = Readonly<{
   supplierAccountId: string
 }>
 
+export type HandleGatewayInternalAuthenticatedRequestInput = HandleGatewayInternalRequestInput &
+  Readonly<{
+    presentedKey: unknown
+    storedHash: unknown
+    buyerApiKeyStatus: unknown
+  }>
+
 const GATEWAY_INTERNAL_ONLY_REJECTION_CODES = [
   'gateway_internal_invalid_supplier_user_id',
   'gateway_internal_invalid_supplier_account_id',
   'gateway_chat_completions_model_not_allowed',
+  'gateway_internal_auth_rejected',
   'gateway_upstream_failed',
 ] as const
 
@@ -35,6 +47,9 @@ export type GatewayChatCompletionsServiceResult =
 
 export type GatewayChatCompletionsService = Readonly<{
   handleInternalRequest: (input: HandleGatewayInternalRequestInput) => GatewayChatCompletionsServiceResult
+  handleInternalAuthenticatedRequest: (
+    input: HandleGatewayInternalAuthenticatedRequestInput,
+  ) => Promise<GatewayChatCompletionsServiceResult>
 }>
 
 type ExecuteInternalStreamingRequestInput = Parameters<
@@ -56,9 +71,18 @@ type GatewayLifecycleDiagnostic =
   | Readonly<{
       code: 'gateway_lifecycle_stream_iteration_failed'
     }>
+  | Readonly<{
+      code: 'gateway_internal_auth_invocation_failed'
+    }>
 
 type GatewayChatCompletionsServiceDependencies = Readonly<{
   lifecycleService: GatewayLifecycleLikeService
+  authenticateInternalRequest?: (input: {
+    presentedKey: unknown
+    storedHash: unknown
+    buyerApiKeyStatus: unknown
+    model: unknown
+  }) => Promise<ComposeGatewayInternalAuthResult>
   emitDiagnostic?: (diagnostic: GatewayLifecycleDiagnostic) => void
 }>
 
@@ -115,6 +139,36 @@ function mapLifecycleStreamToInternalFrames(
 export function createGatewayChatCompletionsService(
   dependencies: GatewayChatCompletionsServiceDependencies,
 ): GatewayChatCompletionsService {
+  function runLifecycleRequest(
+    input: HandleGatewayInternalRequestInput,
+    normalizedModel: string,
+    normalizedMessages: ReadonlyArray<{ role: 'system' | 'user' | 'assistant'; content: string }>,
+  ): GatewayChatCompletionsServiceResult {
+    try {
+      const rawStream = dependencies.lifecycleService.executeInternalStreamingRequest({
+        supplierUserId: input.supplierUserId,
+        supplierAccountId: input.supplierAccountId,
+        model: normalizedModel,
+        messages: normalizedMessages,
+      })
+      const stream = mapLifecycleStreamToInternalFrames(rawStream, dependencies.emitDiagnostic)
+
+      return Object.freeze({ ok: true, stream })
+    } catch {
+      dependencies.emitDiagnostic?.(
+        Object.freeze({
+          code: 'gateway_lifecycle_invocation_failed',
+          supplierUserId: input.supplierUserId,
+          supplierAccountId: input.supplierAccountId,
+        }),
+      )
+      return Object.freeze({
+        ok: false,
+        errorCode: 'gateway_upstream_failed',
+      })
+    }
+  }
+
   return Object.freeze({
     handleInternalRequest(input: HandleGatewayInternalRequestInput): GatewayChatCompletionsServiceResult {
       const parseResult = normalizeGatewayChatCompletionsRequest(input.rawBody)
@@ -146,29 +200,64 @@ export function createGatewayChatCompletionsService(
         })
       }
 
-      try {
-        const rawStream = dependencies.lifecycleService.executeInternalStreamingRequest({
-          supplierUserId: input.supplierUserId,
-          supplierAccountId: input.supplierAccountId,
-          model: parseResult.value.model,
-          messages: parseResult.value.messages,
-        })
-        const stream = mapLifecycleStreamToInternalFrames(rawStream, dependencies.emitDiagnostic)
+      return runLifecycleRequest(input, parseResult.value.model, parseResult.value.messages)
+    },
 
-        return Object.freeze({ ok: true, stream })
+    async handleInternalAuthenticatedRequest(
+      input: HandleGatewayInternalAuthenticatedRequestInput,
+    ): Promise<GatewayChatCompletionsServiceResult> {
+      const parseResult = normalizeGatewayChatCompletionsRequest(input.rawBody)
+      if (!parseResult.ok) {
+        return Object.freeze({
+          ok: false,
+          errorCode: parseResult.errorCode,
+        })
+      }
+
+      if (!isValidInternalId(input.supplierUserId)) {
+        return Object.freeze({
+          ok: false,
+          errorCode: 'gateway_internal_invalid_supplier_user_id',
+        })
+      }
+
+      if (!isValidInternalId(input.supplierAccountId)) {
+        return Object.freeze({
+          ok: false,
+          errorCode: 'gateway_internal_invalid_supplier_account_id',
+        })
+      }
+
+      if (!isGatewayChatCompletionsModelAllowed(parseResult.value.model)) {
+        return Object.freeze({
+          ok: false,
+          errorCode: 'gateway_chat_completions_model_not_allowed',
+        })
+      }
+
+      const authenticateInternalRequest = dependencies.authenticateInternalRequest ?? composeGatewayInternalAuth
+
+      try {
+        const authResult = await authenticateInternalRequest({
+          presentedKey: input.presentedKey,
+          storedHash: input.storedHash,
+          buyerApiKeyStatus: input.buyerApiKeyStatus,
+          model: parseResult.value.model,
+        })
+
+        if (!authResult.ok) {
+          return Object.freeze({ ok: false, errorCode: 'gateway_internal_auth_rejected' })
+        }
       } catch {
         dependencies.emitDiagnostic?.(
           Object.freeze({
-            code: 'gateway_lifecycle_invocation_failed',
-            supplierUserId: input.supplierUserId,
-            supplierAccountId: input.supplierAccountId,
+            code: 'gateway_internal_auth_invocation_failed',
           }),
         )
-        return Object.freeze({
-          ok: false,
-          errorCode: 'gateway_upstream_failed',
-        })
+        return Object.freeze({ ok: false, errorCode: 'gateway_internal_auth_rejected' })
       }
+
+      return runLifecycleRequest(input, parseResult.value.model, parseResult.value.messages)
     },
   })
 }

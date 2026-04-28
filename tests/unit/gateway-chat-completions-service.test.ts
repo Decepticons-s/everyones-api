@@ -4,6 +4,7 @@ import {
   createGatewayChatCompletionsService,
   GATEWAY_INTERNAL_CHAT_COMPLETIONS_REJECTION_CODES,
 } from '@/modules/gateway/gateway-chat-completions-service'
+import type { ComposeGatewayInternalAuthResult } from '@/modules/gateway/gateway-internal-auth-composer'
 import { GATEWAY_CHAT_COMPLETIONS_PARSE_ERROR_CODES } from '@/modules/gateway/gateway-chat-completions-request-contract'
 import type { InternalGatewayStreamFrame } from '@/modules/gateway/gateway-stream-event-mapper'
 import type { ConnectorStreamEvent } from '@/modules/connector/supplier-connector'
@@ -11,6 +12,10 @@ import type { ConnectorStreamEvent } from '@/modules/connector/supplier-connecto
 type GatewayLifecycleServiceDependency = Parameters<
   typeof createGatewayChatCompletionsService
 >[0]['lifecycleService']
+
+type GatewayInternalAuthDependency = NonNullable<
+  Parameters<typeof createGatewayChatCompletionsService>[0]['authenticateInternalRequest']
+>
 
 describe('gateway chat completions service', () => {
   test('exports a frozen finite internal rejection code list that includes canonical parse codes', () => {
@@ -20,6 +25,7 @@ describe('gateway chat completions service', () => {
       'gateway_internal_invalid_supplier_user_id',
       'gateway_internal_invalid_supplier_account_id',
       'gateway_chat_completions_model_not_allowed',
+      'gateway_internal_auth_rejected',
       'gateway_upstream_failed',
     ])
 
@@ -469,6 +475,147 @@ describe('gateway chat completions service', () => {
       { type: 'error', errorCode: 'gateway_upstream_failed' },
       { type: 'error', errorCode: 'gateway_upstream_failed' },
     ])
+  })
+
+  test('internal authenticated entrypoint rejects disallowed model before auth and lifecycle', async () => {
+    const executeInternalStreamingRequest = vi.fn()
+    const authenticateInternalRequest: GatewayInternalAuthDependency = vi.fn(
+      async () => Object.freeze({ ok: true, model: 'gpt-5.5' } satisfies ComposeGatewayInternalAuthResult),
+    )
+
+    const service = createGatewayChatCompletionsService({
+      lifecycleService: Object.freeze({
+        executeInternalStreamingRequest,
+      }) satisfies GatewayLifecycleServiceDependency,
+      authenticateInternalRequest,
+    })
+
+    const result = await service.handleInternalAuthenticatedRequest({
+      rawBody: {
+        model: ' gpt-4o-mini ',
+        messages: [{ role: 'user', content: 'hello' }],
+      },
+      supplierUserId: 'user-auth-disallowed-model',
+      supplierAccountId: 'account-auth-disallowed-model',
+      presentedKey: 'ek_test_123',
+      storedHash: 'hash_123',
+      buyerApiKeyStatus: 'active',
+    })
+
+    expect(result).toEqual({
+      ok: false,
+      errorCode: 'gateway_chat_completions_model_not_allowed',
+    })
+    expect(Object.isFrozen(result)).toBe(true)
+    expect(authenticateInternalRequest).not.toHaveBeenCalled()
+    expect(executeInternalStreamingRequest).not.toHaveBeenCalled()
+  })
+
+  test('internal authenticated entrypoint delegates once on auth success', async () => {
+    const lifecycleStream: AsyncIterable<ConnectorStreamEvent> = {
+      async *[Symbol.asyncIterator](): AsyncIterableIterator<ConnectorStreamEvent> {
+        yield { type: 'completed', occurredAt: '2026-01-01T00:00:01.000Z' }
+      },
+    }
+    const executeInternalStreamingRequest = vi.fn(() => lifecycleStream)
+    const authenticateInternalRequest: GatewayInternalAuthDependency = vi.fn(
+      async () => Object.freeze({ ok: true, model: 'gpt-5.5' } satisfies ComposeGatewayInternalAuthResult),
+    )
+
+    const service = createGatewayChatCompletionsService({
+      lifecycleService: Object.freeze({
+        executeInternalStreamingRequest,
+      }) satisfies GatewayLifecycleServiceDependency,
+      authenticateInternalRequest,
+    })
+
+    const result = await service.handleInternalAuthenticatedRequest({
+      rawBody: {
+        model: 'gpt-5.5',
+        messages: [{ role: 'user', content: 'hello' }],
+      },
+      supplierUserId: 'user-auth-ok',
+      supplierAccountId: 'account-auth-ok',
+      presentedKey: 'ek_test_123',
+      storedHash: 'hash_123',
+      buyerApiKeyStatus: 'active',
+    })
+
+    expect(authenticateInternalRequest).toHaveBeenCalledTimes(1)
+    expect(authenticateInternalRequest).toHaveBeenCalledWith({
+      presentedKey: 'ek_test_123',
+      storedHash: 'hash_123',
+      buyerApiKeyStatus: 'active',
+      model: 'gpt-5.5',
+    })
+    expect(executeInternalStreamingRequest).toHaveBeenCalledTimes(1)
+    expect(result.ok).toBe(true)
+  })
+
+  test('internal authenticated entrypoint fails closed and does not call lifecycle on auth rejection', async () => {
+    const executeInternalStreamingRequest = vi.fn()
+    const authenticateInternalRequest: GatewayInternalAuthDependency = vi.fn(
+      async () => Object.freeze({ ok: false, errorCode: 'gateway_buyer_api_key_invalid' } satisfies ComposeGatewayInternalAuthResult),
+    )
+
+    const service = createGatewayChatCompletionsService({
+      lifecycleService: Object.freeze({
+        executeInternalStreamingRequest,
+      }) satisfies GatewayLifecycleServiceDependency,
+      authenticateInternalRequest,
+    })
+
+    const result = await service.handleInternalAuthenticatedRequest({
+      rawBody: {
+        model: 'gpt-5.5',
+        messages: [{ role: 'user', content: 'hello' }],
+      },
+      supplierUserId: 'user-auth-reject',
+      supplierAccountId: 'account-auth-reject',
+      presentedKey: 'ek_test_123',
+      storedHash: 'hash_123',
+      buyerApiKeyStatus: 'inactive',
+    })
+
+    expect(result).toEqual({ ok: false, errorCode: 'gateway_internal_auth_rejected' })
+    expect(Object.isFrozen(result)).toBe(true)
+    expect(executeInternalStreamingRequest).not.toHaveBeenCalled()
+  })
+
+  test('internal authenticated entrypoint fails closed safely when auth hook throws', async () => {
+    const executeInternalStreamingRequest = vi.fn()
+    const emitDiagnostic = vi.fn()
+    const authenticateInternalRequest: GatewayInternalAuthDependency = vi.fn(async () => {
+      throw new Error('sensitive auth failure message')
+    })
+
+    const service = createGatewayChatCompletionsService({
+      lifecycleService: Object.freeze({
+        executeInternalStreamingRequest,
+      }) satisfies GatewayLifecycleServiceDependency,
+      authenticateInternalRequest,
+      emitDiagnostic,
+    })
+
+    const result = await service.handleInternalAuthenticatedRequest({
+      rawBody: {
+        model: 'gpt-5.5',
+        messages: [{ role: 'user', content: 'hello' }],
+      },
+      supplierUserId: 'user-auth-throw',
+      supplierAccountId: 'account-auth-throw',
+      presentedKey: 'ek_test_123',
+      storedHash: 'hash_123',
+      buyerApiKeyStatus: 'active',
+    })
+
+    expect(result).toEqual({ ok: false, errorCode: 'gateway_internal_auth_rejected' })
+    expect(JSON.stringify(result)).not.toContain('sensitive auth failure message')
+    expect(executeInternalStreamingRequest).not.toHaveBeenCalled()
+    expect(emitDiagnostic).toHaveBeenCalledTimes(1)
+    expect(emitDiagnostic).toHaveBeenCalledWith({
+      code: 'gateway_internal_auth_invocation_failed',
+    })
   })
 
   test('caller-owned raw body mutation after call does not affect delegated messages', () => {
