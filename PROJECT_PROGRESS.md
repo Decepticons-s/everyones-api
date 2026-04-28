@@ -5371,9 +5371,43 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 167. Internal buyer API key crypto primitives
+
+本轮 scope：
+
+- 文件：`src/modules/buyer-keys/buyer-api-key-primitives.ts`
+- 文件：`tests/unit/buyer-api-key-primitives.test.ts`
+- 目标：沿 PRP Phase 3 buyer gateway skeleton 验收链路新增 internal-only buyer API key crypto primitives，不新增 route、auth middleware、DB schema、public/admin 权限边界或真实凭证处理。
+
+完成回报：
+
+- 新增 `createBuyerApiKeyMaterial()`，生成一次性 plaintext key、display prefix 和 salted one-way hash。
+- Plaintext key 使用 `eak_` prefix；display prefix 只暴露固定短前缀，不包含完整 key。
+- Stored hash 使用 versioned/self-describing format：`scrypt$v1$N=16384,r=8,p=1,dkLen=64$<salt>$<derivedKey>`。
+- `verifyBuyerApiKey(...)` 使用 async Node `crypto.scrypt`，避免同步 KDF 阻塞 event loop。
+- Verify path fail-closed：严格校验 hash parts、version、params、base64url salt、固定 salt encoded length、derived key length；malformed/tampered hash 返回 false 且不 throw。
+- 使用 `timingSafeEqual(...)` 比较 derived key；不把 plaintext key 写入 hash 或 prefix。
+- 本切片不新增 buyer API key DB table/repository、HTTP route、Bearer auth middleware、rate limit、scope/cap policy、ledger/finalizer、payment 或 public/admin 权限边界。
+
+验证：
+
+- RED 已观察到：async API expectation、tampered derived length、oversized/invalid salt tests 在旧实现上失败。
+- Targeted tests：`npm test -- tests/unit/buyer-api-key-primitives.test.ts tests/unit/gateway-lifecycle-transition-guard.test.ts tests/unit/gateway-stream-event-mapper.test.ts` 通过，3 files / 30 tests。
+- `npm test` 通过，54 files / 749 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagent 完成，主窗口统一验收。
+- Code/security/TypeScript review findings 已全部交由 subagents 修复，包括 untrusted derived length、hash metadata、sync KDF event-loop blocking、unbounded salt 等问题。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway request rejection skeleton，或在用户确认权限边界后推进 buyer API key/auth primitives。
+继续沿 PRP Phase 3 验收链路推进；本轮 parallel fan-out 仍需串行提交 lifecycle transition guard 与 stream event mapper，然后再选择下一个不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice。
 
 Deferred risks：
 
