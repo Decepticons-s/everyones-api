@@ -211,4 +211,61 @@ ADD CONSTRAINT supplier_connector_sessions_status_check
 CHECK (status IN ('pending', 'completing', 'completed', 'expired', 'failed'));
 `,
   },
+  {
+    id: '0004_gateway_lifecycle_skeleton',
+    up: `
+CREATE UNIQUE INDEX IF NOT EXISTS idx_supplier_accounts_id_user_provider ON supplier_accounts (id, supplier_user_id, provider);
+
+CREATE TABLE IF NOT EXISTS gateway_requests (
+  id UUID PRIMARY KEY,
+  supplier_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  supplier_account_id UUID NOT NULL,
+  provider TEXT NOT NULL CHECK (provider IN ('openai')),
+  model TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('started', 'completed', 'upstream_failed')),
+  started_at TIMESTAMPTZ NOT NULL,
+  completed_at TIMESTAMPTZ,
+  failed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  FOREIGN KEY (supplier_account_id, supplier_user_id, provider) REFERENCES supplier_accounts(id, supplier_user_id, provider) ON DELETE CASCADE,
+  CHECK ((status = 'completed' AND completed_at IS NOT NULL AND failed_at IS NULL) OR (status <> 'completed')),
+  CHECK ((status = 'upstream_failed' AND failed_at IS NOT NULL AND completed_at IS NULL) OR (status <> 'upstream_failed'))
+);
+
+CREATE TABLE IF NOT EXISTS route_attempts (
+  id UUID PRIMARY KEY,
+  gateway_request_id UUID NOT NULL REFERENCES gateway_requests(id) ON DELETE CASCADE,
+  connector_type TEXT NOT NULL CHECK (connector_type IN ('cliproxy_sidecar', 'mock')),
+  status TEXT NOT NULL CHECK (status IN ('routed', 'completed', 'upstream_failed')),
+  routed_at TIMESTAMPTZ NOT NULL,
+  completed_at TIMESTAMPTZ,
+  failed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CHECK ((status = 'completed' AND completed_at IS NOT NULL AND failed_at IS NULL) OR (status <> 'completed')),
+  CHECK ((status = 'upstream_failed' AND failed_at IS NOT NULL AND completed_at IS NULL) OR (status <> 'upstream_failed'))
+);
+
+CREATE TABLE IF NOT EXISTS usage_events (
+  id UUID PRIMARY KEY,
+  gateway_request_id UUID NOT NULL REFERENCES gateway_requests(id) ON DELETE CASCADE,
+  route_attempt_id UUID NOT NULL REFERENCES route_attempts(id) ON DELETE CASCADE,
+  event_type TEXT NOT NULL CHECK (event_type IN ('request_started', 'routed', 'first_token', 'usage_received', 'completed', 'upstream_failed')),
+  occurred_at TIMESTAMPTZ NOT NULL,
+  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_gateway_requests_supplier_user_created ON gateway_requests (supplier_user_id, created_at, id);
+CREATE INDEX IF NOT EXISTS idx_route_attempts_gateway_request_created ON route_attempts (gateway_request_id, created_at, id);
+CREATE INDEX IF NOT EXISTS idx_usage_events_gateway_request_created ON usage_events (gateway_request_id, created_at, id);
+`,
+    down: `
+DROP TABLE IF EXISTS usage_events;
+DROP TABLE IF EXISTS route_attempts;
+DROP TABLE IF EXISTS gateway_requests;
+DROP INDEX IF EXISTS idx_supplier_accounts_id_user_provider;
+`,
+  },
 ])

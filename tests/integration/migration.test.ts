@@ -25,12 +25,15 @@ ORDER BY table_name
 
     expect(result.rows.map((row) => row.table_name)).toEqual([
       'audit_logs',
+      'gateway_requests',
       'model_catalog',
       'roles',
+      'route_attempts',
       'schema_migrations',
       'supplier_accounts',
       'supplier_connector_sessions',
       'supplier_quota_policies',
+      'usage_events',
       'user_roles',
       'users',
       'wallets',
@@ -52,6 +55,9 @@ ORDER BY indexname
       expect.arrayContaining([
         'idx_audit_logs_actor_user_id',
         'idx_audit_logs_created_at',
+        'idx_gateway_requests_supplier_user_created',
+        'idx_route_attempts_gateway_request_created',
+        'idx_supplier_accounts_id_user_provider',
         'idx_supplier_accounts_status_health_provider',
         'idx_supplier_accounts_supplier_user_created',
         'idx_supplier_accounts_supplier_user_role',
@@ -59,6 +65,7 @@ ORDER BY indexname
         'idx_supplier_connector_sessions_user_role',
         'idx_supplier_connector_sessions_user_status',
         'idx_supplier_quota_policies_account_status',
+        'idx_usage_events_gateway_request_created',
         'idx_user_roles_role_id',
         'idx_wallets_user_id',
       ]),
@@ -74,11 +81,107 @@ ORDER BY indexname
     expect(result.rows.map((row) => row.name)).toEqual(['admin', 'buyer', 'supplier'])
   })
 
+  test('enforces gateway request account ownership by user and provider', async () => {
+    const database = await createMigratedDatabase()
+
+    await database.query(`
+INSERT INTO users (id, email, display_name, status)
+VALUES
+  ('10000000-0000-0000-0000-000000000411', 'owner-411@example.com', 'Owner 411', 'active'),
+  ('10000000-0000-0000-0000-000000000412', 'other-412@example.com', 'Other 412', 'active')
+`)
+
+    await database.query(`
+INSERT INTO user_roles (user_id, role_id)
+VALUES
+  ('10000000-0000-0000-0000-000000000411', '00000000-0000-0000-0000-000000000002'),
+  ('10000000-0000-0000-0000-000000000412', '00000000-0000-0000-0000-000000000002')
+`)
+
+    await database.query(`
+INSERT INTO supplier_connector_sessions (
+  id,
+  supplier_user_id,
+  provider,
+  connector_type,
+  connector_session_ref,
+  authorization_url,
+  status,
+  expires_at
+)
+VALUES (
+  '40000000-0000-0000-0000-000000000411',
+  '10000000-0000-0000-0000-000000000411',
+  'openai',
+  'mock',
+  'mock-session-411',
+  'http://localhost:3010/mock/cliproxy/connect/openai',
+  'pending',
+  '2099-01-01T00:00:00.000Z'
+)
+`)
+
+    await database.query(`
+INSERT INTO supplier_accounts (
+  id,
+  connector_session_id,
+  supplier_user_id,
+  provider,
+  account_label,
+  connector_type,
+  connector_account_ref,
+  encrypted_credential_ref,
+  status,
+  health_state
+)
+VALUES (
+  '20000000-0000-0000-0000-000000000411',
+  '40000000-0000-0000-0000-000000000411',
+  '10000000-0000-0000-0000-000000000411',
+  'openai',
+  'Supplier Account 411',
+  'cliproxy_sidecar',
+  'cliproxy-account-411',
+  'kms://supplier-account-411',
+  'active',
+  'healthy'
+)
+`)
+
+    await expect(
+      database.query(`
+INSERT INTO gateway_requests (
+  id,
+  supplier_user_id,
+  supplier_account_id,
+  provider,
+  model,
+  status,
+  started_at
+)
+VALUES (
+  '50000000-0000-0000-0000-000000000411',
+  '10000000-0000-0000-0000-000000000412',
+  '20000000-0000-0000-0000-000000000411',
+  'openai',
+  'gpt-5.5',
+  'started',
+  '2026-04-27T00:00:00.000Z'
+)
+`),
+    ).rejects.toThrow()
+  })
+
   test('checks migration state without applying pending migrations', async () => {
     const database = new PGlite()
 
     const beforeApply = await checkMigrations(database as DatabaseClient)
-    expect(beforeApply.pendingMigrationIds).toEqual(['0001_phase_1_foundation', '0002_supplier_connector_spike', '0003_supplier_completion_unknown'])
+    expect(beforeApply.pendingMigrationIds).toEqual([
+      '0001_phase_1_foundation',
+      '0002_supplier_connector_spike',
+      '0003_supplier_completion_unknown',
+      '0004_gateway_lifecycle_skeleton',
+    ])
 
     await applyMigrations(database as DatabaseClient)
 

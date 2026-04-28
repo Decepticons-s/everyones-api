@@ -89,6 +89,32 @@ export type SupplierRepository = Readonly<{
   listSupplierAccountsByUserId: (supplierUserId: string) => Promise<readonly SupplierAccountRecord[]>
   markSupplierHealthChecking: (id: string, expectedStatus: SupplierAccountStatus) => Promise<SupplierAccountRecord>
   updateSupplierHealth: (input: UpdateSupplierHealthInput) => Promise<SupplierAccountRecord>
+  createGatewayRequest: (input: {
+    id: string
+    supplierUserId: string
+    supplierAccountId: string
+    provider: 'openai'
+    model: string
+    startedAt: string
+  }) => Promise<void>
+  completeGatewayRequest: (gatewayRequestId: string, completedAt: string) => Promise<void>
+  failGatewayRequest: (gatewayRequestId: string, failedAt: string) => Promise<void>
+  createRouteAttempt: (input: {
+    id: string
+    gatewayRequestId: string
+    connectorType: 'cliproxy_sidecar' | 'mock'
+    routedAt: string
+  }) => Promise<void>
+  completeRouteAttempt: (routeAttemptId: string, completedAt: string) => Promise<void>
+  failRouteAttempt: (routeAttemptId: string, failedAt: string) => Promise<void>
+  appendUsageEvent: (input: {
+    id: string
+    gatewayRequestId: string
+    routeAttemptId: string
+    eventType: 'request_started' | 'routed' | 'first_token' | 'usage_received' | 'completed' | 'upstream_failed'
+    occurredAt: string
+    payload: Readonly<Record<string, unknown>>
+  }) => Promise<void>
 }>
 
 export function createSupplierRepository(client: DatabaseClient): SupplierRepository {
@@ -364,6 +390,114 @@ RETURNING *
       )
 
       return mapSupplierAccountRow(requireSingleRow(result.rows))
+    },
+    createGatewayRequest: async (input) => {
+      await client.query(
+        `
+INSERT INTO gateway_requests (
+  id,
+  supplier_user_id,
+  supplier_account_id,
+  provider,
+  model,
+  status,
+  started_at
+)
+VALUES ($1, $2, $3, $4, $5, 'started', $6)
+`,
+        [input.id, input.supplierUserId, input.supplierAccountId, input.provider, input.model, input.startedAt],
+      )
+    },
+    completeGatewayRequest: async (gatewayRequestId, completedAt) => {
+      const result = await client.query<{ id: string }>(
+        `
+UPDATE gateway_requests
+SET status = 'completed', completed_at = $2, updated_at = NOW()
+WHERE id = $1
+RETURNING id
+`,
+        [gatewayRequestId, completedAt],
+      )
+
+      if (result.rows.length === 0) {
+        throw new Error('supplier_repository_expected_row')
+      }
+    },
+    failGatewayRequest: async (gatewayRequestId, failedAt) => {
+      const result = await client.query<{ id: string }>(
+        `
+UPDATE gateway_requests
+SET status = 'upstream_failed', failed_at = $2, updated_at = NOW()
+WHERE id = $1
+RETURNING id
+`,
+        [gatewayRequestId, failedAt],
+      )
+
+      if (result.rows.length === 0) {
+        throw new Error('supplier_repository_expected_row')
+      }
+    },
+    createRouteAttempt: async (input) => {
+      await client.query(
+        `
+INSERT INTO route_attempts (
+  id,
+  gateway_request_id,
+  connector_type,
+  status,
+  routed_at
+)
+VALUES ($1, $2, $3, 'routed', $4)
+`,
+        [input.id, input.gatewayRequestId, input.connectorType, input.routedAt],
+      )
+    },
+    completeRouteAttempt: async (routeAttemptId, completedAt) => {
+      const result = await client.query<{ id: string }>(
+        `
+UPDATE route_attempts
+SET status = 'completed', completed_at = $2, updated_at = NOW()
+WHERE id = $1
+RETURNING id
+`,
+        [routeAttemptId, completedAt],
+      )
+
+      if (result.rows.length === 0) {
+        throw new Error('supplier_repository_expected_row')
+      }
+    },
+    failRouteAttempt: async (routeAttemptId, failedAt) => {
+      const result = await client.query<{ id: string }>(
+        `
+UPDATE route_attempts
+SET status = 'upstream_failed', failed_at = $2, updated_at = NOW()
+WHERE id = $1
+RETURNING id
+`,
+        [routeAttemptId, failedAt],
+      )
+
+      if (result.rows.length === 0) {
+        throw new Error('supplier_repository_expected_row')
+      }
+    },
+    appendUsageEvent: async (input) => {
+      await client.query(
+        `
+INSERT INTO usage_events (
+  id,
+  gateway_request_id,
+  route_attempt_id,
+  event_type,
+  occurred_at,
+  payload
+)
+VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+`,
+        [input.id, input.gatewayRequestId, input.routeAttemptId, input.eventType, input.occurredAt, JSON.stringify(input.payload)],
+      )
     },
   })
 }

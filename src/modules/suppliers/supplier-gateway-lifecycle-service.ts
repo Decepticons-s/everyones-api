@@ -1,0 +1,248 @@
+import type { ConnectorChatMessage, ConnectorStreamEvent } from '@/modules/connector/supplier-connector'
+
+import type { SupplierRepository } from './supplier-repository'
+import type { SupplierStreamingService } from './supplier-streaming-service'
+
+export type InternalGatewayStreamingRequest = Readonly<{
+  supplierUserId: string
+  supplierAccountId: string
+  model: string
+  messages: readonly ConnectorChatMessage[]
+}>
+
+export type SupplierGatewayLifecycleService = Readonly<{
+  executeInternalStreamingRequest: (request: InternalGatewayStreamingRequest) => AsyncIterable<ConnectorStreamEvent>
+}>
+
+type SupplierGatewayLifecycleDependencies = Readonly<{
+  repository: Pick<
+    SupplierRepository,
+    | 'findSupplierAccountById'
+    | 'createGatewayRequest'
+    | 'completeGatewayRequest'
+    | 'failGatewayRequest'
+    | 'createRouteAttempt'
+    | 'completeRouteAttempt'
+    | 'failRouteAttempt'
+    | 'appendUsageEvent'
+  >
+  streamingService: Pick<SupplierStreamingService, 'executeStreamingRequest'>
+  now?: () => string
+  createId?: () => string
+}>
+
+const INVALID_REQUEST_ERROR = 'supplier_account_not_found'
+const CONNECTOR_OPERATION_FAILED_ERROR = 'supplier_connector_operation_failed'
+const REDACTED_VALUE = '[redacted]'
+const MAX_UPSTREAM_REQUEST_ID_LENGTH = 256
+const MAX_FAILURE_CODE_LENGTH = 128
+const MAX_SAFE_MESSAGE_LENGTH = 512
+const MAX_USAGE_VALUE = 1_000_000_000
+const UPSTREAM_REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]+$/
+const FAILURE_CODE_PATTERN = /^[a-z0-9_:-]+$/
+
+export function createSupplierGatewayLifecycleService(dependencies: SupplierGatewayLifecycleDependencies): SupplierGatewayLifecycleService {
+  const now = dependencies.now ?? (() => new Date().toISOString())
+  const createId = dependencies.createId ?? (() => crypto.randomUUID())
+
+  return Object.freeze({
+    executeInternalStreamingRequest: async function* (request: InternalGatewayStreamingRequest): AsyncIterable<ConnectorStreamEvent> {
+      const account = await dependencies.repository.findSupplierAccountById(request.supplierAccountId)
+
+      if (!account || account.supplierUserId !== request.supplierUserId) {
+        throw new Error(INVALID_REQUEST_ERROR)
+      }
+
+      const gatewayRequestId = createId()
+      const routeAttemptId = createId()
+      const startedAt = now()
+
+      await dependencies.repository.createGatewayRequest({
+        id: gatewayRequestId,
+        supplierUserId: request.supplierUserId,
+        supplierAccountId: request.supplierAccountId,
+        provider: account.provider,
+        model: request.model,
+        startedAt,
+      })
+
+      await dependencies.repository.createRouteAttempt({
+        id: routeAttemptId,
+        gatewayRequestId,
+        connectorType: account.connectorType,
+        routedAt: startedAt,
+      })
+
+      await dependencies.repository.appendUsageEvent({
+        id: createId(),
+        gatewayRequestId,
+        routeAttemptId,
+        eventType: 'request_started',
+        occurredAt: startedAt,
+        payload: Object.freeze({}),
+      })
+
+      await dependencies.repository.appendUsageEvent({
+        id: createId(),
+        gatewayRequestId,
+        routeAttemptId,
+        eventType: 'routed',
+        occurredAt: startedAt,
+        payload: Object.freeze({}),
+      })
+
+      let hasPersistedFirstToken = false
+      let hasTerminalState = false
+
+      try {
+        for await (const event of dependencies.streamingService.executeStreamingRequest(request)) {
+          if (event.type === 'first_token' && !hasPersistedFirstToken) {
+            hasPersistedFirstToken = true
+            await dependencies.repository.appendUsageEvent({
+              id: createId(),
+              gatewayRequestId,
+              routeAttemptId,
+              eventType: 'first_token',
+              occurredAt: event.occurredAt,
+              payload: Object.freeze({ upstreamRequestId: sanitizeUpstreamRequestId(event.upstreamRequestId) }),
+            })
+          }
+
+          if (event.type === 'usage_received') {
+            await dependencies.repository.appendUsageEvent({
+              id: createId(),
+              gatewayRequestId,
+              routeAttemptId,
+              eventType: 'usage_received',
+              occurredAt: event.occurredAt,
+              payload: Object.freeze({
+                inputTokens: sanitizeUsageValue(event.usage.inputTokens),
+                outputTokens: sanitizeUsageValue(event.usage.outputTokens),
+                billableUnits: sanitizeUsageValue(event.usage.billableUnits),
+              }),
+            })
+          }
+
+          if (event.type === 'completed') {
+            await dependencies.repository.appendUsageEvent({
+              id: createId(),
+              gatewayRequestId,
+              routeAttemptId,
+              eventType: 'completed',
+              occurredAt: event.occurredAt,
+              payload: Object.freeze({}),
+            })
+            await dependencies.repository.completeRouteAttempt(routeAttemptId, event.occurredAt)
+            await dependencies.repository.completeGatewayRequest(gatewayRequestId, event.occurredAt)
+            hasTerminalState = true
+          }
+
+          if (event.type === 'upstream_failed') {
+            await dependencies.repository.appendUsageEvent({
+              id: createId(),
+              gatewayRequestId,
+              routeAttemptId,
+              eventType: 'upstream_failed',
+              occurredAt: event.occurredAt,
+              payload: Object.freeze({
+                retryable: event.retryable,
+                afterFirstToken: event.afterFirstToken,
+                failureCode: sanitizeFailureCode(event.failureCode),
+                safeMessage: sanitizeSafeMessage(event.safeMessage),
+              }),
+            })
+            await dependencies.repository.failRouteAttempt(routeAttemptId, event.occurredAt)
+            await dependencies.repository.failGatewayRequest(gatewayRequestId, event.occurredAt)
+            hasTerminalState = true
+          }
+
+          yield event
+        }
+      } catch {
+        if (!hasTerminalState) {
+          const failedAt = now()
+
+          try {
+            await dependencies.repository.appendUsageEvent({
+              id: createId(),
+              gatewayRequestId,
+              routeAttemptId,
+              eventType: 'upstream_failed',
+              occurredAt: failedAt,
+              payload: Object.freeze({
+                retryable: false,
+                afterFirstToken: hasPersistedFirstToken,
+                failureCode: 'stream_iteration_failed',
+                safeMessage: 'stream iteration failed',
+              }),
+            })
+          } catch {
+            // Best-effort persistence only.
+          }
+
+          try {
+            await dependencies.repository.failRouteAttempt(routeAttemptId, failedAt)
+          } catch {
+            // Best-effort persistence only.
+          }
+
+          try {
+            await dependencies.repository.failGatewayRequest(gatewayRequestId, failedAt)
+          } catch {
+            // Best-effort persistence only.
+          }
+        }
+
+        throw new Error(CONNECTOR_OPERATION_FAILED_ERROR)
+      }
+    },
+  })
+}
+
+function sanitizeUpstreamRequestId(value: unknown): string {
+  if (typeof value !== 'string') {
+    return REDACTED_VALUE
+  }
+
+  const trimmedValue = value.trim()
+  if (trimmedValue.length === 0 || trimmedValue.length > MAX_UPSTREAM_REQUEST_ID_LENGTH || !UPSTREAM_REQUEST_ID_PATTERN.test(trimmedValue)) {
+    return REDACTED_VALUE
+  }
+
+  return trimmedValue
+}
+
+function sanitizeFailureCode(value: unknown): string {
+  if (typeof value !== 'string') {
+    return 'invalid_failure_code'
+  }
+
+  const trimmedValue = value.trim()
+  if (trimmedValue.length === 0 || trimmedValue.length > MAX_FAILURE_CODE_LENGTH || !FAILURE_CODE_PATTERN.test(trimmedValue)) {
+    return 'invalid_failure_code'
+  }
+
+  return trimmedValue
+}
+
+function sanitizeSafeMessage(value: unknown): string {
+  if (typeof value !== 'string') {
+    return 'upstream failure'
+  }
+
+  const trimmedValue = value.trim()
+  if (trimmedValue.length === 0) {
+    return 'upstream failure'
+  }
+
+  return trimmedValue.length > MAX_SAFE_MESSAGE_LENGTH ? trimmedValue.slice(0, MAX_SAFE_MESSAGE_LENGTH) : trimmedValue
+}
+
+function sanitizeUsageValue(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    return 0
+  }
+
+  const flooredValue = Math.floor(value)
+  return flooredValue > MAX_USAGE_VALUE ? MAX_USAGE_VALUE : flooredValue
+}

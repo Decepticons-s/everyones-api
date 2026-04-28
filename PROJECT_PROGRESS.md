@@ -5151,14 +5151,55 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 161. Gateway lifecycle persistence skeleton
+
+本轮 scope：
+
+- 文件：`src/modules/database/migrations.ts`
+- 文件：`src/modules/suppliers/supplier-repository.ts`
+- 文件：`src/modules/suppliers/supplier-gateway-lifecycle-service.ts`
+- 文件：`tests/integration/supplier-gateway-lifecycle-service.test.ts`
+- 文件：`tests/integration/migration.test.ts`
+- 文件：`tests/unit/cliproxy-sidecar-connector.test.ts`
+- 文件：`tests/unit/supplier-service.test.ts`
+- 目标：沿 PRP Phase 3 验收链路新增 internal-only gateway request / route attempt / usage event lifecycle skeleton，用 mocked supplier streaming path 验证 started/routed/first_token/completed/upstream_failed 持久化。
+
+完成回报：
+
+- 新增 `0004_gateway_lifecycle_skeleton` migration，创建 `gateway_requests`、`route_attempts`、`usage_events`。
+- `gateway_requests` 通过 composite FK 约束 `(supplier_account_id, supplier_user_id, provider)`，防止 account ownership/provider mismatch。
+- `SupplierRepository` 新增 gateway/route/usage lifecycle 写入方法，terminal update 使用 `RETURNING id` guard 避免 silent no-op。
+- 新增 internal `createSupplierGatewayLifecycleService(...)`，在 supplier ownership 校验后串接 existing supplier streaming service，并持久化 request_started、routed、first_token、usage_received、completed、upstream_failed events。
+- first_token 只持久化一次；successful stream 将 gateway/route 标为 completed；emitted upstream_failed 和 thrown stream iteration 均标为 upstream_failed。
+- stream iteration catch path 对 terminal failure persistence 做 best-effort，不向 caller 泄露 raw connector/repository/DB error，统一抛出 `supplier_connector_operation_failed`。
+- usage payload 对 upstream request id、failure code、safe message 和 usage numbers 做最小 allowlist/sanitize/cap。
+- 本切片不新增 public `/v1` route、buyer API key CRUD、ledger/finalizer、真实 sidecar/凭证、支付、部署或 admin/public 权限边界。
+
+验证：
+
+- RED 已观察到：新增 lifecycle integration test 初始因缺少 service/module 失败。
+- Targeted tests：`npm test -- tests/integration/supplier-gateway-lifecycle-service.test.ts tests/integration/migration.test.ts` 通过，2 files / 8 tests。
+- `npm test` 通过，49 files / 692 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagents 完成，主窗口统一验收。
+- Code/security/TypeScript review 中发现的 CRITICAL/HIGH/MEDIUM 均已交由 subagent 修复。
+- 修复内容包括 mid-stream throw terminalization、terminal persistence failure generic rethrow、payload sanitization、terminal update row-count guards、DB ownership composite FK 和 deterministic lifecycle test ordering。
+- Final focused TypeScript re-review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final focused security re-review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续沿 PRP Phase 2/Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/权限决策的 gateway request/attempt lifecycle skeleton 或 mocked connector streaming integration。
+继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/权限决策的 OpenAI-compatible `/v1/chat/completions` 内部测试骨架、client_aborted lifecycle capture，或 buyer API key/auth skeleton 的 internal-only 最小 slice。
 
 Deferred risks：
 
 - Admin manual trigger rate limiter 当前为 in-memory per-process，不是 distributed limiter；多实例部署或严格全局限流需要 Redis/shared limiter 或 gateway-level control。
 - `safeMessage` normalization alias set 与 shared scrubber alias set 需要后续保持同步；当前 review 仅 LOW note，非本 slice 阻塞项。
 - Sidecar `safeMessage` schema-level control/format filtering、bearer token config-time trimming、authorization URL canonical decoded path comparison 为 security review LOW notes，非本轮阻塞项。
+- Gateway lifecycle skeleton 目前仍是 internal-only/mock-backed；public `/v1/chat/completions`、buyer API key auth、ledger finalizer、client_aborted 语义和 real sidecar streaming 仍待后续切片。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
