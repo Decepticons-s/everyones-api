@@ -5269,9 +5269,43 @@ Review/debug 结论：
 - Final security re-review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript re-review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 164. Internal chat completions gateway service adapter
+
+本轮 scope：
+
+- 文件：`src/modules/gateway/gateway-chat-completions-service.ts`
+- 文件：`tests/unit/gateway-chat-completions-service.test.ts`
+- 目标：沿 PRP Phase 3 验收链路新增 internal-only gateway service adapter skeleton，把 chat completions request contract 接到 supplier gateway lifecycle service，不挂载 public route、不实现 buyer auth、不触碰 DB/真实供应商调用。
+
+完成回报：
+
+- 新增 `createGatewayChatCompletionsService(...)` internal adapter，组合 `normalizeGatewayChatCompletionsRequest(...)` 与注入的 `SupplierGatewayLifecycleService.executeInternalStreamingRequest(...)`。
+- Invalid request body 返回 frozen `{ ok: false, errorCode }`，且不会调用 lifecycle service。
+- Valid request 使用 normalized `model/messages` 和 internal supplier IDs 委托 lifecycle service，并保留返回的 stream identity。
+- 对 `supplierUserId` 和 `supplierAccountId` 增加 fail-closed 本地不变量校验：非空、无 trim drift、仅允许 alphanumeric/underscore/hyphen，避免 caller-owned internal ID 透传造成身份上下文混淆。
+- Unit tests 覆盖 invalid request、blank ID、trim-drift ID、malformed ID、valid delegation、caller-owned raw body mutation 不影响 delegated normalized messages。
+- 本切片不新增 `app/api/v1/chat/completions/route.ts`、buyer API key/auth、DB migration、supplier/sidecar startup、ledger/finalizer、支付、部署或 public/admin 权限边界决策。
+
+验证：
+
+- RED 已观察到：新增 gateway adapter tests 初始因缺少 module 失败；security review-fix 阶段 invalid internal ID tests 初始失败。
+- Targeted tests：`npm test -- tests/unit/gateway-chat-completions-service.test.ts` 通过，1 file / 6 tests。
+- `npm test` 通过，51 files / 715 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagent 完成，主窗口统一验收。
+- Initial code/TypeScript review 无 CRITICAL/HIGH/MEDIUM；initial security review 发现 MEDIUM：caller-supplied supplier IDs 缺少本地 invariant checks。
+- MEDIUM 已交由 subagent 修复，新增 fail-closed internal ID validation 与 unit coverage。
+- Final code re-review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security re-review 通过，无 CRITICAL/HIGH/MEDIUM，确认上一轮 MEDIUM 已解决。
+- Final TypeScript re-review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 buyer API key/auth primitives internal-only slice，或继续扩展 gateway internal service adapter skeleton。
+继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 buyer API key/auth primitives internal-only slice，或继续扩展 gateway internal service adapter 到 mocked streaming integration。
 
 Deferred risks：
 
