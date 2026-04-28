@@ -4,10 +4,31 @@ import {
   GATEWAY_CHAT_COMPLETIONS_MAX_MESSAGES,
   GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH,
   GATEWAY_CHAT_COMPLETIONS_MAX_MODEL_LENGTH,
+  GATEWAY_CHAT_COMPLETIONS_PARSE_ERROR_CODES,
   normalizeGatewayChatCompletionsRequest,
 } from '@/modules/gateway/gateway-chat-completions-request-contract'
 
 describe('gateway chat completions request contract', () => {
+  test('exports canonical frozen parse error code list', () => {
+    expect(Object.isFrozen(GATEWAY_CHAT_COMPLETIONS_PARSE_ERROR_CODES)).toBe(true)
+    expect(GATEWAY_CHAT_COMPLETIONS_PARSE_ERROR_CODES).toEqual([
+      'gateway_chat_completions_body_not_object',
+      'gateway_chat_completions_model_missing',
+      'gateway_chat_completions_model_not_string',
+      'gateway_chat_completions_model_blank',
+      'gateway_chat_completions_model_too_long',
+      'gateway_chat_completions_messages_missing',
+      'gateway_chat_completions_messages_not_array',
+      'gateway_chat_completions_messages_empty',
+      'gateway_chat_completions_messages_too_many',
+      'gateway_chat_completions_message_not_object',
+      'gateway_chat_completions_message_role_invalid',
+      'gateway_chat_completions_message_content_not_string',
+      'gateway_chat_completions_message_content_blank',
+      'gateway_chat_completions_message_content_too_long',
+      'gateway_chat_completions_stream_not_boolean',
+    ])
+  })
   test('normalizes valid request and defaults stream to false', () => {
     const result = normalizeGatewayChatCompletionsRequest({
       model: '  gpt-4o-mini  ',

@@ -5543,9 +5543,45 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 172. Internal gateway chat completions rejection-code seam
+
+本轮 scope：
+
+- 文件：`src/modules/gateway/gateway-chat-completions-request-contract.ts`
+- 文件：`src/modules/gateway/gateway-chat-completions-service.ts`
+- 文件：`tests/unit/gateway-chat-completions-request-contract.test.ts`
+- 文件：`tests/unit/gateway-chat-completions-service.test.ts`
+- 目标：为 internal gateway chat completions adapter 增加有限、可枚举、可测试的 request rejection code seam，并补齐 lifecycle invocation/iteration failure 的 redacted safe failure handling；不新增 public route、buyer auth、schema migration、payment/ledger、真实 sidecar 或部署配置。
+
+完成回报：
+
+- `gateway-chat-completions-request-contract` 导出 frozen canonical `GATEWAY_CHAT_COMPLETIONS_PARSE_ERROR_CODES`，`GatewayChatCompletionsParseErrorCode` 由 const list 派生，避免 service 侧重复维护 parse error literals。
+- `gateway-chat-completions-service` 导出 frozen `GATEWAY_INTERNAL_CHAT_COMPLETIONS_REJECTION_CODES`，组合 canonical parse codes 与 internal-only rejection codes。
+- `GatewayChatCompletionsServiceResult` 的失败分支从宽泛 `string` 收窄为 `GatewayInternalChatCompletionsRejectionCode`。
+- `executeInternalStreamingRequest(...)` 同步抛错时返回 frozen `{ ok: false, errorCode: 'gateway_upstream_failed' }`，不暴露 thrown error message。
+- lifecycle async iterator 抛错时只 yield 一个 redacted `{ type: 'error', errorCode: 'gateway_upstream_failed' }` frame 并停止，不暴露 thrown error message。
+- 新增 optional `emitDiagnostic(...)` seam，在 sync invocation failure 和 async iterator failure 时发出最小内部诊断事件；diagnostic payload 不包含 thrown error message。
+- Tests 覆盖 canonical parse code list、internal rejection code list 的 frozen/finite/unique/string-only 属性、sync invocation failure redaction + diagnostic、iterator failure redaction + diagnostic。
+
+验证：
+
+- RED 已观察到：新增 rejection-code/diagnostic tests 在旧实现上失败。
+- Targeted tests：`npm test -- tests/unit/gateway-chat-completions-service.test.ts tests/unit/gateway-chat-completions-request-contract.test.ts` 通过，2 files / 28 tests。
+- `npm test` 通过，54 files / 757 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagent 完成，主窗口统一验收。
+- Code/security/TypeScript review findings 已全部交由 subagent 修复，包括 duplicated parse error literals、unsafe test cast、sync lifecycle invocation throw redaction、async iterator throw redaction，以及 caught upstream failures 缺少内部诊断信号。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM；仅保留 LOW note：diagnostic 中的 internal supplier ids 后续可考虑 hash/tokenize 降低 observability sink 敏感度。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 request rejection skeleton、internal OpenAI-compatible request test skeleton，或继续 buyer key auth 的纯内部 seam（不开放 public route）。
+继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 internal OpenAI-compatible request test skeleton、buyer key auth 的纯内部 seam（不开放 public route），或继续 route_attempt / usage_event 查询 seam 的内部消费者验收。
 
 Deferred risks：
 

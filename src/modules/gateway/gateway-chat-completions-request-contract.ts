@@ -17,22 +17,25 @@ export type GatewayChatCompletionsRequest = Readonly<{
   stream: boolean
 }>
 
-type GatewayChatCompletionsParseErrorCode =
-  | 'gateway_chat_completions_body_not_object'
-  | 'gateway_chat_completions_model_missing'
-  | 'gateway_chat_completions_model_not_string'
-  | 'gateway_chat_completions_model_blank'
-  | 'gateway_chat_completions_model_too_long'
-  | 'gateway_chat_completions_messages_missing'
-  | 'gateway_chat_completions_messages_not_array'
-  | 'gateway_chat_completions_messages_empty'
-  | 'gateway_chat_completions_messages_too_many'
-  | 'gateway_chat_completions_message_not_object'
-  | 'gateway_chat_completions_message_role_invalid'
-  | 'gateway_chat_completions_message_content_not_string'
-  | 'gateway_chat_completions_message_content_blank'
-  | 'gateway_chat_completions_message_content_too_long'
-  | 'gateway_chat_completions_stream_not_boolean'
+export const GATEWAY_CHAT_COMPLETIONS_PARSE_ERROR_CODES = Object.freeze([
+  'gateway_chat_completions_body_not_object',
+  'gateway_chat_completions_model_missing',
+  'gateway_chat_completions_model_not_string',
+  'gateway_chat_completions_model_blank',
+  'gateway_chat_completions_model_too_long',
+  'gateway_chat_completions_messages_missing',
+  'gateway_chat_completions_messages_not_array',
+  'gateway_chat_completions_messages_empty',
+  'gateway_chat_completions_messages_too_many',
+  'gateway_chat_completions_message_not_object',
+  'gateway_chat_completions_message_role_invalid',
+  'gateway_chat_completions_message_content_not_string',
+  'gateway_chat_completions_message_content_blank',
+  'gateway_chat_completions_message_content_too_long',
+  'gateway_chat_completions_stream_not_boolean',
+] as const)
+
+export type GatewayChatCompletionsParseErrorCode = (typeof GATEWAY_CHAT_COMPLETIONS_PARSE_ERROR_CODES)[number]
 
 export type GatewayChatCompletionsParseResult =
   | Readonly<{ ok: true; value: GatewayChatCompletionsRequest }>

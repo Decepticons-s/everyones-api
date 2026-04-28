@@ -1,6 +1,10 @@
 import { describe, expect, test, vi } from 'vitest'
 
-import { createGatewayChatCompletionsService } from '@/modules/gateway/gateway-chat-completions-service'
+import {
+  createGatewayChatCompletionsService,
+  GATEWAY_INTERNAL_CHAT_COMPLETIONS_REJECTION_CODES,
+} from '@/modules/gateway/gateway-chat-completions-service'
+import { GATEWAY_CHAT_COMPLETIONS_PARSE_ERROR_CODES } from '@/modules/gateway/gateway-chat-completions-request-contract'
 import type { InternalGatewayStreamFrame } from '@/modules/gateway/gateway-stream-event-mapper'
 import type { ConnectorStreamEvent } from '@/modules/connector/supplier-connector'
 
@@ -9,6 +13,33 @@ type GatewayLifecycleServiceDependency = Parameters<
 >[0]['lifecycleService']
 
 describe('gateway chat completions service', () => {
+  test('exports a frozen finite internal rejection code list that includes canonical parse codes', () => {
+    expect(Object.isFrozen(GATEWAY_INTERNAL_CHAT_COMPLETIONS_REJECTION_CODES)).toBe(true)
+    expect(GATEWAY_INTERNAL_CHAT_COMPLETIONS_REJECTION_CODES).toEqual([
+      ...GATEWAY_CHAT_COMPLETIONS_PARSE_ERROR_CODES,
+      'gateway_internal_invalid_supplier_user_id',
+      'gateway_internal_invalid_supplier_account_id',
+      'gateway_chat_completions_model_not_allowed',
+      'gateway_upstream_failed',
+    ])
+
+    expect(Number.isFinite(GATEWAY_INTERNAL_CHAT_COMPLETIONS_REJECTION_CODES.length)).toBe(true)
+    expect(GATEWAY_INTERNAL_CHAT_COMPLETIONS_REJECTION_CODES.length).toBeGreaterThan(0)
+
+    const uniqueCodes = new Set(GATEWAY_INTERNAL_CHAT_COMPLETIONS_REJECTION_CODES)
+    expect(uniqueCodes.size).toBe(GATEWAY_INTERNAL_CHAT_COMPLETIONS_REJECTION_CODES.length)
+
+    for (const code of GATEWAY_INTERNAL_CHAT_COMPLETIONS_REJECTION_CODES) {
+      expect(typeof code).toBe('string')
+      expect(code.length).toBeGreaterThan(0)
+    }
+
+    const hasObjectEntry = GATEWAY_INTERNAL_CHAT_COMPLETIONS_REJECTION_CODES.some(
+      (entry) => typeof entry === 'object' && entry !== null,
+    )
+    expect(hasObjectEntry).toBe(false)
+  })
+
   test('returns normalize error and does not call lifecycle for invalid request', () => {
     const executeInternalStreamingRequest = vi.fn()
     const service = createGatewayChatCompletionsService({
@@ -129,6 +160,40 @@ describe('gateway chat completions service', () => {
     })
     expect(executeInternalStreamingRequest).not.toHaveBeenCalled()
     expect(Object.isFrozen(result)).toBe(true)
+  })
+
+  test('returns safe frozen rejection and emits diagnostic when lifecycle invocation throws synchronously', () => {
+    const executeInternalStreamingRequest = vi.fn(() => {
+      throw new Error('sensitive lifecycle failure message')
+    })
+    const emitDiagnostic = vi.fn()
+
+    const service = createGatewayChatCompletionsService({
+      lifecycleService: Object.freeze({
+        executeInternalStreamingRequest,
+      }) satisfies GatewayLifecycleServiceDependency,
+      emitDiagnostic,
+    })
+
+    const result = service.handleInternalRequest({
+      rawBody: {
+        model: 'gpt-5.5',
+        messages: [{ role: 'user', content: 'hello' }],
+      },
+      supplierUserId: 'user-sync-err',
+      supplierAccountId: 'account-sync-err',
+    })
+
+    expect(result).toEqual({ ok: false, errorCode: 'gateway_upstream_failed' })
+    expect(Object.isFrozen(result)).toBe(true)
+    expect(JSON.stringify(result)).not.toContain('sensitive lifecycle failure message')
+    expect(emitDiagnostic).toHaveBeenCalledTimes(1)
+    expect(emitDiagnostic).toHaveBeenCalledWith({
+      code: 'gateway_lifecycle_invocation_failed',
+      supplierUserId: 'user-sync-err',
+      supplierAccountId: 'account-sync-err',
+    })
+    expect(JSON.stringify(emitDiagnostic.mock.calls)).not.toContain('sensitive lifecycle failure message')
   })
 
   test('delegates once with internal ids and normalized model/messages, and maps chunk/completed frames', async () => {
@@ -276,6 +341,53 @@ describe('gateway chat completions service', () => {
     }
 
     expect(frames).toEqual([{ type: 'error', errorCode: 'gateway_upstream_failed' }])
+  })
+
+  test('emits one safe error, emits diagnostic, and stops when lifecycle iterator throws', async () => {
+    const lifecycleStream = {
+      async *[Symbol.asyncIterator](): AsyncIterableIterator<ConnectorStreamEvent> {
+        yield { type: 'chunk', occurredAt: '2026-01-01T00:00:00.000Z', delta: 'before-error' }
+        throw new Error('sensitive iterator failure message')
+      },
+    }
+    const emitDiagnostic = vi.fn()
+
+    const service = createGatewayChatCompletionsService({
+      lifecycleService: Object.freeze({
+        executeInternalStreamingRequest: vi.fn(() => lifecycleStream),
+      }) satisfies GatewayLifecycleServiceDependency,
+      emitDiagnostic,
+    })
+
+    const result = service.handleInternalRequest({
+      rawBody: {
+        model: 'gpt-5.5',
+        messages: [{ role: 'user', content: 'hello' }],
+      },
+      supplierUserId: 'user-iterator-err',
+      supplierAccountId: 'account-iterator-err',
+    })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) {
+      throw new Error('expected valid result')
+    }
+
+    const frames: InternalGatewayStreamFrame[] = []
+    for await (const frame of result.stream) {
+      frames.push(frame)
+    }
+
+    expect(frames).toEqual([
+      { type: 'delta', delta: 'before-error' },
+      { type: 'error', errorCode: 'gateway_upstream_failed' },
+    ])
+    expect(JSON.stringify(frames)).not.toContain('sensitive iterator failure message')
+    expect(emitDiagnostic).toHaveBeenCalledTimes(1)
+    expect(emitDiagnostic).toHaveBeenCalledWith({
+      code: 'gateway_lifecycle_stream_iteration_failed',
+    })
+    expect(JSON.stringify(emitDiagnostic.mock.calls)).not.toContain('sensitive iterator failure message')
   })
 
   test('emits one safe error and stops when raw lifecycle stream event budget is exceeded', async () => {
