@@ -6553,8 +6553,39 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
 
+### 203. Mocked connector route integration
+
+本轮 scope：
+
+- 文件：`app/api/v1/chat/completions/route.ts`
+- 文件：`tests/integration/api-v1-chat-completions-route.test.ts`
+- 目标：把 public `/v1/chat/completions` route shell 的默认 gateway handler 接到既有 internal mocked connector / lifecycle path，用于 mocked-connector MVP E2E 验证；继续保留 supplier resolver seam，不发明真实 marketplace routing/supplier selection，不做真实 sidecar/account/credentials、ledger/payment/finalizer、buyer key CRUD 或 OpenAI/SSE wire contract。
+
+完成回报：
+
+- 默认 gateway handler 现在使用同一个 DB client 组合 `createSupplierRepository`、`createMockSupplierConnector`、`createSupplierStreamingService`、`createSupplierGatewayLifecycleService` 和 `createGatewayChatCompletionsService`，并调用既有 `handleInternalRequest(...)`。
+- Public route 在 supplier resolver 成功后会消费 internal gateway stream 到完成，并返回最小安全 JSON envelope：`{ success: true, data: { frames }, error: null }`。
+- Response frames 只允许安全 DTO：`delta` / `done`；`error` frame、未知 frame shape、超过 `MAX_GATEWAY_FRAME_COUNT` 均 fail closed，映射为 sanitized `503 upstream_unavailable`。
+- Gateway handler 输入不再携带 raw bearer key，避免把 buyer plaintext key 传播到 lifecycle/gateway seam。
+- 默认 supplier resolver 仍返回 `null` 并 fail closed；只有测试环境注入 resolver 时才会进入 mocked connector lifecycle path。
+- 新增/恢复 integration 覆盖：默认 resolver null、resolver throw、默认 mocked connector handler 成功并触发生命周期持久化调用、supplier account missing/mismatched sanitized 503、原有 injected handler 与 test hook guard 回归。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/api-v1-chat-completions-route.test.ts` 通过，1 file / 17 tests。
+- `npm test` 通过，62 files / 849 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 初轮 code/security/typescript review 发现并已修复 raw bearer key 继续传入 gateway handler、frames 无界累积、external frame contract 为 `unknown[]`、test handler mock 未受类型约束等 MEDIUM 问题。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final TypeScript review scoped code 通过，无 CRITICAL/HIGH/MEDIUM/LOW；其直接调用全局 `eslint` 的环境阻塞不适用，主窗口按项目命令 `npm run lint` 已通过。
+
 ## 当前下一步
 
-用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。下一步按最短路径推进：mocked connector streaming route integration（把 route shell 的 gateway handler seam 接到既有 internal mocked connector/lifecycle path）→ lifecycle persistence E2E harness。真实 sidecar/account/credentials PoC 放在 mocked-connector MVP E2E 打通之后继续推进。
+用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。下一步按最短路径推进：lifecycle persistence E2E harness；真实 sidecar/account/credentials PoC 放在 mocked-connector MVP E2E 打通之后继续推进。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。

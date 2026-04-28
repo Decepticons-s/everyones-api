@@ -1,6 +1,17 @@
 import { NextRequest } from 'next/server'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 
+type FrameShape = Readonly<{ type?: unknown }>
+
+const isFrameWithType = (value: unknown, expectedType: string): boolean => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+
+  const candidate = value as FrameShape
+  return candidate.type === expectedType
+}
+
 const mocks = vi.hoisted(() => {
   const poolEnd = vi.fn(async () => undefined)
 
@@ -10,6 +21,7 @@ const mocks = vi.hoisted(() => {
     withDatabaseClient: vi.fn(),
     createBuyerApiKeyRepository: vi.fn(),
     createGatewayBuyerKeyDbAuthService: vi.fn(),
+    createSupplierRepository: vi.fn(),
     poolEnd,
   }
 })
@@ -31,12 +43,18 @@ vi.mock('@/modules/gateway/gateway-buyer-key-db-auth-service', () => ({
   createGatewayBuyerKeyDbAuthService: mocks.createGatewayBuyerKeyDbAuthService,
 }))
 
+vi.mock('@/modules/suppliers/supplier-repository', () => ({
+  createSupplierRepository: mocks.createSupplierRepository,
+}))
+
 import {
   POST,
   resetV1ChatCompletionsRouteStateForTests,
   setV1ChatCompletionsGatewayHandlerForTests,
   setV1ChatCompletionsSupplierRouteResolverForTests,
 } from '../../app/api/v1/chat/completions/route'
+
+type InjectedGatewayHandler = Parameters<typeof setV1ChatCompletionsGatewayHandlerForTests>[0]
 
 describe('api v1 chat completions route', () => {
   beforeEach(() => {
@@ -45,6 +63,7 @@ describe('api v1 chat completions route', () => {
     mocks.withDatabaseClient.mockReset()
     mocks.createBuyerApiKeyRepository.mockReset()
     mocks.createGatewayBuyerKeyDbAuthService.mockReset()
+    mocks.createSupplierRepository.mockReset()
     mocks.poolEnd.mockClear()
 
     resetV1ChatCompletionsRouteStateForTests()
@@ -64,6 +83,28 @@ describe('api v1 chat completions route', () => {
     })
 
     mocks.createBuyerApiKeyRepository.mockReturnValue(Object.freeze({ findActiveForVerificationByPrefix: vi.fn() }))
+    mocks.createSupplierRepository.mockReturnValue(
+      Object.freeze({
+        findSupplierAccountById: vi.fn(async () =>
+          Object.freeze({
+            id: 'supplier-account-id',
+            supplierUserId: 'supplier-user-id',
+            provider: 'openai',
+            connectorType: 'cliproxy_sidecar',
+            connectorAccountRef: 'connector-account-ref',
+          }),
+        ),
+        createGatewayRequest: vi.fn(async () => undefined),
+        completeGatewayRequest: vi.fn(async () => undefined),
+        failGatewayRequest: vi.fn(async () => undefined),
+        abortGatewayRequest: vi.fn(async () => undefined),
+        createRouteAttempt: vi.fn(async () => undefined),
+        completeRouteAttempt: vi.fn(async () => undefined),
+        failRouteAttempt: vi.fn(async () => undefined),
+        abortRouteAttempt: vi.fn(async () => undefined),
+        appendUsageEvent: vi.fn(async () => undefined),
+      }),
+    )
     mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
       Object.freeze({
         authenticate: vi.fn(async () => Object.freeze({ ok: false, errorCode: 'gateway_buyer_key_auth_rejected' })),
@@ -158,7 +199,7 @@ describe('api v1 chat completions route', () => {
     expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
   })
 
-  test('returns 503 when resolver unavailable and closes pool', async () => {
+  test('returns 503 when default supplier resolver returns null and closes pool', async () => {
     mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
       Object.freeze({
         authenticate: vi.fn(async () =>
@@ -171,6 +212,9 @@ describe('api v1 chat completions route', () => {
         ),
       }),
     )
+
+    const injectedGatewayHandler = vi.fn<InjectedGatewayHandler>(async () => Object.freeze({ success: true, data: null }))
+    setV1ChatCompletionsGatewayHandlerForTests(injectedGatewayHandler)
 
     const request = new NextRequest('http://localhost/api/v1/chat/completions', {
       method: 'POST',
@@ -186,6 +230,119 @@ describe('api v1 chat completions route', () => {
 
     expect(response.status).toBe(503)
     expect(body).toEqual({ success: false, data: null, error: 'upstream_unavailable' })
+    expect(injectedGatewayHandler).not.toHaveBeenCalled()
+    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+  })
+
+  test('returns sanitized 503 when supplier resolver throws and closes pool', async () => {
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+      Object.freeze({
+        authenticate: vi.fn(async () =>
+          Object.freeze({
+            ok: true,
+            model: 'gpt-4.1',
+            buyerApiKeyId: 'buyer-key-id',
+            buyerUserId: 'buyer-user-id',
+          }),
+        ),
+      }),
+    )
+
+    setV1ChatCompletionsSupplierRouteResolverForTests(async () => {
+      throw new Error('sensitive resolver failure eak_valid')
+    })
+
+    const injectedGatewayHandler = vi.fn<InjectedGatewayHandler>(async () => Object.freeze({ success: true, data: null }))
+    setV1ChatCompletionsGatewayHandlerForTests(injectedGatewayHandler)
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer eak_valid',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
+    })
+
+    const response = await POST(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(503)
+    expect(body).toEqual({ success: false, data: null, error: 'upstream_unavailable' })
+    expect(JSON.stringify(body)).not.toContain('eak_valid')
+    expect(injectedGatewayHandler).not.toHaveBeenCalled()
+    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+  })
+
+  test('default handler path returns 200 with frames and persists lifecycle events', async () => {
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+      Object.freeze({
+        authenticate: vi.fn(async () =>
+          Object.freeze({
+            ok: true,
+            model: 'gpt-5.5',
+            buyerApiKeyId: 'buyer-key-id',
+            buyerUserId: 'buyer-user-id',
+          }),
+        ),
+      }),
+    )
+
+    const repository = Object.freeze({
+      findSupplierAccountById: vi.fn(async () =>
+        Object.freeze({
+          id: 'supplier-account-id',
+          supplierUserId: 'supplier-user-id',
+          provider: 'openai',
+          connectorType: 'cliproxy_sidecar',
+          connectorAccountRef: 'connector-account-ref',
+        }),
+      ),
+      createGatewayRequest: vi.fn(async () => undefined),
+      completeGatewayRequest: vi.fn(async () => undefined),
+      failGatewayRequest: vi.fn(async () => undefined),
+      abortGatewayRequest: vi.fn(async () => undefined),
+      createRouteAttempt: vi.fn(async () => undefined),
+      completeRouteAttempt: vi.fn(async () => undefined),
+      failRouteAttempt: vi.fn(async () => undefined),
+      abortRouteAttempt: vi.fn(async () => undefined),
+      appendUsageEvent: vi.fn(async () => undefined),
+    })
+    mocks.createSupplierRepository.mockReturnValue(repository)
+
+    setV1ChatCompletionsSupplierRouteResolverForTests(async () =>
+      Object.freeze({
+        supplierUserId: 'supplier-user-id',
+        supplierAccountId: 'supplier-account-id',
+      }),
+    )
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer eak_valid',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ model: 'gpt-5.5', messages: [{ role: 'user', content: 'hi' }] }),
+    })
+
+    const response = await POST(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body.success).toBe(true)
+    expect(body.error).toBe(null)
+    expect(Array.isArray(body.data?.frames)).toBe(true)
+    expect(body.data.frames.some((frame: unknown) => isFrameWithType(frame, 'done'))).toBe(true)
+    expect(repository.createGatewayRequest).toHaveBeenCalledTimes(1)
+    expect(repository.createRouteAttempt).toHaveBeenCalledTimes(1)
+    expect(repository.appendUsageEvent).toHaveBeenCalledWith(expect.objectContaining({ eventType: 'request_started' }))
+    expect(repository.appendUsageEvent).toHaveBeenCalledWith(expect.objectContaining({ eventType: 'routed' }))
+    expect(repository.appendUsageEvent).toHaveBeenCalledWith(expect.objectContaining({ eventType: 'first_token' }))
+    expect(repository.appendUsageEvent).toHaveBeenCalledWith(expect.objectContaining({ eventType: 'completed' }))
+    expect(repository.completeRouteAttempt).toHaveBeenCalledTimes(1)
+    expect(repository.completeGatewayRequest).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(body)).not.toContain('eak_valid')
     expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
   })
 
@@ -210,11 +367,10 @@ describe('api v1 chat completions route', () => {
       }),
     )
 
-    const injectedGatewayHandler = vi.fn(async (input: unknown) => {
+    const injectedGatewayHandler = vi.fn<InjectedGatewayHandler>(async () => {
       return Object.freeze({
         success: true,
-        data: input,
-        error: null,
+        data: null,
       })
     })
     setV1ChatCompletionsGatewayHandlerForTests(injectedGatewayHandler)
@@ -239,7 +395,6 @@ describe('api v1 chat completions route', () => {
     expect(injectedGatewayHandler).toHaveBeenCalledWith(
       Object.freeze({
         rawBody,
-        presentedKey: 'eak_valid',
         buyerApiKeyId: 'buyer-key-id',
         buyerUserId: 'buyer-user-id',
         supplierUserId: 'supplier-user-id',
@@ -415,7 +570,7 @@ describe('api v1 chat completions route', () => {
       }),
     )
 
-    const injectedGatewayHandler = vi.fn(async () => Object.freeze({ success: true, data: null, error: null }))
+    const injectedGatewayHandler = vi.fn(async () => Object.freeze({ success: true, data: null }))
     setV1ChatCompletionsGatewayHandlerForTests(injectedGatewayHandler)
 
     const request = new NextRequest('http://localhost/api/v1/chat/completions', {
@@ -436,13 +591,13 @@ describe('api v1 chat completions route', () => {
     expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
   })
 
-  test('returns 503 when resolver throws and closes pool', async () => {
+  test('default handler sanitizes to 503 when supplier account is missing or mismatched', async () => {
     mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
       Object.freeze({
         authenticate: vi.fn(async () =>
           Object.freeze({
             ok: true,
-            model: 'gpt-4.1',
+            model: 'gpt-5.5',
             buyerApiKeyId: 'buyer-key-id',
             buyerUserId: 'buyer-user-id',
           }),
@@ -450,9 +605,26 @@ describe('api v1 chat completions route', () => {
       }),
     )
 
-    setV1ChatCompletionsSupplierRouteResolverForTests(async () => {
-      throw new Error('sensitive resolver failure eak_valid')
+    const repository = Object.freeze({
+      findSupplierAccountById: vi.fn(async () => null),
+      createGatewayRequest: vi.fn(async () => undefined),
+      completeGatewayRequest: vi.fn(async () => undefined),
+      failGatewayRequest: vi.fn(async () => undefined),
+      abortGatewayRequest: vi.fn(async () => undefined),
+      createRouteAttempt: vi.fn(async () => undefined),
+      completeRouteAttempt: vi.fn(async () => undefined),
+      failRouteAttempt: vi.fn(async () => undefined),
+      abortRouteAttempt: vi.fn(async () => undefined),
+      appendUsageEvent: vi.fn(async () => undefined),
     })
+    mocks.createSupplierRepository.mockReturnValue(repository)
+
+    setV1ChatCompletionsSupplierRouteResolverForTests(async () =>
+      Object.freeze({
+        supplierUserId: 'supplier-user-id',
+        supplierAccountId: 'supplier-account-id',
+      }),
+    )
 
     const request = new NextRequest('http://localhost/api/v1/chat/completions', {
       method: 'POST',
@@ -460,7 +632,7 @@ describe('api v1 chat completions route', () => {
         authorization: 'Bearer eak_valid',
         'content-type': 'application/json',
       },
-      body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
+      body: JSON.stringify({ model: 'gpt-5.5', messages: [{ role: 'user', content: 'hi' }] }),
     })
 
     const response = await POST(request)
@@ -485,7 +657,7 @@ describe('api v1 chat completions route', () => {
           supplierAccountId: 'mutated-supplier-account-id',
         }),
       )
-      const handler = vi.fn(async () => Object.freeze({ success: true, data: null, error: null }))
+      const handler = vi.fn(async () => Object.freeze({ success: true, data: null }))
 
       expect(() => setV1ChatCompletionsSupplierRouteResolverForTests(resolver)).toThrow()
       expect(() => setV1ChatCompletionsGatewayHandlerForTests(handler)).toThrow()

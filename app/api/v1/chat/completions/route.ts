@@ -2,9 +2,14 @@ import { NextResponse, type NextRequest } from 'next/server'
 
 import { loadConfig } from '@/config/env'
 import { createBuyerApiKeyRepository } from '@/modules/buyer-keys/buyer-api-key-repository'
-import { createDatabasePool, withDatabaseClient } from '@/modules/database/postgres'
+import { createMockSupplierConnector } from '@/modules/connector/mock-supplier-connector'
+import { createDatabasePool, withDatabaseClient, type DatabaseClient } from '@/modules/database/postgres'
 import { createGatewayBuyerKeyDbAuthService } from '@/modules/gateway/gateway-buyer-key-db-auth-service'
+import { createGatewayChatCompletionsService, type GatewayChatCompletionsServiceResult } from '@/modules/gateway/gateway-chat-completions-service'
 import { normalizeGatewayChatCompletionsRequest } from '@/modules/gateway/gateway-chat-completions-request-contract'
+import { createSupplierGatewayLifecycleService } from '@/modules/suppliers/supplier-gateway-lifecycle-service'
+import { createSupplierRepository } from '@/modules/suppliers/supplier-repository'
+import { createSupplierStreamingService } from '@/modules/suppliers/supplier-streaming-service'
 
 type ApiFailure = Readonly<{ success: false; data: null; error: 'unauthorized' | 'invalid_request' | 'upstream_unavailable' }>
 
@@ -36,14 +41,29 @@ type SupplierRouteResolver = (input: SupplierRouteResolutionInput) => Promise<un
 
 type GatewayHandlerInput = Readonly<{
   rawBody: Record<string, unknown>
-  presentedKey: string
   buyerApiKeyId: string
   buyerUserId: string
   supplierUserId: string
   supplierAccountId: string
 }>
 
-type GatewayHandler = (input: GatewayHandlerInput) => Promise<unknown>
+type GatewayResponseDeltaFrame = Readonly<{
+  type: 'delta'
+  delta: string
+}>
+
+type GatewayResponseDoneFrame = Readonly<{
+  type: 'done'
+}>
+
+type GatewayResponseFrame = GatewayResponseDeltaFrame | GatewayResponseDoneFrame
+
+type GatewayHandlerResult = Readonly<
+  | { success: true; data: null }
+  | { success: true; data: Readonly<{ frames: readonly GatewayResponseFrame[] }> }
+>
+
+type GatewayHandler = (input: GatewayHandlerInput) => Promise<GatewayHandlerResult>
 
 const createFailureResponse = (status: number, error: ApiFailure['error']): NextResponse<ApiFailure> => {
   return NextResponse.json(
@@ -83,8 +103,85 @@ const defaultSupplierRouteResolver: SupplierRouteResolver = async () => {
   return null
 }
 
-const defaultGatewayHandler: GatewayHandler = async () => {
-  return Object.freeze({ success: false, data: null, error: 'upstream_unavailable' })
+const MAX_GATEWAY_FRAME_COUNT = 64
+
+function isGatewayResponseDeltaFrame(value: unknown): value is GatewayResponseDeltaFrame {
+  if (!isPlainObject(value)) {
+    return false
+  }
+
+  return value.type === 'delta' && typeof value.delta === 'string'
+}
+
+function isGatewayResponseDoneFrame(value: unknown): value is GatewayResponseDoneFrame {
+  if (!isPlainObject(value)) {
+    return false
+  }
+
+  return value.type === 'done'
+}
+
+function toGatewayResponseFrame(value: unknown): GatewayResponseFrame | null {
+  if (isGatewayResponseDeltaFrame(value)) {
+    return value
+  }
+
+  if (isGatewayResponseDoneFrame(value)) {
+    return value
+  }
+
+  return null
+}
+
+async function collectGatewayFrames(result: GatewayChatCompletionsServiceResult): Promise<readonly GatewayResponseFrame[] | null> {
+  if (!result.ok) {
+    return null
+  }
+
+  const frames: GatewayResponseFrame[] = []
+  for await (const frame of result.stream) {
+    if (frames.length >= MAX_GATEWAY_FRAME_COUNT) {
+      return null
+    }
+
+    if (isPlainObject(frame) && frame.type === 'error') {
+      return null
+    }
+
+    const safeFrame = toGatewayResponseFrame(frame)
+    if (safeFrame === null) {
+      return null
+    }
+
+    frames.push(safeFrame)
+  }
+
+  return Object.freeze(frames)
+}
+
+function createDefaultGatewayHandler(client: DatabaseClient): GatewayHandler {
+  return async (input: GatewayHandlerInput): Promise<GatewayHandlerResult> => {
+    const repository = createSupplierRepository(client)
+    const connector = createMockSupplierConnector()
+    const streamingService = createSupplierStreamingService({ repository, connector })
+    const lifecycleService = createSupplierGatewayLifecycleService({ repository, streamingService })
+    const gatewayService = createGatewayChatCompletionsService({ lifecycleService })
+
+    const serviceResult = gatewayService.handleInternalRequest(
+      Object.freeze({
+        rawBody: input.rawBody,
+        supplierUserId: input.supplierUserId,
+        supplierAccountId: input.supplierAccountId,
+      }),
+    )
+
+    const frames = await collectGatewayFrames(serviceResult)
+    if (frames === null) {
+      throw new Error('upstream_unavailable')
+    }
+
+    return Object.freeze({ success: true, data: Object.freeze({ frames }) })
+  }
 }
 
 let supplierRouteResolverForTests: SupplierRouteResolver | null = null
@@ -94,8 +191,8 @@ function getActiveSupplierRouteResolver(): SupplierRouteResolver {
   return supplierRouteResolverForTests ?? defaultSupplierRouteResolver
 }
 
-function getActiveGatewayHandler(): GatewayHandler {
-  return gatewayHandlerForTests ?? defaultGatewayHandler
+function getActiveGatewayHandler(client: DatabaseClient): GatewayHandler {
+  return gatewayHandlerForTests ?? createDefaultGatewayHandler(client)
 }
 
 function isBuyerAuthSuccess(value: unknown): value is BuyerAuthSuccess {
@@ -199,13 +296,12 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         return createFailureResponse(503, 'upstream_unavailable')
       }
 
-      const gatewayHandler = getActiveGatewayHandler()
+      const gatewayHandler = getActiveGatewayHandler(client)
 
       try {
-        await gatewayHandler(
+        const gatewayResult = await gatewayHandler(
           Object.freeze({
             rawBody: parsedBody,
-            presentedKey,
             buyerApiKeyId: authResult.buyerApiKeyId,
             buyerUserId: authResult.buyerUserId,
             supplierUserId: supplierRoute.supplierUserId,
@@ -216,7 +312,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         return NextResponse.json(
           Object.freeze({
             success: true,
-            data: null,
+            data: gatewayResult.data,
             error: null,
           }),
           { status: 200 },
