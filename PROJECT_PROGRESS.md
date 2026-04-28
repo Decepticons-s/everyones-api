@@ -6892,8 +6892,37 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM；仅保留 exact-match error redaction 无法覆盖 transformed secret variants 的 LOW note。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；仅保留 early-return skip reporting LOW note。
 
+### 213. CLIProxy sidecar complete-connection auth-ready real smoke
+
+本轮 scope：
+
+- 文件：`tests/integration/cliproxy-sidecar-real-smoke.test.ts`
+- 目标：在已有 `refreshHealth` 与 `startConnection` opt-in real smoke 基础上，补齐 `completeConnection` 的最小 auth-ready 本地验收入口；继续不做运行时 wiring、DB schema、package script、真实凭据提交、ledger/payment/finalizer、quota accounting 或 marketplace scoring。
+
+完成回报：
+
+- 新增 complete-specific 二级 gate：只有 `CLIPROXY_SIDECAR_SMOKE=1` 且 `CLIPROXY_SIDECAR_COMPLETE_SMOKE_AUTH_READY=1` 时才执行 `completeConnection` real smoke；默认关闭时不发网络请求。
+- 新增 `CLIPROXY_SIDECAR_COMPLETE_CONNECTOR_SESSION_REF` env 输入，要求由外部准备已完成 provider 授权的 connector session；本 smoke 不链式调用 `startConnection`，避免人工授权窗口导致默认 flaky。
+- Complete smoke enabled preflight 要求 base URL、supplier user id、complete connector session ref 与 provider 配置完整；base URL 继续限定 loopback-only，并新增拒绝 URL userinfo。
+- Complete smoke 验证 connected result contract：`status: connected`、provider parity、`connectorType: cliproxy_sidecar`、非空 `connectorAccountRef`、非空 `encryptedCredentialRef`、非空 `accountLabel`、可解析 `connectedAt`。
+- Sensitive-output guard 覆盖 success payload 与 thrown-error path：成功结果不得包含 bearer token、supplier user id、complete session ref、token/auth-like fields 或 `kms://`；error sanitization 现在同时 redacts exact known values、token/auth-like patterns 与 `kms://...` URI patterns，并在 complete catch path 纳入已知 account/credential refs。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/cliproxy-sidecar-real-smoke.test.ts` 通过，1 file / 11 tests。
+- `npm test` 通过，67 files / 901 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Planning/code-architecture 明确 `completeConnection` 不应从同一 smoke test 链式依赖 `startConnection`，因为 provider 授权通常需要外部人工/fixture 完成；本轮采用 explicit auth-ready env gate 与预授权 session ref。
+- 初轮 security review 发现 thrown-error sanitization 只有 exact-value redaction，仍可能泄露 token-like/auth field names 或 `kms://` URI 的 MEDIUM；已补 pattern-level redaction 与 guard test。
+- 初轮 security review 另有 base URL userinfo hardening LOW；已在 loopback preflight 中拒绝 username/password。
+- Final code review、security review、TypeScript review 均通过，无 CRITICAL/HIGH/MEDIUM；仅测试名与实际断言不一致的 LOW 已在提交前修正。
+
 ## 当前下一步
 
-用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth` 与 `startConnection` 本地 smoke 入口。下一步可按最短路径补不改 `package.json` 的手工 MVP smoke runbook/checklist，或在显式 auth-ready/fixture 条件下推进 `completeConnection` 本地 PoC 验收链。
+用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection` 与 auth-ready `completeConnection` 本地 smoke 入口。下一步可按最短路径补不改 `package.json` 的手工 MVP smoke runbook/checklist，或推进真实 sidecar account/credentials 的 fixture/runbook 验收闭环。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
