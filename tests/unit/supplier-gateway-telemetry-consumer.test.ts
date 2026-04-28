@@ -230,24 +230,53 @@ describe('supplier gateway telemetry consumer', () => {
     expect(timeline[1]).toMatchObject({ kind: 'usage_event', id: 'usage-a' })
   })
 
-  test('orders same-kind same-timestamp usage entries by lexical id', async () => {
+  test('orders same-kind same-timestamp usage entries by lifecycle eventType before id fallback', async () => {
     const gatewayRequestId = '42000000-0000-0000-0000-000000000004'
     const tiedTimestamp = '2026-04-28T00:00:20.000Z'
     const consumer = createSupplierGatewayTelemetryConsumer({
       listRouteAttemptsByGatewayRequestId: vi.fn(async () => Object.freeze([])),
       listUsageEventsByGatewayRequestId: vi.fn(async () =>
         Object.freeze([
-          createUsageEvent({ id: 'usage-z', gatewayRequestId, occurredAt: tiedTimestamp }),
-          createUsageEvent({ id: 'usage-a', gatewayRequestId, occurredAt: tiedTimestamp }),
+          createUsageEvent({
+            id: 'usage-b',
+            gatewayRequestId,
+            occurredAt: tiedTimestamp,
+            eventType: 'completed',
+          }),
+          createUsageEvent({
+            id: 'usage-z',
+            gatewayRequestId,
+            occurredAt: tiedTimestamp,
+            eventType: 'request_started',
+          }),
+          createUsageEvent({
+            id: 'usage-a',
+            gatewayRequestId,
+            occurredAt: tiedTimestamp,
+            eventType: 'completed',
+          }),
         ]),
       ),
     })
 
     const timeline = await consumer.listTimelineByGatewayRequestId(gatewayRequestId)
 
-    expect(timeline).toHaveLength(2)
-    expect(timeline[0]).toMatchObject({ kind: 'usage_event', id: 'usage-a' })
-    expect(timeline[1]).toMatchObject({ kind: 'usage_event', id: 'usage-z' })
+    expect(timeline).toHaveLength(3)
+    expect(timeline[0]).toMatchObject({
+      kind: 'usage_event',
+      id: 'usage-z',
+      eventType: 'request_started',
+    })
+    expect(timeline[1]).toMatchObject({
+      kind: 'usage_event',
+      id: 'usage-a',
+      eventType: 'completed',
+    })
+    expect(timeline[2]).toMatchObject({
+      kind: 'usage_event',
+      id: 'usage-b',
+      eventType: 'completed',
+    })
   })
 
   test('truncation marker omittedCount stays correct with timestamp ties in mixed list and marker is frozen', async () => {

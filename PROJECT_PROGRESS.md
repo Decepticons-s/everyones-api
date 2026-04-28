@@ -6247,6 +6247,36 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM；确认 test-only 变更不引入 runtime attack surface，且继续覆盖 safe telemetry field exposure intent。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW；代理局部环境未找到 eslint binary，但主窗口此前 `npm run lint` 已通过。
 
+### 194. Supplier gateway telemetry consumer usage event ordering parity
+
+本轮 scope：
+
+- 文件：`src/modules/suppliers/supplier-gateway-telemetry-consumer.ts`
+- 文件：`tests/unit/supplier-gateway-telemetry-consumer.test.ts`
+- 目标：让 internal telemetry consumer 在同 timestamp、同 kind 的 `usage_event` timeline entries 上与既有 repository read seam lifecycle ordering 保持一致：`request_started`、`routed`、`first_token`、`usage_received`、`completed`、`upstream_failed`、`client_aborted`，再按 id fallback；不新增 schema migration、不修改 SQL/query、不新增 public/admin route、不触碰 auth 权限边界、retry/finalized/payment/ledger、真实凭证、真实 sidecar 或部署配置。
+
+完成回报：
+
+- 新增 `USAGE_EVENT_LIFECYCLE_ORDER`，以 `Readonly<Record<SupplierUsageEventType, number>>` 显式覆盖当前安全 telemetry usage event union。
+- 在 `compareTimelineEntries(...)` 中保留既有 timestamp → kind 排序后，只对 same-kind `usage_event` tie 追加 lifecycle rank 比较，再 fallback 到 id。
+- 更新 focused unit test：同 timestamp 下 `request_started` 即使 id lexically later 也排在 `completed` 前；同 eventType 的 `completed` entries 继续按 lexical id fallback。
+- 保持 route_attempt / usage_event mixed ordering、truncation marker、frozen output、gatewayRequestId boundary validation 与 safe field whitelist 行为不变。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/supplier-gateway-telemetry-consumer.test.ts` 通过，1 file / 10 tests。
+- Regression targeted tests：`npm test -- tests/integration/supplier-repository-gateway-telemetry-read-seam.test.ts` 通过，1 file / 4 tests。
+- `npm test` 通过，59 files / 805 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 code-architect 规划为 no-schema/internal-only consumer read-model ordering parity；tdd-guide 子代理完成 RED→GREEN，主窗口发现 id fallback 断言缺口后退回同代理补强覆盖。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM；确认仅为 internal in-memory ordering，不扩大 input surface、endpoint exposure 或 sensitive field exposure。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW note 表示代理局部环境未找到 eslint binary，主窗口 `npm run lint` 已通过。
+
 ## 当前下一步
 
 继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如 connector streaming integration 的后续内部验收、request_attempt/usage_event query seam 的后续最小消费者验收，或 focused test split / helper extraction（仅限不改变行为且不分散验收节奏）。

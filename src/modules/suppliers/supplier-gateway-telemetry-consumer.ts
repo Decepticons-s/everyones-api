@@ -102,6 +102,16 @@ export function createSupplierGatewayTelemetryConsumer(
   })
 }
 
+const USAGE_EVENT_LIFECYCLE_ORDER: Readonly<Record<SupplierUsageEventType, number>> = Object.freeze({
+  request_started: 1,
+  routed: 2,
+  first_token: 3,
+  usage_received: 4,
+  completed: 5,
+  upstream_failed: 6,
+  client_aborted: 7,
+})
+
 function compareTimelineEntries(a: RouteAttemptTimelineEntry | UsageEventTimelineEntry, b: RouteAttemptTimelineEntry | UsageEventTimelineEntry): number {
   const timestampCompare = getSortTimestamp(a).localeCompare(getSortTimestamp(b))
 
@@ -112,6 +122,13 @@ function compareTimelineEntries(a: RouteAttemptTimelineEntry | UsageEventTimelin
   const kindCompare = a.kind.localeCompare(b.kind)
   if (kindCompare !== 0) {
     return kindCompare
+  }
+
+  if (a.kind === 'usage_event' && b.kind === 'usage_event') {
+    const lifecycleCompare = USAGE_EVENT_LIFECYCLE_ORDER[a.eventType] - USAGE_EVENT_LIFECYCLE_ORDER[b.eventType]
+    if (lifecycleCompare !== 0) {
+      return lifecycleCompare
+    }
   }
 
   return a.id.localeCompare(b.id)
