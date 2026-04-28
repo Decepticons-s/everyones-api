@@ -550,6 +550,161 @@ describe('supplier service', () => {
     expect(unknownSessionId).toBeNull()
   })
 
+  test.each([
+    {
+      caseName: 'blank connectorAccountRef',
+      connectorAccountRef: '   ',
+      encryptedCredentialRef: 'kms://credential-valid-1',
+      accountLabel: 'Primary authorized account',
+      leakedValue: null,
+    },
+    {
+      caseName: 'overlong encryptedCredentialRef',
+      connectorAccountRef: 'cliproxy-account-valid-1',
+      encryptedCredentialRef: 'e'.repeat(513),
+      accountLabel: 'Primary authorized account',
+      leakedValue: 'e'.repeat(513),
+    },
+    {
+      caseName: 'accountLabel containing disallowed line separator',
+      connectorAccountRef: 'cliproxy-account-valid-2',
+      encryptedCredentialRef: 'kms://credential-valid-2',
+      accountLabel: 'Primary authorized account',
+      leakedValue: 'Primary authorized account',
+    },
+  ])(
+    'fails closed for malformed completion payload ($caseName), never finalizes, and redacts outward error',
+    async ({ connectorAccountRef, encryptedCredentialRef, accountLabel, leakedValue }) => {
+      let failedSessionId: string | null = null
+      let unknownSessionId: string | null = null
+      let finalizeConnectionCallCount = 0
+      const service = createSupplierService({
+        repository: createRepository({
+          markConnectorSessionCompletionUnknown: async (connectorSessionId) => {
+            unknownSessionId = connectorSessionId
+          },
+          failConnectorSession: async (connectorSessionId) => {
+            failedSessionId = connectorSessionId
+          },
+          finalizeConnection: async () => {
+            finalizeConnectionCallCount += 1
+            return baseSupplierAccount
+          },
+        }),
+        connector: createConnector({
+          completeConnection: async () =>
+            Object.freeze({
+              status: 'connected' as const,
+              provider: 'openai' as const,
+              connectorType: 'cliproxy_sidecar' as const,
+              connectorAccountRef,
+              encryptedCredentialRef,
+              accountLabel,
+              connectedAt: '2026-04-25T00:00:00.000Z',
+            }),
+        }),
+      })
+
+      const rejection = await service
+        .completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'connector-session-ref-1' })
+        .then(() => null)
+        .catch((error: unknown) => error)
+
+      expect(rejection).not.toBeNull()
+      expect(rejection).toMatchObject({ message: 'supplier_connector_operation_failed' })
+
+      const serializedRejection = serializeRejectionForRedactionAssertions(rejection)
+      if (leakedValue !== null) {
+        expect(serializedRejection).not.toContain(leakedValue)
+      }
+      expect(serializedRejection).not.toContain('completion_unknown')
+      expect(serializedRejection).not.toContain('supplier_connector_completion_unknown')
+
+      expect(finalizeConnectionCallCount).toBe(0)
+      expect(failedSessionId).toBe('40000000-0000-0000-0000-000000000001')
+      expect(unknownSessionId).toBeNull()
+    },
+  )
+
+  test.each([
+    {
+      caseName: 'connectorAccountRef is null',
+      completionResult: Object.freeze({
+        status: 'connected' as const,
+        provider: 'openai' as const,
+        connectorType: 'cliproxy_sidecar' as const,
+        connectorAccountRef: null,
+        encryptedCredentialRef: 'kms://credential-valid-3',
+        accountLabel: 'Primary authorized account',
+        connectedAt: '2026-04-25T00:00:00.000Z',
+      }),
+    },
+    {
+      caseName: 'encryptedCredentialRef is number',
+      completionResult: Object.freeze({
+        status: 'connected' as const,
+        provider: 'openai' as const,
+        connectorType: 'cliproxy_sidecar' as const,
+        connectorAccountRef: 'cliproxy-account-valid-3',
+        encryptedCredentialRef: 12345,
+        accountLabel: 'Primary authorized account',
+        connectedAt: '2026-04-25T00:00:00.000Z',
+      }),
+    },
+    {
+      caseName: 'accountLabel is object',
+      completionResult: Object.freeze({
+        status: 'connected' as const,
+        provider: 'openai' as const,
+        connectorType: 'cliproxy_sidecar' as const,
+        connectorAccountRef: 'cliproxy-account-valid-4',
+        encryptedCredentialRef: 'kms://credential-valid-4',
+        accountLabel: Object.freeze({ label: 'Primary authorized account' }),
+        connectedAt: '2026-04-25T00:00:00.000Z',
+      }),
+    },
+  ])(
+    'fails closed for non-string completion fields at runtime ($caseName), marks failed, and avoids completion_unknown',
+    async ({ completionResult }) => {
+      let failedSessionId: string | null = null
+      let unknownSessionId: string | null = null
+      let finalizeConnectionCallCount = 0
+      const service = createSupplierService({
+        repository: createRepository({
+          markConnectorSessionCompletionUnknown: async (connectorSessionId) => {
+            unknownSessionId = connectorSessionId
+          },
+          failConnectorSession: async (connectorSessionId) => {
+            failedSessionId = connectorSessionId
+          },
+          finalizeConnection: async () => {
+            finalizeConnectionCallCount += 1
+            return baseSupplierAccount
+          },
+        }),
+        connector: createConnector({
+          completeConnection: async () => completionResult as unknown as Awaited<ReturnType<SupplierConnector['completeConnection']>>,
+        }),
+      })
+
+      const rejection = await service
+        .completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'connector-session-ref-1' })
+        .then(() => null)
+        .catch((error: unknown) => error)
+
+      expect(rejection).not.toBeNull()
+      expect(rejection).toMatchObject({ message: 'supplier_connector_operation_failed' })
+      expect(finalizeConnectionCallCount).toBe(0)
+      expect(failedSessionId).toBe('40000000-0000-0000-0000-000000000001')
+      expect(unknownSessionId).toBeNull()
+
+      const serializedRejection = serializeRejectionForRedactionAssertions(rejection)
+      expect(serializedRejection).not.toContain('completion_unknown')
+      expect(serializedRejection).not.toContain('supplier_connector_completion_unknown')
+      expect(serializedRejection).not.toContain('TypeError')
+    },
+  )
+
   test('marks reserved connector session failed when connector completion definitively fails', async () => {
     let failedSessionId: string | null = null
     let unknownSessionId: string | null = null

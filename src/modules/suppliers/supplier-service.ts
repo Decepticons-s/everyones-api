@@ -68,6 +68,8 @@ const defaultAuthorizationUrlPolicy = Object.freeze({
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const expectedCompletionConnectorType = 'cliproxy_sidecar'
 const connectorSessionRefMaxLength = 512
+const completionConnectorRefMaxLength = 512
+const completionAccountLabelMaxLength = 256
 const connectorSessionRefControlCharacterPattern = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
 const safeMessageControlAndFormatCharacterClass = '\\p{Cc}\\p{Cf}'
 const safeMessageSeparatorAndWhitespaceCharacterClass = '\\p{Z}\\s'
@@ -258,9 +260,25 @@ async function completeReservedConnection(
     return await markConnectorSessionFailed(repository, session.id, completionReservationToken, toSafeConnectorError(result))
   }
 
-  assertConnectorResultHasNoFinancialTruth(result)
+  try {
+    assertConnectorResultHasNoFinancialTruth(result)
+  } catch (error) {
+    return await markConnectorSessionFailed(repository, session.id, completionReservationToken, toSafeConnectorError(error))
+  }
 
   if (result.provider !== request.provider || result.connectorType !== expectedCompletionConnectorType) {
+    return await markConnectorSessionFailed(repository, session.id, completionReservationToken, new Error('supplier_connector_operation_failed'))
+  }
+
+  if (!isValidCompletedConnectionTextRef(result.connectorAccountRef, completionConnectorRefMaxLength)) {
+    return await markConnectorSessionFailed(repository, session.id, completionReservationToken, new Error('supplier_connector_operation_failed'))
+  }
+
+  if (!isValidCompletedConnectionTextRef(result.encryptedCredentialRef, completionConnectorRefMaxLength)) {
+    return await markConnectorSessionFailed(repository, session.id, completionReservationToken, new Error('supplier_connector_operation_failed'))
+  }
+
+  if (!isValidCompletedConnectionTextRef(result.accountLabel, completionAccountLabelMaxLength)) {
     return await markConnectorSessionFailed(repository, session.id, completionReservationToken, new Error('supplier_connector_operation_failed'))
   }
 
@@ -445,6 +463,26 @@ function assertValidConnectorSessionId(connectorSessionId: string): void {
   if (!uuidPattern.test(connectorSessionId)) {
     throw new Error('supplier_connector_session_not_found')
   }
+}
+
+function isValidCompletedConnectionTextRef(value: unknown, maxLength: number): boolean {
+  if (typeof value !== 'string') {
+    return false
+  }
+
+  if (value.trim().length === 0) {
+    return false
+  }
+
+  if (value.length > maxLength) {
+    return false
+  }
+
+  if (connectorSessionRefControlCharacterPattern.test(value)) {
+    return false
+  }
+
+  return true
 }
 
 function assertValidSupplierAccountIdForLookup(supplierAccountId: string): void {

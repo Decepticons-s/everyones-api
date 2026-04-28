@@ -4907,9 +4907,40 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 153. Supplier completion result text validation fail-closed
+
+本轮 scope：
+
+- 文件：`src/modules/suppliers/supplier-service.ts`
+- 文件：`tests/unit/supplier-service.test.ts`
+- 目标：supplier service boundary 对 successful connector completion payload 做 defense-in-depth validation；malformed connector refs / credential refs / labels fail closed，不进入 finalize，也不误标 `completion_unknown`。
+
+完成回报：
+
+- `completeReservedConnection(...)` 在 `finalizeConnection(...)` 前验证 `connectorAccountRef`、`encryptedCredentialRef`、`accountLabel`。
+- 新增 max length / blank / control-format-line-separator checks，失败统一通过 `failConnectorSession(...)` 清理并返回 `supplier_connector_operation_failed`。
+- `assertConnectorResultHasNoFinancialTruth(...)` 失败也改为通过 failed-session cleanup 返回 safe connector error。
+- 新增 tests 覆盖 blank ref、overlong credential ref、line separator label、runtime non-string `null` / number / object fields。
+- HIGH review finding 已修复：runtime bypass 不再抛出 `TypeError` 留下 completing session，而是 fail closed 并避免 `completion_unknown`。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/connector-safety.test.ts tests/unit/cliproxy-sidecar-connector.test.ts tests/unit/supplier-service.test.ts` 通过，3 files / 282 tests。
+- `npm test` 通过，47 files / 628 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagent 完成，主窗口统一验收。
+- RED 已观察到：malformed successful completion payload 初始可能进入 finalize 或 runtime throw。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续提交本轮剩余 slice：supplier completion result text validation。
+继续按 manager-only 流程选择下一个最小 supplier connector / supplier account operations 小切片；如可安全并行，优先 parallel dev fan-out。
 
 Deferred risks：
 
