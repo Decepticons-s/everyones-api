@@ -5439,9 +5439,42 @@ Review/debug 结论：
 - Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 169. Internal gateway stream event mapper
+
+本轮 scope：
+
+- 文件：`src/modules/gateway/gateway-stream-event-mapper.ts`
+- 文件：`tests/unit/gateway-stream-event-mapper.test.ts`
+- 目标：沿 PRP Phase 3 streaming gateway skeleton 验收链路新增 pure stream event mapper，将 connector stream events 映射为安全 internal gateway frames，不新增 public SSE/OpenAI response contract、HTTP route、真实 sidecar、DB/schema 或 ledger billing policy。
+
+完成回报：
+
+- 新增 `mapGatewayStreamEvent(...)`，将 connector `chunk` 映射为 frozen `{ type: 'delta', delta }`，将 `completed` 映射为 frozen `{ type: 'done' }`。
+- `upstream_failed` 和 malformed/unknown inputs 均 fail-closed 为 frozen redacted `{ type: 'error', errorCode: 'gateway_upstream_failed' }`，不泄露 `failureCode`、`safeMessage`、stack details 或 extra fields。
+- `first_token`、`usage_received` 等 persistence-only known events 返回 `null`，保留给 lifecycle persistence 而不下发给 gateway stream frame。
+- Runtime narrowing 不使用 unsafe cast/`any`；chunk `delta` 必须为 string。
+- 增加 64 KiB UTF-8 byte-length delta 上限，oversized ASCII 或 multibyte delta 均 fail-closed，避免单帧 payload 放大。
+- 本切片不定义 public streaming wire format、不实现 `/v1/chat/completions` route、不接 buyer auth、ledger/finalizer、真实 sidecar 或部署配置。
+
+验证：
+
+- RED 已观察到：malformed chunk、unknown string event、oversized delta、UTF-8 byte-length over-budget tests 在旧实现上失败。
+- Targeted tests：`npm test -- tests/unit/buyer-api-key-primitives.test.ts tests/unit/gateway-lifecycle-transition-guard.test.ts tests/unit/gateway-stream-event-mapper.test.ts` 通过，3 files / 30 tests。
+- `npm test` 通过，54 files / 749 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 本 slice 由 TDD subagent 完成，主窗口统一验收。
+- Code/security/TypeScript review findings 已全部交由 subagents 修复，包括 unsafe runtime narrowing、unknown string fail-open、unbounded delta、UTF-16 code-unit vs UTF-8 byte-length limit。
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-继续沿 PRP Phase 3 验收链路推进；本轮 parallel fan-out 仍需提交 stream event mapper，然后再选择下一个不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice。
+继续沿 PRP Phase 3 验收链路推进；下一步优先选择不需要真实凭证/部署/schema 风险/public 权限决策的 internal gateway skeleton slice，例如将 pure lifecycle guard/stream mapper 接入 internal service adapter tests，或继续 request rejection skeleton。
 
 Deferred risks：
 
