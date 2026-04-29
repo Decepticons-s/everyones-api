@@ -6,14 +6,14 @@
 
 This runbook provides operator-safe, copy-paste commands to validate:
 - Real sidecar integration smoke paths.
-- Public gateway smoke paths (including SSE stream).
+- Public gateway smoke paths (models, non-stream chat, and SSE stream).
 - Buyer-visible browser E2E acceptance path.
 
 Use this during docs-only/operator acceptance checks. Do not commit secrets or paste real tokens into shell history.
 
 ## Safe defaults
 
-Set only placeholders first, then replace with real values in a secure shell session. Disable shell history or load sensitive values from an approved local secret source before using real credentials.
+Set only placeholders first, then replace with real values in a secure shell session. Disable shell history or load sensitive values from an approved local secret source before using real credentials. This block is only the shared baseline; add path-specific required vars from the gate matrix/recipe before running a specific smoke path.
 
 ```bash
 export CLIPROXY_SIDECAR_SMOKE=1
@@ -51,8 +51,11 @@ npm run test:e2e -- tests/e2e/buyer-visible-flow.spec.ts
 | startConnection smoke | none | `CLIPROXY_SIDECAR_BASE_URL`, `CLIPROXY_SIDECAR_SUPPLIER_USER_ID`, `CLIPROXY_SIDECAR_PROVIDER` unset or `openai` |
 | completeConnection smoke | `CLIPROXY_SIDECAR_COMPLETE_SMOKE_AUTH_READY=1` | `CLIPROXY_SIDECAR_BASE_URL`, `CLIPROXY_SIDECAR_SUPPLIER_USER_ID`, `CLIPROXY_SIDECAR_COMPLETE_CONNECTOR_SESSION_REF`, `CLIPROXY_SIDECAR_PROVIDER` unset or `openai` |
 | connector executeStreamingRequest smoke | `CLIPROXY_SIDECAR_STREAM_SMOKE=1` | `CLIPROXY_SIDECAR_BASE_URL`, `CLIPROXY_SIDECAR_SUPPLIER_ACCOUNT_ID`, `CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF`, `CLIPROXY_SIDECAR_STREAM_MODEL`, `CLIPROXY_SIDECAR_PROVIDER` unset or `openai` |
+| public gateway bootstrap-to-models (`GET /api/v1/models`) | `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1` | `CLIPROXY_SIDECAR_BASE_URL`, `CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF`, `CLIPROXY_SIDECAR_STREAM_MODEL`, `CLIPROXY_SIDECAR_PROVIDER` unset or `openai`, `DATABASE_URL`, `REDIS_URL`, `AUTH_SESSION_SECRET` (length >= 32) |
 | public gateway bootstrap-to-chat (non-stream) | `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1` | `CLIPROXY_SIDECAR_BASE_URL`, `CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF`, `CLIPROXY_SIDECAR_STREAM_MODEL`, `CLIPROXY_SIDECAR_PROVIDER` unset or `openai`, `DATABASE_URL`, `REDIS_URL`, `AUTH_SESSION_SECRET` (length >= 32) |
 | public gateway bootstrap-to-chat (SSE stream) | `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1`, `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_STREAM_SMOKE=1` | Same as public gateway non-stream |
+
+Note: `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1` runs both public-gateway models and non-stream chat smoke tests. SSE coverage requires the additional `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_STREAM_SMOKE=1` gate.
 
 Validation constraints:
 - `CLIPROXY_SIDECAR_BASE_URL` must be loopback-only and use `http` or `https`.

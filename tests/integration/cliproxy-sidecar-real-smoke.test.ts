@@ -8,6 +8,7 @@ import type { ConnectorStreamEvent } from '@/modules/connector/supplier-connecto
 
 import { POST as POST_DEV_BUYER_BOOTSTRAP } from '../../app/api/auth/dev-buyer-bootstrap/route'
 import { POST as POST_V1_CHAT_COMPLETIONS } from '../../app/api/v1/chat/completions/route'
+import { GET as GET_V1_MODELS } from '../../app/api/v1/models/route'
 
 type SmokeEnv = Readonly<{
   isExplicitlyEnabled: boolean
@@ -42,6 +43,24 @@ type NonStreamOpenAiLikeCompletionBody = Readonly<{
       }>
     }>,
   ]
+}>
+
+type OpenAiLikeModel = Readonly<{
+  id: string
+  object: 'model'
+}>
+
+type OpenAiLikeModelsListBody = Readonly<{
+  object: 'list'
+  data: readonly OpenAiLikeModel[]
+}>
+
+type PublicGatewaySmokeProcessEnvSnapshot = Readonly<{
+  devBootstrapEnabled: string | undefined
+  devBootstrapToken: string | undefined
+  nodeEnv: string | undefined
+  connectorAccountRef: string | undefined
+  streamModel: string | undefined
 }>
 const HEALTH_STATES = Object.freeze(['unknown', 'healthy', 'degraded', 'unhealthy', 'cooldown'] as const)
 const LOOPBACK_HOSTNAMES = Object.freeze(['localhost', '127.0.0.1', '[::1]', '::1'])
@@ -268,6 +287,82 @@ function isNonStreamOpenAiLikeCompletionBody(value: unknown): value is NonStream
   }
 
   return typeof choice.message.content === 'string'
+}
+
+function isOpenAiLikeModelsListBody(value: unknown): value is OpenAiLikeModelsListBody {
+  if (!isPlainObject(value) || value.object !== 'list' || !Array.isArray(value.data)) {
+    return false
+  }
+
+  for (const candidateModel of value.data) {
+    if (!isPlainObject(candidateModel)) {
+      return false
+    }
+
+    if (candidateModel.object !== 'model') {
+      return false
+    }
+
+    if (typeof candidateModel.id !== 'string' || candidateModel.id.trim().length === 0) {
+      return false
+    }
+  }
+
+  return true
+}
+
+function snapshotPublicGatewaySmokeProcessEnv(): PublicGatewaySmokeProcessEnvSnapshot {
+  return Object.freeze({
+    devBootstrapEnabled: process.env.DEV_BUYER_BOOTSTRAP_ENABLED,
+    devBootstrapToken: process.env.DEV_BUYER_BOOTSTRAP_TOKEN,
+    nodeEnv: process.env.NODE_ENV,
+    connectorAccountRef: process.env.CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF,
+    streamModel: process.env.CLIPROXY_SIDECAR_STREAM_MODEL,
+  })
+}
+
+function applyPublicGatewaySmokeProcessEnv(
+  connectorAccountRef: string,
+  streamModel: string,
+  bootstrapToken: string,
+): void {
+  Object.assign(process.env, Object.freeze({ NODE_ENV: 'test' }))
+  process.env.DEV_BUYER_BOOTSTRAP_ENABLED = 'true'
+  process.env.DEV_BUYER_BOOTSTRAP_TOKEN = bootstrapToken
+  process.env.CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF = connectorAccountRef
+  process.env.CLIPROXY_SIDECAR_STREAM_MODEL = streamModel
+}
+
+function restorePublicGatewaySmokeProcessEnv(snapshot: PublicGatewaySmokeProcessEnvSnapshot): void {
+  if (snapshot.devBootstrapEnabled === undefined) {
+    delete process.env.DEV_BUYER_BOOTSTRAP_ENABLED
+  } else {
+    process.env.DEV_BUYER_BOOTSTRAP_ENABLED = snapshot.devBootstrapEnabled
+  }
+
+  if (snapshot.devBootstrapToken === undefined) {
+    delete process.env.DEV_BUYER_BOOTSTRAP_TOKEN
+  } else {
+    process.env.DEV_BUYER_BOOTSTRAP_TOKEN = snapshot.devBootstrapToken
+  }
+
+  if (snapshot.nodeEnv === undefined) {
+    Reflect.deleteProperty(process.env, 'NODE_ENV')
+  } else {
+    Object.assign(process.env, Object.freeze({ NODE_ENV: snapshot.nodeEnv }))
+  }
+
+  if (snapshot.connectorAccountRef === undefined) {
+    delete process.env.CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF
+  } else {
+    process.env.CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF = snapshot.connectorAccountRef
+  }
+
+  if (snapshot.streamModel === undefined) {
+    delete process.env.CLIPROXY_SIDECAR_STREAM_MODEL
+  } else {
+    process.env.CLIPROXY_SIDECAR_STREAM_MODEL = snapshot.streamModel
+  }
 }
 
 describe('CLIProxy sidecar real smoke', () => {
@@ -875,22 +970,14 @@ describe('CLIProxy sidecar real smoke', () => {
     assertEnabledPublicGatewaySmokeEnvIsComplete(env)
     parseAndAssertLoopbackBaseUrl(env.baseUrl)
 
-    const originalDevBootstrapEnabled = process.env.DEV_BUYER_BOOTSTRAP_ENABLED
-    const originalDevBootstrapToken = process.env.DEV_BUYER_BOOTSTRAP_TOKEN
-    const originalNodeEnv = process.env.NODE_ENV
-    const originalConnectorRef = process.env.CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF
-    const originalStreamModel = process.env.CLIPROXY_SIDECAR_STREAM_MODEL
+    const originalEnv = snapshotPublicGatewaySmokeProcessEnv()
 
     const bootstrapToken = `dev-bootstrap-${randomUUID()}`
 
     let buyerApiKey = ''
 
     try {
-      Object.assign(process.env, Object.freeze({ NODE_ENV: 'test' }))
-      process.env.DEV_BUYER_BOOTSTRAP_ENABLED = 'true'
-      process.env.DEV_BUYER_BOOTSTRAP_TOKEN = bootstrapToken
-      process.env.CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF = env.connectorAccountRef
-      process.env.CLIPROXY_SIDECAR_STREAM_MODEL = env.streamModel
+      applyPublicGatewaySmokeProcessEnv(env.connectorAccountRef, env.streamModel, bootstrapToken)
 
       const bootstrapRequest = new NextRequest('http://localhost/api/auth/dev-buyer-bootstrap', {
         method: 'POST',
@@ -943,40 +1030,102 @@ describe('CLIProxy sidecar real smoke', () => {
       assertNoSensitiveValue(serialized, 'bootstrap token', bootstrapToken)
       assertNoSensitiveValue(serialized, 'bearer token', `Bearer ${buyerApiKey}`)
       assertNoSensitiveValue(serialized, 'connector account reference', env.connectorAccountRef)
+      assertNoSensitiveValue(serialized, 'sidecar bearer token', env.bearerToken)
+      assertNoSensitiveValue(serialized, 'sidecar base url', env.baseUrl)
       assertNoSensitivePattern(serialized)
       assertNoKmsUri(serialized)
     } catch (error: unknown) {
-      throw sanitizeUnknownError(error, [buyerApiKey, bootstrapToken, `Bearer ${buyerApiKey}`, env.connectorAccountRef])
+      throw sanitizeUnknownError(error, [
+        buyerApiKey,
+        bootstrapToken,
+        `Bearer ${buyerApiKey}`,
+        env.connectorAccountRef,
+        env.bearerToken,
+        env.baseUrl,
+      ])
     } finally {
-      if (originalDevBootstrapEnabled === undefined) {
-        delete process.env.DEV_BUYER_BOOTSTRAP_ENABLED
-      } else {
-        process.env.DEV_BUYER_BOOTSTRAP_ENABLED = originalDevBootstrapEnabled
+      restorePublicGatewaySmokeProcessEnv(originalEnv)
+    }
+  })
+
+  test('public gateway models real smoke is skipped by default and validates bootstrap-to-models flow when enabled', async () => {
+    const env = readSmokeEnv()
+
+    if (!shouldRunPublicGatewaySmoke(env)) {
+      return
+    }
+
+    assertEnabledPublicGatewaySmokeEnvIsComplete(env)
+    parseAndAssertLoopbackBaseUrl(env.baseUrl)
+
+    const originalEnv = snapshotPublicGatewaySmokeProcessEnv()
+
+    const bootstrapToken = `dev-bootstrap-${randomUUID()}`
+
+    let buyerApiKey = ''
+
+    try {
+      applyPublicGatewaySmokeProcessEnv(env.connectorAccountRef, env.streamModel, bootstrapToken)
+
+      const bootstrapRequest = new NextRequest('http://localhost/api/auth/dev-buyer-bootstrap', {
+        method: 'POST',
+        headers: Object.freeze({
+          'x-dev-buyer-bootstrap-token': bootstrapToken,
+        }),
+      })
+
+      const bootstrapResponse = await POST_DEV_BUYER_BOOTSTRAP(bootstrapRequest)
+      expect(bootstrapResponse.status).toBe(200)
+
+      const bootstrapBody = await bootstrapResponse.json()
+      expect(isDevBuyerBootstrapSuccessBody(bootstrapBody)).toBe(true)
+      if (!isDevBuyerBootstrapSuccessBody(bootstrapBody)) {
+        throw new Error('Expected dev buyer bootstrap success response in public gateway models smoke test')
       }
 
-      if (originalDevBootstrapToken === undefined) {
-        delete process.env.DEV_BUYER_BOOTSTRAP_TOKEN
-      } else {
-        process.env.DEV_BUYER_BOOTSTRAP_TOKEN = originalDevBootstrapToken
+      expect(bootstrapBody.model).toBe(env.streamModel)
+      buyerApiKey = bootstrapBody.buyerApiKey
+      expect(buyerApiKey.trim().length).toBeGreaterThan(0)
+
+      const modelsRequest = new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+        headers: Object.freeze({
+          authorization: `Bearer ${buyerApiKey}`,
+        }),
+      })
+
+      const modelsResponse = await GET_V1_MODELS(modelsRequest)
+      expect(modelsResponse.status).toBe(200)
+
+      const modelsBody = await modelsResponse.json()
+      expect(isOpenAiLikeModelsListBody(modelsBody)).toBe(true)
+      if (!isOpenAiLikeModelsListBody(modelsBody)) {
+        throw new Error('Expected OpenAI-compatible models list response in public gateway models smoke test')
       }
 
-      if (originalNodeEnv === undefined) {
-        Reflect.deleteProperty(process.env, 'NODE_ENV')
-      } else {
-        Object.assign(process.env, Object.freeze({ NODE_ENV: originalNodeEnv }))
-      }
+      expect(modelsBody.data.length).toBeGreaterThan(0)
+      expect(modelsBody.data.some((candidateModel) => candidateModel.id === bootstrapBody.model)).toBe(true)
 
-      if (originalConnectorRef === undefined) {
-        delete process.env.CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF
-      } else {
-        process.env.CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF = originalConnectorRef
-      }
-
-      if (originalStreamModel === undefined) {
-        delete process.env.CLIPROXY_SIDECAR_STREAM_MODEL
-      } else {
-        process.env.CLIPROXY_SIDECAR_STREAM_MODEL = originalStreamModel
-      }
+      const serialized = JSON.stringify(modelsBody)
+      assertNoSensitiveValue(serialized, 'buyer api key', buyerApiKey)
+      assertNoSensitiveValue(serialized, 'bootstrap token', bootstrapToken)
+      assertNoSensitiveValue(serialized, 'bearer token', `Bearer ${buyerApiKey}`)
+      assertNoSensitiveValue(serialized, 'connector account reference', env.connectorAccountRef)
+      assertNoSensitiveValue(serialized, 'sidecar bearer token', env.bearerToken)
+      assertNoSensitiveValue(serialized, 'sidecar base url', env.baseUrl)
+      assertNoSensitivePattern(serialized)
+      assertNoKmsUri(serialized)
+    } catch (error: unknown) {
+      throw sanitizeUnknownError(error, [
+        buyerApiKey,
+        bootstrapToken,
+        `Bearer ${buyerApiKey}`,
+        env.connectorAccountRef,
+        env.bearerToken,
+        env.baseUrl,
+      ])
+    } finally {
+      restorePublicGatewaySmokeProcessEnv(originalEnv)
     }
   })
 
@@ -990,22 +1139,14 @@ describe('CLIProxy sidecar real smoke', () => {
     assertEnabledPublicGatewayStreamingSmokeEnvIsComplete(env)
     parseAndAssertLoopbackBaseUrl(env.baseUrl)
 
-    const originalDevBootstrapEnabled = process.env.DEV_BUYER_BOOTSTRAP_ENABLED
-    const originalDevBootstrapToken = process.env.DEV_BUYER_BOOTSTRAP_TOKEN
-    const originalNodeEnv = process.env.NODE_ENV
-    const originalConnectorRef = process.env.CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF
-    const originalStreamModel = process.env.CLIPROXY_SIDECAR_STREAM_MODEL
+    const originalEnv = snapshotPublicGatewaySmokeProcessEnv()
 
     const bootstrapToken = `dev-bootstrap-${randomUUID()}`
 
     let buyerApiKey = ''
 
     try {
-      Object.assign(process.env, Object.freeze({ NODE_ENV: 'test' }))
-      process.env.DEV_BUYER_BOOTSTRAP_ENABLED = 'true'
-      process.env.DEV_BUYER_BOOTSTRAP_TOKEN = bootstrapToken
-      process.env.CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF = env.connectorAccountRef
-      process.env.CLIPROXY_SIDECAR_STREAM_MODEL = env.streamModel
+      applyPublicGatewaySmokeProcessEnv(env.connectorAccountRef, env.streamModel, bootstrapToken)
 
       const bootstrapRequest = new NextRequest('http://localhost/api/auth/dev-buyer-bootstrap', {
         method: 'POST',
@@ -1095,6 +1236,7 @@ describe('CLIProxy sidecar real smoke', () => {
       assertNoSensitiveValue(streamText, 'bearer token', bearerToken)
       assertNoSensitiveValue(streamText, 'connector account reference', env.connectorAccountRef)
       assertNoSensitiveValue(streamText, 'sidecar bearer token', env.bearerToken)
+      assertNoSensitiveValue(streamText, 'sidecar base url', env.baseUrl)
       assertNoSensitivePattern(streamText)
       assertNoKmsUri(streamText)
     } catch (error: unknown) {
@@ -1104,37 +1246,10 @@ describe('CLIProxy sidecar real smoke', () => {
         `Bearer ${buyerApiKey}`,
         env.connectorAccountRef,
         env.bearerToken,
+        env.baseUrl,
       ])
     } finally {
-      if (originalDevBootstrapEnabled === undefined) {
-        delete process.env.DEV_BUYER_BOOTSTRAP_ENABLED
-      } else {
-        process.env.DEV_BUYER_BOOTSTRAP_ENABLED = originalDevBootstrapEnabled
-      }
-
-      if (originalDevBootstrapToken === undefined) {
-        delete process.env.DEV_BUYER_BOOTSTRAP_TOKEN
-      } else {
-        process.env.DEV_BUYER_BOOTSTRAP_TOKEN = originalDevBootstrapToken
-      }
-
-      if (originalNodeEnv === undefined) {
-        Reflect.deleteProperty(process.env, 'NODE_ENV')
-      } else {
-        Object.assign(process.env, Object.freeze({ NODE_ENV: originalNodeEnv }))
-      }
-
-      if (originalConnectorRef === undefined) {
-        delete process.env.CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF
-      } else {
-        process.env.CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF = originalConnectorRef
-      }
-
-      if (originalStreamModel === undefined) {
-        delete process.env.CLIPROXY_SIDECAR_STREAM_MODEL
-      } else {
-        process.env.CLIPROXY_SIDECAR_STREAM_MODEL = originalStreamModel
-      }
+      restorePublicGatewaySmokeProcessEnv(originalEnv)
     }
   })
 })
