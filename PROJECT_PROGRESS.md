@@ -7012,8 +7012,39 @@ Review/debug 结论：
 - 中途 typecheck 发现 null sidecar config narrowing 与 impossible `'mock'` repository account test data；已改为显式 null guard，并把 mock fallback 交给 selector unit test 覆盖。
 - Final code review、security review、TypeScript review 均通过，无 CRITICAL/HIGH/MEDIUM；security 仅保留 mock fallback production policy 的 LOW operational footgun note。
 
+### 217. V1 chat completions sidecar fixture E2E acceptance
+
+本轮 scope：
+
+- 文件：`tests/integration/api-v1-chat-completions-sidecar-fixture.test.ts`、`tests/integration/helpers/sidecar-fixture-server.ts`
+- 目标：补 deterministic fixture sidecar / dev-config E2E acceptance，证明 public v1 chat completions default gateway 在 `cliproxy_sidecar` account + sidecar config 下会穿过真实 CLIProxy sidecar connector path，而不是 mock supplier connector；继续不改生产 runtime、DB schema、package script、真实凭据、ledger/payment/finalizer 或 marketplace scoring。
+
+完成回报：
+
+- 新增 in-process loopback sidecar fixture server：仅监听 `127.0.0.1`，暴露 `/supplier-chat/completions/stream`，按真实 sidecar NDJSON stream protocol 输出 deterministic `first_token`、`chunk`、`usage_received`、`completed` 事件。
+- 新增 public v1 chat completions fixture integration：mock `loadConfig()` 指向 fixture base URL，route resolver 返回 `cliproxy_sidecar` supplier account，断言 `createCLIProxySidecarConnector` 被使用且 `createMockSupplierConnector` 未被调用。
+- 覆盖 non-stream OpenAI-compatible JSON：fixture sidecar chunks 被聚合为 assistant message `hello sidecar`，响应保持 `chat.completion` shape。
+- 覆盖 `stream: true` OpenAI-compatible SSE：响应 content type 为 `text/event-stream`，包含 chunk object、fixture delta 与 `[DONE]`。
+- 覆盖 malformed fixture stream fail-closed：fixture 输出 non-secret sentinel 与 malformed NDJSON 时，public route 返回 generic `503 upstream_unavailable` envelope，且不泄漏 raw sentinel 或 malformed line。
+- Review 修复后 fixture handler 对 read/parse failure 返回 deterministic `400 invalid_payload`，JSON parsing 从 `unknown` narrow，不再使用 unsafe parse assertion 或冗余 `AddressInfo` cast。
+
+验证：
+
+- RED：初次 `npm test -- tests/integration/api-v1-chat-completions-sidecar-fixture.test.ts` 失败，原因是新 suite 使用了不在请求 allowlist 中的 `gpt-4.1`；已改为现有允许模型 `gpt-5.5`。
+- Targeted tests：`npm test -- tests/integration/api-v1-chat-completions-sidecar-fixture.test.ts` 通过，1 file / 3 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+- `npm test` 通过，69 files / 919 tests。
+
+Review/debug 结论：
+
+- 初轮 code/TypeScript review 发现 fixture server async handler 对 `readBody`/`JSON.parse` 缺少 deterministic error handling 的 HIGH；已改为 local try/catch 并返回 controlled `400 invalid_payload`。
+- 初轮 TypeScript review 发现 `JSON.parse(...) as ...` 与 redundant `AddressInfo` cast 的 MEDIUM；已改为 `unknown` + plain-object narrowing，并移除 cast。
+- 初轮 code review 发现 malformed fixture sentinel 命名过像 secret 的 MEDIUM；已改为 clearly non-secret `fixture_non_secret_sentinel_should_not_leak` 并保留 non-leak assertion。
+- Final code review、security review、TypeScript review 均通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口，mocked-sidecar streaming adapter 已接入，并且 v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam。下一步可按最短路径推进 fixture sidecar / dev config E2E，或补 production mock-fallback policy guard。
+用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口，mocked-sidecar streaming adapter 已接入，v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，并且已有 deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract。下一步可补 production mock-fallback policy guard，避免 production-like runtime 在 sidecar config 缺失时静默走 mock。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
