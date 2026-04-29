@@ -7281,8 +7281,38 @@ Review/debug 结论：
 - Security review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Docs accuracy review 初次误报 env gate prefix/date；已用源码事实复核并撤回，最终无 CRITICAL/HIGH/MEDIUM。为降低误读，表格 provider wording 已改为 `CLIPROXY_SIDECAR_PROVIDER` unset or `openai`。
 
+### 226. Supplier/operator system visibility E2E
+
+本轮 scope：
+
+- 文件：`app/supplier/page.tsx`、`app/admin/page.tsx`、`tests/e2e/shell-routes.spec.ts`
+- 目标：在已有 role shell 基础上新增最小静态 supplier/operator 可见性内容，并用 Playwright 验证 role access、可见 copy 与浏览器 UI 不泄漏 secret-like/internal 内容；不新增 backend calls、不读取 env、不显示真实 refs/URLs/tokens。
+
+完成回报：
+
+- Supplier page 保留 `Supplier workspace` h1，新增 `System visibility` section，使用 `<dl>` 展示 `Connector status: Not configured`、`Last sync: Not run yet`、`Next action: Contact an operator to enable connector setup`，并显示 `No credentials required in this preview.` 安全提示。
+- Admin page 保留 `Admin workspace` h1，新增 `System visibility` section，使用 `<dl>` 展示 `Supplier onboarding: No active connectors`、`Queue health: No recent jobs`、`Next action: Review the smoke gates runbook before production validation`，并显示 `No secrets are shown in this browser view.` 安全提示。
+- 扩展 `tests/e2e/shell-routes.spec.ts`：保留 unauth/buyer/supplier/admin role routing 验证，新增 supplier/admin visibility copy 断言。
+- E2E leak guard 对 supplier/admin 页面正文扫描 real-looking keys、Bearer/JWT、API key/token/secret、KMS URI、HTTP(S) URL、CLIProxy/sidecar 术语、connector ref 与 credential ref/id/key 变体；对两条显式安全提示先做 allowlist removal，避免因安全提醒本身出现 credentials/secrets 词而误报。
+- Initial security/TypeScript review 指出 leak guard 对 CLIPROXY/SIDECAR 大小写与 secret/credential 变体覆盖不足；已改为 case-insensitive/复数覆盖，并移除 admin 浏览器 copy 中的 `sidecar` 术语。
+
+验证：
+
+- Targeted E2E：`npm run test:e2e -- tests/e2e/shell-routes.spec.ts` 通过，4 chromium tests。
+- Buyer regression E2E：`npm run test:e2e -- tests/e2e/buyer-visible-flow.spec.ts` 通过，1 chromium test。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+- `npm test` 通过，69 files / 937 tests。
+
+Review/debug 结论：
+
+- Final code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Final accessibility review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口，mocked-sidecar streaming adapter 已接入，v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，已有 deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract，production missing-sidecar mock fallback 已 fail closed，`/api/ready` 已暴露 sanitized sidecar readiness diagnostic，dev bootstrap buyer key 已能在 sidecar fixture config 下驱动 public chat completions JSON/SSE，dev bootstrap 可显式 seed 真实 sidecar smoke 所需 connector account ref/model profile，已有显式 opt-in 真实 sidecar public gateway bootstrap-to-chat non-stream 与 streaming smoke，已完成最小 buyer-visible browser quickstart E2E，并已新增 operator runbook 收敛 smoke gates 与 MVP E2E 验收命令。下一步可继续补 supplier/operator UI 可见性，或转入真实 sidecar/account/credentials PoC 的最小安全 slice。
+用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口，mocked-sidecar streaming adapter 已接入，v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，已有 deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract，production missing-sidecar mock fallback 已 fail closed，`/api/ready` 已暴露 sanitized sidecar readiness diagnostic，dev bootstrap buyer key 已能在 sidecar fixture config 下驱动 public chat completions JSON/SSE，dev bootstrap 可显式 seed 真实 sidecar smoke 所需 connector account ref/model profile，已有显式 opt-in 真实 sidecar public gateway bootstrap-to-chat non-stream 与 streaming smoke，已完成最小 buyer-visible browser quickstart E2E，已新增 operator runbook 收敛 smoke gates 与 MVP E2E 验收命令，并已补 supplier/operator 最小 system visibility E2E。下一步可转入真实 sidecar/account/credentials PoC 的最小安全 slice，或继续收敛更多 operator UI 状态但避免接入真实秘密。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
