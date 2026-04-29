@@ -281,6 +281,57 @@ describe('api v1 chat completions route', () => {
     expect(mocks.createDatabasePool).not.toHaveBeenCalled()
   })
 
+  test('accepts lowercase bearer scheme and authenticates with parsed token/model', async () => {
+    const authenticate = vi.fn(async ({ model }: { presentedKey: string; model: string }) =>
+      Object.freeze({
+        ok: true,
+        model,
+        buyerApiKeyId: 'buyer-key-id',
+        buyerUserId: 'buyer-user-id',
+      }),
+    )
+
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(Object.freeze({ authenticate }))
+
+    setV1ChatCompletionsSupplierRouteResolverForTests(async () =>
+      Object.freeze({
+        supplierUserId: 'supplier-user-id',
+        supplierAccountId: 'supplier-account-id',
+      }),
+    )
+
+    setV1ChatCompletionsGatewayHandlerForTests(async () =>
+      Object.freeze({
+        success: true,
+        data: Object.freeze({
+          frames: Object.freeze([Object.freeze({ type: 'done' })]),
+        }),
+      }),
+    )
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        authorization: 'bearer eak_valid_lowercase',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
+    })
+
+    const response = await POST(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('www-authenticate')).toBeNull()
+    expect(body.object).toBe('chat.completion')
+    expect(authenticate).toHaveBeenCalledTimes(1)
+    expect(authenticate).toHaveBeenCalledWith({
+      presentedKey: 'eak_valid_lowercase',
+      model: 'gpt-4.1',
+    })
+    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+  })
+
   test('returns 400 for invalid JSON and does not allocate DB', async () => {
     const request = new NextRequest('http://localhost/api/v1/chat/completions', {
       method: 'POST',

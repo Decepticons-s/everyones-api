@@ -105,7 +105,7 @@ const parseBearerToken = (authorizationHeader: string | null): string | null => 
     return null
   }
 
-  const match = /^Bearer (\S+)$/.exec(authorizationHeader)
+  const match = /^Bearer (\S+)$/i.exec(authorizationHeader)
   if (!match) {
     return null
   }
