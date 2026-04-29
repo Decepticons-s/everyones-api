@@ -7250,8 +7250,39 @@ Review/debug 结论：
 - TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Accessibility review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 225. Operator smoke gates and MVP E2E runbook
+
+本轮 scope：
+
+- 文件：`docs/runbooks/smoke-gates-and-mvp-e2e-acceptance.md`
+- 目标：新增 operator-facing runbook，收敛真实 sidecar smoke env gates、public gateway smoke recipe、buyer-visible browser E2E 命令与 pass/fail evidence 要求；不改 package scripts、不使用 autopilot、不包含真实 secrets。
+
+完成回报：
+
+- 新增 docs/runbooks 目录与 smoke gates/MVP E2E acceptance runbook。
+- 记录安全默认值：先用 placeholder，真实凭据仅在安全 shell session 中替换，建议禁用 shell history 或从批准的本地 secret source 加载。
+- 记录已验证 acceptance 命令：`npm test -- tests/integration/cliproxy-sidecar-real-smoke.test.ts` 与 `npm run test:e2e -- tests/e2e/buyer-visible-flow.spec.ts`。
+- 记录真实 sidecar smoke gate matrix：global `CLIPROXY_SIDECAR_SMOKE=1`，complete/stream/public gateway/public gateway SSE 的额外 gate，loopback-only base URL 约束，provider unset 或 `openai` 约束，以及各 path 所需 env。
+- Public gateway recipe 使用 placeholder-only env，包括 sidecar refs/model、app route `DATABASE_URL`/`REDIS_URL`/`AUTH_SESSION_SECRET` 与 base/start smoke 同 suite 所需 supplier id/user id，避免 copy-paste 后因同文件其它 smoke path 缺 env 误失败。
+- Pass/fail evidence 与 security notes 明确禁止提交 `.env`、shell history、真实 token，并要求泄漏后立即 rotate。
+
+验证：
+
+- Targeted smoke：`npm test -- tests/integration/cliproxy-sidecar-real-smoke.test.ts` 通过，1 file / 19 tests。
+- Targeted E2E：`npm run test:e2e -- tests/e2e/buyer-visible-flow.spec.ts` 通过，1 chromium test。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+- `npm test` 通过，69 files / 937 tests。
+- Secret-like grep scan 对 runbook 无命中。
+
+Review/debug 结论：
+
+- Code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Docs accuracy review 初次误报 env gate prefix/date；已用源码事实复核并撤回，最终无 CRITICAL/HIGH/MEDIUM。为降低误读，表格 provider wording 已改为 `CLIPROXY_SIDECAR_PROVIDER` unset or `openai`。
+
 ## 当前下一步
 
-用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口，mocked-sidecar streaming adapter 已接入，v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，已有 deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract，production missing-sidecar mock fallback 已 fail closed，`/api/ready` 已暴露 sanitized sidecar readiness diagnostic，dev bootstrap buyer key 已能在 sidecar fixture config 下驱动 public chat completions JSON/SSE，dev bootstrap 可显式 seed 真实 sidecar smoke 所需 connector account ref/model profile，已有显式 opt-in 真实 sidecar public gateway bootstrap-to-chat non-stream 与 streaming smoke，并已完成最小 buyer-visible browser quickstart E2E。下一步可收敛 docs/operator runbook 说明 smoke env gates 与 MVP E2E 手动验收命令，或继续补 supplier/operator UI 可见性。
+用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口，mocked-sidecar streaming adapter 已接入，v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，已有 deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract，production missing-sidecar mock fallback 已 fail closed，`/api/ready` 已暴露 sanitized sidecar readiness diagnostic，dev bootstrap buyer key 已能在 sidecar fixture config 下驱动 public chat completions JSON/SSE，dev bootstrap 可显式 seed 真实 sidecar smoke 所需 connector account ref/model profile，已有显式 opt-in 真实 sidecar public gateway bootstrap-to-chat non-stream 与 streaming smoke，已完成最小 buyer-visible browser quickstart E2E，并已新增 operator runbook 收敛 smoke gates 与 MVP E2E 验收命令。下一步可继续补 supplier/operator UI 可见性，或转入真实 sidecar/account/credentials PoC 的最小安全 slice。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
