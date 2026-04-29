@@ -107,6 +107,58 @@ describe('environment config', () => {
     })
   })
 
+  test('fails fast when production sidecar config omits bearer token', () => {
+    expect(() =>
+      loadConfig({
+        ...sidecarEnv,
+        NODE_ENV: 'production',
+        CLIPROXY_SIDECAR_BASE_URL: 'https://sidecar.example.com',
+        CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: 'https://connect.example.com/oauth',
+      }),
+    ).toThrow(/Invalid environment configuration/)
+
+    expect(() =>
+      loadConfig({
+        ...sidecarEnv,
+        NODE_ENV: 'production',
+        CLIPROXY_SIDECAR_BASE_URL: 'https://sidecar.example.com',
+        CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: 'https://connect.example.com/oauth',
+      }),
+    ).toThrow(/cliproxy sidecar bearer token is required in production/)
+  })
+
+  test('loads production sidecar config when bearer token is provided', () => {
+    const config = loadConfig({
+      ...sidecarEnv,
+      NODE_ENV: 'production',
+      CLIPROXY_SIDECAR_BASE_URL: 'https://sidecar.example.com',
+      CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: 'https://connect.example.com/oauth',
+      CLIPROXY_SIDECAR_BEARER_TOKEN: 'synthetic-production-sidecar-bearer-token',
+    })
+
+    expect(config.cliproxySidecar).toEqual({
+      baseUrl: 'https://sidecar.example.com',
+      timeoutMs: 250,
+      bearerToken: 'synthetic-production-sidecar-bearer-token',
+      authorizationUrlAllowlist: [{ protocol: 'https:', hostname: 'connect.example.com', pathPrefix: '/oauth' }],
+    })
+  })
+
+  test('loads non-production sidecar config without bearer token', () => {
+    const config = loadConfig({
+      ...sidecarEnv,
+      NODE_ENV: 'test',
+      CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: 'https://connect.example.com/oauth',
+    })
+
+    expect(config.cliproxySidecar).toEqual({
+      baseUrl: 'http://127.0.0.1:4010',
+      timeoutMs: 250,
+      authorizationUrlAllowlist: [{ protocol: 'https:', hostname: 'connect.example.com', pathPrefix: '/oauth' }],
+    })
+    expect(config.cliproxySidecar?.bearerToken).toBeUndefined()
+  })
+
   test.each(['http://localhost:4010', 'http://127.0.0.1:4010', 'http://[::1]:4010'])(
     'allows local HTTP CLIProxy sidecar base URL outside production: %s',
     (baseUrl) => {

@@ -56,6 +56,10 @@ function createCLIProxySidecarConfig(env: ParsedEnv): CLIProxySidecarConfig | nu
     throw new Error('cliproxy sidecar config is incomplete')
   }
 
+  if (env.NODE_ENV === 'production' && !env.CLIPROXY_SIDECAR_BEARER_TOKEN) {
+    throw new Error('cliproxy sidecar bearer token is required in production')
+  }
+
   const baseUrl = parseSidecarBaseUrl(env.CLIPROXY_SIDECAR_BASE_URL, env.NODE_ENV)
 
   return Object.freeze({
