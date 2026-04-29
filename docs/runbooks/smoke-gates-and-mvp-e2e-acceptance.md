@@ -6,7 +6,7 @@
 
 This runbook provides operator-safe, copy-paste commands to validate:
 - Real sidecar integration smoke paths.
-- Public gateway smoke paths (models, non-stream chat, and SSE stream).
+- Public gateway smoke paths (models, non-stream chat, SSE stream, and sanitized `/api/ready` sidecar readiness evidence).
 - Buyer-visible browser E2E acceptance path.
 
 Use this during docs-only/operator acceptance checks. Do not commit secrets or paste real tokens into shell history.
@@ -54,6 +54,7 @@ npm run test:e2e -- tests/e2e/buyer-visible-flow.spec.ts
 | public gateway bootstrap-to-models (`GET /api/v1/models`) | `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1` | `CLIPROXY_SIDECAR_BASE_URL`, `CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF`, `CLIPROXY_SIDECAR_STREAM_MODEL`, `CLIPROXY_SIDECAR_PROVIDER` unset or `openai`, `DATABASE_URL`, `REDIS_URL`, `AUTH_SESSION_SECRET` (length >= 32) |
 | public gateway bootstrap-to-chat (non-stream) | `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1` | `CLIPROXY_SIDECAR_BASE_URL`, `CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF`, `CLIPROXY_SIDECAR_STREAM_MODEL`, `CLIPROXY_SIDECAR_PROVIDER` unset or `openai`, `DATABASE_URL`, `REDIS_URL`, `AUTH_SESSION_SECRET` (length >= 32) |
 | public gateway bootstrap-to-chat (SSE stream) | `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1`, `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_STREAM_SMOKE=1` | Same as public gateway non-stream |
+| operator readiness (`GET /api/ready`) sanitized sidecar readiness evidence | `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1` | Same required env as public gateway non-stream |
 
 Note: `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1` runs both public-gateway models and non-stream chat smoke tests. SSE coverage requires the additional `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_STREAM_SMOKE=1` gate.
 
@@ -95,8 +96,10 @@ npm run test:e2e -- tests/e2e/buyer-visible-flow.spec.ts
 
 Suggested operator flow:
 1. Run sidecar smoke command.
-2. Run buyer-visible E2E command.
-3. Save terminal outputs for acceptance evidence.
+2. Retain the smoke command and final test summary as operator readiness evidence; the sidecar smoke suite validates sanitized `/api/ready` sidecar readiness under the public gateway smoke gate.
+3. If you separately capture raw `/api/ready` output, redact it before sharing (no secrets, no raw tokens, no internal URLs).
+4. Run buyer-visible E2E command.
+5. Save terminal outputs for acceptance evidence.
 
 ## Pass/fail evidence
 

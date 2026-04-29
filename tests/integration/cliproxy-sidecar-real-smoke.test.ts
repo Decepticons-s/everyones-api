@@ -12,6 +12,7 @@ import {
   resetV1ChatCompletionsRouteStateForTests,
   setV1ChatCompletionsGatewayHandlerForTests,
 } from '../../app/api/v1/chat/completions/route'
+import { GET as GET_READY } from '../../app/api/ready/route'
 import { GET as GET_V1_MODELS } from '../../app/api/v1/models/route'
 
 type SmokeEnv = Readonly<{
@@ -663,6 +664,51 @@ describe('CLIProxy sidecar real smoke', () => {
       } else {
         process.env.AUTH_SESSION_SECRET = originalAuthSessionSecret
       }
+    }
+  })
+
+  test('operator readiness real smoke is skipped by default and validates sanitized /api/ready sidecar readiness when enabled', async () => {
+    const env = readSmokeEnv()
+
+    if (!shouldRunPublicGatewaySmoke(env)) {
+      return
+    }
+
+    assertEnabledPublicGatewaySmokeEnvIsComplete(env)
+    parseAndAssertLoopbackBaseUrl(env.baseUrl)
+
+    try {
+      const response = await GET_READY()
+      expect([200, 503]).toContain(response.status)
+
+      const body = await response.json()
+      const serialized = JSON.stringify(body)
+      assertNoSensitiveValue(serialized, 'connector account reference', env.connectorAccountRef)
+      assertNoSensitiveValue(serialized, 'sidecar bearer token', env.bearerToken)
+      assertNoSensitiveValue(serialized, 'sidecar base url', env.baseUrl)
+      assertNoSensitivePattern(serialized)
+      assertNoKmsUri(serialized)
+
+      expect(isPlainObject(body)).toBe(true)
+      if (!isPlainObject(body)) {
+        throw new Error('Expected object readiness response in operator readiness smoke test')
+      }
+
+      expect(isPlainObject(body.supplierConnector)).toBe(true)
+      if (!isPlainObject(body.supplierConnector)) {
+        throw new Error('Expected supplierConnector object in operator readiness smoke test')
+      }
+
+      const sidecarReadiness = body.supplierConnector.sidecarReadiness
+      expect(typeof sidecarReadiness).toBe('string')
+      if (typeof sidecarReadiness !== 'string') {
+        throw new Error('Expected supplierConnector.sidecarReadiness string in operator readiness smoke test')
+      }
+      expect(sidecarReadiness.trim().length).toBeGreaterThan(0)
+    } catch (error: unknown) {
+      const sanitizedError = sanitizeUnknownError(error, [env.connectorAccountRef, env.bearerToken, env.baseUrl])
+      assertSanitizedErrorHasNoSensitivePatterns(sanitizedError)
+      throw sanitizedError
     }
   })
 
