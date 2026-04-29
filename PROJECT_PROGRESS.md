@@ -26,6 +26,7 @@
 
 ## 最近完成切片
 
+- Public gateway models limiter partition real smoke alignment — opt-in real smoke 对齐 anonymous/token-present limiter partition：anonymous exhaustion 第 21 次 429 后 valid bearer 仍 200，rotating valid-looking Bearer 第 21 次在 success path 前 429，且 catch/body leak guards 覆盖动态 token/header。
 - Public gateway models limiter dependency and token-present guard — models route anonymous/token-present/per-token limiter dependency throw fail closed 为 sanitized JSON 429；valid-looking Bearer token churn 第 21 次在 DB/auth 前被 token-present coarse limiter 拦截，同时 missing/malformed auth burst 不影响首个 valid bearer。
 - Public gateway chat limiter dependency failure guard — route-level chat completions pre-body limiter dependency throw fail closed 为 sanitized JSON 429，覆盖 unauthenticated、presented-bearer coarse 与 authenticated per-token limiter，且不进入 body parse/DB/downstream、不泄露 token/header/sentinel。
 - Public gateway streaming supplier route resolver failure real smoke — opt-in real smoke 覆盖 authenticated valid-bearer chat `stream: true` 请求在 supplier route resolver seam 抛错时 JSON/non-SSE 503 fail-closed，断言 resolver invocation、downstream gateway handler 未进入、strict `upstream_unavailable` envelope 且无 secret/sentinel leakage。
@@ -92,7 +93,7 @@
 - `/api/ready` 已暴露 sanitized sidecar readiness diagnostic，且已纳入 operator readiness smoke/runbook evidence。
 - Dev bootstrap buyer key 已能在 sidecar fixture config 下驱动 public chat completions JSON/SSE。
 - Dev bootstrap 可显式 seed 真实 sidecar smoke 所需 connector account ref/model profile，且 bootstrap HTTP response 已投影为仅 `buyerApiKey`/`model`。
-- 已有显式 opt-in 真实 sidecar public gateway bootstrap-to-models、models lowercase-bearer、models uppercase-bearer、models multi-space-bearer、bootstrap-to-chat non-stream、chat lowercase-bearer non-stream/streaming、chat uppercase-bearer non-stream/streaming、chat multi-space-bearer non-stream/streaming、streaming、invalid-bearer models/chat negative、models missing/malformed-bearer negative、chat missing/invalid/malformed-bearer negative、chat streaming missing/invalid/malformed-bearer negative、chat valid-bearer invalid-request non-stream/streaming negative、models/chat rate-limit negative、chat streaming rate-limit parity 与 chat non-stream/streaming upstream-unavailable negative smoke；invalid/missing/malformed-bearer models tests 已显式断言 auth failure 不进入 authenticated models success path，models rate-limit test 已显式断言 rate-limit failure 不进入 authenticated models success path，invalid/missing/malformed-bearer chat tests 已显式断言 auth failure 不进入 downstream gateway handler，chat valid-bearer invalid-request tests 已显式断言请求 contract failure 不进入 downstream gateway handler，chat streaming 429 已显式断言 JSON/non-SSE strict `rate_limited` 且不进入 downstream gateway handler，models invalid/missing/malformed-bearer 与 chat missing/malformed-bearer 已收紧 JSON/non-SSE、strict unauthorized envelope 与 no-success-path assertion。
+- 已有显式 opt-in 真实 sidecar public gateway bootstrap-to-models、models lowercase-bearer、models uppercase-bearer、models multi-space-bearer、bootstrap-to-chat non-stream、chat lowercase-bearer non-stream/streaming、chat uppercase-bearer non-stream/streaming、chat multi-space-bearer non-stream/streaming、streaming、invalid-bearer models/chat negative、models missing/malformed-bearer negative、chat missing/invalid/malformed-bearer negative、chat streaming missing/invalid/malformed-bearer negative、chat valid-bearer invalid-request non-stream/streaming negative、models/chat rate-limit negative、chat streaming rate-limit parity 与 chat non-stream/streaming upstream-unavailable negative smoke；invalid/missing/malformed-bearer models tests 已显式断言 auth failure 不进入 authenticated models success path，models rate-limit smoke 已对齐 anonymous/token-present limiter partition：anonymous exhaustion 第 21 次 429 后 valid bearer 仍 200，rotating valid-looking Bearer 第 21 次在 success path 前 429；invalid/missing/malformed-bearer chat tests 已显式断言 auth failure 不进入 downstream gateway handler，chat valid-bearer invalid-request tests 已显式断言请求 contract failure 不进入 downstream gateway handler，chat streaming 429 已显式断言 JSON/non-SSE strict `rate_limited` 且不进入 downstream gateway handler，models invalid/missing/malformed-bearer 与 chat missing/malformed-bearer 已收紧 JSON/non-SSE、strict unauthorized envelope 与 no-success-path assertion。
 - 已完成最小 buyer-visible browser quickstart E2E，且 quickstart 已覆盖 `/v1/chat/completions` 与 `/v1/models` 可见性并保留 secret/internal term leak guard。
 - 已新增 operator runbook 收敛 smoke gates 与 MVP E2E 验收命令。
 - 已补 supplier/operator 最小 system visibility E2E。
@@ -100,7 +101,7 @@
 
 ## Loop handoff
 
-当前真实最新完成 slice：Public gateway models limiter dependency and token-present guard。上一业务 slice：Public gateway chat limiter dependency failure guard。
+当前真实最新完成 slice：Public gateway models limiter partition real smoke alignment。上一业务 slice：Public gateway models limiter dependency and token-present guard。
 
 下一步建议：继续收敛剩余 MVP E2E 验收缝隙，或补其他 auth/parser/rate-limit 一致性 hardening；避免 UI/docs 暴露真实秘密。
 

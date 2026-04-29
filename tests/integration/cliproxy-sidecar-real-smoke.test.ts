@@ -1944,7 +1944,7 @@ describe.sequential('CLIProxy sidecar real smoke', () => {
     }
   })
 
-  test('public gateway models rate-limited request fails closed before authenticated success path when enabled', async () => {
+  test('public gateway models anonymous rate-limit exhaustion is isolated from valid bearer authenticated path when enabled', async () => {
     const env = readSmokeEnv()
 
     if (!shouldRunPublicGatewaySmoke(env)) {
@@ -1956,10 +1956,8 @@ describe.sequential('CLIProxy sidecar real smoke', () => {
 
     const originalEnv = snapshotPublicGatewaySmokeProcessEnv()
     const bootstrapToken = `dev-bootstrap-${randomUUID()}`
-    const sentinel = `models-rate-limit-success-path-should-not-run-${randomUUID()}`
 
     let buyerApiKey = ''
-    let modelsSuccessPathInvocationCount = 0
 
     resetApiV1ModelsRouteRateLimiterForTests()
 
@@ -1979,17 +1977,12 @@ describe.sequential('CLIProxy sidecar real smoke', () => {
       const bootstrapBody = await bootstrapResponse.json()
       expect(isDevBuyerBootstrapSuccessBody(bootstrapBody)).toBe(true)
       if (!isDevBuyerBootstrapSuccessBody(bootstrapBody)) {
-        throw new Error('Expected dev buyer bootstrap success response in public gateway models rate-limit smoke test')
+        throw new Error('Expected dev buyer bootstrap success response in public gateway models anonymous partition smoke test')
       }
 
       expect(bootstrapBody.model).toBe(env.streamModel)
       buyerApiKey = bootstrapBody.buyerApiKey
       expect(buyerApiKey.trim().length).toBeGreaterThan(0)
-
-      setApiV1ModelsSuccessObserverForTests(async () => {
-        modelsSuccessPathInvocationCount += 1
-        throw new Error(sentinel)
-      })
 
       const missingAuthorizationRequest = new NextRequest('http://localhost/api/v1/models', {
         method: 'GET',
@@ -2000,15 +1993,141 @@ describe.sequential('CLIProxy sidecar real smoke', () => {
         expect(unauthorizedResponse.status).toBe(401)
       }
 
+      const anonymousRateLimitedResponse = await GET_V1_MODELS(missingAuthorizationRequest)
+      expect(anonymousRateLimitedResponse.status).toBe(429)
+      expect(anonymousRateLimitedResponse.headers.get('www-authenticate')).toBeNull()
+      const anonymousRateLimitedContentType = anonymousRateLimitedResponse.headers.get('content-type') ?? ''
+      expect(anonymousRateLimitedContentType).toContain('application/json')
+      expect(anonymousRateLimitedContentType).not.toContain('text/event-stream')
+
+      const anonymousRateLimitedBody = await anonymousRateLimitedResponse.json()
+      expect(anonymousRateLimitedBody).toStrictEqual({ success: false, data: null, error: 'rate_limited' })
+
+      const anonymousRateLimitedSerialized = JSON.stringify(anonymousRateLimitedBody)
+      assertNoSensitiveValue(anonymousRateLimitedSerialized, 'buyer api key', buyerApiKey)
+      assertNoSensitiveValue(anonymousRateLimitedSerialized, 'bootstrap token', bootstrapToken)
+      assertNoSensitiveValue(anonymousRateLimitedSerialized, 'connector account reference', env.connectorAccountRef)
+      assertNoSensitiveValue(anonymousRateLimitedSerialized, 'sidecar bearer token', env.bearerToken)
+      assertNoSensitiveValue(anonymousRateLimitedSerialized, 'sidecar base url', env.baseUrl)
+      assertNoSensitivePattern(anonymousRateLimitedSerialized)
+      assertNoKmsUri(anonymousRateLimitedSerialized)
+
       const authorizationHeader = `Bearer ${buyerApiKey}`
-      const rateLimitedRequest = new NextRequest('http://localhost/api/v1/models', {
+      const authenticatedRequest = new NextRequest('http://localhost/api/v1/models', {
         method: 'GET',
         headers: Object.freeze({
           authorization: authorizationHeader,
         }),
       })
 
-      const rateLimitedResponse = await GET_V1_MODELS(rateLimitedRequest)
+      const authenticatedResponse = await GET_V1_MODELS(authenticatedRequest)
+      expect(authenticatedResponse.status).toBe(200)
+      expect(authenticatedResponse.headers.get('www-authenticate')).toBeNull()
+
+      const modelsBody = await authenticatedResponse.json()
+      expect(isOpenAiLikeModelsListBody(modelsBody)).toBe(true)
+      if (!isOpenAiLikeModelsListBody(modelsBody)) {
+        throw new Error('Expected OpenAI-compatible models list response in public gateway models anonymous partition smoke test')
+      }
+
+      expect(modelsBody.data.length).toBeGreaterThan(0)
+      expect(modelsBody.data.some((candidateModel) => candidateModel.id === bootstrapBody.model)).toBe(true)
+
+      const serialized = JSON.stringify(modelsBody)
+      assertNoSensitiveValue(serialized, 'buyer api key', buyerApiKey)
+      assertNoSensitiveValue(serialized, 'authorization header', authorizationHeader)
+      assertNoSensitiveValue(serialized, 'bootstrap token', bootstrapToken)
+      assertNoSensitiveValue(serialized, 'connector account reference', env.connectorAccountRef)
+      assertNoSensitiveValue(serialized, 'sidecar bearer token', env.bearerToken)
+      assertNoSensitiveValue(serialized, 'sidecar base url', env.baseUrl)
+      assertNoSensitivePattern(serialized)
+      assertNoKmsUri(serialized)
+    } catch (error: unknown) {
+      const buyerAuthorizationHeader = buyerApiKey.length > 0 ? `Bearer ${buyerApiKey}` : ''
+      const sanitizedError = sanitizeUnknownError(error, [
+        buyerApiKey,
+        buyerAuthorizationHeader,
+        bootstrapToken,
+        env.connectorAccountRef,
+        env.bearerToken,
+        env.baseUrl,
+      ])
+      assertSanitizedErrorHasNoSensitivePatterns(sanitizedError)
+      throw sanitizedError
+    } finally {
+      resetApiV1ModelsRouteRateLimiterForTests()
+      restorePublicGatewaySmokeProcessEnv(originalEnv)
+    }
+  })
+
+  test('public gateway models token-present rotating bearer churn is coarse-rate-limited before auth when enabled', async () => {
+    const env = readSmokeEnv()
+
+    if (!shouldRunPublicGatewaySmoke(env)) {
+      return
+    }
+
+    assertEnabledPublicGatewaySmokeEnvIsComplete(env)
+    parseAndAssertLoopbackBaseUrl(env.baseUrl)
+
+    const originalEnv = snapshotPublicGatewaySmokeProcessEnv()
+    const bootstrapToken = `dev-bootstrap-${randomUUID()}`
+    const sentinel = `models-token-present-churn-success-path-should-not-run-${randomUUID()}`
+
+    let modelsSuccessPathInvocationCount = 0
+    let rotatingAuthorizationHeaders: readonly string[] = []
+    let rotatingBearerTokens: readonly string[] = []
+
+    resetApiV1ModelsRouteRateLimiterForTests()
+
+    try {
+      applyPublicGatewaySmokeProcessEnv(env.connectorAccountRef, env.streamModel, bootstrapToken)
+
+      const bootstrapRequest = new NextRequest('http://localhost/api/auth/dev-buyer-bootstrap', {
+        method: 'POST',
+        headers: Object.freeze({
+          'x-dev-buyer-bootstrap-token': bootstrapToken,
+        }),
+      })
+
+      const bootstrapResponse = await POST_DEV_BUYER_BOOTSTRAP(bootstrapRequest)
+      expect(bootstrapResponse.status).toBe(200)
+
+      const bootstrapBody = await bootstrapResponse.json()
+      expect(isDevBuyerBootstrapSuccessBody(bootstrapBody)).toBe(true)
+      if (!isDevBuyerBootstrapSuccessBody(bootstrapBody)) {
+        throw new Error('Expected dev buyer bootstrap success response in public gateway models token-present churn smoke test')
+      }
+
+      setApiV1ModelsSuccessObserverForTests(async () => {
+        modelsSuccessPathInvocationCount += 1
+        throw new Error(sentinel)
+      })
+
+      rotatingBearerTokens = Array.from({ length: 21 }, () => `eak_real_smoke_rotating_${randomUUID()}`)
+      rotatingAuthorizationHeaders = rotatingBearerTokens.map((rotatingToken) => `Bearer ${rotatingToken}`)
+
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const rotatingRequest = new NextRequest('http://localhost/api/v1/models', {
+          method: 'GET',
+          headers: Object.freeze({
+            authorization: rotatingAuthorizationHeaders[attempt],
+          }),
+        })
+
+        const unauthorizedResponse = await GET_V1_MODELS(rotatingRequest)
+        expect(unauthorizedResponse.status).toBe(401)
+        expect(unauthorizedResponse.headers.get('www-authenticate')).toBe('Bearer realm="everyones-api"')
+      }
+
+      const twentyFirstRotatingRequest = new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+        headers: Object.freeze({
+          authorization: rotatingAuthorizationHeaders[20],
+        }),
+      })
+
+      const rateLimitedResponse = await GET_V1_MODELS(twentyFirstRotatingRequest)
       expect(rateLimitedResponse.status).toBe(429)
       expect(rateLimitedResponse.headers.get('www-authenticate')).toBeNull()
       const contentType = rateLimitedResponse.headers.get('content-type') ?? ''
@@ -2019,27 +2138,27 @@ describe.sequential('CLIProxy sidecar real smoke', () => {
       expect(rateLimitedBody).toStrictEqual({ success: false, data: null, error: 'rate_limited' })
 
       const serialized = JSON.stringify(rateLimitedBody)
-      assertNoSensitiveValue(serialized, 'buyer api key', buyerApiKey)
-      assertNoSensitiveValue(serialized, 'authorization header', authorizationHeader)
       assertNoSensitiveValue(serialized, 'bootstrap token', bootstrapToken)
       assertNoSensitiveValue(serialized, 'connector account reference', env.connectorAccountRef)
       assertNoSensitiveValue(serialized, 'sidecar bearer token', env.bearerToken)
       assertNoSensitiveValue(serialized, 'sidecar base url', env.baseUrl)
       assertNoSensitiveValue(serialized, 'sentinel string', sentinel)
+      for (const rotatingAuthorizationHeader of rotatingAuthorizationHeaders) {
+        assertNoSensitiveValue(serialized, 'rotating authorization header', rotatingAuthorizationHeader)
+      }
       assertNoSensitivePattern(serialized)
       assertNoKmsUri(serialized)
 
       expect(modelsSuccessPathInvocationCount).toBe(0)
     } catch (error: unknown) {
-      const buyerAuthorizationHeader = buyerApiKey.length > 0 ? `Bearer ${buyerApiKey}` : ''
       const sanitizedError = sanitizeUnknownError(error, [
-        buyerApiKey,
-        buyerAuthorizationHeader,
         bootstrapToken,
         env.connectorAccountRef,
         env.bearerToken,
         env.baseUrl,
         sentinel,
+        ...rotatingAuthorizationHeaders,
+        ...rotatingBearerTokens,
       ])
       assertSanitizedErrorHasNoSensitivePatterns(sanitizedError)
       throw sanitizedError
