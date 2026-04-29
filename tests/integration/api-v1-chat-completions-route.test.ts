@@ -66,6 +66,7 @@ import {
   resetV1ChatCompletionsRouteStateForTests,
   setV1ChatCompletionsGatewayHandlerForTests,
   setV1ChatCompletionsSupplierRouteResolverForTests,
+  setV1ChatCompletionsRouteRateLimiterFailurePhaseForTests,
 } from '../../app/api/v1/chat/completions/route'
 
 type InjectedGatewayHandler = Parameters<typeof setV1ChatCompletionsGatewayHandlerForTests>[0]
@@ -609,6 +610,95 @@ describe('api v1 chat completions route', () => {
     expect(response.headers.get('www-authenticate')).toBe('Bearer realm="everyones-api"')
     expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
     expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+  })
+
+  test('fails closed with sanitized JSON 429 when unauthenticated limiter dependency throws', async () => {
+    const thrownSentinel = 'limiter-thrown-sentinel-unauthenticated'
+    setV1ChatCompletionsRouteRateLimiterFailurePhaseForTests('unauthenticated')
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: Object.freeze({
+        authorization: 'Token malformed',
+        'content-type': 'application/json',
+      }),
+      body: JSON.stringify(Object.freeze({ model: 'gpt-4.1', messages: Object.freeze([{ role: 'user', content: thrownSentinel }]) })),
+    })
+
+    const response = await POST(request)
+    const contentType = response.headers.get('content-type') ?? ''
+    const bodyText = await response.text()
+    const body = JSON.parse(bodyText) as unknown
+
+    expect(response.status).toBe(429)
+    expect(response.headers.get('www-authenticate')).toBeNull()
+    expect(contentType).toContain('application/json')
+    expect(contentType).not.toContain('text/event-stream')
+    expect(body).toStrictEqual({ success: false, data: null, error: 'rate_limited' })
+    expect(bodyText).not.toContain(thrownSentinel)
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+  })
+
+  test('fails closed with sanitized JSON 429 when presented bearer limiter dependency throws before body parse', async () => {
+    const thrownSentinel = 'limiter-thrown-sentinel-presented-bearer'
+    const presentedToken = 'eak_valid_presented_dependency_throw'
+    const authorizationHeader = `Bearer ${presentedToken}`
+
+    setV1ChatCompletionsRouteRateLimiterFailurePhaseForTests('presented_bearer')
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: Object.freeze({
+        authorization: authorizationHeader,
+        'content-type': 'application/json',
+      }),
+      body: '{',
+    })
+
+    const response = await POST(request)
+    const bodyText = await response.text()
+    const body = JSON.parse(bodyText) as unknown
+
+    expect(response.status).toBe(429)
+    expect(response.headers.get('www-authenticate')).toBeNull()
+    expect(response.headers.get('content-type') ?? '').toContain('application/json')
+    expect(response.headers.get('content-type') ?? '').not.toContain('text/event-stream')
+    expect(body).toStrictEqual({ success: false, data: null, error: 'rate_limited' })
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+    expect(bodyText).not.toContain(presentedToken)
+    expect(bodyText).not.toContain(authorizationHeader)
+    expect(bodyText).not.toContain(thrownSentinel)
+  })
+
+  test('fails closed with sanitized JSON 429 when authenticated limiter dependency throws before body parse', async () => {
+    const thrownSentinel = 'limiter-thrown-sentinel-authenticated'
+    const presentedToken = 'eak_valid_authenticated_dependency_throw'
+    const authorizationHeader = `Bearer ${presentedToken}`
+
+    setV1ChatCompletionsRouteRateLimiterFailurePhaseForTests('authenticated')
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: Object.freeze({
+        authorization: authorizationHeader,
+        'content-type': 'application/json',
+      }),
+      body: '{',
+    })
+
+    const response = await POST(request)
+    const bodyText = await response.text()
+    const body = JSON.parse(bodyText) as unknown
+
+    expect(response.status).toBe(429)
+    expect(response.headers.get('www-authenticate')).toBeNull()
+    expect(response.headers.get('content-type') ?? '').toContain('application/json')
+    expect(response.headers.get('content-type') ?? '').not.toContain('text/event-stream')
+    expect(body).toStrictEqual({ success: false, data: null, error: 'rate_limited' })
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+    expect(bodyText).not.toContain(presentedToken)
+    expect(bodyText).not.toContain(authorizationHeader)
+    expect(bodyText).not.toContain(thrownSentinel)
   })
 
   test('applies Authorization Bearer parser parity corpus for accepted and rejected headers', async () => {

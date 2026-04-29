@@ -84,6 +84,8 @@ const CHAT_COMPLETIONS_ROUTE_UNAUTHENTICATED_KEY = 'route:unauthenticated'
 const CHAT_COMPLETIONS_ROUTE_PRESENTED_BEARER_KEY_PREFIX = 'route:presented-bearer:'
 const CHAT_COMPLETIONS_ROUTE_LIMIT_KEY_PREFIX = 'route:auth:'
 
+type RateLimiterFailurePhase = 'none' | 'unauthenticated' | 'presented_bearer' | 'authenticated'
+
 const chatCompletionsRouteGlobalRateLimiter = createAdminManualInMemorySlidingWindowRateLimiter({
   windowMs: CHAT_COMPLETIONS_ROUTE_LIMIT_WINDOW_MS,
   maxRequestsPerWindow: CHAT_COMPLETIONS_ROUTE_LIMIT_MAX_REQUESTS_PER_WINDOW,
@@ -249,6 +251,7 @@ function createDefaultGatewayHandler(client: DatabaseClient, config: ReturnType<
 
 let supplierRouteResolverForTests: SupplierRouteResolver | null = null
 let gatewayHandlerForTests: GatewayHandler | null = null
+let rateLimiterFailurePhaseForTests: RateLimiterFailurePhase = 'none'
 
 function getActiveSupplierRouteResolver(): SupplierRouteResolver | null {
   return supplierRouteResolverForTests
@@ -309,11 +312,39 @@ function createChatCompletionsCoarsePresentedBearerLimiterKey(presentedKey: stri
   return `${CHAT_COMPLETIONS_ROUTE_PRESENTED_BEARER_KEY_PREFIX}${coarseBucketId}`
 }
 
+type LimiterAllowResult = Readonly<{ ok: true; allowed: boolean }> | Readonly<{ ok: false }>
+
+function shouldAllowWithLimiterGuard(
+  limiter: Readonly<{ shouldAllowByKey: (key: string) => boolean }>,
+  key: string,
+  failurePhase: RateLimiterFailurePhase,
+): LimiterAllowResult {
+  try {
+    if (rateLimiterFailurePhaseForTests === failurePhase) {
+      throw new Error('chat_completions_route_rate_limiter_dependency_failure_for_tests')
+    }
+
+    return Object.freeze({ ok: true, allowed: limiter.shouldAllowByKey(key) })
+  } catch {
+    return Object.freeze({ ok: false })
+  }
+}
+
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const presentedKey = parseBearerToken(request.headers.get('authorization'))
 
   if (presentedKey === null) {
-    if (!chatCompletionsRouteGlobalRateLimiter.shouldAllowByKey(CHAT_COMPLETIONS_ROUTE_UNAUTHENTICATED_KEY)) {
+    const globalUnauthenticatedLimitResult = shouldAllowWithLimiterGuard(
+      chatCompletionsRouteGlobalRateLimiter,
+      CHAT_COMPLETIONS_ROUTE_UNAUTHENTICATED_KEY,
+      'unauthenticated',
+    )
+
+    if (!globalUnauthenticatedLimitResult.ok) {
+      return createFailureResponse(429, 'rate_limited')
+    }
+
+    if (!globalUnauthenticatedLimitResult.allowed) {
       return createFailureResponse(429, 'rate_limited')
     }
 
@@ -321,12 +352,32 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
 
   const coarsePresentedBearerLimiterKey = createChatCompletionsCoarsePresentedBearerLimiterKey(presentedKey)
-  if (!chatCompletionsRoutePresentedBearerRateLimiter.shouldAllowByKey(coarsePresentedBearerLimiterKey)) {
+  const presentedBearerLimitResult = shouldAllowWithLimiterGuard(
+    chatCompletionsRoutePresentedBearerRateLimiter,
+    coarsePresentedBearerLimiterKey,
+    'presented_bearer',
+  )
+
+  if (!presentedBearerLimitResult.ok) {
+    return createFailureResponse(429, 'rate_limited')
+  }
+
+  if (!presentedBearerLimitResult.allowed) {
     return createFailureResponse(429, 'rate_limited')
   }
 
   const limiterKey = createChatCompletionsRouteLimiterKeyFromPresentedKey(presentedKey)
-  if (!chatCompletionsRouteGlobalRateLimiter.shouldAllowByKey(limiterKey)) {
+  const authenticatedLimitResult = shouldAllowWithLimiterGuard(
+    chatCompletionsRouteGlobalRateLimiter,
+    limiterKey,
+    'authenticated',
+  )
+
+  if (!authenticatedLimitResult.ok) {
+    return createFailureResponse(429, 'rate_limited')
+  }
+
+  if (!authenticatedLimitResult.allowed) {
     return createFailureResponse(429, 'rate_limited')
   }
 
@@ -483,4 +534,10 @@ export function resetV1ChatCompletionsRouteRateLimiterForTests(): void {
   assertTestEnvironment()
   chatCompletionsRouteGlobalRateLimiter.reset()
   chatCompletionsRoutePresentedBearerRateLimiter.reset()
+  rateLimiterFailurePhaseForTests = 'none'
+}
+
+export function setV1ChatCompletionsRouteRateLimiterFailurePhaseForTests(phase: RateLimiterFailurePhase): void {
+  assertTestEnvironment()
+  rateLimiterFailurePhaseForTests = phase
 }
