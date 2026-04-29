@@ -38,9 +38,8 @@ const MODELS_ROUTE_LIMIT_MAX_REQUESTS_PER_WINDOW = 20
 const MODELS_ROUTE_LIMIT_STALE_KEY_TTL_MS = 5 * MODELS_ROUTE_LIMIT_WINDOW_MS
 const MODELS_ROUTE_LIMIT_MAX_ENTRIES = 2_000
 const MODELS_ROUTE_ANONYMOUS_KEY = 'anon:global'
+const MODELS_ROUTE_TOKEN_PRESENT_KEY = 'token_present:global'
 const MODELS_ROUTE_TOKEN_KEY_PREFIX = 'token:'
-const MODELS_ROUTE_GLOBAL_KEY = 'route:global'
-
 const modelsRouteRateLimiter = createAdminManualInMemorySlidingWindowRateLimiter({
   windowMs: MODELS_ROUTE_LIMIT_WINDOW_MS,
   maxRequestsPerWindow: MODELS_ROUTE_LIMIT_MAX_REQUESTS_PER_WINDOW,
@@ -48,7 +47,14 @@ const modelsRouteRateLimiter = createAdminManualInMemorySlidingWindowRateLimiter
   maxEntries: MODELS_ROUTE_LIMIT_MAX_ENTRIES,
 })
 
-const modelsRouteGlobalRateLimiter = createAdminManualInMemorySlidingWindowRateLimiter({
+const modelsRouteAnonymousRateLimiter = createAdminManualInMemorySlidingWindowRateLimiter({
+  windowMs: MODELS_ROUTE_LIMIT_WINDOW_MS,
+  maxRequestsPerWindow: MODELS_ROUTE_LIMIT_MAX_REQUESTS_PER_WINDOW,
+  staleKeyTtlMs: MODELS_ROUTE_LIMIT_STALE_KEY_TTL_MS,
+  maxEntries: MODELS_ROUTE_LIMIT_MAX_ENTRIES,
+})
+
+const modelsRouteTokenPresentRateLimiter = createAdminManualInMemorySlidingWindowRateLimiter({
   windowMs: MODELS_ROUTE_LIMIT_WINDOW_MS,
   maxRequestsPerWindow: MODELS_ROUTE_LIMIT_MAX_REQUESTS_PER_WINDOW,
   staleKeyTtlMs: MODELS_ROUTE_LIMIT_STALE_KEY_TTL_MS,
@@ -56,6 +62,13 @@ const modelsRouteGlobalRateLimiter = createAdminManualInMemorySlidingWindowRateL
 })
 
 let apiV1ModelsSuccessObserverForTests: ApiV1ModelsSuccessObserverForTests | null = null
+
+type LimiterFailureInjectionStage = 'anonymous' | 'token_present' | 'token'
+
+const MODELS_ROUTE_LIMITER_DEPENDENCY_FAILURE_FOR_TESTS = 'models_route_limiter_dependency_failure_for_tests'
+
+let limiterFailureInjectionStageForTests: LimiterFailureInjectionStage | null = null
+let limiterFailureInjectionMessageForTests: string | null = null
 
 const BEARER_AUTH_CHALLENGE = 'Bearer realm="everyones-api"'
 
@@ -107,6 +120,46 @@ const getRateLimitKey = (presentedKey: string | null): string => {
   return getAnonymousRateLimitKey()
 }
 
+const mapLimiterFailureStageForTelemetry = (
+  stage: LimiterFailureInjectionStage,
+): 'rate_limit_anonymous' | 'rate_limit_token_present' | 'rate_limit_token' => {
+  if (stage === 'anonymous') {
+    return 'rate_limit_anonymous'
+  }
+
+  if (stage === 'token_present') {
+    return 'rate_limit_token_present'
+  }
+
+  return 'rate_limit_token'
+}
+
+const shouldAllowLimiterKey = (
+  stage: LimiterFailureInjectionStage,
+  shouldAllowByKey: (key: string) => boolean,
+  key: string,
+): boolean => {
+  try {
+    if (process.env.NODE_ENV === 'test' && limiterFailureInjectionStageForTests === stage) {
+      throw new Error(
+        limiterFailureInjectionMessageForTests ?? MODELS_ROUTE_LIMITER_DEPENDENCY_FAILURE_FOR_TESTS,
+      )
+    }
+
+    return shouldAllowByKey(key)
+  } catch {
+    process.stderr.write(
+      `${createStructuredLog({
+        level: 'warn',
+        event: 'api_v1_models_rate_limiter_failed',
+        metadata: Object.freeze({ stage: mapLimiterFailureStageForTelemetry(stage) }),
+      })}\n`,
+    )
+
+    return false
+  }
+}
+
 function createOpenAiModelsListResponse(models: readonly string[]): OpenAiModelsListResponse {
   return Object.freeze({
     object: 'list',
@@ -124,19 +177,36 @@ function createOpenAiModelsListResponse(models: readonly string[]): OpenAiModels
 }
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
-  if (!modelsRouteGlobalRateLimiter.shouldAllowByKey(MODELS_ROUTE_GLOBAL_KEY)) {
-    return createFailureResponse(429, 'rate_limited')
-  }
-
   const presentedKey = parseBearerToken(request.headers.get('authorization'))
-  const rateLimitKey = getRateLimitKey(presentedKey)
-
-  if (!modelsRouteRateLimiter.shouldAllowByKey(rateLimitKey)) {
-    return createFailureResponse(429, 'rate_limited')
-  }
 
   if (presentedKey === null) {
+    if (
+      !shouldAllowLimiterKey(
+        'anonymous',
+        modelsRouteAnonymousRateLimiter.shouldAllowByKey.bind(modelsRouteAnonymousRateLimiter),
+        getAnonymousRateLimitKey(),
+      )
+    ) {
+      return createFailureResponse(429, 'rate_limited')
+    }
+
     return createFailureResponse(401, 'unauthorized')
+  }
+
+  if (
+    !shouldAllowLimiterKey(
+      'token_present',
+      modelsRouteTokenPresentRateLimiter.shouldAllowByKey.bind(modelsRouteTokenPresentRateLimiter),
+      MODELS_ROUTE_TOKEN_PRESENT_KEY,
+    )
+  ) {
+    return createFailureResponse(429, 'rate_limited')
+  }
+
+  const rateLimitKey = getRateLimitKey(presentedKey)
+
+  if (!shouldAllowLimiterKey('token', modelsRouteRateLimiter.shouldAllowByKey.bind(modelsRouteRateLimiter), rateLimitKey)) {
+    return createFailureResponse(429, 'rate_limited')
   }
 
   let pool: ReturnType<typeof createDatabasePool> | null = null
@@ -235,12 +305,33 @@ export function setApiV1ModelsSuccessObserverForTests(observer: ApiV1ModelsSucce
   apiV1ModelsSuccessObserverForTests = observer
 }
 
+export function setApiV1ModelsLimiterFailureInjectionStageForTests(
+  stage: LimiterFailureInjectionStage | null,
+): void {
+  if (process.env.NODE_ENV !== 'test') {
+    return
+  }
+
+  limiterFailureInjectionStageForTests = stage
+}
+
+export function setApiV1ModelsLimiterFailureInjectionMessageForTests(message: string | null): void {
+  if (process.env.NODE_ENV !== 'test') {
+    return
+  }
+
+  limiterFailureInjectionMessageForTests = message
+}
+
 export function resetApiV1ModelsRouteRateLimiterForTests(): void {
   if (process.env.NODE_ENV !== 'test') {
     return
   }
 
   modelsRouteRateLimiter.reset()
-  modelsRouteGlobalRateLimiter.reset()
+  modelsRouteAnonymousRateLimiter.reset()
+  modelsRouteTokenPresentRateLimiter.reset()
+  limiterFailureInjectionStageForTests = null
+  limiterFailureInjectionMessageForTests = null
   apiV1ModelsSuccessObserverForTests = null
 }

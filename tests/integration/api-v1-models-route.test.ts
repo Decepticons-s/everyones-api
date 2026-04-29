@@ -45,6 +45,8 @@ vi.mock('@/modules/observability/logger', () => ({
 import {
   GET,
   resetApiV1ModelsRouteRateLimiterForTests,
+  setApiV1ModelsLimiterFailureInjectionMessageForTests,
+  setApiV1ModelsLimiterFailureInjectionStageForTests,
   setApiV1ModelsSuccessObserverForTests,
 } from '../../app/api/v1/models/route'
 
@@ -125,6 +127,169 @@ describe('api v1 models route', () => {
     expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
     expect(mocks.createDatabasePool).not.toHaveBeenCalled()
     expect(observerCallCount).toBe(0)
+  })
+
+  test('returns 429 when anonymous limiter dependency throws without leaking sentinel or allocating DB', async () => {
+    const thrownSecretSentinel = 'anonymous-limiter-throw-sentinel-1f9a2e'
+    const presentedTokenSentinel = 'eak_anonymous_limiter_token_sentinel_21aa45'
+    const authorizationHeaderSentinel = `Bearer ${presentedTokenSentinel}`
+    const observer = vi.fn(async () => undefined)
+    const stderrWriteSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+
+    try {
+      setApiV1ModelsSuccessObserverForTests(observer)
+      setApiV1ModelsLimiterFailureInjectionMessageForTests(thrownSecretSentinel)
+      setApiV1ModelsLimiterFailureInjectionStageForTests('anonymous')
+
+      const request = new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+      })
+
+      const response = await GET(request)
+      const body = await response.json()
+      const bodyText = JSON.stringify(body)
+      const stderrOutput = stderrWriteSpy.mock.calls
+        .map((call) => call.map((arg) => String(arg)).join(' '))
+        .join(' ')
+      const structuredLogOutput = mocks.createStructuredLog.mock.calls
+        .map((call) => call.map((arg) => JSON.stringify(arg)).join(' '))
+        .join(' ')
+
+      expect(response.status).toBe(429)
+      expect(response.headers.get('www-authenticate')).toBeNull()
+      expect(response.headers.get('content-type')).toContain('application/json')
+      expect(response.headers.get('content-type')).not.toContain('text/event-stream')
+      expect(body).toEqual({ success: false, data: null, error: 'rate_limited' })
+      expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+      expect(observer).not.toHaveBeenCalled()
+      expect(stderrWriteSpy).toHaveBeenCalled()
+      expect(mocks.createStructuredLog).toHaveBeenCalledWith({
+        level: 'warn',
+        event: 'api_v1_models_rate_limiter_failed',
+        metadata: { stage: 'rate_limit_anonymous' },
+      })
+      expect(bodyText).not.toContain(thrownSecretSentinel)
+      expect(bodyText).not.toContain(presentedTokenSentinel)
+      expect(bodyText).not.toContain(authorizationHeaderSentinel)
+      expect(stderrOutput).not.toContain(thrownSecretSentinel)
+      expect(stderrOutput).not.toContain(presentedTokenSentinel)
+      expect(stderrOutput).not.toContain(authorizationHeaderSentinel)
+      expect(structuredLogOutput).not.toContain(thrownSecretSentinel)
+      expect(structuredLogOutput).not.toContain(presentedTokenSentinel)
+      expect(structuredLogOutput).not.toContain(authorizationHeaderSentinel)
+    } finally {
+      stderrWriteSpy.mockRestore()
+    }
+  })
+
+  test('returns 429 when token limiter dependency throws without auth leakage', async () => {
+    const thrownSecretSentinel = 'token-limiter-throw-sentinel-c8d2ff'
+    const presentedTokenSentinel = 'eak_token_limiter_token_sentinel_93bb12'
+    const authorizationHeaderSentinel = `Bearer ${presentedTokenSentinel}`
+    const observer = vi.fn(async () => undefined)
+    const stderrWriteSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+
+    try {
+      setApiV1ModelsSuccessObserverForTests(observer)
+      setApiV1ModelsLimiterFailureInjectionMessageForTests(thrownSecretSentinel)
+      setApiV1ModelsLimiterFailureInjectionStageForTests('token')
+
+      const request = new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+        headers: { authorization: authorizationHeaderSentinel },
+      })
+
+      const response = await GET(request)
+      const body = await response.json()
+      const bodyText = JSON.stringify(body)
+      const stderrOutput = stderrWriteSpy.mock.calls
+        .map((call) => call.map((arg) => String(arg)).join(' '))
+        .join(' ')
+      const structuredLogOutput = mocks.createStructuredLog.mock.calls
+        .map((call) => call.map((arg) => JSON.stringify(arg)).join(' '))
+        .join(' ')
+
+      expect(response.status).toBe(429)
+      expect(response.headers.get('www-authenticate')).toBeNull()
+      expect(response.headers.get('content-type')).toContain('application/json')
+      expect(response.headers.get('content-type')).not.toContain('text/event-stream')
+      expect(body).toEqual({ success: false, data: null, error: 'rate_limited' })
+      expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+      expect(observer).not.toHaveBeenCalled()
+      expect(stderrWriteSpy).toHaveBeenCalled()
+      expect(mocks.createStructuredLog).toHaveBeenCalledWith({
+        level: 'warn',
+        event: 'api_v1_models_rate_limiter_failed',
+        metadata: { stage: 'rate_limit_token' },
+      })
+      expect(bodyText).not.toContain(thrownSecretSentinel)
+      expect(bodyText).not.toContain(presentedTokenSentinel)
+      expect(bodyText).not.toContain(authorizationHeaderSentinel)
+      expect(bodyText).not.toContain('Bearer ')
+      expect(stderrOutput).not.toContain(thrownSecretSentinel)
+      expect(stderrOutput).not.toContain(presentedTokenSentinel)
+      expect(stderrOutput).not.toContain(authorizationHeaderSentinel)
+      expect(structuredLogOutput).not.toContain(thrownSecretSentinel)
+      expect(structuredLogOutput).not.toContain(presentedTokenSentinel)
+      expect(structuredLogOutput).not.toContain(authorizationHeaderSentinel)
+    } finally {
+      stderrWriteSpy.mockRestore()
+    }
+  })
+
+  test('returns 429 when token-present limiter dependency throws without token or header leakage', async () => {
+    const thrownSecretSentinel = 'token-present-limiter-throw-sentinel-54ca11'
+    const presentedTokenSentinel = 'eak_token_present_limiter_token_sentinel_38dd72'
+    const authorizationHeaderSentinel = `Bearer ${presentedTokenSentinel}`
+    const observer = vi.fn(async () => undefined)
+    const stderrWriteSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+
+    try {
+      setApiV1ModelsSuccessObserverForTests(observer)
+      setApiV1ModelsLimiterFailureInjectionMessageForTests(thrownSecretSentinel)
+      setApiV1ModelsLimiterFailureInjectionStageForTests('token_present')
+
+      const request = new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+        headers: { authorization: authorizationHeaderSentinel },
+      })
+
+      const response = await GET(request)
+      const body = await response.json()
+      const bodyText = JSON.stringify(body)
+      const stderrOutput = stderrWriteSpy.mock.calls
+        .map((call) => call.map((arg) => String(arg)).join(' '))
+        .join(' ')
+      const structuredLogOutput = mocks.createStructuredLog.mock.calls
+        .map((call) => call.map((arg) => JSON.stringify(arg)).join(' '))
+        .join(' ')
+
+      expect(response.status).toBe(429)
+      expect(response.headers.get('www-authenticate')).toBeNull()
+      expect(response.headers.get('content-type')).toContain('application/json')
+      expect(response.headers.get('content-type')).not.toContain('text/event-stream')
+      expect(body).toEqual({ success: false, data: null, error: 'rate_limited' })
+      expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+      expect(observer).not.toHaveBeenCalled()
+      expect(stderrWriteSpy).toHaveBeenCalled()
+      expect(mocks.createStructuredLog).toHaveBeenCalledWith({
+        level: 'warn',
+        event: 'api_v1_models_rate_limiter_failed',
+        metadata: { stage: 'rate_limit_token_present' },
+      })
+      expect(bodyText).not.toContain(thrownSecretSentinel)
+      expect(bodyText).not.toContain(presentedTokenSentinel)
+      expect(bodyText).not.toContain(authorizationHeaderSentinel)
+      expect(bodyText).not.toContain('Bearer ')
+      expect(stderrOutput).not.toContain(thrownSecretSentinel)
+      expect(stderrOutput).not.toContain(presentedTokenSentinel)
+      expect(stderrOutput).not.toContain(authorizationHeaderSentinel)
+      expect(structuredLogOutput).not.toContain(thrownSecretSentinel)
+      expect(structuredLogOutput).not.toContain(presentedTokenSentinel)
+      expect(structuredLogOutput).not.toContain(authorizationHeaderSentinel)
+    } finally {
+      stderrWriteSpy.mockRestore()
+    }
   })
 
   test('rate limits repeated missing Authorization requests before DB allocation', async () => {
@@ -439,17 +604,15 @@ describe('api v1 models route', () => {
     expect(body).toEqual({ success: false, data: null, error: 'rate_limited' })
   })
 
-  test('rate limits rotating syntactically valid bearer tokens before DB allocation via global limiter', async () => {
-    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
-      Object.freeze({
-        authenticate: vi.fn(async () => Object.freeze({ ok: false, errorCode: 'gateway_buyer_key_auth_rejected' })),
-      }),
-    )
+  test('rate limits rotating syntactically valid bearer tokens before additional DB/auth probe work', async () => {
+    const authenticate = vi.fn(async () => Object.freeze({ ok: false, errorCode: 'gateway_buyer_key_auth_rejected' }))
+
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(Object.freeze({ authenticate }))
 
     for (let attempt = 0; attempt < 20; attempt += 1) {
       const request = new NextRequest('http://localhost/api/v1/models', {
         method: 'GET',
-        headers: { authorization: `Bearer eak_random_${attempt}` },
+        headers: { authorization: `Bearer eak_rotating_${attempt}` },
       })
 
       const response = await GET(request)
@@ -460,10 +623,11 @@ describe('api v1 models route', () => {
     }
 
     expect(mocks.createDatabasePool).toHaveBeenCalledTimes(20)
+    expect(authenticate).toHaveBeenCalledTimes(80)
 
     const blockedRequest = new NextRequest('http://localhost/api/v1/models', {
       method: 'GET',
-      headers: { authorization: 'Bearer eak_random_21' },
+      headers: { authorization: 'Bearer eak_rotating_20' },
     })
 
     const blockedResponse = await GET(blockedRequest)
@@ -472,6 +636,62 @@ describe('api v1 models route', () => {
     expect(blockedResponse.status).toBe(429)
     expect(blockedBody).toEqual({ success: false, data: null, error: 'rate_limited' })
     expect(mocks.createDatabasePool).toHaveBeenCalledTimes(20)
+    expect(authenticate).toHaveBeenCalledTimes(80)
+  })
+
+  test('missing or malformed auth traffic does not rate-limit the first valid bearer request', async () => {
+    const authenticate = vi.fn(async ({ presentedKey, model }: { presentedKey: string; model: string }) => {
+      if (presentedKey !== 'eak_valid_after_anon_burst' || model !== 'gpt-5.4') {
+        return Object.freeze({ ok: false, errorCode: 'gateway_buyer_key_auth_rejected' })
+      }
+
+      return Object.freeze({
+        ok: true,
+        model: 'gpt-5.4',
+        buyerApiKeyId: 'buyer-key-id',
+        buyerUserId: 'buyer-user-id',
+      })
+    })
+
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(Object.freeze({ authenticate }))
+
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const malformedOrMissingRequest = new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+        headers:
+          attempt % 2 === 0
+            ? Object.freeze({
+                'x-forwarded-for': `203.0.113.${attempt}`,
+                'x-real-ip': `198.51.100.${attempt}`,
+                authorization: 'Token malformed',
+              })
+            : Object.freeze({
+                'x-forwarded-for': `203.0.113.${attempt}`,
+                'x-real-ip': `198.51.100.${attempt}`,
+              }),
+      })
+
+      const response = await GET(malformedOrMissingRequest)
+      const body = await response.json()
+
+      expect(response.status).toBe(401)
+      expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
+    }
+
+    const validRequest = new NextRequest('http://localhost/api/v1/models', {
+      method: 'GET',
+      headers: { authorization: 'Bearer eak_valid_after_anon_burst' },
+    })
+
+    const validResponse = await GET(validRequest)
+    const validBody = await validResponse.json()
+
+    expect(validResponse.status).toBe(200)
+    expect(validBody).toEqual({
+      object: 'list',
+      data: [{ id: 'gpt-5.4', object: 'model', created: 0, owned_by: 'everyones-api' }],
+    })
+    expect(authenticate).toHaveBeenCalled()
   })
 
   test('returns all allowed models when key authenticates for each model', async () => {

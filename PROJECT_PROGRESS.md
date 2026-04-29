@@ -26,6 +26,7 @@
 
 ## 最近完成切片
 
+- Public gateway models limiter dependency and token-present guard — models route anonymous/token-present/per-token limiter dependency throw fail closed 为 sanitized JSON 429；valid-looking Bearer token churn 第 21 次在 DB/auth 前被 token-present coarse limiter 拦截，同时 missing/malformed auth burst 不影响首个 valid bearer。
 - Public gateway chat limiter dependency failure guard — route-level chat completions pre-body limiter dependency throw fail closed 为 sanitized JSON 429，覆盖 unauthenticated、presented-bearer coarse 与 authenticated per-token limiter，且不进入 body parse/DB/downstream、不泄露 token/header/sentinel。
 - Public gateway streaming supplier route resolver failure real smoke — opt-in real smoke 覆盖 authenticated valid-bearer chat `stream: true` 请求在 supplier route resolver seam 抛错时 JSON/non-SSE 503 fail-closed，断言 resolver invocation、downstream gateway handler 未进入、strict `upstream_unavailable` envelope 且无 secret/sentinel leakage。
 - Public gateway models auth probe log leak guard — route-level `/api/v1/models` auth probe exception test 断言 sanitized warning log/stderr 不泄露 raw thrown secret、presented token 或完整 Authorization header，并用 `try/finally` 保证 stderr spy cleanup。
@@ -79,7 +80,7 @@
 - 真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口。
 - Mocked-sidecar streaming adapter 已接入。
 - v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，并已具备 prefix-keyed coarse/pre-keyed route limiter，可在 rate-limited request 前 fail closed。
-- models route 已具备 test-only authenticated success observer seam，可验证 auth/rate-limit failure 不进入 models success path。
+- models route 已具备 test-only authenticated success observer seam，可验证 auth/rate-limit failure 不进入 models success path；并已具备 anonymous/token-present/per-token limiter partition 与 dependency failure fail-closed guard，valid-looking token churn 会在 DB/auth 前被 token-present coarse limiter 拦截。
 - Public gateway models/chat 401 auth failures 已具备 `WWW-Authenticate: Bearer realm="everyones-api"` challenge header contract，非 401 不带该 header；chat/models Bearer auth scheme parsing 已统一为 case-insensitive，且接受 scheme 后多个 ASCII spaces、拒绝 malformed whitespace/token variants；route-level 共享 parser parity corpus 已断言 accepted headers 的 parsed token 精确传入 auth layer，rejected corpus strict 401 且不进入 DB/downstream。
 - Deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract。
 - Production missing-sidecar mock fallback 已 fail closed。
@@ -99,7 +100,7 @@
 
 ## Loop handoff
 
-当前真实最新完成 slice：Public gateway chat limiter dependency failure guard。上一业务 slice：Public gateway streaming supplier route resolver failure real smoke。
+当前真实最新完成 slice：Public gateway models limiter dependency and token-present guard。上一业务 slice：Public gateway chat limiter dependency failure guard。
 
 下一步建议：继续收敛剩余 MVP E2E 验收缝隙，或补其他 auth/parser/rate-limit 一致性 hardening；避免 UI/docs 暴露真实秘密。
 
