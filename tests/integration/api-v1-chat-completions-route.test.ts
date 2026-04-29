@@ -1,6 +1,13 @@
 import { NextRequest } from 'next/server'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
+import type { AppConfig } from '@/config/env'
+import type {
+  ConnectorStreamEvent,
+  SupplierConnector,
+  SupplierConnectorType,
+} from '@/modules/connector/supplier-connector'
 import type { OpenAiChatCompletionChunk } from '@/modules/gateway/gateway-openai-chat-completion-formatter'
+import type { SupplierRepository } from '@/modules/suppliers/supplier-repository'
 
 const mocks = vi.hoisted(() => {
   const poolEnd = vi.fn(async () => undefined)
@@ -13,6 +20,7 @@ const mocks = vi.hoisted(() => {
     createGatewayBuyerKeyDbAuthService: vi.fn(),
     createSupplierRepository: vi.fn(),
     createMockSupplierConnector: vi.fn(),
+    createCLIProxySidecarConnector: vi.fn(),
     poolEnd,
   }
 })
@@ -42,6 +50,10 @@ vi.mock('@/modules/connector/mock-supplier-connector', () => ({
   createMockSupplierConnector: mocks.createMockSupplierConnector,
 }))
 
+vi.mock('@/modules/connector/cliproxy-sidecar-connector', () => ({
+  createCLIProxySidecarConnector: mocks.createCLIProxySidecarConnector,
+}))
+
 import {
   POST,
   resetV1ChatCompletionsRouteStateForTests,
@@ -51,6 +63,96 @@ import {
 
 type InjectedGatewayHandler = Parameters<typeof setV1ChatCompletionsGatewayHandlerForTests>[0]
 type SseChunk = OpenAiChatCompletionChunk
+type SupplierAccountLookup = Awaited<ReturnType<SupplierRepository['findSupplierAccountById']>>
+
+function createSupplierConnector(events: readonly ConnectorStreamEvent[]): SupplierConnector {
+  return Object.freeze({
+    startConnection: vi.fn(async () => Object.freeze({ status: 'unavailable', reason: 'supplier_connector_not_configured' as const })),
+    completeConnection: vi.fn(async () => Object.freeze({ status: 'unavailable', reason: 'supplier_connector_not_configured' as const })),
+    refreshHealth: vi.fn(async () => Object.freeze({ status: 'unavailable', reason: 'supplier_connector_not_configured' as const })),
+    executeStreamingRequest: async function* () {
+      for (const event of events) {
+        yield event
+      }
+    },
+  })
+}
+
+function createSupplierAccount(connectorType: SupplierConnectorType): NonNullable<SupplierAccountLookup> {
+  return Object.freeze({
+    id: 'supplier-account-id',
+    connectorSessionId: 'connector-session-id',
+    supplierUserId: 'supplier-user-id',
+    provider: 'openai',
+    accountLabel: 'test-account',
+    connectorType,
+    connectorAccountRef: 'connector-account-ref',
+    encryptedCredentialRef: null,
+    status: 'active',
+    healthState: 'healthy',
+    lastHealthCheckAt: null,
+    lastTokenRefreshAt: null,
+    cooldownUntil: null,
+    failureCountRecent: 0,
+    latencyEwmaMs: null,
+    createdAt: '2026-04-25T00:00:00.000Z',
+    updatedAt: '2026-04-25T00:00:00.000Z',
+    disabledAt: null,
+  })
+}
+
+function createTestConfig(cliproxySidecar: AppConfig['cliproxySidecar']): AppConfig {
+  return Object.freeze({
+    databaseUrl: 'postgres://test',
+    redisUrl: 'redis://test',
+    authSessionSecret: 'a'.repeat(32),
+    nodeEnv: 'test',
+    cliproxySidecar,
+  })
+}
+
+function createRepositoryMock(supplierAccount: SupplierAccountLookup): Pick<SupplierRepository, keyof SupplierRepository> {
+  return Object.freeze({
+    findSupplierAccountById: vi.fn(async () => supplierAccount),
+    createGatewayRequest: vi.fn(async () => undefined),
+    completeGatewayRequest: vi.fn(async () => undefined),
+    failGatewayRequest: vi.fn(async () => undefined),
+    abortGatewayRequest: vi.fn(async () => undefined),
+    createRouteAttempt: vi.fn(async () => undefined),
+    completeRouteAttempt: vi.fn(async () => undefined),
+    failRouteAttempt: vi.fn(async () => undefined),
+    abortRouteAttempt: vi.fn(async () => undefined),
+    appendUsageEvent: vi.fn(async () => undefined),
+    assertSupplierUserCanConnect: vi.fn(async () => undefined),
+    createConnectorSession: vi.fn(async () => {
+      throw new Error('not_implemented_for_test')
+    }),
+    reserveConnectorSession: vi.fn(async () => {
+      throw new Error('not_implemented_for_test')
+    }),
+    reserveUnknownConnectorSession: vi.fn(async () => {
+      throw new Error('not_implemented_for_test')
+    }),
+    reserveUnknownConnectorSessionById: vi.fn(async () => {
+      throw new Error('not_implemented_for_test')
+    }),
+    markConnectorSessionCompletionUnknown: vi.fn(async () => undefined),
+    failConnectorSession: vi.fn(async () => undefined),
+    finalizeConnection: vi.fn(async () => {
+      throw new Error('not_implemented_for_test')
+    }),
+    listSupplierAccountsByUserId: vi.fn(async () => Object.freeze([])),
+    markSupplierHealthChecking: vi.fn(async () => {
+      throw new Error('not_implemented_for_test')
+    }),
+    updateSupplierHealth: vi.fn(async () => {
+      throw new Error('not_implemented_for_test')
+    }),
+    listRouteAttemptsByGatewayRequestId: vi.fn(async () => Object.freeze([])),
+    listUsageEventsByGatewayRequestId: vi.fn(async () => Object.freeze([])),
+    findOneRoutableSupplierAccountForModel: vi.fn(async () => null),
+  })
+}
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -103,6 +205,7 @@ describe('api v1 chat completions route', () => {
     mocks.createGatewayBuyerKeyDbAuthService.mockReset()
     mocks.createSupplierRepository.mockReset()
     mocks.createMockSupplierConnector.mockReset()
+    mocks.createCLIProxySidecarConnector.mockReset()
     mocks.poolEnd.mockClear()
 
     resetV1ChatCompletionsRouteStateForTests()
@@ -122,40 +225,20 @@ describe('api v1 chat completions route', () => {
     })
 
     mocks.createBuyerApiKeyRepository.mockReturnValue(Object.freeze({ findActiveForVerificationByPrefix: vi.fn() }))
-    mocks.createSupplierRepository.mockReturnValue(
-      Object.freeze({
-        findSupplierAccountById: vi.fn(async () =>
-          Object.freeze({
-            id: 'supplier-account-id',
-            supplierUserId: 'supplier-user-id',
-            provider: 'openai',
-            connectorType: 'cliproxy_sidecar',
-            connectorAccountRef: 'connector-account-ref',
-          }),
-        ),
-        createGatewayRequest: vi.fn(async () => undefined),
-        completeGatewayRequest: vi.fn(async () => undefined),
-        failGatewayRequest: vi.fn(async () => undefined),
-        abortGatewayRequest: vi.fn(async () => undefined),
-        createRouteAttempt: vi.fn(async () => undefined),
-        completeRouteAttempt: vi.fn(async () => undefined),
-        failRouteAttempt: vi.fn(async () => undefined),
-        abortRouteAttempt: vi.fn(async () => undefined),
-        appendUsageEvent: vi.fn(async () => undefined),
-      }),
+    mocks.createSupplierRepository.mockReturnValue(createRepositoryMock(createSupplierAccount('cliproxy_sidecar')))
+    const defaultStreamingConnector = createSupplierConnector(
+      Object.freeze([
+        Object.freeze({
+          type: 'first_token' as const,
+          occurredAt: '2026-04-25T00:00:00.000Z',
+          upstreamRequestId: 'mock-upstream-request',
+        }),
+        Object.freeze({ type: 'completed' as const, occurredAt: '2026-04-25T00:00:00.010Z' }),
+      ]),
     )
-    mocks.createMockSupplierConnector.mockReturnValue(
-      Object.freeze({
-        executeStreamingRequest: async function* () {
-          yield Object.freeze({
-            type: 'first_token' as const,
-            occurredAt: '2026-04-25T00:00:00.000Z',
-            upstreamRequestId: 'mock-upstream-request',
-          })
-          yield Object.freeze({ type: 'completed' as const, occurredAt: '2026-04-25T00:00:00.010Z' })
-        },
-      }),
-    )
+
+    mocks.createMockSupplierConnector.mockReturnValue(defaultStreamingConnector)
+    mocks.createCLIProxySidecarConnector.mockReturnValue(defaultStreamingConnector)
     mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
       Object.freeze({
         authenticate: vi.fn(async () => Object.freeze({ ok: false, errorCode: 'gateway_buyer_key_auth_rejected' })),
@@ -325,6 +408,121 @@ describe('api v1 chat completions route', () => {
     expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
   })
 
+  test('default handler uses mock connector when cliproxy sidecar config is null', async () => {
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+      Object.freeze({
+        authenticate: vi.fn(async () =>
+          Object.freeze({
+            ok: true,
+            model: 'gpt-5.5',
+            buyerApiKeyId: 'buyer-key-id',
+            buyerUserId: 'buyer-user-id',
+          }),
+        ),
+      }),
+    )
+
+    const repository = createRepositoryMock(createSupplierAccount('cliproxy_sidecar'))
+    mocks.createSupplierRepository.mockReturnValue(repository)
+
+    setV1ChatCompletionsSupplierRouteResolverForTests(async () =>
+      Object.freeze({
+        supplierUserId: 'supplier-user-id',
+        supplierAccountId: 'supplier-account-id',
+      }),
+    )
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer eak_valid',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ model: 'gpt-5.5', messages: [{ role: 'user', content: 'hi' }] }),
+    })
+
+    const response = await POST(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body.object).toBe('chat.completion')
+    expect(mocks.createMockSupplierConnector).toHaveBeenCalledTimes(1)
+    expect(mocks.createCLIProxySidecarConnector).not.toHaveBeenCalled()
+    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+  })
+
+  test('default handler uses cliproxy sidecar connector when cliproxy sidecar config is present and routed account connector type is cliproxy_sidecar', async () => {
+    const sidecarConfig = Object.freeze({
+      baseUrl: 'http://127.0.0.1:8787',
+      timeoutMs: 500,
+      authorizationUrlAllowlist: Object.freeze([
+        Object.freeze({
+          protocol: 'http:' as const,
+          hostname: '127.0.0.1',
+          pathPrefix: '/oauth',
+        }),
+      ]),
+    })
+
+    mocks.loadConfig.mockReturnValue(createTestConfig(sidecarConfig))
+
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+      Object.freeze({
+        authenticate: vi.fn(async () =>
+          Object.freeze({
+            ok: true,
+            model: 'gpt-5.5',
+            buyerApiKeyId: 'buyer-key-id',
+            buyerUserId: 'buyer-user-id',
+          }),
+        ),
+      }),
+    )
+
+    const repository = createRepositoryMock(createSupplierAccount('cliproxy_sidecar'))
+    mocks.createSupplierRepository.mockReturnValue(repository)
+
+    setV1ChatCompletionsSupplierRouteResolverForTests(async () =>
+      Object.freeze({
+        supplierUserId: 'supplier-user-id',
+        supplierAccountId: 'supplier-account-id',
+      }),
+    )
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer eak_valid',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ model: 'gpt-5.5', messages: [{ role: 'user', content: 'hi' }] }),
+    })
+
+    const response = await POST(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body.object).toBe('chat.completion')
+    expect(mocks.createCLIProxySidecarConnector).toHaveBeenCalledTimes(1)
+    expect(mocks.createCLIProxySidecarConnector).toHaveBeenCalledWith(
+      Object.freeze({
+        config: Object.freeze({
+          baseUrl: 'http://127.0.0.1:8787',
+          timeoutMs: 500,
+          authorizationUrlAllowlist: Object.freeze([
+            Object.freeze({
+              protocol: 'http:' as const,
+              hostname: '127.0.0.1',
+              pathPrefix: '/oauth',
+            }),
+          ]),
+        }),
+      }),
+    )
+    expect(mocks.createMockSupplierConnector).not.toHaveBeenCalled()
+    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+  })
+
   test('default handler path returns OpenAI-compatible JSON for non-stream request and persists lifecycle events', async () => {
     mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
       Object.freeze({
@@ -339,26 +537,7 @@ describe('api v1 chat completions route', () => {
       }),
     )
 
-    const repository = Object.freeze({
-      findSupplierAccountById: vi.fn(async () =>
-        Object.freeze({
-          id: 'supplier-account-id',
-          supplierUserId: 'supplier-user-id',
-          provider: 'openai',
-          connectorType: 'cliproxy_sidecar',
-          connectorAccountRef: 'connector-account-ref',
-        }),
-      ),
-      createGatewayRequest: vi.fn(async () => undefined),
-      completeGatewayRequest: vi.fn(async () => undefined),
-      failGatewayRequest: vi.fn(async () => undefined),
-      abortGatewayRequest: vi.fn(async () => undefined),
-      createRouteAttempt: vi.fn(async () => undefined),
-      completeRouteAttempt: vi.fn(async () => undefined),
-      failRouteAttempt: vi.fn(async () => undefined),
-      abortRouteAttempt: vi.fn(async () => undefined),
-      appendUsageEvent: vi.fn(async () => undefined),
-    })
+    const repository = createRepositoryMock(createSupplierAccount('cliproxy_sidecar'))
     mocks.createSupplierRepository.mockReturnValue(repository)
 
     setV1ChatCompletionsSupplierRouteResolverForTests(async () =>
@@ -659,26 +838,7 @@ describe('api v1 chat completions route', () => {
       }),
     )
 
-    const repository = Object.freeze({
-      findSupplierAccountById: vi.fn(async () =>
-        Object.freeze({
-          id: 'supplier-account-id',
-          supplierUserId: 'supplier-user-id',
-          provider: 'openai',
-          connectorType: 'cliproxy_sidecar',
-          connectorAccountRef: 'connector-account-ref',
-        }),
-      ),
-      createGatewayRequest: vi.fn(async () => undefined),
-      completeGatewayRequest: vi.fn(async () => undefined),
-      failGatewayRequest: vi.fn(async () => undefined),
-      abortGatewayRequest: vi.fn(async () => undefined),
-      createRouteAttempt: vi.fn(async () => undefined),
-      completeRouteAttempt: vi.fn(async () => undefined),
-      failRouteAttempt: vi.fn(async () => undefined),
-      abortRouteAttempt: vi.fn(async () => undefined),
-      appendUsageEvent: vi.fn(async () => undefined),
-    })
+    const repository = createRepositoryMock(createSupplierAccount('cliproxy_sidecar'))
     mocks.createSupplierRepository.mockReturnValue(repository)
     mocks.createMockSupplierConnector.mockReturnValue(
       Object.freeze({
@@ -952,18 +1112,7 @@ describe('api v1 chat completions route', () => {
       }),
     )
 
-    const repository = Object.freeze({
-      findSupplierAccountById: vi.fn(async () => null),
-      createGatewayRequest: vi.fn(async () => undefined),
-      completeGatewayRequest: vi.fn(async () => undefined),
-      failGatewayRequest: vi.fn(async () => undefined),
-      abortGatewayRequest: vi.fn(async () => undefined),
-      createRouteAttempt: vi.fn(async () => undefined),
-      completeRouteAttempt: vi.fn(async () => undefined),
-      failRouteAttempt: vi.fn(async () => undefined),
-      abortRouteAttempt: vi.fn(async () => undefined),
-      appendUsageEvent: vi.fn(async () => undefined),
-    })
+    const repository = createRepositoryMock(null)
     mocks.createSupplierRepository.mockReturnValue(repository)
 
     setV1ChatCompletionsSupplierRouteResolverForTests(async () =>

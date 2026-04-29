@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 
 import { loadConfig } from '@/config/env'
 import { createBuyerApiKeyRepository } from '@/modules/buyer-keys/buyer-api-key-repository'
-import { createMockSupplierConnector } from '@/modules/connector/mock-supplier-connector'
+import { resolveSupplierConnectorFactory } from '@/modules/connector/supplier-connector-runtime'
 import { createDatabasePool, withDatabaseClient, type DatabaseClient } from '@/modules/database/postgres'
 import { createGatewayBuyerKeyDbAuthService } from '@/modules/gateway/gateway-buyer-key-db-auth-service'
 import { createGatewayChatCompletionsService, type GatewayChatCompletionsServiceResult } from '@/modules/gateway/gateway-chat-completions-service'
@@ -176,10 +176,22 @@ async function collectGatewayFrames(result: GatewayChatCompletionsServiceResult)
   return Object.freeze(frames)
 }
 
-function createDefaultGatewayHandler(client: DatabaseClient): GatewayHandler {
+function createDefaultGatewayHandler(client: DatabaseClient, config: ReturnType<typeof loadConfig>): GatewayHandler {
   return async (input: GatewayHandlerInput): Promise<GatewayHandlerResult> => {
     const repository = createSupplierRepository(client)
-    const connector = createMockSupplierConnector()
+    const supplierAccount = await repository.findSupplierAccountById(input.supplierAccountId)
+
+    if (!supplierAccount || supplierAccount.supplierUserId !== input.supplierUserId) {
+      throw new Error('upstream_unavailable')
+    }
+
+    const createConnector = resolveSupplierConnectorFactory(
+      Object.freeze({
+        config,
+        connectorType: supplierAccount.connectorType,
+      }),
+    )
+    const connector = createConnector()
     const streamingService = createSupplierStreamingService({ repository, connector })
     const lifecycleService = createSupplierGatewayLifecycleService({ repository, streamingService })
     const gatewayService = createGatewayChatCompletionsService({ lifecycleService })
@@ -208,8 +220,8 @@ function getActiveSupplierRouteResolver(): SupplierRouteResolver | null {
   return supplierRouteResolverForTests
 }
 
-function getActiveGatewayHandler(client: DatabaseClient): GatewayHandler {
-  return gatewayHandlerForTests ?? createDefaultGatewayHandler(client)
+function getActiveGatewayHandler(client: DatabaseClient, config: ReturnType<typeof loadConfig>): GatewayHandler {
+  return gatewayHandlerForTests ?? createDefaultGatewayHandler(client, config)
 }
 
 function isBuyerAuthSuccess(value: unknown): value is BuyerAuthSuccess {
@@ -313,7 +325,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         return createFailureResponse(503, 'upstream_unavailable')
       }
 
-      const gatewayHandler = getActiveGatewayHandler(client)
+      const gatewayHandler = getActiveGatewayHandler(client, config)
 
       try {
         const gatewayResult = await gatewayHandler(

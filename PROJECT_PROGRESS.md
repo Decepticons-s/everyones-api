@@ -6982,8 +6982,38 @@ Review/debug 结论：
 - 初轮 security review 发现 exhaustive default error 与 `safeMessage` exact-value checks 存在泄漏缺口的 MEDIUM；已改为常量 default error，并在 `safeMessage` 上补 exact known-value assertions。
 - Final code review、security review、TypeScript review 均通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 216. V1 chat completions account-aware connector selector
+
+本轮 scope：
+
+- 文件：`app/api/v1/chat/completions/route.ts`、`src/modules/connector/supplier-connector-runtime.ts`、`tests/unit/supplier-connector-runtime.test.ts`、`tests/integration/api-v1-chat-completions-route.test.ts`
+- 目标：将 sidecar connector selection 接入 public v1 chat completions default gateway composition seam；继续不改 DB schema、不改 package script、不提交真实凭据、不接 ledger/payment/finalizer 或 marketplace scoring。
+
+完成回报：
+
+- 新增 `resolveSupplierConnectorFactory` runtime selector：默认或 `cliproxySidecar` config 缺失时返回 mock connector；只有 `connectorType: 'cliproxy_sidecar'` 且 `config.cliproxySidecar` 非空时才构造 `createCLIProxySidecarConnector({ config })`。
+- V1 chat completions default gateway handler 不再硬编码 `createMockSupplierConnector()`；现在在 buyer auth 与 supplier route resolution 之后读取 routed supplier account，并按 account `connectorType` + loaded config 选择 connector。
+- Default handler 对 supplier account missing/mismatched 继续 fail closed 为 generic `upstream_unavailable`，避免泄露 account 或 connector internals。
+- Route integration tests 覆盖 null sidecar config 继续用 mock、sidecar config + `cliproxy_sidecar` account 使用 sidecar factory，并保留 OpenAI-compatible non-stream/SSE contract 与 lifecycle persistence 覆盖。
+- Unit tests 覆盖 selector default mock、sidecar config without account connector type 仍 mock、explicit mock runtime fallback、explicit `cliproxy_sidecar` sidecar selection。
+- 测试 helper 已收紧为 `SupplierConnector` 与 `SupplierRepository` 派生类型，避免 partial/ad-hoc mocks 随接口 drift 静默失效。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/supplier-connector-runtime.test.ts tests/integration/api-v1-chat-completions-route.test.ts` 通过，2 files / 27 tests。
+- `npm test` 通过，68 files / 916 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 初轮 code review 发现 global-only connector selection 的 MEDIUM：sidecar config 一旦存在会无视 account connector type；已改为 route 读取 supplier account 并把 `supplierAccount.connectorType` 传入 selector，selector 仅对 `cliproxy_sidecar` + sidecar config 启用 sidecar。
+- 初轮 TypeScript review 发现 connector factory/repository mocks 类型过松的 MEDIUM；已改为 `SupplierConnector` helper、`AppConfig` helper、`SupplierRepository` 派生 account/repository helper，并替换最后一个 ad-hoc missing-account repository mock。
+- 中途 typecheck 发现 null sidecar config narrowing 与 impossible `'mock'` repository account test data；已改为显式 null guard，并把 mock fallback 交给 selector unit test 覆盖。
+- Final code review、security review、TypeScript review 均通过，无 CRITICAL/HIGH/MEDIUM；security 仅保留 mock fallback production policy 的 LOW operational footgun note。
+
 ## 当前下一步
 
-用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口，并具备 mocked-sidecar streaming adapter。下一步可按最短路径将 sidecar connector selection 接入受控内部 path，或继续补 fixture sidecar 验收以降低真实 sidecar 环境依赖。
+用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口，mocked-sidecar streaming adapter 已接入，并且 v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam。下一步可按最短路径推进 fixture sidecar / dev config E2E，或补 production mock-fallback policy guard。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
