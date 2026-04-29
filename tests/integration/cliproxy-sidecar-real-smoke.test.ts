@@ -1207,9 +1207,11 @@ describe('CLIProxy sidecar real smoke', () => {
 
       const modelsResponse = await GET_V1_MODELS(modelsRequest)
       expect(modelsResponse.status).toBe(401)
+      const contentType = modelsResponse.headers.get('content-type') ?? ''
+      expect(contentType).toContain('application/json')
+      expect(contentType).not.toContain('text/event-stream')
 
       const modelsBody = await modelsResponse.json()
-      expect(modelsBody).toMatchObject({ success: false, data: null, error: 'unauthorized' })
 
       const serialized = JSON.stringify(modelsBody)
       assertNoSensitiveValue(serialized, 'invalid bearer token', invalidBearerToken)
@@ -1219,6 +1221,8 @@ describe('CLIProxy sidecar real smoke', () => {
       assertNoSensitiveValue(serialized, 'sidecar base url', env.baseUrl)
       assertNoSensitivePattern(serialized)
       assertNoKmsUri(serialized)
+
+      expect(modelsBody).toStrictEqual({ success: false, data: null, error: 'unauthorized' })
     } catch (error: unknown) {
       throw sanitizeUnknownError(error, [
         invalidBearerToken,
