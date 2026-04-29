@@ -399,6 +399,74 @@ describe('api v1 chat completions route', () => {
     expect(gatewayInvocationCount).toBe(20)
   })
 
+  test('stream=true rate-limited request fails closed as JSON 429 and does not reach downstream handler', async () => {
+    const sentinel = 'streaming-chat-rate-limited-handler-should-not-run'
+    let gatewayInvocationCount = 0
+
+    setV1ChatCompletionsGatewayHandlerForTests(async () => {
+      gatewayInvocationCount += 1
+      throw new Error(sentinel)
+    })
+
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+      Object.freeze({
+        authenticate: vi.fn(async () =>
+          Object.freeze({
+            ok: true,
+            model: 'gpt-4.1',
+            buyerApiKeyId: 'buyer-key-id',
+            buyerUserId: 'buyer-user-id',
+          }),
+        ),
+      }),
+    )
+
+    setV1ChatCompletionsSupplierRouteResolverForTests(async () =>
+      Object.freeze({
+        supplierUserId: 'supplier-user-id',
+        supplierAccountId: 'supplier-account-id',
+      }),
+    )
+
+    const createValidStreamingRequest = (): NextRequest => new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: Object.freeze({
+        authorization: 'Bearer eak_valid',
+        'content-type': 'application/json',
+      }),
+      body: JSON.stringify(
+        Object.freeze({
+          model: 'gpt-4.1',
+          stream: true,
+          messages: Object.freeze([Object.freeze({ role: 'user', content: 'Reply with ok.' })]),
+        }),
+      ),
+    })
+
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const allowedResponse = await POST(createValidStreamingRequest())
+      expect(allowedResponse.status).toBe(503)
+    }
+
+    expect(gatewayInvocationCount).toBe(20)
+    expect(mocks.createDatabasePool).toHaveBeenCalledTimes(20)
+
+    const rateLimitedResponse = await POST(createValidStreamingRequest())
+    expect(rateLimitedResponse.status).toBe(429)
+    expect(rateLimitedResponse.headers.get('www-authenticate')).toBeNull()
+    const contentType = rateLimitedResponse.headers.get('content-type') ?? ''
+    expect(contentType).toContain('application/json')
+    expect(contentType).not.toContain('text/event-stream')
+
+    const bodyText = await rateLimitedResponse.text()
+    expect(bodyText).not.toContain('data: [DONE]')
+    expect(bodyText).not.toContain('data: ')
+    const body = JSON.parse(bodyText) as unknown
+    expect(body).toStrictEqual({ success: false, data: null, error: 'rate_limited' })
+    expect(bodyText).not.toContain(sentinel)
+    expect(gatewayInvocationCount).toBe(20)
+  })
+
   test('coarse presented bearer limiter does not trust spoofable x-forwarded-for rotation and blocks 21st pre-auth request', async () => {
     const authenticate = vi.fn(async () => {
       return Object.freeze({ ok: false, errorCode: 'gateway_buyer_key_auth_rejected' })

@@ -26,6 +26,7 @@
 
 ## 最近完成切片
 
+- Public gateway streaming chat rate-limit parity — route-level 与 opt-in 真实 sidecar smoke 覆盖 authenticated `stream: true` chat 第 21 次 fail closed 为 JSON/non-SSE 429、strict `rate_limited` envelope，且不进入 downstream/不泄露 secret。
 - Public gateway auth parser parity corpus — models/chat route-level shared Bearer parser corpus 覆盖 accepted scheme/case/multi-space 与 malformed rejection，并断言 parsed token 传入 auth layer、失败不进入 DB/downstream。
 - Public gateway streaming multi-space bearer real smoke — opt-in 真实 sidecar public gateway chat streaming 使用 `Bearer   <buyerApiKey>` 通过 bootstrap-to-SSE 路径，保持 OpenAI-compatible SSE/[DONE] 且无 secret leakage。
 - Public gateway multi-space bearer real smoke — opt-in 真实 sidecar public gateway models/chat non-stream 使用 `Bearer   <buyerApiKey>` 通过 bootstrap-to-success 路径，保持 OpenAI-compatible 200 且无 secret leakage。
@@ -81,7 +82,7 @@
 - `/api/ready` 已暴露 sanitized sidecar readiness diagnostic，且已纳入 operator readiness smoke/runbook evidence。
 - Dev bootstrap buyer key 已能在 sidecar fixture config 下驱动 public chat completions JSON/SSE。
 - Dev bootstrap 可显式 seed 真实 sidecar smoke 所需 connector account ref/model profile，且 bootstrap HTTP response 已投影为仅 `buyerApiKey`/`model`。
-- 已有显式 opt-in 真实 sidecar public gateway bootstrap-to-models、models lowercase-bearer、models multi-space-bearer、bootstrap-to-chat non-stream、chat lowercase-bearer non-stream/streaming、chat multi-space-bearer non-stream/streaming、streaming、invalid-bearer models/chat negative、models missing/malformed-bearer negative、chat missing/invalid/malformed-bearer negative、chat streaming missing/invalid/malformed-bearer negative、chat valid-bearer invalid-request non-stream/streaming negative、models/chat rate-limit negative 与 chat non-stream/streaming upstream-unavailable negative smoke；invalid/missing/malformed-bearer models tests 已显式断言 auth failure 不进入 authenticated models success path，models rate-limit test 已显式断言 rate-limit failure 不进入 authenticated models success path，invalid/missing/malformed-bearer chat tests 已显式断言 auth failure 不进入 downstream gateway handler，chat valid-bearer invalid-request tests 已显式断言请求 contract failure 不进入 downstream gateway handler，models invalid/missing/malformed-bearer 与 chat missing/malformed-bearer 已收紧 JSON/non-SSE、strict unauthorized envelope 与 no-success-path assertion。
+- 已有显式 opt-in 真实 sidecar public gateway bootstrap-to-models、models lowercase-bearer、models multi-space-bearer、bootstrap-to-chat non-stream、chat lowercase-bearer non-stream/streaming、chat multi-space-bearer non-stream/streaming、streaming、invalid-bearer models/chat negative、models missing/malformed-bearer negative、chat missing/invalid/malformed-bearer negative、chat streaming missing/invalid/malformed-bearer negative、chat valid-bearer invalid-request non-stream/streaming negative、models/chat rate-limit negative、chat streaming rate-limit parity 与 chat non-stream/streaming upstream-unavailable negative smoke；invalid/missing/malformed-bearer models tests 已显式断言 auth failure 不进入 authenticated models success path，models rate-limit test 已显式断言 rate-limit failure 不进入 authenticated models success path，invalid/missing/malformed-bearer chat tests 已显式断言 auth failure 不进入 downstream gateway handler，chat valid-bearer invalid-request tests 已显式断言请求 contract failure 不进入 downstream gateway handler，chat streaming 429 已显式断言 JSON/non-SSE strict `rate_limited` 且不进入 downstream gateway handler，models invalid/missing/malformed-bearer 与 chat missing/malformed-bearer 已收紧 JSON/non-SSE、strict unauthorized envelope 与 no-success-path assertion。
 - 已完成最小 buyer-visible browser quickstart E2E。
 - 已新增 operator runbook 收敛 smoke gates 与 MVP E2E 验收命令。
 - 已补 supplier/operator 最小 system visibility E2E。
@@ -89,9 +90,9 @@
 
 ## Loop handoff
 
-当前真实最新完成 slice：Public gateway auth parser parity corpus。上一业务 slice：Public gateway streaming multi-space bearer real smoke。
+当前真实最新完成 slice：Public gateway streaming chat rate-limit parity。上一业务 slice：Public gateway auth parser parity corpus。
 
-下一步建议：继续收敛剩余 MVP E2E 验收缝隙，或补其他 auth/parser 一致性 hardening；避免 UI/docs 暴露真实秘密。
+下一步建议：继续收敛剩余 MVP E2E 验收缝隙，或补其他 auth/parser/rate-limit 一致性 hardening；避免 UI/docs 暴露真实秘密。
 
 每轮继续执行：先读取本文件和当天 `docs/progress/YYYY-MM-DD.md` 尾部、`git status --short`、必要 PRP Phase 2/3 小段；确认只剩排除项或当前 slice 文件；选择最小可测试可恢复 slice；分派 planner/code-architect 做计划和边界检查；分派 tdd-guide/dev agents RED→GREEN；主窗口验收 diff 并运行 targeted tests、`npm test`、`npm run typecheck`、`npm run lint`；并行 code/security/typescript review；修复所有 CRITICAL/HIGH/MEDIUM；把详细 checkpoint 写入当天进度文件；更新本 handoff；checks/review 通过后自动 commit。
 
