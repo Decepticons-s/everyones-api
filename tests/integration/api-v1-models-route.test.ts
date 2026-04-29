@@ -176,6 +176,76 @@ describe('api v1 models route', () => {
     expect(mocks.createDatabasePool).not.toHaveBeenCalled()
   })
 
+  test('accepts bearer auth scheme with multiple spaces before token', async () => {
+    const observer = vi.fn(async () => undefined)
+    setApiV1ModelsSuccessObserverForTests(observer)
+
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+      Object.freeze({
+        authenticate: vi.fn(async ({ model }: { model: string }) => {
+          if (model === 'gpt-5.4') {
+            return Object.freeze({
+              ok: true,
+              model: 'gpt-5.4',
+              buyerApiKeyId: 'buyer-key-id',
+              buyerUserId: 'buyer-user-id',
+            })
+          }
+
+          return Object.freeze({ ok: false, errorCode: 'gateway_buyer_key_auth_rejected' })
+        }),
+      }),
+    )
+
+    const request = new NextRequest('http://localhost/api/v1/models', {
+      method: 'GET',
+      headers: { authorization: 'Bearer   eak_valid_multi_space' },
+    })
+
+    const response = await GET(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body).toEqual({
+      object: 'list',
+      data: [{ id: 'gpt-5.4', object: 'model', created: 0, owned_by: 'everyones-api' }],
+    })
+    expect(observer).toHaveBeenCalledTimes(1)
+    expect(observer).toHaveBeenCalledWith(['gpt-5.4'])
+    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+  })
+
+  test('rejects malformed authorization whitespace/token variants and does not allocate DB or invoke success observer', async () => {
+    let observerCallCount = 0
+    setApiV1ModelsSuccessObserverForTests(async () => {
+      observerCallCount += 1
+    })
+
+    const malformedAuthorizationValues = Object.freeze([
+      'Bearer',
+      'Bearer\teak_valid',
+      'Bearer eak_valid another',
+      'Basic eak_valid',
+    ])
+
+    for (const authorization of malformedAuthorizationValues) {
+      const request = new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+        headers: { authorization },
+      })
+
+      const response = await GET(request)
+      const body = await response.json()
+
+      expect(response.status).toBe(401)
+      expect(response.headers.get('www-authenticate')).toBe('Bearer realm="everyones-api"')
+      expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
+    }
+
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+    expect(observerCallCount).toBe(0)
+  })
+
   test('accepts lowercase bearer auth scheme with valid key and invokes success observer once', async () => {
     const observer = vi.fn(async () => undefined)
     setApiV1ModelsSuccessObserverForTests(observer)

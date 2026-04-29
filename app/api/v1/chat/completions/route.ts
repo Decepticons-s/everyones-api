@@ -3,7 +3,6 @@ import { createHash, randomUUID } from 'node:crypto'
 import { NextResponse, type NextRequest } from 'next/server'
 
 import { createAdminManualInMemorySlidingWindowRateLimiter } from '@/modules/admin/admin-manual-in-memory-sliding-window-rate-limiter'
-import { createBuyerApiKeyDisplayPrefix } from '@/modules/buyer-keys/buyer-api-key-primitives'
 
 import { loadConfig } from '@/config/env'
 import { createBuyerApiKeyRepository } from '@/modules/buyer-keys/buyer-api-key-repository'
@@ -131,7 +130,7 @@ const parseBearerToken = (authorizationHeader: string | null): string | null => 
     return null
   }
 
-  const match = /^Bearer (\S+)$/i.exec(authorizationHeader)
+  const match = /^Bearer +(\S+)$/i.exec(authorizationHeader)
   if (!match) {
     return null
   }
@@ -305,9 +304,9 @@ function createChatCompletionsRouteLimiterKeyFromPresentedKey(presentedKey: stri
 }
 
 function createChatCompletionsCoarsePresentedBearerLimiterKey(presentedKey: string): string {
-  const keyPrefix = createBuyerApiKeyDisplayPrefix(presentedKey)
-  const prefixDigest = createHash('sha256').update(keyPrefix).digest('hex')
-  return `${CHAT_COMPLETIONS_ROUTE_PRESENTED_BEARER_KEY_PREFIX}${prefixDigest}`
+  const keyDigest = createHash('sha256').update(presentedKey).digest('hex')
+  const coarseBucketId = keyDigest.slice(0, 4)
+  return `${CHAT_COMPLETIONS_ROUTE_PRESENTED_BEARER_KEY_PREFIX}${coarseBucketId}`
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {

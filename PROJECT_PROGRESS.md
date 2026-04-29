@@ -26,6 +26,7 @@
 
 ## 最近完成切片
 
+- Public gateway bearer whitespace parser hardening — models/chat Bearer parser 接受 scheme 后多个 ASCII spaces，malformed auth 仍 fail closed 且不进入 DB/downstream；chat coarse pre-auth limiter 改为完整 token SHA-256 4-hex bucket，避免 display-prefix targeted throttling。
 - Public gateway chat rate-limit real smoke and guard — public gateway `POST /api/v1/chat/completions` 新增 prefix-keyed coarse/pre-keyed limiter 与 opt-in 真实 sidecar rate-limit 负路径，429 fail closed 且不进入 downstream handler。
 - Public gateway models rate-limit real smoke — opt-in 真实 sidecar public gateway `GET /api/v1/models` rate-limited request 负路径 fail closed 为 JSON/non-SSE 429、strict rate_limited envelope，且不进入 authenticated models success path。
 - Public gateway chat streaming valid bearer invalid request real smoke — opt-in 真实 sidecar public gateway `POST /api/v1/chat/completions` streaming valid bearer 但 invalid request body 负路径 fail closed 为 JSON/non-SSE 400、strict invalid_request envelope，且不进入 downstream gateway handler。
@@ -66,7 +67,7 @@
 - Mocked-sidecar streaming adapter 已接入。
 - v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，并已具备 prefix-keyed coarse/pre-keyed route limiter，可在 rate-limited request 前 fail closed。
 - models route 已具备 test-only authenticated success observer seam，可验证 auth/rate-limit failure 不进入 models success path。
-- Public gateway models/chat 401 auth failures 已具备 `WWW-Authenticate: Bearer realm="everyones-api"` challenge header contract，非 401 不带该 header；chat/models Bearer auth scheme parsing 已统一为 case-insensitive。
+- Public gateway models/chat 401 auth failures 已具备 `WWW-Authenticate: Bearer realm="everyones-api"` challenge header contract，非 401 不带该 header；chat/models Bearer auth scheme parsing 已统一为 case-insensitive，且接受 scheme 后多个 ASCII spaces、拒绝 malformed whitespace/token variants。
 - Deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract。
 - Production missing-sidecar mock fallback 已 fail closed。
 - Production sidecar bearer token guard 已 fail closed。
@@ -85,9 +86,9 @@
 
 ## Loop handoff
 
-当前真实最新完成 slice：Public gateway chat rate-limit real smoke and guard。上一业务 slice：Public gateway models rate-limit real smoke。
+当前真实最新完成 slice：Public gateway bearer whitespace parser hardening。上一业务 slice：Public gateway chat rate-limit real smoke and guard。
 
-下一步建议：继续收敛剩余 MVP E2E 验收缝隙，或补 models parser whitespace 等剩余一致性 hardening；避免 UI/docs 暴露真实秘密。
+下一步建议：继续收敛剩余 MVP E2E 验收缝隙，或补其他 auth/parser 一致性 hardening；避免 UI/docs 暴露真实秘密。
 
 每轮继续执行：先读取本文件和当天 `docs/progress/YYYY-MM-DD.md` 尾部、`git status --short`、必要 PRP Phase 2/3 小段；确认只剩排除项或当前 slice 文件；选择最小可测试可恢复 slice；分派 planner/code-architect 做计划和边界检查；分派 tdd-guide/dev agents RED→GREEN；主窗口验收 diff 并运行 targeted tests、`npm test`、`npm run typecheck`、`npm run lint`；并行 code/security/typescript review；修复所有 CRITICAL/HIGH/MEDIUM；把详细 checkpoint 写入当天进度文件；更新本 handoff；checks/review 通过后自动 commit。
 

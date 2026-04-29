@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { NextRequest } from 'next/server'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { AppConfig } from '@/config/env'
@@ -197,6 +198,60 @@ function isSseChunk(value: unknown): value is SseChunk {
   return choice.delta.role === 'assistant' || typeof choice.delta.content === 'string'
 }
 
+function toHashBucket(value: string, bucketHexLength: number): string {
+  return createHash('sha256').update(value).digest('hex').slice(0, bucketHexLength)
+}
+
+const SPOOFED_FORWARDED_FOR_BUCKET = '1082'
+const SPOOFED_FORWARDED_FOR_PRESENTED_KEYS = Object.freeze([
+  'eak_invalid_sharedprefix_3287',
+  'eak_invalid_sharedprefix_30127',
+  'eak_invalid_sharedprefix_68931',
+  'eak_invalid_sharedprefix_94923',
+  'eak_invalid_sharedprefix_107716',
+  'eak_invalid_sharedprefix_119363',
+  'eak_invalid_sharedprefix_138208',
+  'eak_invalid_sharedprefix_147907',
+  'eak_invalid_sharedprefix_193610',
+  'eak_invalid_sharedprefix_198457',
+  'eak_invalid_sharedprefix_247758',
+  'eak_invalid_sharedprefix_250758',
+  'eak_invalid_sharedprefix_252195',
+  'eak_invalid_sharedprefix_254871',
+  'eak_invalid_sharedprefix_268500',
+  'eak_invalid_sharedprefix_283053',
+  'eak_invalid_sharedprefix_283179',
+  'eak_invalid_sharedprefix_319520',
+  'eak_invalid_sharedprefix_319965',
+  'eak_invalid_sharedprefix_352378',
+  'eak_invalid_sharedprefix_473144',
+] as const)
+
+const DISPLAY_PREFIX_VALID_KEY = 'eak_validco_target_good'
+const DISPLAY_PREFIX_VALID_BUCKET = '479e'
+const DISPLAY_PREFIX_INVALID_KEYS = Object.freeze([
+  'eak_validco_invalid_4',
+  'eak_validco_invalid_46',
+  'eak_validco_invalid_51',
+  'eak_validco_invalid_52',
+  'eak_validco_invalid_57',
+  'eak_validco_invalid_83',
+  'eak_validco_invalid_84',
+  'eak_validco_invalid_96',
+  'eak_validco_invalid_97',
+  'eak_validco_invalid_100',
+  'eak_validco_invalid_107',
+  'eak_validco_invalid_109',
+  'eak_validco_invalid_115',
+  'eak_validco_invalid_119',
+  'eak_validco_invalid_120',
+  'eak_validco_invalid_123',
+  'eak_validco_invalid_130',
+  'eak_validco_invalid_140',
+  'eak_validco_invalid_159',
+  'eak_validco_invalid_179',
+] as const)
+
 describe('api v1 chat completions route', () => {
   beforeEach(() => {
     mocks.loadConfig.mockReset()
@@ -350,10 +405,15 @@ describe('api v1 chat completions route', () => {
       }),
     )
 
-    const createInvalidBearerRequestWithRotatingForwardedFor = (tokenSuffix: number): NextRequest => new NextRequest('http://localhost/api/v1/chat/completions', {
+    const invalidPresentedKeys = SPOOFED_FORWARDED_FOR_PRESENTED_KEYS
+
+    expect(invalidPresentedKeys).toHaveLength(21)
+    expect(invalidPresentedKeys.every((key) => toHashBucket(key, 4) === SPOOFED_FORWARDED_FOR_BUCKET)).toBe(true)
+
+    const createInvalidBearerRequestWithRotatingForwardedFor = (presentedKey: string, tokenSuffix: number): NextRequest => new NextRequest('http://localhost/api/v1/chat/completions', {
       method: 'POST',
       headers: Object.freeze({
-        authorization: `Bearer eak_invalid_sharedprefix_${tokenSuffix}`,
+        authorization: `Bearer ${presentedKey}`,
         'content-type': 'application/json',
         'x-forwarded-for': `203.0.113.${10 + tokenSuffix}`,
       }),
@@ -367,14 +427,14 @@ describe('api v1 chat completions route', () => {
     })
 
     for (let attempt = 0; attempt < 20; attempt += 1) {
-      const response = await POST(createInvalidBearerRequestWithRotatingForwardedFor(attempt))
+      const response = await POST(createInvalidBearerRequestWithRotatingForwardedFor(invalidPresentedKeys[attempt], attempt))
       expect(response.status).toBe(401)
     }
 
     expect(mocks.createDatabasePool).toHaveBeenCalledTimes(20)
     expect(authenticate).toHaveBeenCalledTimes(20)
 
-    const rateLimitedResponse = await POST(createInvalidBearerRequestWithRotatingForwardedFor(20))
+    const rateLimitedResponse = await POST(createInvalidBearerRequestWithRotatingForwardedFor(invalidPresentedKeys[20], 20))
     expect(rateLimitedResponse.status).toBe(429)
     expect(rateLimitedResponse.headers.get('www-authenticate')).toBeNull()
     expect(rateLimitedResponse.headers.get('content-type') ?? '').toContain('application/json')
@@ -385,6 +445,78 @@ describe('api v1 chat completions route', () => {
 
     expect(mocks.createDatabasePool).toHaveBeenCalledTimes(20)
     expect(authenticate).toHaveBeenCalledTimes(20)
+  })
+
+  test('20 invalid tokens sharing valid display prefix do not rate-limit first authenticated valid request', async () => {
+    const authenticate = vi.fn(async ({ presentedKey, model }: { presentedKey: string; model: string }) => {
+      if (presentedKey === 'eak_validco_target_good') {
+        return Object.freeze({
+          ok: true,
+          model,
+          buyerApiKeyId: 'buyer-key-id',
+          buyerUserId: 'buyer-user-id',
+        })
+      }
+
+      return Object.freeze({ ok: false, errorCode: 'gateway_buyer_key_auth_rejected' })
+    })
+
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(Object.freeze({ authenticate }))
+
+    setV1ChatCompletionsSupplierRouteResolverForTests(async () =>
+      Object.freeze({
+        supplierUserId: 'supplier-user-id',
+        supplierAccountId: 'supplier-account-id',
+      }),
+    )
+
+    const sentinel = 'target-valid-request-reached-gateway-handler'
+    const injectedGatewayHandler = vi.fn<InjectedGatewayHandler>(async () => {
+      throw new Error(sentinel)
+    })
+    setV1ChatCompletionsGatewayHandlerForTests(injectedGatewayHandler)
+
+    const validPresentedKey = DISPLAY_PREFIX_VALID_KEY
+    const validBucket = toHashBucket(validPresentedKey, 4)
+    const invalidPresentedKeys = DISPLAY_PREFIX_INVALID_KEYS
+
+    expect(invalidPresentedKeys).toHaveLength(20)
+    expect(validBucket).toBe(DISPLAY_PREFIX_VALID_BUCKET)
+    expect(invalidPresentedKeys.every((key) => toHashBucket(key, 1) === validBucket.slice(0, 1))).toBe(true)
+    expect(invalidPresentedKeys.every((key) => toHashBucket(key, 4) !== validBucket)).toBe(true)
+
+    const createRequest = (presentedKey: string): NextRequest => new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: Object.freeze({
+        authorization: `Bearer ${presentedKey}`,
+        'content-type': 'application/json',
+      }),
+      body: JSON.stringify(
+        Object.freeze({
+          model: 'gpt-4.1',
+          stream: false,
+          messages: Object.freeze([Object.freeze({ role: 'user', content: 'Reply with ok.' })]),
+        }),
+      ),
+    })
+
+    for (const invalidPresentedKey of invalidPresentedKeys) {
+      const invalidResponse = await POST(createRequest(invalidPresentedKey))
+      expect(invalidResponse.status).toBe(401)
+    }
+
+    const validResponse = await POST(createRequest(validPresentedKey))
+    expect(validResponse.status).toBe(503)
+
+    const validBody = await validResponse.json()
+    expect(validBody).toEqual({ success: false, data: null, error: 'upstream_unavailable' })
+    expect(JSON.stringify(validBody)).not.toContain(sentinel)
+
+    expect(injectedGatewayHandler).toHaveBeenCalledTimes(1)
+    expect(authenticate).toHaveBeenCalledWith({
+      presentedKey: validPresentedKey,
+      model: 'gpt-4.1',
+    })
   })
 
   test('returns 401 for malformed Authorization and does not allocate DB', async () => {
@@ -403,6 +535,86 @@ describe('api v1 chat completions route', () => {
     expect(response.status).toBe(401)
     expect(response.headers.get('www-authenticate')).toBe('Bearer realm="everyones-api"')
     expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+  })
+
+  test('accepts bearer scheme with multiple spaces before token and authenticates with parsed token/model', async () => {
+    const authenticate = vi.fn(async ({ model }: { presentedKey: string; model: string }) =>
+      Object.freeze({
+        ok: true,
+        model,
+        buyerApiKeyId: 'buyer-key-id',
+        buyerUserId: 'buyer-user-id',
+      }),
+    )
+
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(Object.freeze({ authenticate }))
+
+    setV1ChatCompletionsSupplierRouteResolverForTests(async () =>
+      Object.freeze({
+        supplierUserId: 'supplier-user-id',
+        supplierAccountId: 'supplier-account-id',
+      }),
+    )
+
+    setV1ChatCompletionsGatewayHandlerForTests(async () =>
+      Object.freeze({
+        success: true,
+        data: Object.freeze({
+          frames: Object.freeze([Object.freeze({ type: 'done' })]),
+        }),
+      }),
+    )
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer   eak_valid_multi_space',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
+    })
+
+    const response = await POST(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('www-authenticate')).toBeNull()
+    expect(body.object).toBe('chat.completion')
+    expect(authenticate).toHaveBeenCalledTimes(1)
+    expect(authenticate).toHaveBeenCalledWith({
+      presentedKey: 'eak_valid_multi_space',
+      model: 'gpt-4.1',
+    })
+    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+  })
+
+  test('rejects malformed authorization whitespace/token variants and does not allocate DB', async () => {
+    const malformedAuthorizationValues = Object.freeze([
+      'Bearer',
+      'Bearer\teak_valid',
+      'Bearer eak_valid another',
+      'Basic eak_valid',
+    ])
+
+    for (const authorization of malformedAuthorizationValues) {
+      const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
+      })
+
+      const response = await POST(request)
+      const body = await response.json()
+
+      expect(response.status).toBe(401)
+      expect(response.headers.get('www-authenticate')).toBe('Bearer realm="everyones-api"')
+      expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
+    }
+
     expect(mocks.createDatabasePool).not.toHaveBeenCalled()
   })
 
