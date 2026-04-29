@@ -6,6 +6,11 @@ import type { SupplierConnector, SupplierConnectorRuntime, SupplierConnectorType
 
 type SupplierConnectorFactory = () => SupplierConnector
 
+export type SupplierConnectorSidecarReadiness =
+  | 'mock_fallback_allowed'
+  | 'sidecar_config_missing_fail_closed'
+  | 'sidecar_configured'
+
 type ResolveSupplierConnectorFactoryInput = Readonly<{
   config: AppConfig
   connectorType?: SupplierConnectorRuntime
@@ -19,6 +24,18 @@ function shouldUseSidecarConnector(config: AppConfig, connectorType: SupplierCon
 
 function shouldThrowForMissingSidecarConfig(input: Readonly<{ config: AppConfig; connectorType: SupplierConnectorRuntime }>): boolean {
   return input.connectorType === 'cliproxy_sidecar' && input.config.cliproxySidecar === null && input.config.nodeEnv === 'production'
+}
+
+export function classifySupplierConnectorReadiness(config: AppConfig): SupplierConnectorSidecarReadiness {
+  if (config.cliproxySidecar !== null) {
+    return 'sidecar_configured'
+  }
+
+  if (config.nodeEnv === 'production') {
+    return 'sidecar_config_missing_fail_closed'
+  }
+
+  return 'mock_fallback_allowed'
 }
 
 export function resolveSupplierConnectorFactory(input: ResolveSupplierConnectorFactoryInput): SupplierConnectorFactory {

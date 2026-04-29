@@ -1,7 +1,13 @@
 import { describe, expect, test, vi } from 'vitest'
 
 vi.mock('@/config/env', () => ({
-  loadConfig: () => ({ databaseUrl: 'postgres://test', redisUrl: 'redis://test', authSessionSecret: 'a'.repeat(32), nodeEnv: 'test' }),
+  loadConfig: () => ({
+    databaseUrl: 'postgres://test',
+    redisUrl: 'redis://test',
+    authSessionSecret: 'a'.repeat(32),
+    nodeEnv: 'test',
+    cliproxySidecar: null,
+  }),
 }))
 
 vi.mock('@/modules/health/dependencies', () => ({
@@ -19,6 +25,9 @@ describe('readiness', () => {
         { name: 'database', status: 'up' },
         { name: 'redis', status: 'up' },
       ],
+      supplierConnector: {
+        sidecarReadiness: 'mock_fallback_allowed',
+      },
     })
   })
 })

@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest'
 
 import type { AppConfig } from '@/config/env'
-import { resolveSupplierConnectorFactory } from '@/modules/connector/supplier-connector-runtime'
+import { classifySupplierConnectorReadiness, resolveSupplierConnectorFactory } from '@/modules/connector/supplier-connector-runtime'
 import type {
   CompleteConnectionResult,
   RefreshHealthResult,
@@ -193,5 +193,51 @@ describe('supplier connector runtime selector', () => {
 
     expect(createMockSupplierConnector).not.toHaveBeenCalled()
     expect(createCLIProxySidecarConnector).not.toHaveBeenCalled()
+  })
+
+  test('classifies readiness as mock fallback allowed for non-production without sidecar config', () => {
+    const config = Object.freeze({
+      databaseUrl: 'postgres://test',
+      redisUrl: 'redis://test',
+      authSessionSecret: 'a'.repeat(32),
+      nodeEnv: 'test',
+      cliproxySidecar: null,
+    }) satisfies AppConfig
+
+    expect(classifySupplierConnectorReadiness(config)).toBe('mock_fallback_allowed')
+  })
+
+  test('classifies readiness as fail-closed when production sidecar config is missing', () => {
+    const config = Object.freeze({
+      databaseUrl: 'postgres://test',
+      redisUrl: 'redis://test',
+      authSessionSecret: 'a'.repeat(32),
+      nodeEnv: 'production',
+      cliproxySidecar: null,
+    }) satisfies AppConfig
+
+    expect(classifySupplierConnectorReadiness(config)).toBe('sidecar_config_missing_fail_closed')
+  })
+
+  test('classifies readiness as sidecar configured when sidecar config is present', () => {
+    const config = Object.freeze({
+      databaseUrl: 'postgres://test',
+      redisUrl: 'redis://test',
+      authSessionSecret: 'a'.repeat(32),
+      nodeEnv: 'production',
+      cliproxySidecar: Object.freeze({
+        baseUrl: 'https://sidecar.example.com',
+        timeoutMs: 500,
+        authorizationUrlAllowlist: Object.freeze([
+          Object.freeze({
+            protocol: 'https:' as const,
+            hostname: 'connect.example.com',
+            pathPrefix: '/oauth',
+          }),
+        ]),
+      }),
+    }) satisfies AppConfig
+
+    expect(classifySupplierConnectorReadiness(config)).toBe('sidecar_configured')
   })
 })

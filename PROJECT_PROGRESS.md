@@ -7071,8 +7071,38 @@ Review/debug 结论：
 - Security review 通过，无 CRITICAL/HIGH/MEDIUM；确认不泄漏 config/account details、不绕过 auth/routing，public error 仍为 generic `upstream_unavailable`。
 - TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；确认 narrowing、mock typing、async correctness 与 assertion/any hygiene 均可接受。
 
+### 219. Operational readiness sidecar diagnostic
+
+本轮 scope：
+
+- 文件：`app/api/ready/route.ts`、`src/modules/connector/supplier-connector-runtime.ts`、`src/modules/health/health.ts`、`src/modules/health/readiness.ts`、`tests/unit/supplier-connector-runtime.test.ts`、`tests/unit/readiness.test.ts`、`tests/unit/health.test.ts`、`tests/integration/api-ready.test.ts`
+- 目标：在 existing `/api/ready` 暴露非敏感 supplier connector sidecar readiness diagnostic，帮助 MVP E2E/operator 区分 non-production mock fallback、production missing-sidecar fail-closed 与 sidecar configured；同时保持 public readiness 不泄漏 raw dependency/config/connector internals。
+
+完成回报：
+
+- 新增 `SupplierConnectorSidecarReadiness` enum-like union：`mock_fallback_allowed`、`sidecar_config_missing_fail_closed`、`sidecar_configured`。
+- 新增 `classifySupplierConnectorReadiness(config)`，复用 production missing-sidecar policy 语义：sidecar config present 为 configured，production missing config 为 fail-closed，non-production missing config 为 mock fallback allowed。
+- `getReadiness()` 在 database/redis readiness 基础上附加 `supplierConnector.sidecarReadiness`，不改变 ready/degraded status semantics。
+- `toPublicCombinedHealth(...)` 将 dependency message public boundary 收敛到 allowlisted message codes，否则统一为 `dependency_unavailable`。
+- `/api/ready` 改为返回 `toPublicCombinedHealth(readiness)`，避免 mocked/future raw readiness message 直接穿透 public route。
+- `combineHealthChecks(...)` 保持 internal health semantics，继续保留 raw dependency messages 供内部诊断，public sanitization 只发生在 API boundary helper。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/health.test.ts tests/unit/readiness.test.ts tests/integration/api-ready.test.ts tests/unit/supplier-connector-runtime.test.ts` 通过，4 files / 15 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+- `npm test` 通过，69 files / 927 tests。
+
+Review/debug 结论：
+
+- 初轮 TypeScript review 发现 import placement MEDIUM；已将 type import 移到 module 顶部。
+- 初轮 security review 发现 public `/api/ready` 可能透出 raw dependency messages 的 MEDIUM；已新增 public sanitizer helper 并在 route boundary 使用。
+- 后续 TypeScript review 发现 `combineHealthChecks` 与 public sanitizer boundary 混合的 MEDIUM；已改回 internal combiner 保留原始 dependency messages，仅 `toPublicCombinedHealth` 做 public shaping。
+- Final code review、security review、TypeScript review 均通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+
 ## 当前下一步
 
-用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口，mocked-sidecar streaming adapter 已接入，v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，已有 deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract，并且 production missing-sidecar mock fallback 已 fail closed。下一步可按最短路径继续推进 dev/bootstrap 配置到 sidecar fixture/real sidecar 的可操作 E2E，或补 buyer-visible/documented operational readiness guard。
+用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口，mocked-sidecar streaming adapter 已接入，v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，已有 deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract，production missing-sidecar mock fallback 已 fail closed，并且 `/api/ready` 已暴露 sanitized sidecar readiness diagnostic。下一步可按最短路径继续推进 dev/bootstrap 配置到 sidecar fixture/real sidecar 的可操作 E2E。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。

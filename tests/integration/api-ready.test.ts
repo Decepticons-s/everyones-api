@@ -4,6 +4,7 @@ vi.mock('@/modules/health/readiness', () => ({
   getReadiness: vi.fn(async () => ({
     status: 'degraded',
     dependencies: [{ name: 'redis', status: 'down', message: 'connection refused' }],
+    supplierConnector: { sidecarReadiness: 'mock_fallback_allowed' },
   })),
 }))
 
@@ -17,7 +18,8 @@ describe('ready API', () => {
     expect(response.status).toBe(503)
     expect(body).toEqual({
       status: 'degraded',
-      dependencies: [{ name: 'redis', status: 'down', message: 'connection refused' }],
+      dependencies: [{ name: 'redis', status: 'down', message: 'dependency_unavailable' }],
+      supplierConnector: { sidecarReadiness: 'mock_fallback_allowed' },
     })
   })
 })
