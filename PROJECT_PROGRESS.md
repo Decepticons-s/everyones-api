@@ -7192,8 +7192,38 @@ Review/debug 结论：
 - Security review 通过，无 CRITICAL/HIGH/MEDIUM；确认默认跳过、显式 gate、loopback-only、env restore、failure sanitization 与 public response leak assertions。
 - TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW；确认 NextRequest route invocation、process.env restore typing、unknown narrowing、readonly patterns 与 async correctness 均可接受。
 
+### 223. Opt-in real sidecar public streaming gateway smoke
+
+本轮 scope：
+
+- 文件：`tests/integration/cliproxy-sidecar-real-smoke.test.ts`
+- 目标：在上一轮真实 sidecar public non-stream smoke 基础上，新增 test-only、skip-by-default 的真实 sidecar public streaming gateway smoke，显式 opt-in 时验证 dev bootstrap buyer key 可通过 public `/api/v1/chat/completions` 的 `stream: true` SSE contract 打到真实 CLIProxy sidecar path。
+
+完成回报：
+
+- 新增 `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_STREAM_SMOKE=1` gate；真实 public streaming smoke 需同时启用 `CLIPROXY_SIDECAR_SMOKE=1`、`CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1` 与 stream gate，默认普通 test run 只验证 guard/skip 行为。
+- 新增 `shouldRunPublicGatewayStreamingSmoke(...)` 与 `assertEnabledPublicGatewayStreamingSmokeEnvIsComplete(...)`，复用 public gateway completeness guard 与 loopback-only sidecar base URL guard。
+- Smoke test 临时生成 dev bootstrap token，设置 dev bootstrap gate/profile override，调用 `/api/auth/dev-buyer-bootstrap` 并断言返回 model 与 buyer key。
+- 使用 bootstrap buyer key 调用 public `/api/v1/chat/completions`，请求体为 `stream: true`，断言 status 200、`content-type` 包含 `text/event-stream`。
+- SSE text 验收 `data:` frames、`data: [DONE]`，并解析非 DONE JSON frame，要求至少一个 delta/message content string 非空；不依赖真实模型精确输出。
+- 对 SSE text 做 sensitive leak assertions：不包含 buyer key、bootstrap token、Bearer header、connector account ref、sidecar bearer token、`kms://` 或 token-like sensitive patterns。
+- Test 在 `finally` 恢复被临时修改的 env 值，保持默认 CI/local hermetic。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/cliproxy-sidecar-real-smoke.test.ts` 通过，1 file / 19 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+- `npm test` 通过，69 files / 937 tests。
+
+Review/debug 结论：
+
+- Code review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW 提醒 public gateway non-stream/stream smoke 存在重复 bootstrap/env restore flow，当前为 test-only 可接受，后续如继续扩展可抽 helper。
+- Security review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW 提醒 broad sensitive-pattern assertion 可能因模型输出命中普通词而 flaky，但这是保守防泄漏 guard，不阻塞。
+- TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW 提醒相同 DRY/readability duplication，不阻塞。
+
 ## 当前下一步
 
-用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口，mocked-sidecar streaming adapter 已接入，v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，已有 deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract，production missing-sidecar mock fallback 已 fail closed，`/api/ready` 已暴露 sanitized sidecar readiness diagnostic，dev bootstrap buyer key 已能在 sidecar fixture config 下驱动 public chat completions JSON/SSE，dev bootstrap 可显式 seed 真实 sidecar smoke 所需 connector account ref/model profile，并已有显式 opt-in 真实 sidecar public gateway bootstrap-to-chat smoke。下一步可继续推进最小 UI/browser E2E 验收或真实 sidecar streaming public gateway smoke。
+用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口，mocked-sidecar streaming adapter 已接入，v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，已有 deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract，production missing-sidecar mock fallback 已 fail closed，`/api/ready` 已暴露 sanitized sidecar readiness diagnostic，dev bootstrap buyer key 已能在 sidecar fixture config 下驱动 public chat completions JSON/SSE，dev bootstrap 可显式 seed 真实 sidecar smoke 所需 connector account ref/model profile，并已有显式 opt-in 真实 sidecar public gateway bootstrap-to-chat non-stream 与 streaming smoke。下一步可继续推进最小 UI/browser E2E 验收，或收敛 docs/operator runbook 说明 smoke env gates 与 MVP E2E 手动验收命令。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。

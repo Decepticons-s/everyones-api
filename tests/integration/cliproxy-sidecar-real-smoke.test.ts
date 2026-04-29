@@ -14,6 +14,7 @@ type SmokeEnv = Readonly<{
   isCompleteAuthReady: boolean
   isStreamExplicitlyEnabled: boolean
   isPublicGatewayExplicitlyEnabled: boolean
+  isPublicGatewayStreamExplicitlyEnabled: boolean
   baseUrl: string
   supplierAccountId: string
   connectorAccountRef: string
@@ -52,6 +53,7 @@ function readSmokeEnv(): SmokeEnv {
   const isCompleteAuthReady = process.env.CLIPROXY_SIDECAR_COMPLETE_SMOKE_AUTH_READY === '1'
   const isStreamExplicitlyEnabled = process.env.CLIPROXY_SIDECAR_STREAM_SMOKE === '1'
   const isPublicGatewayExplicitlyEnabled = process.env.CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE === '1'
+  const isPublicGatewayStreamExplicitlyEnabled = process.env.CLIPROXY_SIDECAR_PUBLIC_GATEWAY_STREAM_SMOKE === '1'
   const rawProvider = (process.env.CLIPROXY_SIDECAR_PROVIDER ?? '').trim()
   const isValidProvider = rawProvider === '' || rawProvider === 'openai'
 
@@ -64,6 +66,7 @@ function readSmokeEnv(): SmokeEnv {
     isCompleteAuthReady,
     isStreamExplicitlyEnabled,
     isPublicGatewayExplicitlyEnabled,
+    isPublicGatewayStreamExplicitlyEnabled,
     baseUrl: (process.env.CLIPROXY_SIDECAR_BASE_URL ?? '').trim(),
     supplierAccountId: (process.env.CLIPROXY_SIDECAR_SUPPLIER_ACCOUNT_ID ?? '').trim(),
     connectorAccountRef: (process.env.CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF ?? '').trim(),
@@ -144,6 +147,18 @@ function assertEnabledPublicGatewaySmokeEnvIsComplete(env: SmokeEnv): void {
   if (!env.baseUrl || !env.connectorAccountRef || !env.streamModel || env.provider !== 'openai' || !hasRequiredAppRouteConfig) {
     throw new Error('Smoke test is enabled but required configuration is missing.')
   }
+}
+
+function shouldRunPublicGatewayStreamingSmoke(env: SmokeEnv): boolean {
+  return shouldRunPublicGatewaySmoke(env) && env.isPublicGatewayStreamExplicitlyEnabled
+}
+
+function assertEnabledPublicGatewayStreamingSmokeEnvIsComplete(env: SmokeEnv): void {
+  if (!shouldRunPublicGatewayStreamingSmoke(env)) {
+    return
+  }
+
+  assertEnabledPublicGatewaySmokeEnvIsComplete(env)
 }
 
 function parseAndAssertLoopbackBaseUrl(baseUrl: string): LoopbackUrl {
@@ -262,6 +277,7 @@ describe('CLIProxy sidecar real smoke', () => {
       isCompleteAuthReady: false,
       isStreamExplicitlyEnabled: false,
       isPublicGatewayExplicitlyEnabled: false,
+      isPublicGatewayStreamExplicitlyEnabled: false,
       baseUrl: 'http://127.0.0.1:4010',
       supplierAccountId: 'supplier-account-guard',
       connectorAccountRef: 'connector-account-guard',
@@ -282,6 +298,7 @@ describe('CLIProxy sidecar real smoke', () => {
       isCompleteAuthReady: false,
       isStreamExplicitlyEnabled: false,
       isPublicGatewayExplicitlyEnabled: false,
+      isPublicGatewayStreamExplicitlyEnabled: false,
       baseUrl: 'http://127.0.0.1:4010',
       supplierAccountId: '',
       connectorAccountRef: 'connector-account-guard',
@@ -303,6 +320,7 @@ describe('CLIProxy sidecar real smoke', () => {
       isCompleteAuthReady: false,
       isStreamExplicitlyEnabled: false,
       isPublicGatewayExplicitlyEnabled: false,
+      isPublicGatewayStreamExplicitlyEnabled: false,
       baseUrl: 'https://example.com:4010',
       supplierAccountId: 'supplier-account-guard',
       connectorAccountRef: 'connector-account-guard',
@@ -325,6 +343,7 @@ describe('CLIProxy sidecar real smoke', () => {
       isCompleteAuthReady: false,
       isStreamExplicitlyEnabled: false,
       isPublicGatewayExplicitlyEnabled: false,
+      isPublicGatewayStreamExplicitlyEnabled: false,
       baseUrl: 'http://user:pass@127.0.0.1:4010',
       supplierAccountId: 'supplier-account-guard',
       connectorAccountRef: 'connector-account-guard',
@@ -347,6 +366,7 @@ describe('CLIProxy sidecar real smoke', () => {
       isCompleteAuthReady: false,
       isStreamExplicitlyEnabled: false,
       isPublicGatewayExplicitlyEnabled: false,
+      isPublicGatewayStreamExplicitlyEnabled: false,
       baseUrl: 'http://127.0.0.1:4010',
       supplierAccountId: 'supplier-account-guard',
       connectorAccountRef: 'connector-account-guard',
@@ -368,6 +388,7 @@ describe('CLIProxy sidecar real smoke', () => {
       isCompleteAuthReady: false,
       isStreamExplicitlyEnabled: false,
       isPublicGatewayExplicitlyEnabled: false,
+      isPublicGatewayStreamExplicitlyEnabled: false,
       baseUrl: 'http://127.0.0.1:4010',
       supplierAccountId: 'supplier-account-guard',
       connectorAccountRef: 'connector-account-guard',
@@ -387,6 +408,7 @@ describe('CLIProxy sidecar real smoke', () => {
       isCompleteAuthReady: true,
       isStreamExplicitlyEnabled: false,
       isPublicGatewayExplicitlyEnabled: false,
+      isPublicGatewayStreamExplicitlyEnabled: false,
       baseUrl: 'http://127.0.0.1:4010',
       supplierAccountId: 'supplier-account-guard',
       connectorAccountRef: 'connector-account-guard',
@@ -408,6 +430,7 @@ describe('CLIProxy sidecar real smoke', () => {
       isCompleteAuthReady: false,
       isStreamExplicitlyEnabled: false,
       isPublicGatewayExplicitlyEnabled: false,
+      isPublicGatewayStreamExplicitlyEnabled: false,
       baseUrl: 'http://127.0.0.1:4010',
       supplierAccountId: 'supplier-account-guard',
       connectorAccountRef: 'connector-account-guard',
@@ -427,6 +450,7 @@ describe('CLIProxy sidecar real smoke', () => {
       isCompleteAuthReady: false,
       isStreamExplicitlyEnabled: true,
       isPublicGatewayExplicitlyEnabled: false,
+      isPublicGatewayStreamExplicitlyEnabled: false,
       baseUrl: 'http://127.0.0.1:4010',
       supplierAccountId: 'supplier-account-guard',
       connectorAccountRef: 'connector-account-guard',
@@ -459,6 +483,7 @@ describe('CLIProxy sidecar real smoke', () => {
       isCompleteAuthReady: false,
       isStreamExplicitlyEnabled: false,
       isPublicGatewayExplicitlyEnabled: false,
+      isPublicGatewayStreamExplicitlyEnabled: false,
       baseUrl: 'http://127.0.0.1:4010',
       supplierAccountId: 'supplier-account-guard',
       connectorAccountRef: 'connector-account-guard',
@@ -470,6 +495,26 @@ describe('CLIProxy sidecar real smoke', () => {
     })
 
     expect(shouldRunPublicGatewaySmoke(env)).toBe(false)
+  })
+
+  test('shouldRunPublicGatewayStreamingSmoke returns false by default when public gateway smoke is enabled', () => {
+    const env = Object.freeze({
+      isExplicitlyEnabled: true,
+      isCompleteAuthReady: false,
+      isStreamExplicitlyEnabled: false,
+      isPublicGatewayExplicitlyEnabled: true,
+      isPublicGatewayStreamExplicitlyEnabled: false,
+      baseUrl: 'http://127.0.0.1:4010',
+      supplierAccountId: 'supplier-account-guard',
+      connectorAccountRef: 'connector-account-guard',
+      supplierUserId: 'supplier-user-guard',
+      completeConnectorSessionRef: '',
+      streamModel: 'gpt-4.1-mini',
+      provider: 'openai' as const,
+      bearerToken: '',
+    })
+
+    expect(shouldRunPublicGatewayStreamingSmoke(env)).toBe(false)
   })
 
   test('fails fast when public gateway smoke gate is enabled but app config env is missing', () => {
@@ -487,6 +532,7 @@ describe('CLIProxy sidecar real smoke', () => {
         isCompleteAuthReady: false,
         isStreamExplicitlyEnabled: false,
         isPublicGatewayExplicitlyEnabled: true,
+        isPublicGatewayStreamExplicitlyEnabled: false,
         baseUrl: 'http://127.0.0.1:4010',
         supplierAccountId: 'supplier-account-guard',
         connectorAccountRef: 'connector-account-guard',
@@ -901,6 +947,164 @@ describe('CLIProxy sidecar real smoke', () => {
       assertNoKmsUri(serialized)
     } catch (error: unknown) {
       throw sanitizeUnknownError(error, [buyerApiKey, bootstrapToken, `Bearer ${buyerApiKey}`, env.connectorAccountRef])
+    } finally {
+      if (originalDevBootstrapEnabled === undefined) {
+        delete process.env.DEV_BUYER_BOOTSTRAP_ENABLED
+      } else {
+        process.env.DEV_BUYER_BOOTSTRAP_ENABLED = originalDevBootstrapEnabled
+      }
+
+      if (originalDevBootstrapToken === undefined) {
+        delete process.env.DEV_BUYER_BOOTSTRAP_TOKEN
+      } else {
+        process.env.DEV_BUYER_BOOTSTRAP_TOKEN = originalDevBootstrapToken
+      }
+
+      if (originalNodeEnv === undefined) {
+        Reflect.deleteProperty(process.env, 'NODE_ENV')
+      } else {
+        Object.assign(process.env, Object.freeze({ NODE_ENV: originalNodeEnv }))
+      }
+
+      if (originalConnectorRef === undefined) {
+        delete process.env.CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF
+      } else {
+        process.env.CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF = originalConnectorRef
+      }
+
+      if (originalStreamModel === undefined) {
+        delete process.env.CLIPROXY_SIDECAR_STREAM_MODEL
+      } else {
+        process.env.CLIPROXY_SIDECAR_STREAM_MODEL = originalStreamModel
+      }
+    }
+  })
+
+  test('public gateway streaming real smoke is skipped by default and validates bootstrap-to-chat SSE flow when enabled', async () => {
+    const env = readSmokeEnv()
+
+    if (!shouldRunPublicGatewayStreamingSmoke(env)) {
+      return
+    }
+
+    assertEnabledPublicGatewayStreamingSmokeEnvIsComplete(env)
+    parseAndAssertLoopbackBaseUrl(env.baseUrl)
+
+    const originalDevBootstrapEnabled = process.env.DEV_BUYER_BOOTSTRAP_ENABLED
+    const originalDevBootstrapToken = process.env.DEV_BUYER_BOOTSTRAP_TOKEN
+    const originalNodeEnv = process.env.NODE_ENV
+    const originalConnectorRef = process.env.CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF
+    const originalStreamModel = process.env.CLIPROXY_SIDECAR_STREAM_MODEL
+
+    const bootstrapToken = `dev-bootstrap-${randomUUID()}`
+
+    let buyerApiKey = ''
+
+    try {
+      Object.assign(process.env, Object.freeze({ NODE_ENV: 'test' }))
+      process.env.DEV_BUYER_BOOTSTRAP_ENABLED = 'true'
+      process.env.DEV_BUYER_BOOTSTRAP_TOKEN = bootstrapToken
+      process.env.CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF = env.connectorAccountRef
+      process.env.CLIPROXY_SIDECAR_STREAM_MODEL = env.streamModel
+
+      const bootstrapRequest = new NextRequest('http://localhost/api/auth/dev-buyer-bootstrap', {
+        method: 'POST',
+        headers: Object.freeze({
+          'x-dev-buyer-bootstrap-token': bootstrapToken,
+        }),
+      })
+
+      const bootstrapResponse = await POST_DEV_BUYER_BOOTSTRAP(bootstrapRequest)
+      expect(bootstrapResponse.status).toBe(200)
+
+      const bootstrapBody = await bootstrapResponse.json()
+      expect(isDevBuyerBootstrapSuccessBody(bootstrapBody)).toBe(true)
+      if (!isDevBuyerBootstrapSuccessBody(bootstrapBody)) {
+        throw new Error('Expected dev buyer bootstrap success response in public gateway streaming smoke test')
+      }
+
+      expect(bootstrapBody.model).toBe(env.streamModel)
+      buyerApiKey = bootstrapBody.buyerApiKey
+      expect(buyerApiKey.trim().length).toBeGreaterThan(0)
+
+      const bearerToken = `Bearer ${buyerApiKey}`
+      const chatRequest = new NextRequest('http://localhost/api/v1/chat/completions', {
+        method: 'POST',
+        headers: Object.freeze({
+          authorization: bearerToken,
+          'content-type': 'application/json',
+        }),
+        body: JSON.stringify(
+          Object.freeze({
+            model: env.streamModel,
+            stream: true,
+            messages: Object.freeze([Object.freeze({ role: 'user', content: 'Reply with a short greeting.' })]),
+          }),
+        ),
+      })
+
+      const chatResponse = await POST_V1_CHAT_COMPLETIONS(chatRequest)
+      expect(chatResponse.status).toBe(200)
+      expect(chatResponse.headers.get('content-type') ?? '').toContain('text/event-stream')
+
+      const streamText = await chatResponse.text()
+      expect(streamText.length).toBeGreaterThan(0)
+      expect(streamText).toContain('data:')
+      expect(streamText).toContain('data: [DONE]')
+
+      const dataLines = streamText
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.startsWith('data: ') && line !== 'data: [DONE]')
+      expect(dataLines.length).toBeGreaterThan(0)
+
+      let hasContentDelta = false
+      for (const dataLine of dataLines) {
+        const framePayload = dataLine.slice('data: '.length)
+
+        try {
+          const parsed = JSON.parse(framePayload) as unknown
+          if (!isPlainObject(parsed) || !Array.isArray(parsed.choices)) {
+            continue
+          }
+
+          for (const choice of parsed.choices) {
+            if (!isPlainObject(choice)) {
+              continue
+            }
+
+            const choiceDelta = choice.delta
+            if (isPlainObject(choiceDelta) && typeof choiceDelta.content === 'string' && choiceDelta.content.length > 0) {
+              hasContentDelta = true
+            }
+
+            const choiceMessage = choice.message
+            if (isPlainObject(choiceMessage) && typeof choiceMessage.content === 'string' && choiceMessage.content.length > 0) {
+              hasContentDelta = true
+            }
+          }
+        } catch {
+          continue
+        }
+      }
+
+      expect(hasContentDelta).toBe(true)
+
+      assertNoSensitiveValue(streamText, 'buyer api key', buyerApiKey)
+      assertNoSensitiveValue(streamText, 'bootstrap token', bootstrapToken)
+      assertNoSensitiveValue(streamText, 'bearer token', bearerToken)
+      assertNoSensitiveValue(streamText, 'connector account reference', env.connectorAccountRef)
+      assertNoSensitiveValue(streamText, 'sidecar bearer token', env.bearerToken)
+      assertNoSensitivePattern(streamText)
+      assertNoKmsUri(streamText)
+    } catch (error: unknown) {
+      throw sanitizeUnknownError(error, [
+        buyerApiKey,
+        bootstrapToken,
+        `Bearer ${buyerApiKey}`,
+        env.connectorAccountRef,
+        env.bearerToken,
+      ])
     } finally {
       if (originalDevBootstrapEnabled === undefined) {
         delete process.env.DEV_BUYER_BOOTSTRAP_ENABLED
