@@ -3060,4 +3060,129 @@ describe.sequential('CLIProxy sidecar real smoke', () => {
       restorePublicGatewaySmokeProcessEnv(originalEnv)
     }
   })
+
+  test('public gateway streaming multi-space bearer real smoke is skipped by default and validates bootstrap-to-chat SSE flow when enabled', async () => {
+    const env = readSmokeEnv()
+
+    if (!shouldRunPublicGatewayStreamingSmoke(env)) {
+      return
+    }
+
+    assertEnabledPublicGatewayStreamingSmokeEnvIsComplete(env)
+    parseAndAssertLoopbackBaseUrl(env.baseUrl)
+
+    const originalEnv = snapshotPublicGatewaySmokeProcessEnv()
+
+    const bootstrapToken = `dev-bootstrap-${randomUUID()}`
+
+    let buyerApiKey = ''
+
+    try {
+      applyPublicGatewaySmokeProcessEnv(env.connectorAccountRef, env.streamModel, bootstrapToken)
+
+      const bootstrapRequest = new NextRequest('http://localhost/api/auth/dev-buyer-bootstrap', {
+        method: 'POST',
+        headers: Object.freeze({
+          'x-dev-buyer-bootstrap-token': bootstrapToken,
+        }),
+      })
+
+      const bootstrapResponse = await POST_DEV_BUYER_BOOTSTRAP(bootstrapRequest)
+      expect(bootstrapResponse.status).toBe(200)
+
+      const bootstrapBody = await bootstrapResponse.json()
+      expect(isDevBuyerBootstrapSuccessBody(bootstrapBody)).toBe(true)
+      if (!isDevBuyerBootstrapSuccessBody(bootstrapBody)) {
+        throw new Error('Expected dev buyer bootstrap success response in public gateway streaming multi-space bearer smoke test')
+      }
+
+      expect(bootstrapBody.model).toBe(env.streamModel)
+      buyerApiKey = bootstrapBody.buyerApiKey
+      expect(buyerApiKey.trim().length).toBeGreaterThan(0)
+
+      const multiSpaceBearerToken = `Bearer   ${buyerApiKey}`
+      const chatRequest = new NextRequest('http://localhost/api/v1/chat/completions', {
+        method: 'POST',
+        headers: Object.freeze({
+          authorization: multiSpaceBearerToken,
+          'content-type': 'application/json',
+        }),
+        body: JSON.stringify(
+          Object.freeze({
+            model: env.streamModel,
+            stream: true,
+            messages: Object.freeze([Object.freeze({ role: 'user', content: 'Reply with a short greeting.' })]),
+          }),
+        ),
+      })
+
+      const chatResponse = await POST_V1_CHAT_COMPLETIONS(chatRequest)
+      expect(chatResponse.status).toBe(200)
+      expect(chatResponse.headers.get('content-type') ?? '').toContain('text/event-stream')
+      expect(chatResponse.headers.get('www-authenticate')).toBeNull()
+
+      const streamText = await chatResponse.text()
+      expect(streamText.length).toBeGreaterThan(0)
+      expect(streamText).toContain('data:')
+      expect(streamText).toContain('data: [DONE]')
+
+      const dataLines = streamText
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.startsWith('data: ') && line !== 'data: [DONE]')
+      expect(dataLines.length).toBeGreaterThan(0)
+
+      let hasContentDelta = false
+      for (const dataLine of dataLines) {
+        const framePayload = dataLine.slice('data: '.length)
+
+        try {
+          const parsed = JSON.parse(framePayload) as unknown
+          if (!isPlainObject(parsed) || !Array.isArray(parsed.choices)) {
+            continue
+          }
+
+          for (const choice of parsed.choices) {
+            if (!isPlainObject(choice)) {
+              continue
+            }
+
+            const choiceDelta = choice.delta
+            if (isPlainObject(choiceDelta) && typeof choiceDelta.content === 'string' && choiceDelta.content.length > 0) {
+              hasContentDelta = true
+            }
+
+            const choiceMessage = choice.message
+            if (isPlainObject(choiceMessage) && typeof choiceMessage.content === 'string' && choiceMessage.content.length > 0) {
+              hasContentDelta = true
+            }
+          }
+        } catch {
+          continue
+        }
+      }
+
+      expect(hasContentDelta).toBe(true)
+
+      assertNoSensitiveValue(streamText, 'buyer api key', buyerApiKey)
+      assertNoSensitiveValue(streamText, 'bootstrap token', bootstrapToken)
+      assertNoSensitiveValue(streamText, 'authorization header', multiSpaceBearerToken)
+      assertNoSensitiveValue(streamText, 'connector account reference', env.connectorAccountRef)
+      assertNoSensitiveValue(streamText, 'sidecar bearer token', env.bearerToken)
+      assertNoSensitiveValue(streamText, 'sidecar base url', env.baseUrl)
+      assertNoSensitivePattern(streamText)
+      assertNoKmsUri(streamText)
+    } catch (error: unknown) {
+      throw sanitizeUnknownError(error, [
+        buyerApiKey,
+        bootstrapToken,
+        `Bearer   ${buyerApiKey}`,
+        env.connectorAccountRef,
+        env.bearerToken,
+        env.baseUrl,
+      ])
+    } finally {
+      restorePublicGatewaySmokeProcessEnv(originalEnv)
+    }
+  })
 })
