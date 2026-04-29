@@ -12,6 +12,9 @@ export default function BuyerPage() {
             Endpoint: <code>/v1/chat/completions</code>
           </p>
           <p>
+            Endpoint: <code>/v1/models</code>
+          </p>
+          <p>
             Header: <code>Authorization: Bearer YOUR_API_KEY</code>
           </p>
           <p>Non-streaming</p>
