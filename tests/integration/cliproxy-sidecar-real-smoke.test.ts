@@ -1356,6 +1356,111 @@ describe.sequential('CLIProxy sidecar real smoke', () => {
     }
   })
 
+  test('public gateway models rate-limited request fails closed before authenticated success path when enabled', async () => {
+    const env = readSmokeEnv()
+
+    if (!shouldRunPublicGatewaySmoke(env)) {
+      return
+    }
+
+    assertEnabledPublicGatewaySmokeEnvIsComplete(env)
+    parseAndAssertLoopbackBaseUrl(env.baseUrl)
+
+    const originalEnv = snapshotPublicGatewaySmokeProcessEnv()
+    const bootstrapToken = `dev-bootstrap-${randomUUID()}`
+    const sentinel = `models-rate-limit-success-path-should-not-run-${randomUUID()}`
+
+    let buyerApiKey = ''
+    let modelsSuccessPathInvocationCount = 0
+
+    resetApiV1ModelsRouteRateLimiterForTests()
+
+    try {
+      applyPublicGatewaySmokeProcessEnv(env.connectorAccountRef, env.streamModel, bootstrapToken)
+
+      const bootstrapRequest = new NextRequest('http://localhost/api/auth/dev-buyer-bootstrap', {
+        method: 'POST',
+        headers: Object.freeze({
+          'x-dev-buyer-bootstrap-token': bootstrapToken,
+        }),
+      })
+
+      const bootstrapResponse = await POST_DEV_BUYER_BOOTSTRAP(bootstrapRequest)
+      expect(bootstrapResponse.status).toBe(200)
+
+      const bootstrapBody = await bootstrapResponse.json()
+      expect(isDevBuyerBootstrapSuccessBody(bootstrapBody)).toBe(true)
+      if (!isDevBuyerBootstrapSuccessBody(bootstrapBody)) {
+        throw new Error('Expected dev buyer bootstrap success response in public gateway models rate-limit smoke test')
+      }
+
+      expect(bootstrapBody.model).toBe(env.streamModel)
+      buyerApiKey = bootstrapBody.buyerApiKey
+      expect(buyerApiKey.trim().length).toBeGreaterThan(0)
+
+      setApiV1ModelsSuccessObserverForTests(async () => {
+        modelsSuccessPathInvocationCount += 1
+        throw new Error(sentinel)
+      })
+
+      const missingAuthorizationRequest = new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+      })
+
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const unauthorizedResponse = await GET_V1_MODELS(missingAuthorizationRequest)
+        expect(unauthorizedResponse.status).toBe(401)
+      }
+
+      const authorizationHeader = `Bearer ${buyerApiKey}`
+      const rateLimitedRequest = new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+        headers: Object.freeze({
+          authorization: authorizationHeader,
+        }),
+      })
+
+      const rateLimitedResponse = await GET_V1_MODELS(rateLimitedRequest)
+      expect(rateLimitedResponse.status).toBe(429)
+      expect(rateLimitedResponse.headers.get('www-authenticate')).toBeNull()
+      const contentType = rateLimitedResponse.headers.get('content-type') ?? ''
+      expect(contentType).toContain('application/json')
+      expect(contentType).not.toContain('text/event-stream')
+
+      const rateLimitedBody = await rateLimitedResponse.json()
+      expect(rateLimitedBody).toStrictEqual({ success: false, data: null, error: 'rate_limited' })
+
+      const serialized = JSON.stringify(rateLimitedBody)
+      assertNoSensitiveValue(serialized, 'buyer api key', buyerApiKey)
+      assertNoSensitiveValue(serialized, 'authorization header', authorizationHeader)
+      assertNoSensitiveValue(serialized, 'bootstrap token', bootstrapToken)
+      assertNoSensitiveValue(serialized, 'connector account reference', env.connectorAccountRef)
+      assertNoSensitiveValue(serialized, 'sidecar bearer token', env.bearerToken)
+      assertNoSensitiveValue(serialized, 'sidecar base url', env.baseUrl)
+      assertNoSensitiveValue(serialized, 'sentinel string', sentinel)
+      assertNoSensitivePattern(serialized)
+      assertNoKmsUri(serialized)
+
+      expect(modelsSuccessPathInvocationCount).toBe(0)
+    } catch (error: unknown) {
+      const buyerAuthorizationHeader = buyerApiKey.length > 0 ? `Bearer ${buyerApiKey}` : ''
+      const sanitizedError = sanitizeUnknownError(error, [
+        buyerApiKey,
+        buyerAuthorizationHeader,
+        bootstrapToken,
+        env.connectorAccountRef,
+        env.bearerToken,
+        env.baseUrl,
+        sentinel,
+      ])
+      assertSanitizedErrorHasNoSensitivePatterns(sanitizedError)
+      throw sanitizedError
+    } finally {
+      resetApiV1ModelsRouteRateLimiterForTests()
+      restorePublicGatewaySmokeProcessEnv(originalEnv)
+    }
+  })
+
   test('public gateway invalid bearer real smoke fails closed when enabled', async () => {
     const env = readSmokeEnv()
 
