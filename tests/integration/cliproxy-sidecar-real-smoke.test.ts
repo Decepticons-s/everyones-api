@@ -1182,6 +1182,68 @@ describe('CLIProxy sidecar real smoke', () => {
     }
   })
 
+  test('public gateway chat invalid bearer real smoke fails closed when enabled', async () => {
+    const env = readSmokeEnv()
+
+    if (!shouldRunPublicGatewaySmoke(env)) {
+      return
+    }
+
+    assertEnabledPublicGatewaySmokeEnvIsComplete(env)
+    parseAndAssertLoopbackBaseUrl(env.baseUrl)
+
+    const originalEnv = snapshotPublicGatewaySmokeProcessEnv()
+
+    const bootstrapToken = `dev-bootstrap-${randomUUID()}`
+    const invalidBearerToken = `invalid-bearer-${randomUUID()}`
+    const invalidAuthorizationHeader = `Bearer ${invalidBearerToken}`
+
+    try {
+      applyPublicGatewaySmokeProcessEnv(env.connectorAccountRef, env.streamModel, bootstrapToken)
+
+      const chatRequest = new NextRequest('http://localhost/api/v1/chat/completions', {
+        method: 'POST',
+        headers: Object.freeze({
+          authorization: invalidAuthorizationHeader,
+          'content-type': 'application/json',
+        }),
+        body: JSON.stringify(
+          Object.freeze({
+            model: env.streamModel,
+            stream: false,
+            messages: Object.freeze([Object.freeze({ role: 'user', content: 'Reply with ok.' })]),
+          }),
+        ),
+      })
+
+      const chatResponse = await POST_V1_CHAT_COMPLETIONS(chatRequest)
+      expect(chatResponse.status).toBe(401)
+
+      const chatBody = await chatResponse.json()
+
+      const serialized = JSON.stringify(chatBody)
+      assertNoSensitiveValue(serialized, 'invalid bearer token', invalidBearerToken)
+      assertNoSensitiveValue(serialized, 'invalid authorization header', invalidAuthorizationHeader)
+      assertNoSensitiveValue(serialized, 'connector account reference', env.connectorAccountRef)
+      assertNoSensitiveValue(serialized, 'sidecar bearer token', env.bearerToken)
+      assertNoSensitiveValue(serialized, 'sidecar base url', env.baseUrl)
+      assertNoSensitivePattern(serialized)
+      assertNoKmsUri(serialized)
+
+      expect(chatBody).toMatchObject({ success: false, data: null, error: 'unauthorized' })
+    } catch (error: unknown) {
+      throw sanitizeUnknownError(error, [
+        invalidBearerToken,
+        invalidAuthorizationHeader,
+        env.connectorAccountRef,
+        env.bearerToken,
+        env.baseUrl,
+      ])
+    } finally {
+      restorePublicGatewaySmokeProcessEnv(originalEnv)
+    }
+  })
+
   test('public gateway streaming real smoke is skipped by default and validates bootstrap-to-chat SSE flow when enabled', async () => {
     const env = readSmokeEnv()
 
