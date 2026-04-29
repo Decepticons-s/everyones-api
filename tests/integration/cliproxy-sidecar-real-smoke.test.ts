@@ -2018,6 +2018,101 @@ describe.sequential('CLIProxy sidecar real smoke', () => {
     }
   })
 
+  test('public gateway models authenticated success observer failure real smoke fails closed when enabled', async () => {
+    const env = readSmokeEnv()
+
+    if (!shouldRunPublicGatewaySmoke(env)) {
+      return
+    }
+
+    assertEnabledPublicGatewaySmokeEnvIsComplete(env)
+    parseAndAssertLoopbackBaseUrl(env.baseUrl)
+
+    const originalEnv = snapshotPublicGatewaySmokeProcessEnv()
+    const bootstrapToken = `dev-bootstrap-${randomUUID()}`
+    const sentinel = `models-success-observer-failure-${randomUUID()}`
+
+    let buyerApiKey = ''
+    let modelsSuccessPathInvocationCount = 0
+
+    resetApiV1ModelsRouteRateLimiterForTests()
+
+    try {
+      applyPublicGatewaySmokeProcessEnv(env.connectorAccountRef, env.streamModel, bootstrapToken)
+
+      const bootstrapRequest = new NextRequest('http://localhost/api/auth/dev-buyer-bootstrap', {
+        method: 'POST',
+        headers: Object.freeze({
+          'x-dev-buyer-bootstrap-token': bootstrapToken,
+        }),
+      })
+
+      const bootstrapResponse = await POST_DEV_BUYER_BOOTSTRAP(bootstrapRequest)
+      expect(bootstrapResponse.status).toBe(200)
+
+      const bootstrapBody = await bootstrapResponse.json()
+      expect(isDevBuyerBootstrapSuccessBody(bootstrapBody)).toBe(true)
+      if (!isDevBuyerBootstrapSuccessBody(bootstrapBody)) {
+        throw new Error('Expected dev buyer bootstrap success response in public gateway models success observer failure smoke test')
+      }
+
+      expect(bootstrapBody.model).toBe(env.streamModel)
+      buyerApiKey = bootstrapBody.buyerApiKey
+      expect(buyerApiKey.trim().length).toBeGreaterThan(0)
+
+      setApiV1ModelsSuccessObserverForTests(async () => {
+        modelsSuccessPathInvocationCount += 1
+        throw new Error(sentinel)
+      })
+
+      const authorizationHeader = `Bearer ${buyerApiKey}`
+      const modelsRequest = new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+        headers: Object.freeze({
+          authorization: authorizationHeader,
+        }),
+      })
+
+      const modelsResponse = await GET_V1_MODELS(modelsRequest)
+      expect(modelsResponse.status).toBe(503)
+      expect(modelsResponse.headers.get('www-authenticate')).toBeNull()
+      const contentType = modelsResponse.headers.get('content-type') ?? ''
+      expect(contentType).toContain('application/json')
+      expect(contentType).not.toContain('text/event-stream')
+
+      const modelsBody = await modelsResponse.json()
+      const serialized = JSON.stringify(modelsBody)
+      assertNoSensitiveValue(serialized, 'buyer api key', buyerApiKey)
+      assertNoSensitiveValue(serialized, 'authorization header', authorizationHeader)
+      assertNoSensitiveValue(serialized, 'bootstrap token', bootstrapToken)
+      assertNoSensitiveValue(serialized, 'connector account reference', env.connectorAccountRef)
+      assertNoSensitiveValue(serialized, 'sidecar bearer token', env.bearerToken)
+      assertNoSensitiveValue(serialized, 'sidecar base url', env.baseUrl)
+      assertNoSensitiveValue(serialized, 'sentinel string', sentinel)
+      assertNoSensitivePattern(serialized)
+      assertNoKmsUri(serialized)
+
+      expect(modelsSuccessPathInvocationCount).toBe(1)
+      expect(modelsBody).toStrictEqual({ success: false, data: null, error: 'upstream_unavailable' })
+    } catch (error: unknown) {
+      const buyerAuthorizationHeader = buyerApiKey.length > 0 ? `Bearer ${buyerApiKey}` : ''
+      const sanitizedError = sanitizeUnknownError(error, [
+        buyerApiKey,
+        buyerAuthorizationHeader,
+        bootstrapToken,
+        env.connectorAccountRef,
+        env.bearerToken,
+        env.baseUrl,
+        sentinel,
+      ])
+      assertSanitizedErrorHasNoSensitivePatterns(sanitizedError)
+      throw sanitizedError
+    } finally {
+      resetApiV1ModelsRouteRateLimiterForTests()
+      restorePublicGatewaySmokeProcessEnv(originalEnv)
+    }
+  })
+
   test('public gateway chat limiter is bearer-partitioned and fails closed on the 21st authenticated request when enabled', async () => {
     const env = readSmokeEnv()
 
@@ -2907,7 +3002,7 @@ describe.sequential('CLIProxy sidecar real smoke', () => {
     }
   })
 
-  test('public gateway chat sidecar unavailable real smoke fails closed when enabled', async () => {
+  test('public gateway chat gateway handler failure real smoke fails closed when enabled', async () => {
     const env = readSmokeEnv()
 
     if (!shouldRunPublicGatewaySmoke(env)) {
@@ -2920,9 +3015,10 @@ describe.sequential('CLIProxy sidecar real smoke', () => {
     const originalEnv = snapshotPublicGatewaySmokeProcessEnv()
 
     const bootstrapToken = `dev-bootstrap-${randomUUID()}`
-    const sentinel = `sidecar-unavailable-${randomUUID()}`
+    const sentinel = `gateway-handler-failure-${randomUUID()}`
 
     let buyerApiKey = ''
+    let gatewayInvocationCount = 0
 
     try {
       applyPublicGatewaySmokeProcessEnv(env.connectorAccountRef, env.streamModel, bootstrapToken)
@@ -2940,7 +3036,7 @@ describe.sequential('CLIProxy sidecar real smoke', () => {
       const bootstrapBody = await bootstrapResponse.json()
       expect(isDevBuyerBootstrapSuccessBody(bootstrapBody)).toBe(true)
       if (!isDevBuyerBootstrapSuccessBody(bootstrapBody)) {
-        throw new Error('Expected dev buyer bootstrap success response in public gateway sidecar unavailable smoke test')
+        throw new Error('Expected dev buyer bootstrap success response in public gateway handler failure smoke test')
       }
 
       expect(bootstrapBody.model).toBe(env.streamModel)
@@ -2948,6 +3044,7 @@ describe.sequential('CLIProxy sidecar real smoke', () => {
       expect(buyerApiKey.trim().length).toBeGreaterThan(0)
 
       setV1ChatCompletionsGatewayHandlerForTests(async () => {
+        gatewayInvocationCount += 1
         throw new Error(sentinel)
       })
 
@@ -2982,6 +3079,7 @@ describe.sequential('CLIProxy sidecar real smoke', () => {
       assertNoSensitivePattern(serialized)
       assertNoKmsUri(serialized)
 
+      expect(gatewayInvocationCount).toBe(1)
       expect(chatBody).toStrictEqual({ success: false, data: null, error: 'upstream_unavailable' })
     } catch (error: unknown) {
       const buyerAuthorizationHeader = buyerApiKey.length > 0 ? `Bearer ${buyerApiKey}` : ''
@@ -3002,7 +3100,7 @@ describe.sequential('CLIProxy sidecar real smoke', () => {
     }
   })
 
-  test('public gateway chat streaming sidecar unavailable real smoke fails closed when enabled', async () => {
+  test('public gateway chat streaming gateway handler failure real smoke fails closed when enabled', async () => {
     const env = readSmokeEnv()
 
     if (!shouldRunPublicGatewaySmoke(env)) {
@@ -3015,9 +3113,10 @@ describe.sequential('CLIProxy sidecar real smoke', () => {
     const originalEnv = snapshotPublicGatewaySmokeProcessEnv()
 
     const bootstrapToken = `dev-bootstrap-${randomUUID()}`
-    const sentinel = `streaming-sidecar-unavailable-${randomUUID()}`
+    const sentinel = `streaming-gateway-handler-failure-${randomUUID()}`
 
     let buyerApiKey = ''
+    let gatewayInvocationCount = 0
 
     resetV1ChatCompletionsRouteStateForTests()
 
@@ -3037,7 +3136,7 @@ describe.sequential('CLIProxy sidecar real smoke', () => {
       const bootstrapBody = await bootstrapResponse.json()
       expect(isDevBuyerBootstrapSuccessBody(bootstrapBody)).toBe(true)
       if (!isDevBuyerBootstrapSuccessBody(bootstrapBody)) {
-        throw new Error('Expected dev buyer bootstrap success response in public gateway streaming sidecar unavailable smoke test')
+        throw new Error('Expected dev buyer bootstrap success response in public gateway streaming handler failure smoke test')
       }
 
       expect(bootstrapBody.model).toBe(env.streamModel)
@@ -3045,6 +3144,7 @@ describe.sequential('CLIProxy sidecar real smoke', () => {
       expect(buyerApiKey.trim().length).toBeGreaterThan(0)
 
       setV1ChatCompletionsGatewayHandlerForTests(async () => {
+        gatewayInvocationCount += 1
         throw new Error(sentinel)
       })
 
@@ -3082,6 +3182,7 @@ describe.sequential('CLIProxy sidecar real smoke', () => {
       assertNoSensitivePattern(serialized)
       assertNoKmsUri(serialized)
 
+      expect(gatewayInvocationCount).toBe(1)
       expect(chatBody).toStrictEqual({ success: false, data: null, error: 'upstream_unavailable' })
     } catch (error: unknown) {
       const buyerAuthorizationHeader = buyerApiKey.length > 0 ? `Bearer ${buyerApiKey}` : ''

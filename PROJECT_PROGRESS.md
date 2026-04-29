@@ -26,6 +26,7 @@
 
 ## 最近完成切片
 
+- Public gateway handler/observer failure naming and fail-closed smoke — opt-in real smoke 新增 models authenticated success observer failure 503 fail-closed 覆盖，并将 chat non-stream/streaming test-seam failure 从 misleading `sidecar unavailable` 语义改名为 gateway handler failure，补充 invocation assertion 与 secret leak guards。
 - Public gateway streaming uppercase bearer real smoke — opt-in 真实 sidecar public gateway `POST /api/v1/chat/completions` 使用 `BEARER <buyerApiKey>` 通过 bootstrap-to-SSE 路径，保持 OpenAI-compatible SSE/[DONE] 且无 secret leakage。
 - Public gateway chat uppercase bearer real smoke — opt-in 真实 sidecar public gateway `POST /api/v1/chat/completions` 使用 `BEARER <buyerApiKey>` 通过 bootstrap-to-chat non-stream 路径，保持 OpenAI-compatible response 且无 secret leakage。
 - Public gateway models uppercase bearer real smoke — opt-in 真实 sidecar public gateway `GET /api/v1/models` 使用 `BEARER <buyerApiKey>` 通过 bootstrap-to-models 路径，保持 OpenAI-compatible list 且无 secret leakage。
@@ -94,7 +95,7 @@
 
 ## Loop handoff
 
-当前真实最新完成 slice：Public gateway streaming uppercase bearer real smoke。上一业务 slice：Public gateway chat uppercase bearer real smoke。
+当前真实最新完成 slice：Public gateway handler/observer failure naming and fail-closed smoke。上一业务 slice：Public gateway streaming uppercase bearer real smoke。
 
 下一步建议：继续收敛剩余 MVP E2E 验收缝隙，或补其他 auth/parser/rate-limit 一致性 hardening；避免 UI/docs 暴露真实秘密。
 
