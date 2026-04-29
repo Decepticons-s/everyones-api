@@ -337,52 +337,75 @@ describe('api v1 models route', () => {
   })
 
   test('returns authenticated models when one candidate auth probe throws, logs sanitized probe warning, and closes pool', async () => {
-    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
-      Object.freeze({
-        authenticate: vi.fn(async ({ model }: { model: string }) => {
-          if (model === 'gpt-5.5') {
-            throw new Error('probe failure')
-          }
+    const thrownSecretSentinel = 'probe-secret-sentinel-raw-value-7f83ac'
+    const presentedTokenSentinel = 'eak_probe_token_sentinel_92fa11'
+    const authorizationHeaderSentinel = `Bearer ${presentedTokenSentinel}`
+    const stderrWriteSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
 
-          if (model === 'gpt-5.4') {
-            return Object.freeze({
-              ok: true,
-              model: 'gpt-5.4',
-              buyerApiKeyId: 'buyer-key-id',
-              buyerUserId: 'buyer-user-id',
-            })
-          }
+    try {
+      mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+        Object.freeze({
+          authenticate: vi.fn(async ({ model }: { model: string }) => {
+            if (model === 'gpt-5.5') {
+              throw new Error(`probe failure ${thrownSecretSentinel}`)
+            }
 
-          return Object.freeze({ ok: false, errorCode: 'gateway_buyer_key_auth_rejected' })
+            if (model === 'gpt-5.4') {
+              return Object.freeze({
+                ok: true,
+                model: 'gpt-5.4',
+                buyerApiKeyId: 'buyer-key-id',
+                buyerUserId: 'buyer-user-id',
+              })
+            }
+
+            return Object.freeze({ ok: false, errorCode: 'gateway_buyer_key_auth_rejected' })
+          }),
         }),
-      }),
-    )
+      )
 
-    const request = new NextRequest('http://localhost/api/v1/models', {
-      method: 'GET',
-      headers: { authorization: 'Bearer eak_probe_partial_failure' },
-    })
+      const request = new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+        headers: { authorization: authorizationHeaderSentinel },
+      })
 
-    const response = await GET(request)
-    const body = await response.json()
+      const response = await GET(request)
+      const body = await response.json()
 
-    expect(response.status).toBe(200)
-    expect(body).toEqual({
-      object: 'list',
-      data: [{ id: 'gpt-5.4', object: 'model', created: 0, owned_by: 'everyones-api' }],
-    })
-    expect(mocks.createStructuredLog).toHaveBeenCalledWith({
-      level: 'warn',
-      event: 'api_v1_models_auth_probe_failed',
-      metadata: { stage: 'auth_probe' },
-    })
-    expect(mocks.createStructuredLog).not.toHaveBeenCalledWith(
-      expect.objectContaining({
-        level: 'error',
-        event: 'api_v1_models_unavailable',
-      }),
-    )
-    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+      const stderrOutput = stderrWriteSpy.mock.calls
+        .map((call) => call.map((arg) => String(arg)).join(' '))
+        .join(' ')
+      const structuredLogOutput = mocks.createStructuredLog.mock.calls
+        .map((call) => call.map((arg) => JSON.stringify(arg)).join(' '))
+        .join(' ')
+
+      expect(response.status).toBe(200)
+      expect(body).toEqual({
+        object: 'list',
+        data: [{ id: 'gpt-5.4', object: 'model', created: 0, owned_by: 'everyones-api' }],
+      })
+      expect(stderrWriteSpy).toHaveBeenCalled()
+      expect(stderrOutput).not.toContain(thrownSecretSentinel)
+      expect(stderrOutput).not.toContain(presentedTokenSentinel)
+      expect(stderrOutput).not.toContain(authorizationHeaderSentinel)
+      expect(structuredLogOutput).not.toContain(thrownSecretSentinel)
+      expect(structuredLogOutput).not.toContain(presentedTokenSentinel)
+      expect(structuredLogOutput).not.toContain(authorizationHeaderSentinel)
+      expect(mocks.createStructuredLog).toHaveBeenCalledWith({
+        level: 'warn',
+        event: 'api_v1_models_auth_probe_failed',
+        metadata: { stage: 'auth_probe' },
+      })
+      expect(mocks.createStructuredLog).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          level: 'error',
+          event: 'api_v1_models_unavailable',
+        }),
+      )
+      expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+    } finally {
+      stderrWriteSpy.mockRestore()
+    }
   })
 
   test('rate limits repeated valid token requests', async () => {
