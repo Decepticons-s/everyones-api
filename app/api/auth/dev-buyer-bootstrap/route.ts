@@ -115,14 +115,20 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     pool = createDatabasePool(config.databaseUrl)
 
     const supplierProfile = resolveDevBuyerBootstrapSupplierProfileFromEnv()
-    const body = await withDatabaseClient(pool, async (client) => {
+    const result = await withDatabaseClient(pool, async (client) => {
       return await bootstrapDevBuyerHarness(
         client,
         supplierProfile === null ? Object.freeze({}) : Object.freeze({ supplierProfile }),
       )
     })
 
-    return createDevBuyerBootstrapResponse(body, 200)
+    return createDevBuyerBootstrapResponse(
+      Object.freeze({
+        buyerApiKey: result.buyerApiKey,
+        model: result.model,
+      }),
+      200,
+    )
   } catch {
     process.stderr.write(
       `${createStructuredLog({

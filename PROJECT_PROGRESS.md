@@ -7311,8 +7311,35 @@ Review/debug 结论：
 - Final TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
 - Final accessibility review 通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 227. Dev bootstrap response projection
+
+本轮 scope：
+
+- 文件：`app/api/auth/dev-buyer-bootstrap/route.ts`、`tests/integration/api-auth-dev-buyer-bootstrap.test.ts`
+- 目标：在保留 dev/test bootstrap 内部 seed 行为的前提下，将 HTTP response 投影为 buyer MVP E2E 所需的最小公开字段，避免暴露内部 user/account/key/session/ref/credential 信息。
+
+完成回报：
+
+- `POST /api/auth/dev-buyer-bootstrap` 仍执行 `bootstrapDevBuyerHarness` 并保留内部 buyer/supplier/account/quota seed 行为，但 response body 只返回 `buyerApiKey` 与 `model`。
+- 集成测试的 bootstrap success guard 改为精确 2-key contract，明确拒绝 `buyerUserId`、`buyerApiKeyId`、`supplierUserId`、`supplierAccountId` 等内部字段出现在 HTTP body。
+- 原本依赖 response 内部 account/user id 的 DB 断言改为使用 deterministic seeded IDs，继续验证 default profile、explicit sidecar override profile、repeated override、fixture sidecar non-stream/SSE、single active bootstrap key 等行为。
+- 显式 env override 测试继续验证 connector account ref 与 deterministic KMS-style credential ref 只持久化在 DB 中，不出现在 response body；response body 额外断言不包含 connector/credential/kms/secret/token/url 等敏感词片段。
+
+验证：
+
+- Targeted integration：`npm test -- tests/integration/api-auth-dev-buyer-bootstrap.test.ts` 通过，15 tests。
+- `npm test` 通过，69 files / 937 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- Code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Security review 通过，无 CRITICAL/HIGH/MEDIUM。
+- TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口，mocked-sidecar streaming adapter 已接入，v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，已有 deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract，production missing-sidecar mock fallback 已 fail closed，`/api/ready` 已暴露 sanitized sidecar readiness diagnostic，dev bootstrap buyer key 已能在 sidecar fixture config 下驱动 public chat completions JSON/SSE，dev bootstrap 可显式 seed 真实 sidecar smoke 所需 connector account ref/model profile，已有显式 opt-in 真实 sidecar public gateway bootstrap-to-chat non-stream 与 streaming smoke，已完成最小 buyer-visible browser quickstart E2E，已新增 operator runbook 收敛 smoke gates 与 MVP E2E 验收命令，并已补 supplier/operator 最小 system visibility E2E。下一步可转入真实 sidecar/account/credentials PoC 的最小安全 slice，或继续收敛更多 operator UI 状态但避免接入真实秘密。
+用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口，mocked-sidecar streaming adapter 已接入，v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，已有 deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract，production missing-sidecar mock fallback 已 fail closed，`/api/ready` 已暴露 sanitized sidecar readiness diagnostic，dev bootstrap buyer key 已能在 sidecar fixture config 下驱动 public chat completions JSON/SSE，dev bootstrap 可显式 seed 真实 sidecar smoke 所需 connector account ref/model profile，且 bootstrap HTTP response 已投影为仅 `buyerApiKey`/`model`，已有显式 opt-in 真实 sidecar public gateway bootstrap-to-chat non-stream 与 streaming smoke，已完成最小 buyer-visible browser quickstart E2E，已新增 operator runbook 收敛 smoke gates 与 MVP E2E 验收命令，并已补 supplier/operator 最小 system visibility E2E。下一步可继续收敛真实 sidecar/account/credentials PoC 的服务端安全边界，例如 production sidecar auth fail-closed guard 或 completion_unknown reconcile/health refresh 安全验收；避免 UI/docs 暴露真实秘密。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。

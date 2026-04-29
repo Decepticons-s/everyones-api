@@ -27,12 +27,11 @@ type QueryableClient = Readonly<{
 
 type BootstrapSuccessBody = Readonly<{
   buyerApiKey: string
-  buyerUserId: string
-  buyerApiKeyId: string
-  supplierUserId: string
-  supplierAccountId: string
   model: string
 }>
+
+const SEEDED_BUYER_USER_ID = '10000000-0000-0000-0000-000000000701'
+const SEEDED_SUPPLIER_ACCOUNT_ID = '20000000-0000-0000-0000-000000000702'
 
 type SupplierAccountSeedRow = Readonly<{
   connector_account_ref: string
@@ -142,13 +141,13 @@ function isBootstrapSuccessBody(value: unknown): value is BootstrapSuccessBody {
     return false
   }
 
+  const keys = Object.keys(value).sort()
   return (
-    typeof value.buyerApiKey === 'string'
+    keys.length === 2
+    && keys[0] === 'buyerApiKey'
+    && keys[1] === 'model'
+    && typeof value.buyerApiKey === 'string'
     && value.buyerApiKey.startsWith('eak_')
-    && typeof value.buyerUserId === 'string'
-    && typeof value.buyerApiKeyId === 'string'
-    && typeof value.supplierUserId === 'string'
-    && typeof value.supplierAccountId === 'string'
     && typeof value.model === 'string'
   )
 }
@@ -416,11 +415,11 @@ describe('api auth dev buyer bootstrap', () => {
 
       const seededAccountResult = await asDatabaseClient(database).query<SupplierAccountSeedRow>(
         'SELECT connector_account_ref, encrypted_credential_ref FROM supplier_accounts WHERE id = $1',
-        [body.supplierAccountId],
+        [SEEDED_SUPPLIER_ACCOUNT_ID],
       )
       const seededQuotaResult = await asDatabaseClient(database).query<SupplierQuotaSeedRow>(
         'SELECT model_allowlist FROM supplier_quota_policies WHERE supplier_account_id = $1 AND status = $2',
-        [body.supplierAccountId, 'active'],
+        [SEEDED_SUPPLIER_ACCOUNT_ID, 'active'],
       )
 
       const seededAccount = seededAccountResult.rows[0]
@@ -465,16 +464,26 @@ describe('api auth dev buyer bootstrap', () => {
       }
 
       expect(body.model).toBe('gpt-4.1-mini')
-      expect(JSON.stringify(body)).not.toContain('cliproxy-real-account-override-1')
-      expect(JSON.stringify(body)).not.toContain('kms://')
+      const serializedBody = JSON.stringify(body)
+      expect(serializedBody).not.toContain('cliproxy-real-account-override-1')
+      expect(serializedBody).not.toContain('buyerUserId')
+      expect(serializedBody).not.toContain('buyerApiKeyId')
+      expect(serializedBody).not.toContain('supplierUserId')
+      expect(serializedBody).not.toContain('supplierAccountId')
+      expect(serializedBody).not.toContain('connector')
+      expect(serializedBody).not.toContain('credential')
+      expect(serializedBody).not.toContain('kms://')
+      expect(serializedBody).not.toContain('secret')
+      expect(serializedBody).not.toContain('token')
+      expect(serializedBody).not.toContain('url')
 
       const seededAccountResult = await asDatabaseClient(database).query<SupplierAccountSeedRow>(
         'SELECT connector_account_ref, encrypted_credential_ref FROM supplier_accounts WHERE id = $1',
-        [body.supplierAccountId],
+        [SEEDED_SUPPLIER_ACCOUNT_ID],
       )
       const seededQuotaResult = await asDatabaseClient(database).query<SupplierQuotaSeedRow>(
         'SELECT model_allowlist FROM supplier_quota_policies WHERE supplier_account_id = $1 AND status = $2',
-        [body.supplierAccountId, 'active'],
+        [SEEDED_SUPPLIER_ACCOUNT_ID, 'active'],
       )
 
       const seededAccount = seededAccountResult.rows[0]
@@ -535,11 +544,11 @@ describe('api auth dev buyer bootstrap', () => {
 
       const seededAccountResult = await asDatabaseClient(database).query<SupplierAccountSeedRow>(
         'SELECT connector_account_ref, encrypted_credential_ref FROM supplier_accounts WHERE id = $1',
-        [secondBody.supplierAccountId],
+        [SEEDED_SUPPLIER_ACCOUNT_ID],
       )
       const seededQuotaResult = await asDatabaseClient(database).query<SupplierQuotaSeedRow>(
         'SELECT model_allowlist FROM supplier_quota_policies WHERE supplier_account_id = $1 AND status = $2',
-        [secondBody.supplierAccountId, 'active'],
+        [SEEDED_SUPPLIER_ACCOUNT_ID, 'active'],
       )
 
       const seededAccount = seededAccountResult.rows[0]
@@ -873,7 +882,7 @@ describe('api auth dev buyer bootstrap', () => {
 
       const activeNamedKeyCountResult = await asDatabaseClient(database).query<{ count: string }>(
         "SELECT COUNT(*)::text AS count FROM buyer_api_keys WHERE buyer_user_id = $1 AND name = 'dev buyer bootstrap key' AND status = 'active'",
-        [secondBody.buyerUserId],
+        [SEEDED_BUYER_USER_ID],
       )
 
       expect(activeNamedKeyCountResult.rows[0]?.count).toBe('1')
