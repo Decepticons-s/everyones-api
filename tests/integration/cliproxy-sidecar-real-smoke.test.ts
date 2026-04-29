@@ -1252,6 +1252,66 @@ describe('CLIProxy sidecar real smoke', () => {
     }
   })
 
+  test('models missing bearer real smoke fails closed when enabled', async () => {
+    const env = readSmokeEnv()
+
+    if (!shouldRunPublicGatewaySmoke(env)) {
+      return
+    }
+
+    assertEnabledPublicGatewaySmokeEnvIsComplete(env)
+    parseAndAssertLoopbackBaseUrl(env.baseUrl)
+
+    const originalEnv = snapshotPublicGatewaySmokeProcessEnv()
+
+    const bootstrapToken = `dev-bootstrap-${randomUUID()}`
+    const sentinel = `missing-bearer-models-success-path-should-not-run-${randomUUID()}`
+    let modelsSuccessPathInvocationCount = 0
+
+    resetApiV1ModelsRouteRateLimiterForTests()
+
+    try {
+      applyPublicGatewaySmokeProcessEnv(env.connectorAccountRef, env.streamModel, bootstrapToken)
+      setApiV1ModelsSuccessObserverForTests(async () => {
+        modelsSuccessPathInvocationCount += 1
+        throw new Error(sentinel)
+      })
+
+      const modelsRequest = new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+      })
+
+      const modelsResponse = await GET_V1_MODELS(modelsRequest)
+      expect(modelsResponse.status).toBe(401)
+      const contentType = modelsResponse.headers.get('content-type') ?? ''
+      expect(contentType).toContain('application/json')
+      expect(contentType).not.toContain('text/event-stream')
+
+      const modelsBody = await modelsResponse.json()
+
+      const serialized = JSON.stringify(modelsBody)
+      assertNoSensitiveValue(serialized, 'connector account reference', env.connectorAccountRef)
+      assertNoSensitiveValue(serialized, 'sidecar bearer token', env.bearerToken)
+      assertNoSensitiveValue(serialized, 'sidecar base url', env.baseUrl)
+      assertNoSensitiveValue(serialized, 'sentinel string', sentinel)
+      assertNoSensitivePattern(serialized)
+      assertNoKmsUri(serialized)
+
+      expect(modelsSuccessPathInvocationCount).toBe(0)
+      expect(modelsBody).toStrictEqual({ success: false, data: null, error: 'unauthorized' })
+    } catch (error: unknown) {
+      throw sanitizeUnknownError(error, [
+        env.connectorAccountRef,
+        env.bearerToken,
+        env.baseUrl,
+        sentinel,
+      ])
+    } finally {
+      resetApiV1ModelsRouteRateLimiterForTests()
+      restorePublicGatewaySmokeProcessEnv(originalEnv)
+    }
+  })
+
   test('public gateway chat invalid bearer real smoke fails closed when enabled', async () => {
     const env = readSmokeEnv()
 
@@ -1399,6 +1459,81 @@ describe('CLIProxy sidecar real smoke', () => {
         env.baseUrl,
         sentinel,
       ])
+    } finally {
+      resetV1ChatCompletionsRouteStateForTests()
+      restorePublicGatewaySmokeProcessEnv(originalEnv)
+    }
+  })
+
+  test('public gateway chat streaming malformed bearer real smoke fails closed when enabled', async () => {
+    const env = readSmokeEnv()
+
+    if (!shouldRunPublicGatewaySmoke(env)) {
+      return
+    }
+
+    assertEnabledPublicGatewaySmokeEnvIsComplete(env)
+    parseAndAssertLoopbackBaseUrl(env.baseUrl)
+
+    const originalEnv = snapshotPublicGatewaySmokeProcessEnv()
+
+    const bootstrapToken = `dev-bootstrap-${randomUUID()}`
+    const malformedAuthorizationHeader = `Token malformed-${randomUUID()}`
+    const sentinel = `streaming-malformed-bearer-chat-handler-should-not-run-${randomUUID()}`
+    let gatewayInvocationCount = 0
+
+    resetV1ChatCompletionsRouteStateForTests()
+
+    try {
+      applyPublicGatewaySmokeProcessEnv(env.connectorAccountRef, env.streamModel, bootstrapToken)
+      setV1ChatCompletionsGatewayHandlerForTests(async () => {
+        gatewayInvocationCount += 1
+        throw new Error(sentinel)
+      })
+
+      const chatRequest = new NextRequest('http://localhost/api/v1/chat/completions', {
+        method: 'POST',
+        headers: Object.freeze({
+          authorization: malformedAuthorizationHeader,
+          'content-type': 'application/json',
+        }),
+        body: JSON.stringify(
+          Object.freeze({
+            model: env.streamModel,
+            stream: true,
+            messages: Object.freeze([Object.freeze({ role: 'user', content: 'Reply with ok.' })]),
+          }),
+        ),
+      })
+
+      const chatResponse = await POST_V1_CHAT_COMPLETIONS(chatRequest)
+      expect(chatResponse.status).toBe(401)
+      const contentType = chatResponse.headers.get('content-type') ?? ''
+      expect(contentType).toContain('application/json')
+      expect(contentType).not.toContain('text/event-stream')
+
+      const chatBody = await chatResponse.json()
+      const serialized = JSON.stringify(chatBody)
+      assertNoSensitiveValue(serialized, 'malformed authorization header', malformedAuthorizationHeader)
+      assertNoSensitiveValue(serialized, 'connector account reference', env.connectorAccountRef)
+      assertNoSensitiveValue(serialized, 'sidecar bearer token', env.bearerToken)
+      assertNoSensitiveValue(serialized, 'sidecar base url', env.baseUrl)
+      assertNoSensitiveValue(serialized, 'sentinel string', sentinel)
+      assertNoSensitivePattern(serialized)
+      assertNoKmsUri(serialized)
+
+      expect(gatewayInvocationCount).toBe(0)
+      expect(chatBody).toStrictEqual({ success: false, data: null, error: 'unauthorized' })
+    } catch (error: unknown) {
+      const sanitizedError = sanitizeUnknownError(error, [
+        malformedAuthorizationHeader,
+        env.connectorAccountRef,
+        env.bearerToken,
+        env.baseUrl,
+        sentinel,
+      ])
+      assertSanitizedErrorHasNoSensitivePatterns(sanitizedError)
+      throw sanitizedError
     } finally {
       resetV1ChatCompletionsRouteStateForTests()
       restorePublicGatewaySmokeProcessEnv(originalEnv)
