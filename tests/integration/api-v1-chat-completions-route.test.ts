@@ -56,6 +56,7 @@ vi.mock('@/modules/connector/cliproxy-sidecar-connector', () => ({
 
 import {
   POST,
+  resetV1ChatCompletionsRouteRateLimiterForTests,
   resetV1ChatCompletionsRouteStateForTests,
   setV1ChatCompletionsGatewayHandlerForTests,
   setV1ChatCompletionsSupplierRouteResolverForTests,
@@ -209,6 +210,7 @@ describe('api v1 chat completions route', () => {
     mocks.poolEnd.mockClear()
 
     resetV1ChatCompletionsRouteStateForTests()
+    resetV1ChatCompletionsRouteRateLimiterForTests()
 
     mocks.loadConfig.mockReturnValue(
       Object.freeze({
@@ -260,6 +262,129 @@ describe('api v1 chat completions route', () => {
     expect(response.headers.get('www-authenticate')).toBe('Bearer realm="everyones-api"')
     expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
     expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+  })
+
+  test('partitions chat limiter by bearer key and returns 429 on 21st authenticated request before downstream gateway handler', async () => {
+    const sentinel = 'chat-rate-limited-handler-should-not-run'
+    let gatewayInvocationCount = 0
+
+    setV1ChatCompletionsGatewayHandlerForTests(async () => {
+      gatewayInvocationCount += 1
+      throw new Error(sentinel)
+    })
+
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+      Object.freeze({
+        authenticate: vi.fn(async () =>
+          Object.freeze({
+            ok: true,
+            model: 'gpt-4.1',
+            buyerApiKeyId: 'buyer-key-id',
+            buyerUserId: 'buyer-user-id',
+          }),
+        ),
+      }),
+    )
+
+    setV1ChatCompletionsSupplierRouteResolverForTests(async () =>
+      Object.freeze({
+        supplierUserId: 'supplier-user-id',
+        supplierAccountId: 'supplier-account-id',
+      }),
+    )
+
+    const unauthorizedRequest = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: Object.freeze({ 'content-type': 'application/json' }),
+      body: JSON.stringify(Object.freeze({ model: 'gpt-4.1', messages: Object.freeze([{ role: 'user', content: 'hi' }]) })),
+    })
+
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const unauthorizedResponse = await POST(unauthorizedRequest)
+      expect(unauthorizedResponse.status).toBe(401)
+    }
+
+    const createValidBearerRequest = (): NextRequest => new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: Object.freeze({
+        authorization: 'Bearer eak_valid',
+        'content-type': 'application/json',
+      }),
+      body: JSON.stringify(
+        Object.freeze({
+          model: 'gpt-4.1',
+          stream: false,
+          messages: Object.freeze([Object.freeze({ role: 'user', content: 'Reply with ok.' })]),
+        }),
+      ),
+    })
+
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const allowedResponse = await POST(createValidBearerRequest())
+      expect(allowedResponse.status).toBe(503)
+    }
+
+    expect(gatewayInvocationCount).toBe(20)
+    expect(mocks.createDatabasePool).toHaveBeenCalledTimes(20)
+
+    const rateLimitedResponse = await POST(createValidBearerRequest())
+    expect(rateLimitedResponse.status).toBe(429)
+    expect(rateLimitedResponse.headers.get('www-authenticate')).toBeNull()
+    expect(rateLimitedResponse.headers.get('content-type') ?? '').toContain('application/json')
+    expect(rateLimitedResponse.headers.get('content-type') ?? '').not.toContain('text/event-stream')
+
+    const body = await rateLimitedResponse.json()
+    expect(body).toStrictEqual({ success: false, data: null, error: 'rate_limited' })
+    expect(JSON.stringify(body)).not.toContain(sentinel)
+    expect(gatewayInvocationCount).toBe(20)
+  })
+
+  test('coarse presented bearer limiter does not trust spoofable x-forwarded-for rotation and blocks 21st pre-auth request', async () => {
+    const authenticate = vi.fn(async () => {
+      return Object.freeze({ ok: false, errorCode: 'gateway_buyer_key_auth_rejected' })
+    })
+
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+      Object.freeze({
+        authenticate,
+      }),
+    )
+
+    const createInvalidBearerRequestWithRotatingForwardedFor = (tokenSuffix: number): NextRequest => new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: Object.freeze({
+        authorization: `Bearer eak_invalid_sharedprefix_${tokenSuffix}`,
+        'content-type': 'application/json',
+        'x-forwarded-for': `203.0.113.${10 + tokenSuffix}`,
+      }),
+      body: JSON.stringify(
+        Object.freeze({
+          model: 'gpt-4.1',
+          stream: false,
+          messages: Object.freeze([Object.freeze({ role: 'user', content: 'Reply with ok.' })]),
+        }),
+      ),
+    })
+
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const response = await POST(createInvalidBearerRequestWithRotatingForwardedFor(attempt))
+      expect(response.status).toBe(401)
+    }
+
+    expect(mocks.createDatabasePool).toHaveBeenCalledTimes(20)
+    expect(authenticate).toHaveBeenCalledTimes(20)
+
+    const rateLimitedResponse = await POST(createInvalidBearerRequestWithRotatingForwardedFor(20))
+    expect(rateLimitedResponse.status).toBe(429)
+    expect(rateLimitedResponse.headers.get('www-authenticate')).toBeNull()
+    expect(rateLimitedResponse.headers.get('content-type') ?? '').toContain('application/json')
+    expect(rateLimitedResponse.headers.get('content-type') ?? '').not.toContain('text/event-stream')
+
+    const rateLimitedBody = await rateLimitedResponse.json()
+    expect(rateLimitedBody).toStrictEqual({ success: false, data: null, error: 'rate_limited' })
+
+    expect(mocks.createDatabasePool).toHaveBeenCalledTimes(20)
+    expect(authenticate).toHaveBeenCalledTimes(20)
   })
 
   test('returns 401 for malformed Authorization and does not allocate DB', async () => {

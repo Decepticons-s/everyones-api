@@ -1,4 +1,9 @@
+import { createHash, randomUUID } from 'node:crypto'
+
 import { NextResponse, type NextRequest } from 'next/server'
+
+import { createAdminManualInMemorySlidingWindowRateLimiter } from '@/modules/admin/admin-manual-in-memory-sliding-window-rate-limiter'
+import { createBuyerApiKeyDisplayPrefix } from '@/modules/buyer-keys/buyer-api-key-primitives'
 
 import { loadConfig } from '@/config/env'
 import { createBuyerApiKeyRepository } from '@/modules/buyer-keys/buyer-api-key-repository'
@@ -17,7 +22,7 @@ import { createSupplierRepository } from '@/modules/suppliers/supplier-repositor
 import { resolveDefaultSupplierRoute } from '@/modules/suppliers/default-supplier-route-resolver'
 import { createSupplierStreamingService } from '@/modules/suppliers/supplier-streaming-service'
 
-type ApiFailure = Readonly<{ success: false; data: null; error: 'unauthorized' | 'invalid_request' | 'upstream_unavailable' }>
+type ApiFailure = Readonly<{ success: false; data: null; error: 'unauthorized' | 'invalid_request' | 'upstream_unavailable' | 'rate_limited' }>
 
 type BuyerAuthSuccess = Readonly<{
   ok: true
@@ -72,6 +77,27 @@ type GatewayHandlerResult = Readonly<
 type GatewayHandler = (input: GatewayHandlerInput) => Promise<GatewayHandlerResult>
 
 const BEARER_AUTH_CHALLENGE = 'Bearer realm="everyones-api"'
+const CHAT_COMPLETIONS_ROUTE_LIMIT_WINDOW_MS = 60_000
+const CHAT_COMPLETIONS_ROUTE_LIMIT_MAX_REQUESTS_PER_WINDOW = 20
+const CHAT_COMPLETIONS_ROUTE_LIMIT_STALE_KEY_TTL_MS = 5 * CHAT_COMPLETIONS_ROUTE_LIMIT_WINDOW_MS
+const CHAT_COMPLETIONS_ROUTE_LIMIT_MAX_ENTRIES = 2_000
+const CHAT_COMPLETIONS_ROUTE_UNAUTHENTICATED_KEY = 'route:unauthenticated'
+const CHAT_COMPLETIONS_ROUTE_PRESENTED_BEARER_KEY_PREFIX = 'route:presented-bearer:'
+const CHAT_COMPLETIONS_ROUTE_LIMIT_KEY_PREFIX = 'route:auth:'
+
+const chatCompletionsRouteGlobalRateLimiter = createAdminManualInMemorySlidingWindowRateLimiter({
+  windowMs: CHAT_COMPLETIONS_ROUTE_LIMIT_WINDOW_MS,
+  maxRequestsPerWindow: CHAT_COMPLETIONS_ROUTE_LIMIT_MAX_REQUESTS_PER_WINDOW,
+  staleKeyTtlMs: CHAT_COMPLETIONS_ROUTE_LIMIT_STALE_KEY_TTL_MS,
+  maxEntries: CHAT_COMPLETIONS_ROUTE_LIMIT_MAX_ENTRIES,
+})
+
+const chatCompletionsRoutePresentedBearerRateLimiter = createAdminManualInMemorySlidingWindowRateLimiter({
+  windowMs: CHAT_COMPLETIONS_ROUTE_LIMIT_WINDOW_MS,
+  maxRequestsPerWindow: CHAT_COMPLETIONS_ROUTE_LIMIT_MAX_REQUESTS_PER_WINDOW,
+  staleKeyTtlMs: CHAT_COMPLETIONS_ROUTE_LIMIT_STALE_KEY_TTL_MS,
+  maxEntries: CHAT_COMPLETIONS_ROUTE_LIMIT_MAX_ENTRIES,
+})
 
 const createFailureResponse = (status: number, error: ApiFailure['error']): NextResponse<ApiFailure> => {
   return NextResponse.json(
@@ -273,11 +299,36 @@ function assertTestEnvironment(): void {
   }
 }
 
+function createChatCompletionsRouteLimiterKeyFromPresentedKey(presentedKey: string): string {
+  const keyDigest = createHash('sha256').update(presentedKey).digest('hex')
+  return `${CHAT_COMPLETIONS_ROUTE_LIMIT_KEY_PREFIX}${keyDigest}`
+}
+
+function createChatCompletionsCoarsePresentedBearerLimiterKey(presentedKey: string): string {
+  const keyPrefix = createBuyerApiKeyDisplayPrefix(presentedKey)
+  const prefixDigest = createHash('sha256').update(keyPrefix).digest('hex')
+  return `${CHAT_COMPLETIONS_ROUTE_PRESENTED_BEARER_KEY_PREFIX}${prefixDigest}`
+}
+
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const presentedKey = parseBearerToken(request.headers.get('authorization'))
 
   if (presentedKey === null) {
+    if (!chatCompletionsRouteGlobalRateLimiter.shouldAllowByKey(CHAT_COMPLETIONS_ROUTE_UNAUTHENTICATED_KEY)) {
+      return createFailureResponse(429, 'rate_limited')
+    }
+
     return createFailureResponse(401, 'unauthorized')
+  }
+
+  const coarsePresentedBearerLimiterKey = createChatCompletionsCoarsePresentedBearerLimiterKey(presentedKey)
+  if (!chatCompletionsRoutePresentedBearerRateLimiter.shouldAllowByKey(coarsePresentedBearerLimiterKey)) {
+    return createFailureResponse(429, 'rate_limited')
+  }
+
+  const limiterKey = createChatCompletionsRouteLimiterKeyFromPresentedKey(presentedKey)
+  if (!chatCompletionsRouteGlobalRateLimiter.shouldAllowByKey(limiterKey)) {
+    return createFailureResponse(429, 'rate_limited')
   }
 
   let parsedBody: unknown
@@ -351,7 +402,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           return createFailureResponse(503, 'upstream_unavailable')
         }
 
-        const responseId = `chatcmpl_${crypto.randomUUID()}`
+        const responseId = `chatcmpl_${randomUUID()}`
         const responseCreated = Math.floor(Date.now() / 1000)
 
         if (normalizedRequest.value.stream) {
@@ -427,4 +478,10 @@ export function resetV1ChatCompletionsRouteStateForTests(): void {
   assertTestEnvironment()
   supplierRouteResolverForTests = null
   gatewayHandlerForTests = null
+}
+
+export function resetV1ChatCompletionsRouteRateLimiterForTests(): void {
+  assertTestEnvironment()
+  chatCompletionsRouteGlobalRateLimiter.reset()
+  chatCompletionsRoutePresentedBearerRateLimiter.reset()
 }
