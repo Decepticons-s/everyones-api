@@ -31,6 +31,16 @@ function createTextResponse({ status, body, headers = Object.freeze({}) }: MockF
   return new Response(body, { status, headers })
 }
 
+async function collectConnectorEvents(stream: AsyncIterable<unknown>): Promise<readonly unknown[]> {
+  const events: unknown[] = []
+
+  for await (const event of stream) {
+    events.push(event)
+  }
+
+  return Object.freeze(events)
+}
+
 function createRepository(overrides: Partial<SupplierRepository> = Object.freeze({})): SupplierRepository {
   const repository: SupplierRepository = {
     assertSupplierUserCanConnect: async () => undefined,
@@ -598,31 +608,153 @@ describe('CLIProxy sidecar connector', () => {
     expect(serialized).not.toMatch(/abc123|ref-123|sec-123|id-123|key-123|camel-123|xcamel-123|bearer2-123|session-cookie-123|bearer-123|json-123|quoted-123/)
   })
 
-  test('throws for unsupported streaming requests', async () => {
-    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: vi.fn() })
+  test('streams sidecar JSONL events into normalized connector events and calls /supplier-chat/completions/stream', async () => {
+    const fetchMock = vi.fn(async () =>
+      createTextResponse({
+        status: 200,
+        body: [
+          JSON.stringify({ type: 'first_token', occurredAt: '2026-04-25T00:02:00.000Z', upstreamRequestId: 'upstream-req-1' }),
+          JSON.stringify({ type: 'chunk', occurredAt: '2026-04-25T00:02:00.050Z', delta: 'Hello' }),
+          JSON.stringify({
+            type: 'usage_received',
+            occurredAt: '2026-04-25T00:02:00.100Z',
+            usage: { inputTokens: 12, outputTokens: 3, billableUnits: 15 },
+          }),
+          JSON.stringify({ type: 'completed', occurredAt: '2026-04-25T00:02:00.200Z' }),
+        ].join('\n'),
+        headers: { 'content-type': 'application/x-ndjson' },
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
 
-    const streamingRequest = async (): Promise<void> => {
-      for await (const event of connector.executeStreamingRequest({
+    const result = await collectConnectorEvents(
+      connector.executeStreamingRequest({
         supplierAccountId: 'supplier-account-1',
         connectorAccountRef: 'connector-account-1',
         provider: 'openai',
         model: 'gpt-5.5',
-        messages: [],
+        messages: [{ role: 'user', content: 'hello' }],
         stream: true,
-      })) {
-        void event
-      }
-    }
+      }),
+    )
 
-    await expect(streamingRequest()).rejects.toThrow('cliproxy_sidecar_operation_not_supported')
+    expect(result).toEqual([
+      { type: 'first_token', occurredAt: '2026-04-25T00:02:00.000Z', upstreamRequestId: 'upstream-req-1' },
+      { type: 'chunk', occurredAt: '2026-04-25T00:02:00.050Z', delta: 'Hello' },
+      {
+        type: 'usage_received',
+        occurredAt: '2026-04-25T00:02:00.100Z',
+        usage: { inputTokens: 12, outputTokens: 3, billableUnits: 15 },
+      },
+      { type: 'completed', occurredAt: '2026-04-25T00:02:00.200Z' },
+    ])
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:4010/supplier-chat/completions/stream',
+      expect.objectContaining({ method: 'POST', redirect: 'manual' }),
+    )
   })
 
-  test('throws unsupported streaming error without mutating caller-owned nested request payload', async () => {
-    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: vi.fn() })
+  test('yields first streaming event before the second chunk is released', async () => {
+    let releaseSecondChunk: (() => void) | undefined
+    const secondChunkGate = new Promise<void>((resolve) => {
+      releaseSecondChunk = resolve
+    })
+
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const encoder = new TextEncoder()
+        controller.enqueue(
+          encoder.encode(`${JSON.stringify({ type: 'first_token', occurredAt: '2026-04-25T00:02:00.000Z', upstreamRequestId: 'upstream-req-1' })}\n`),
+        )
+
+        await secondChunkGate
+
+        controller.enqueue(encoder.encode(`${JSON.stringify({ type: 'completed', occurredAt: '2026-04-25T00:02:00.200Z' })}\n`))
+        controller.close()
+      },
+    })
+
+    const fetchMock = vi.fn(async () =>
+      new Response(stream, {
+        status: 200,
+        headers: { 'content-type': 'application/x-ndjson' },
+      }),
+    )
+
+    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
+    const iterator = connector
+      .executeStreamingRequest({
+        supplierAccountId: 'supplier-account-1',
+        connectorAccountRef: 'connector-account-1',
+        provider: 'openai',
+        model: 'gpt-5.5',
+        messages: [{ role: 'user', content: 'hello' }],
+        stream: true,
+      })
+      [Symbol.asyncIterator]()
+
+    const firstEvent = await iterator.next()
+    expect(firstEvent.done).toBe(false)
+    expect(firstEvent.value).toEqual({ type: 'first_token', occurredAt: '2026-04-25T00:02:00.000Z', upstreamRequestId: 'upstream-req-1' })
+
+    let secondResolved = false
+    const secondEventPromise = iterator.next().then((value) => {
+      secondResolved = true
+      return value
+    })
+
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(secondResolved).toBe(false)
+
+    releaseSecondChunk?.()
+
+    await expect(secondEventPromise).resolves.toEqual({
+      done: false,
+      value: { type: 'completed', occurredAt: '2026-04-25T00:02:00.200Z' },
+    })
+    await expect(iterator.next()).resolves.toEqual({ done: true, value: undefined })
+  })
+
+  test('accepts application/ndjson content type for streaming responses', async () => {
+    const fetchMock = vi.fn(async () =>
+      createTextResponse({
+        status: 200,
+        body: JSON.stringify({ type: 'completed', occurredAt: '2026-04-25T00:02:00.200Z' }),
+        headers: { 'content-type': 'application/ndjson' },
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
+
+    const result = await collectConnectorEvents(
+      connector.executeStreamingRequest({
+        supplierAccountId: 'supplier-account-1',
+        connectorAccountRef: 'connector-account-1',
+        provider: 'openai',
+        model: 'gpt-5.5',
+        messages: [{ role: 'user', content: 'hello' }],
+        stream: true,
+      }),
+    )
+
+    expect(result).toEqual([{ type: 'completed', occurredAt: '2026-04-25T00:02:00.200Z' }])
+  })
+
+  test('sends only approved streaming request fields and does not mutate caller-owned nested request payload', async () => {
+    const fetchMock = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>(async () =>
+      createTextResponse({
+        status: 200,
+        body: JSON.stringify({ type: 'completed', occurredAt: '2026-04-25T00:02:00.200Z' }),
+        headers: { 'content-type': 'application/jsonl' },
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
+
     const nestedMessages = Object.freeze([
       Object.freeze({ role: 'system' as const, content: 'system prompt' }),
       Object.freeze({ role: 'user' as const, content: 'hello 世界' }),
     ])
+
     const request = Object.freeze({
       supplierAccountId: 'supplier-account-1',
       connectorAccountRef: 'connector-account-1',
@@ -630,16 +762,18 @@ describe('CLIProxy sidecar connector', () => {
       model: 'gpt-5.5',
       messages: nestedMessages,
       stream: true as const,
+      accessToken: 'should-not-send',
+      safeMessage: 'should-not-send',
     })
 
-    const streamingRequest = async (): Promise<void> => {
-      for await (const event of connector.executeStreamingRequest(request)) {
-        void event
-      }
-    }
+    await collectConnectorEvents(connector.executeStreamingRequest(request))
 
-    await expect(streamingRequest()).rejects.toThrow('cliproxy_sidecar_operation_not_supported')
-    expect(request).toEqual({
+    const call = fetchMock.mock.calls.at(0)
+    expect(call).toBeDefined()
+    const init = call?.[1]
+    const sentBody = JSON.parse(String(init?.body)) as Record<string, unknown>
+
+    expect(sentBody).toEqual({
       supplierAccountId: 'supplier-account-1',
       connectorAccountRef: 'connector-account-1',
       provider: 'openai',
@@ -650,10 +784,115 @@ describe('CLIProxy sidecar connector', () => {
       ],
       stream: true,
     })
+    expect(sentBody).not.toHaveProperty('accessToken')
+    expect(sentBody).not.toHaveProperty('safeMessage')
+
+    expect(request).toEqual({
+      supplierAccountId: 'supplier-account-1',
+      connectorAccountRef: 'connector-account-1',
+      provider: 'openai',
+      model: 'gpt-5.5',
+      messages: [
+        { role: 'system', content: 'system prompt' },
+        { role: 'user', content: 'hello 世界' },
+      ],
+      stream: true,
+      accessToken: 'should-not-send',
+      safeMessage: 'should-not-send',
+    })
     expect(request.messages).toEqual([
       { role: 'system', content: 'system prompt' },
       { role: 'user', content: 'hello 世界' },
     ])
+  })
+
+  test('sends configured bearer token header for streaming', async () => {
+    const fetchMock = vi.fn(async () =>
+      createTextResponse({
+        status: 200,
+        body: JSON.stringify({ type: 'completed', occurredAt: '2026-04-25T00:02:00.200Z' }),
+        headers: { 'content-type': 'application/x-ndjson; charset=utf-8' },
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({ ...sidecarConfig, bearerToken: 'synthetic-sidecar-token-stream' }),
+      fetch: fetchMock,
+    })
+
+    await collectConnectorEvents(
+      connector.executeStreamingRequest({
+        supplierAccountId: 'supplier-account-1',
+        connectorAccountRef: 'connector-account-1',
+        provider: 'openai',
+        model: 'gpt-5.5',
+        messages: [],
+        stream: true,
+      }),
+    )
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          authorization: 'Bearer synthetic-sidecar-token-stream',
+        }),
+      }),
+    )
+  })
+
+  test.each([
+    ['non-2xx', async () => createTextResponse({ status: 500, body: 'token=raw-secret', headers: { 'content-type': 'application/x-ndjson' } })],
+    [
+      'malformed event schema',
+      async () =>
+        createTextResponse({
+          status: 200,
+          body: JSON.stringify({ type: 'usage_received', occurredAt: '2026-04-25T00:02:00.100Z', usage: { inputTokens: 'x' } }),
+          headers: { 'content-type': 'application/jsonl' },
+        }),
+    ],
+    [
+      'chunk delta with unicode control/format characters',
+      async () =>
+        createTextResponse({
+          status: 200,
+          body: JSON.stringify({ type: 'chunk', occurredAt: '2026-04-25T00:02:00.050Z', delta: 'Hello‮raw-secret' }),
+          headers: { 'content-type': 'application/x-ndjson' },
+        }),
+    ],
+  ])('fails closed with cliproxy_sidecar_streaming_failed for %s without leaking raw payload', async (_name, responseFactory) => {
+    const fetchMock = vi.fn(responseFactory)
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({ ...sidecarConfig, bearerToken: 'sidecar-secret-token' }),
+      fetch: fetchMock,
+    })
+
+    const capturedError = await collectConnectorEvents(
+      connector.executeStreamingRequest({
+        supplierAccountId: 'supplier-account-1',
+        connectorAccountRef: 'connector-account-1',
+        provider: 'openai',
+        model: 'gpt-5.5',
+        messages: [{ role: 'user', content: 'hello' }],
+        stream: true,
+      }),
+    )
+      .then(() => null)
+      .catch((error: unknown) => error)
+
+    expect(capturedError).toBeInstanceOf(Error)
+    const thrownError = capturedError as Error
+    expect(thrownError.message).toBe('cliproxy_sidecar_streaming_failed')
+
+    const serializedError = JSON.stringify({
+      name: thrownError.name,
+      message: thrownError.message,
+      stack: thrownError.stack,
+      cause: 'cause' in thrownError ? (thrownError as Error & { cause?: unknown }).cause : undefined,
+      ...Object.fromEntries(Object.entries(thrownError as Error & Record<string, unknown>)),
+    })
+
+    expect(serializedError).not.toMatch(/raw-secret|sidecar-secret-token|supplier-account-1|connector-account-1|usage_received/)
   })
 
   test('starts a sidecar connection and normalizes the result shape', async () => {

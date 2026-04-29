@@ -6921,8 +6921,38 @@ Review/debug 结论：
 - 初轮 security review 另有 base URL userinfo hardening LOW；已在 loopback preflight 中拒绝 username/password。
 - Final code review、security review、TypeScript review 均通过，无 CRITICAL/HIGH/MEDIUM；仅测试名与实际断言不一致的 LOW 已在提交前修正。
 
+### 214. CLIProxy sidecar streaming adapter mocked-sidecar acceptance
+
+本轮 scope：
+
+- 文件：`src/modules/connector/cliproxy-sidecar-connector.ts`、`tests/unit/cliproxy-sidecar-connector.test.ts`
+- 目标：推进 PRP Phase 2 Task 7 的最小可测试验收：在不改 buyer route、不改 DB、不改 package script、不提交真实凭据的前提下，让 CLIProxy sidecar connector 具备 mocked-sidecar streaming adapter 能力。
+
+完成回报：
+
+- `executeStreamingRequest` 不再返回 unsupported；现在通过 `POST /supplier-chat/completions/stream` 调用 sidecar，并只发送 approved fields：`supplierAccountId`、`connectorAccountRef`、`provider`、`model`、拷贝后的 `messages`、`stream: true`。
+- Streaming response 采用 JSONL/NDJSON contract，接受 `application/x-ndjson`、`application/jsonl`、`application/ndjson` 及参数；content type 在 body read 前校验，redirect 继续 `manual`，timeout 继续走 `AbortController`。
+- Adapter 现在增量读取 `ReadableStream`，按完整行解析并立即 yield normalized `ConnectorStreamEvent`，保留 total body bound，并新增 per-line bound，避免首 token 被全量 buffering 阻塞。
+- Sidecar event schema 使用严格 zod discriminated union；`first_token`、`chunk`、`usage_received`、`completed`、`upstream_failed` 均显式 normalize/freeze，`usage` 深冻结。
+- Streaming failure path 统一 fail closed 为 `cliproxy_sidecar_streaming_failed`，不透出 raw sidecar payload、bearer token、supplier account id 或 connector account ref；`chunk.delta` 也拒绝控制/格式字符。
+
+验证：
+
+- Targeted tests：`npm test -- tests/unit/cliproxy-sidecar-connector.test.ts` 通过，1 file / 163 tests。
+- `npm test` 通过，67 files / 907 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 初轮 code review 发现 content type 兼容性 HIGH：只接受 `application/x-ndjson` 与 `application/jsonl` 会拒绝常见 `application/ndjson`；已补兼容并新增测试。
+- 初轮 code/TypeScript review 发现 streaming adapter 实际全量 buffering 后再 yield 的 HIGH；已改为 async generator 增量解析，并新增测试证明 first event 在第二 chunk 释放前可 resolve。
+- 初轮 security review 发现 `chunk.delta` 未应用控制/格式字符 hardening 的 MEDIUM；已补 schema refine 与 fail-closed 测试。
+- 初轮 TypeScript review 发现 non-usage 分支用 broad `as ConnectorStreamEvent` 的 MEDIUM；已改为每个 union 分支显式 normalize。
+- Final code review、security review、TypeScript review 均通过，无 CRITICAL/HIGH/MEDIUM；security 仅保留非 streaming JSON path content-type fail-late 的 LOW 后续硬化建议。
+
 ## 当前下一步
 
-用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection` 与 auth-ready `completeConnection` 本地 smoke 入口。下一步可按最短路径补不改 `package.json` 的手工 MVP smoke runbook/checklist，或推进真实 sidecar account/credentials 的 fixture/runbook 验收闭环。
+用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 本地 smoke 入口，并具备 mocked-sidecar streaming adapter。下一步可按最短路径推进真实 sidecar streaming through adapter 的 gated smoke/fixture 验收，或将 sidecar connector selection 接入受控内部 path。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。

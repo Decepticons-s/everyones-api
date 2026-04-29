@@ -81,10 +81,12 @@ const completeBusinessFailureSchema = z.strictObject({
 })
 
 const maxResponseBodyBytes = 64 * 1024
+const maxStreamingLineBytes = 64 * 1024
 const maxPlatformTimeoutMs = 2_147_483_647
 const startPath = '/supplier-connections/start'
 const completePath = '/supplier-connections/complete'
 const refreshHealthPath = '/supplier-accounts/refresh-health'
+const streamingPath = '/supplier-chat/completions/stream'
 
 const refreshHealthResponseSchema = z.strictObject({
   status: z.literal('checked'),
@@ -110,6 +112,42 @@ const refreshHealthResponseSchema = z.strictObject({
     .optional(),
 })
 
+const connectorUsageSchema = z.strictObject({
+  inputTokens: z.number().int().min(0),
+  outputTokens: z.number().int().min(0),
+  billableUnits: z.number().int().min(0),
+})
+
+const streamEventSchema = z.discriminatedUnion('type', [
+  z.strictObject({
+    type: z.literal('first_token'),
+    occurredAt: z.string().datetime({ offset: true }),
+    upstreamRequestId: z.string().min(1).max(connectorRefMaxLength).refine((value) => !disallowedSidecarResponseTextCharsRegex.test(value)),
+  }),
+  z.strictObject({
+    type: z.literal('chunk'),
+    occurredAt: z.string().datetime({ offset: true }),
+    delta: z.string().max(64 * 1024).refine((value) => !disallowedSidecarResponseTextCharsRegex.test(value)),
+  }),
+  z.strictObject({
+    type: z.literal('usage_received'),
+    occurredAt: z.string().datetime({ offset: true }),
+    usage: connectorUsageSchema,
+  }),
+  z.strictObject({
+    type: z.literal('completed'),
+    occurredAt: z.string().datetime({ offset: true }),
+  }),
+  z.strictObject({
+    type: z.literal('upstream_failed'),
+    occurredAt: z.string().datetime({ offset: true }),
+    retryable: z.boolean(),
+    afterFirstToken: z.boolean(),
+    failureCode: z.string().min(1).max(connectorRefMaxLength).refine((value) => !disallowedSidecarResponseTextCharsRegex.test(value)),
+    safeMessage: z.string().min(1).max(1024).refine((value) => !disallowedSidecarResponseTextCharsRegex.test(value)),
+  }),
+])
+
 export function createCLIProxySidecarConnector(dependencies: CLIProxySidecarConnectorDependencies): SupplierConnector {
   const fetchImplementation = dependencies.fetch ?? fetch
   const config = normalizeConfig(dependencies.config)
@@ -119,8 +157,9 @@ export function createCLIProxySidecarConnector(dependencies: CLIProxySidecarConn
     completeConnection: async (request): Promise<CompleteConnectionResult> => completeConnection(fetchImplementation, config, request),
     refreshHealth: async (request): Promise<RefreshHealthResult> => refreshHealth(fetchImplementation, config, request),
     executeStreamingRequest: async function* (request: ExecuteStreamingRequest): AsyncIterable<ConnectorStreamEvent> {
-      void request
-      throw new Error('cliproxy_sidecar_operation_not_supported')
+      for await (const event of executeStreamingRequest(fetchImplementation, config, request)) {
+        yield event
+      }
     },
   })
 }
@@ -240,6 +279,87 @@ async function refreshHealth(
   }
 }
 
+async function* executeStreamingRequest(
+  fetchImplementation: typeof fetch,
+  config: CLIProxySidecarConfig,
+  request: ExecuteStreamingRequest,
+): AsyncIterable<ConnectorStreamEvent> {
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), config.timeoutMs)
+
+  try {
+    const response = await fetchImplementation(new URL(streamingPath, config.baseUrl).toString(), {
+      method: 'POST',
+      headers: createHeaders(config),
+      body: JSON.stringify({
+        supplierAccountId: request.supplierAccountId,
+        connectorAccountRef: request.connectorAccountRef,
+        provider: request.provider,
+        model: request.model,
+        messages: request.messages.map((message) => Object.freeze({ role: message.role, content: message.content })),
+        stream: true,
+      }),
+      redirect: 'manual',
+      signal: controller.signal,
+    })
+
+    if (response.status < 200 || response.status >= 300) {
+      throw new Error('cliproxy_sidecar_streaming_failed')
+    }
+
+    assertJsonLinesContentType(response)
+
+    const reader = response.body?.getReader()
+    if (!reader) {
+      return
+    }
+
+    const decoder = new TextDecoder()
+    let totalBytes = 0
+    let buffered = ''
+
+    while (true) {
+      const { done, value } = await reader.read()
+
+      if (done) {
+        const trailingLine = buffered.trim()
+        if (trailingLine.length > 0) {
+          assertStreamingLineByteLength(trailingLine)
+          const parsedEvent = streamEventSchema.parse(JSON.parse(trailingLine))
+          yield normalizeStreamEvent(parsedEvent)
+        }
+        return
+      }
+
+      totalBytes += value.byteLength
+      if (totalBytes > maxResponseBodyBytes) {
+        await reader.cancel()
+        throw new Error('cliproxy_sidecar_response_too_large')
+      }
+
+      buffered += decoder.decode(value, { stream: true })
+
+      const lines = buffered.split(/\r?\n/u)
+      buffered = lines.pop() ?? ''
+
+      for (const line of lines) {
+        const trimmedLine = line.trim()
+        if (trimmedLine.length === 0) {
+          continue
+        }
+
+        assertStreamingLineByteLength(trimmedLine)
+        const parsedEvent = streamEventSchema.parse(JSON.parse(trimmedLine))
+        yield normalizeStreamEvent(parsedEvent)
+      }
+    }
+  } catch {
+    throw new Error('cliproxy_sidecar_streaming_failed')
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
 async function parseCompletedConnectionResponse(
   response: Response,
   provider: CompleteConnectionRequest['provider'],
@@ -295,6 +415,15 @@ function assertJsonContentType(response: Response): void {
   }
 }
 
+function assertJsonLinesContentType(response: Response): void {
+  const contentType = response.headers.get('content-type')?.trim().toLowerCase() ?? ''
+  const isValidJsonLinesContentType = /^application\/(?:x-ndjson|jsonl|ndjson)(?:\s*;.*)?$/.test(contentType)
+
+  if (!isValidJsonLinesContentType) {
+    throw new Error('cliproxy_sidecar_response_invalid_content_type')
+  }
+}
+
 async function readBoundedResponseBody(response: Response): Promise<string> {
   const reader = response.body?.getReader()
 
@@ -323,6 +452,52 @@ async function readBoundedResponseBody(response: Response): Promise<string> {
   }
 }
 
+function normalizeStreamEvent(parsedEvent: z.infer<typeof streamEventSchema>): ConnectorStreamEvent {
+  if (parsedEvent.type === 'first_token') {
+    return Object.freeze({
+      type: 'first_token' as const,
+      occurredAt: parsedEvent.occurredAt,
+      upstreamRequestId: parsedEvent.upstreamRequestId,
+    })
+  }
+
+  if (parsedEvent.type === 'chunk') {
+    return Object.freeze({
+      type: 'chunk' as const,
+      occurredAt: parsedEvent.occurredAt,
+      delta: parsedEvent.delta,
+    })
+  }
+
+  if (parsedEvent.type === 'usage_received') {
+    return Object.freeze({
+      type: 'usage_received' as const,
+      occurredAt: parsedEvent.occurredAt,
+      usage: Object.freeze({
+        inputTokens: parsedEvent.usage.inputTokens,
+        outputTokens: parsedEvent.usage.outputTokens,
+        billableUnits: parsedEvent.usage.billableUnits,
+      }),
+    })
+  }
+
+  if (parsedEvent.type === 'completed') {
+    return Object.freeze({
+      type: 'completed' as const,
+      occurredAt: parsedEvent.occurredAt,
+    })
+  }
+
+  return Object.freeze({
+    type: 'upstream_failed' as const,
+    occurredAt: parsedEvent.occurredAt,
+    retryable: parsedEvent.retryable,
+    afterFirstToken: parsedEvent.afterFirstToken,
+    failureCode: parsedEvent.failureCode,
+    safeMessage: parsedEvent.safeMessage,
+  })
+}
+
 function concatChunks(chunks: readonly Uint8Array[], byteLength: number): Uint8Array {
   const body = new Uint8Array(byteLength)
   let offset = 0
@@ -333,6 +508,14 @@ function concatChunks(chunks: readonly Uint8Array[], byteLength: number): Uint8A
   }
 
   return body
+}
+
+function assertStreamingLineByteLength(line: string): void {
+  const byteLength = new TextEncoder().encode(line).byteLength
+
+  if (byteLength > maxStreamingLineBytes) {
+    throw new Error('cliproxy_sidecar_response_line_too_large')
+  }
 }
 
 function assertAllowedAuthorizationUrl(authorizationUrl: string, allowlist: readonly AuthorizationUrlAllowlistEntry[]): void {
