@@ -26,6 +26,7 @@
 
 ## 最近完成切片
 
+- Public gateway streaming supplier route resolver failure real smoke — opt-in real smoke 覆盖 authenticated valid-bearer chat `stream: true` 请求在 supplier route resolver seam 抛错时 JSON/non-SSE 503 fail-closed，断言 resolver invocation、downstream gateway handler 未进入、strict `upstream_unavailable` envelope 且无 secret/sentinel leakage。
 - Public gateway models auth probe log leak guard — route-level `/api/v1/models` auth probe exception test 断言 sanitized warning log/stderr 不泄露 raw thrown secret、presented token 或完整 Authorization header，并用 `try/finally` 保证 stderr spy cleanup。
 - Public gateway supplier route resolver failure real smoke — opt-in real smoke 覆盖 authenticated valid-bearer chat non-stream 请求在 supplier route resolver seam 抛错时 503 fail-closed，断言 resolver invocation、JSON/non-SSE strict `upstream_unavailable` envelope 且无 secret/sentinel leakage。
 - Public gateway handler/observer failure naming and fail-closed smoke — opt-in real smoke 新增 models authenticated success observer failure 503 fail-closed 覆盖，并将 chat non-stream/streaming test-seam failure 从 misleading `sidecar unavailable` 语义改名为 gateway handler failure，补充 invocation assertion 与 secret leak guards。
@@ -97,7 +98,7 @@
 
 ## Loop handoff
 
-当前真实最新完成 slice：Public gateway models auth probe log leak guard。上一业务 slice：Public gateway supplier route resolver failure real smoke。
+当前真实最新完成 slice：Public gateway streaming supplier route resolver failure real smoke。上一业务 slice：Public gateway models auth probe log leak guard。
 
 下一步建议：继续收敛剩余 MVP E2E 验收缝隙，或补其他 auth/parser/rate-limit 一致性 hardening；避免 UI/docs 暴露真实秘密。
 
