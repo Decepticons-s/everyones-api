@@ -1,6 +1,11 @@
 import { NextRequest } from 'next/server'
 import type { DatabaseClient } from '@/modules/database/postgres'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
+import {
+  ACCEPTED_BEARER_AUTHORIZATION_HEADERS,
+  REJECTED_BEARER_AUTHORIZATION_HEADERS,
+  materializeBearerAuthorizationHeader,
+} from './fixtures/auth-header-bearer-corpus'
 
 const mocks = vi.hoisted(() => {
   const poolEnd = vi.fn(async () => undefined)
@@ -176,113 +181,104 @@ describe('api v1 models route', () => {
     expect(mocks.createDatabasePool).not.toHaveBeenCalled()
   })
 
-  test('accepts bearer auth scheme with multiple spaces before token', async () => {
+  test('applies Authorization Bearer parser parity corpus for accepted and rejected headers', async () => {
     const observer = vi.fn(async () => undefined)
     setApiV1ModelsSuccessObserverForTests(observer)
 
-    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
-      Object.freeze({
-        authenticate: vi.fn(async ({ model }: { model: string }) => {
-          if (model === 'gpt-5.4') {
-            return Object.freeze({
-              ok: true,
-              model: 'gpt-5.4',
-              buyerApiKeyId: 'buyer-key-id',
-              buyerUserId: 'buyer-user-id',
-            })
-          }
+    const authenticate = vi.fn(async ({ presentedKey, model }: { presentedKey: string; model: string }) => {
+      if (presentedKey !== 'eak_valid_one_model' || model !== 'gpt-5.4') {
+        return Object.freeze({ ok: false, errorCode: 'gateway_buyer_key_auth_rejected' })
+      }
 
-          return Object.freeze({ ok: false, errorCode: 'gateway_buyer_key_auth_rejected' })
-        }),
-      }),
-    )
-
-    const request = new NextRequest('http://localhost/api/v1/models', {
-      method: 'GET',
-      headers: { authorization: 'Bearer   eak_valid_multi_space' },
+      return Object.freeze({
+        ok: true,
+        model: 'gpt-5.4',
+        buyerApiKeyId: 'buyer-key-id',
+        buyerUserId: 'buyer-user-id',
+      })
     })
 
-    const response = await GET(request)
-    const body = await response.json()
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(Object.freeze({ authenticate }))
 
-    expect(response.status).toBe(200)
-    expect(body).toEqual({
-      object: 'list',
-      data: [{ id: 'gpt-5.4', object: 'model', created: 0, owned_by: 'everyones-api' }],
-    })
-    expect(observer).toHaveBeenCalledTimes(1)
-    expect(observer).toHaveBeenCalledWith(['gpt-5.4'])
-    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
-  })
-
-  test('rejects malformed authorization whitespace/token variants and does not allocate DB or invoke success observer', async () => {
-    let observerCallCount = 0
-    setApiV1ModelsSuccessObserverForTests(async () => {
-      observerCallCount += 1
-    })
-
-    const malformedAuthorizationValues = Object.freeze([
-      'Bearer',
-      'Bearer\teak_valid',
-      'Bearer eak_valid another',
-      'Basic eak_valid',
-    ])
-
-    for (const authorization of malformedAuthorizationValues) {
+    for (const acceptedAuthorizationHeader of ACCEPTED_BEARER_AUTHORIZATION_HEADERS) {
       const request = new NextRequest('http://localhost/api/v1/models', {
         method: 'GET',
-        headers: { authorization },
+        headers: {
+          authorization: materializeBearerAuthorizationHeader(acceptedAuthorizationHeader, 'eak_valid_one_model'),
+        },
       })
 
       const response = await GET(request)
       const body = await response.json()
 
-      expect(response.status).toBe(401)
-      expect(response.headers.get('www-authenticate')).toBe('Bearer realm="everyones-api"')
-      expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
+      expect(response.status).toBe(200)
+      expect(body).toEqual({
+        object: 'list',
+        data: [{ id: 'gpt-5.4', object: 'model', created: 0, owned_by: 'everyones-api' }],
+      })
     }
 
-    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
-    expect(observerCallCount).toBe(0)
-  })
+    expect(observer).toHaveBeenCalledTimes(ACCEPTED_BEARER_AUTHORIZATION_HEADERS.length)
+    for (const observerCall of observer.mock.calls) {
+      expect(observerCall).toEqual([['gpt-5.4']])
+    }
+    const expectedAuthCall = Object.freeze({
+      presentedKey: 'eak_valid_one_model',
+      model: 'gpt-5.4',
+    })
+    const matchingModelAuthCalls = authenticate.mock.calls.filter(([authInput]) => authInput?.model === 'gpt-5.4')
 
-  test('accepts lowercase bearer auth scheme with valid key and invokes success observer once', async () => {
-    const observer = vi.fn(async () => undefined)
-    setApiV1ModelsSuccessObserverForTests(observer)
+    expect(matchingModelAuthCalls).toHaveLength(ACCEPTED_BEARER_AUTHORIZATION_HEADERS.length)
+    for (const authenticateCall of matchingModelAuthCalls) {
+      expect(authenticateCall).toEqual([expectedAuthCall])
+    }
+    expect(mocks.poolEnd).toHaveBeenCalledTimes(ACCEPTED_BEARER_AUTHORIZATION_HEADERS.length)
 
-    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
-      Object.freeze({
-        authenticate: vi.fn(async ({ model }: { model: string }) => {
-          if (model === 'gpt-5.4') {
-            return Object.freeze({
-              ok: true,
-              model: 'gpt-5.4',
-              buyerApiKeyId: 'buyer-key-id',
-              buyerUserId: 'buyer-user-id',
-            })
-          }
+    const rejectedObserver = vi.fn(async () => undefined)
+    setApiV1ModelsSuccessObserverForTests(rejectedObserver)
 
-          return Object.freeze({ ok: false, errorCode: 'gateway_buyer_key_auth_rejected' })
-        }),
-      }),
+    const rejectedStatuses = await REJECTED_BEARER_AUTHORIZATION_HEADERS.reduce(
+      async (statusesPromise, { authorizationHeader }) => {
+        const statuses = await statusesPromise
+        const request = new NextRequest('http://localhost/api/v1/models', {
+          method: 'GET',
+          headers: { authorization: authorizationHeader },
+        })
+
+        const response = await GET(request)
+        const body = await response.json()
+
+        return Object.freeze([
+          ...statuses,
+          Object.freeze({
+            authorization: authorizationHeader,
+            status: response.status,
+            body,
+            challenge: response.headers.get('www-authenticate'),
+          }),
+        ])
+      },
+      Promise.resolve(Object.freeze([] as ReadonlyArray<{
+        authorization: string
+        status: number
+        body: unknown
+        challenge: string | null
+      }>)),
     )
 
-    const request = new NextRequest('http://localhost/api/v1/models', {
-      method: 'GET',
-      headers: { authorization: 'bearer eak_valid_one_model' },
-    })
+    expect(rejectedStatuses).toEqual(
+      REJECTED_BEARER_AUTHORIZATION_HEADERS.map(({ authorizationHeader }) =>
+        Object.freeze({
+          authorization: authorizationHeader,
+          status: 401,
+          body: Object.freeze({ success: false, data: null, error: 'unauthorized' }),
+          challenge: 'Bearer realm="everyones-api"',
+        }),
+      ),
+    )
 
-    const response = await GET(request)
-    const body = await response.json()
-
-    expect(response.status).toBe(200)
-    expect(body).toEqual({
-      object: 'list',
-      data: [{ id: 'gpt-5.4', object: 'model', created: 0, owned_by: 'everyones-api' }],
-    })
-    expect(observer).toHaveBeenCalledTimes(1)
-    expect(observer).toHaveBeenCalledWith(['gpt-5.4'])
-    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+    expect(mocks.createDatabasePool).toHaveBeenCalledTimes(ACCEPTED_BEARER_AUTHORIZATION_HEADERS.length)
+    expect(rejectedObserver).not.toHaveBeenCalled()
   })
 
   test('returns 401 on auth rejection, does not invoke success observer, and closes pool', async () => {

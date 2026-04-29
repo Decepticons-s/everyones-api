@@ -9,6 +9,11 @@ import type {
 } from '@/modules/connector/supplier-connector'
 import type { OpenAiChatCompletionChunk } from '@/modules/gateway/gateway-openai-chat-completion-formatter'
 import type { SupplierRepository } from '@/modules/suppliers/supplier-repository'
+import {
+  ACCEPTED_BEARER_AUTHORIZATION_HEADERS,
+  REJECTED_BEARER_AUTHORIZATION_HEADERS,
+  materializeBearerAuthorizationHeader,
+} from './fixtures/auth-header-bearer-corpus'
 
 const mocks = vi.hoisted(() => {
   const poolEnd = vi.fn(async () => undefined)
@@ -538,15 +543,21 @@ describe('api v1 chat completions route', () => {
     expect(mocks.createDatabasePool).not.toHaveBeenCalled()
   })
 
-  test('accepts bearer scheme with multiple spaces before token and authenticates with parsed token/model', async () => {
-    const authenticate = vi.fn(async ({ model }: { presentedKey: string; model: string }) =>
-      Object.freeze({
+  test('applies Authorization Bearer parser parity corpus for accepted and rejected headers', async () => {
+    const acceptedToken = 'eak_valid_parity'
+
+    const authenticate = vi.fn(async ({ presentedKey, model }: { presentedKey: string; model: string }) => {
+      if (presentedKey !== acceptedToken || model !== 'gpt-4.1') {
+        return Object.freeze({ ok: false, errorCode: 'gateway_buyer_key_auth_rejected' })
+      }
+
+      return Object.freeze({
         ok: true,
         model,
         buyerApiKeyId: 'buyer-key-id',
         buyerUserId: 'buyer-user-id',
-      }),
-    )
+      })
+    })
 
     mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(Object.freeze({ authenticate }))
 
@@ -557,7 +568,7 @@ describe('api v1 chat completions route', () => {
       }),
     )
 
-    setV1ChatCompletionsGatewayHandlerForTests(async () =>
+    const downstreamHandler = vi.fn<InjectedGatewayHandler>(async () =>
       Object.freeze({
         success: true,
         data: Object.freeze({
@@ -565,43 +576,13 @@ describe('api v1 chat completions route', () => {
         }),
       }),
     )
+    setV1ChatCompletionsGatewayHandlerForTests(downstreamHandler)
 
-    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        authorization: 'Bearer   eak_valid_multi_space',
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
-    })
-
-    const response = await POST(request)
-    const body = await response.json()
-
-    expect(response.status).toBe(200)
-    expect(response.headers.get('www-authenticate')).toBeNull()
-    expect(body.object).toBe('chat.completion')
-    expect(authenticate).toHaveBeenCalledTimes(1)
-    expect(authenticate).toHaveBeenCalledWith({
-      presentedKey: 'eak_valid_multi_space',
-      model: 'gpt-4.1',
-    })
-    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
-  })
-
-  test('rejects malformed authorization whitespace/token variants and does not allocate DB', async () => {
-    const malformedAuthorizationValues = Object.freeze([
-      'Bearer',
-      'Bearer\teak_valid',
-      'Bearer eak_valid another',
-      'Basic eak_valid',
-    ])
-
-    for (const authorization of malformedAuthorizationValues) {
+    for (const acceptedAuthorizationHeader of ACCEPTED_BEARER_AUTHORIZATION_HEADERS) {
       const request = new NextRequest('http://localhost/api/v1/chat/completions', {
         method: 'POST',
         headers: {
-          authorization,
+          authorization: materializeBearerAuthorizationHeader(acceptedAuthorizationHeader, acceptedToken),
           'content-type': 'application/json',
         },
         body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
@@ -610,63 +591,67 @@ describe('api v1 chat completions route', () => {
       const response = await POST(request)
       const body = await response.json()
 
-      expect(response.status).toBe(401)
-      expect(response.headers.get('www-authenticate')).toBe('Bearer realm="everyones-api"')
-      expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
+      expect(response.status).toBe(200)
+      expect(response.headers.get('www-authenticate')).toBeNull()
+      expect(body.object).toBe('chat.completion')
     }
 
-    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
-  })
+    expect(downstreamHandler).toHaveBeenCalledTimes(ACCEPTED_BEARER_AUTHORIZATION_HEADERS.length)
+    expect(authenticate).toHaveBeenCalledTimes(ACCEPTED_BEARER_AUTHORIZATION_HEADERS.length)
+    for (const authenticateCall of authenticate.mock.calls) {
+      expect(authenticateCall).toEqual([{ presentedKey: acceptedToken, model: 'gpt-4.1' }])
+    }
+    expect(mocks.poolEnd).toHaveBeenCalledTimes(ACCEPTED_BEARER_AUTHORIZATION_HEADERS.length)
 
-  test('accepts lowercase bearer scheme and authenticates with parsed token/model', async () => {
-    const authenticate = vi.fn(async ({ model }: { presentedKey: string; model: string }) =>
-      Object.freeze({
-        ok: true,
-        model,
-        buyerApiKeyId: 'buyer-key-id',
-        buyerUserId: 'buyer-user-id',
-      }),
-    )
+    const baselinePoolCallCount = mocks.createDatabasePool.mock.calls.length
+    const baselineDownstreamHandlerCallCount = downstreamHandler.mock.calls.length
 
-    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(Object.freeze({ authenticate }))
+    const rejectedStatuses = await REJECTED_BEARER_AUTHORIZATION_HEADERS.reduce(
+      async (statusesPromise, { authorizationHeader }) => {
+        const statuses = await statusesPromise
+        const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            authorization: authorizationHeader,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
+        })
 
-    setV1ChatCompletionsSupplierRouteResolverForTests(async () =>
-      Object.freeze({
-        supplierUserId: 'supplier-user-id',
-        supplierAccountId: 'supplier-account-id',
-      }),
-    )
+        const response = await POST(request)
+        const body = await response.json()
 
-    setV1ChatCompletionsGatewayHandlerForTests(async () =>
-      Object.freeze({
-        success: true,
-        data: Object.freeze({
-          frames: Object.freeze([Object.freeze({ type: 'done' })]),
-        }),
-      }),
-    )
-
-    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        authorization: 'bearer eak_valid_lowercase',
-        'content-type': 'application/json',
+        return Object.freeze([
+          ...statuses,
+          Object.freeze({
+            authorization: authorizationHeader,
+            status: response.status,
+            body,
+            challenge: response.headers.get('www-authenticate'),
+          }),
+        ])
       },
-      body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
-    })
+      Promise.resolve(Object.freeze([] as ReadonlyArray<{
+        authorization: string
+        status: number
+        body: unknown
+        challenge: string | null
+      }>)),
+    )
 
-    const response = await POST(request)
-    const body = await response.json()
+    expect(rejectedStatuses).toEqual(
+      REJECTED_BEARER_AUTHORIZATION_HEADERS.map(({ authorizationHeader }) =>
+        Object.freeze({
+          authorization: authorizationHeader,
+          status: 401,
+          body: Object.freeze({ success: false, data: null, error: 'unauthorized' }),
+          challenge: 'Bearer realm="everyones-api"',
+        }),
+      ),
+    )
 
-    expect(response.status).toBe(200)
-    expect(response.headers.get('www-authenticate')).toBeNull()
-    expect(body.object).toBe('chat.completion')
-    expect(authenticate).toHaveBeenCalledTimes(1)
-    expect(authenticate).toHaveBeenCalledWith({
-      presentedKey: 'eak_valid_lowercase',
-      model: 'gpt-4.1',
-    })
-    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+    expect(mocks.createDatabasePool.mock.calls.length).toBe(baselinePoolCallCount)
+    expect(downstreamHandler.mock.calls.length).toBe(baselineDownstreamHandlerCallCount)
   })
 
   test('returns 400 for invalid JSON and does not allocate DB', async () => {

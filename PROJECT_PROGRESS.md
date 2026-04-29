@@ -26,6 +26,7 @@
 
 ## 最近完成切片
 
+- Public gateway auth parser parity corpus — models/chat route-level shared Bearer parser corpus 覆盖 accepted scheme/case/multi-space 与 malformed rejection，并断言 parsed token 传入 auth layer、失败不进入 DB/downstream。
 - Public gateway streaming multi-space bearer real smoke — opt-in 真实 sidecar public gateway chat streaming 使用 `Bearer   <buyerApiKey>` 通过 bootstrap-to-SSE 路径，保持 OpenAI-compatible SSE/[DONE] 且无 secret leakage。
 - Public gateway multi-space bearer real smoke — opt-in 真实 sidecar public gateway models/chat non-stream 使用 `Bearer   <buyerApiKey>` 通过 bootstrap-to-success 路径，保持 OpenAI-compatible 200 且无 secret leakage。
 - Public gateway bearer whitespace parser hardening — models/chat Bearer parser 接受 scheme 后多个 ASCII spaces，malformed auth 仍 fail closed 且不进入 DB/downstream；chat coarse pre-auth limiter 改为完整 token SHA-256 4-hex bucket，避免 display-prefix targeted throttling。
@@ -69,7 +70,7 @@
 - Mocked-sidecar streaming adapter 已接入。
 - v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，并已具备 prefix-keyed coarse/pre-keyed route limiter，可在 rate-limited request 前 fail closed。
 - models route 已具备 test-only authenticated success observer seam，可验证 auth/rate-limit failure 不进入 models success path。
-- Public gateway models/chat 401 auth failures 已具备 `WWW-Authenticate: Bearer realm="everyones-api"` challenge header contract，非 401 不带该 header；chat/models Bearer auth scheme parsing 已统一为 case-insensitive，且接受 scheme 后多个 ASCII spaces、拒绝 malformed whitespace/token variants。
+- Public gateway models/chat 401 auth failures 已具备 `WWW-Authenticate: Bearer realm="everyones-api"` challenge header contract，非 401 不带该 header；chat/models Bearer auth scheme parsing 已统一为 case-insensitive，且接受 scheme 后多个 ASCII spaces、拒绝 malformed whitespace/token variants；route-level 共享 parser parity corpus 已断言 accepted headers 的 parsed token 精确传入 auth layer，rejected corpus strict 401 且不进入 DB/downstream。
 - Deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract。
 - Production missing-sidecar mock fallback 已 fail closed。
 - Production sidecar bearer token guard 已 fail closed。
@@ -88,7 +89,7 @@
 
 ## Loop handoff
 
-当前真实最新完成 slice：Public gateway streaming multi-space bearer real smoke。上一业务 slice：Public gateway multi-space bearer real smoke。
+当前真实最新完成 slice：Public gateway auth parser parity corpus。上一业务 slice：Public gateway streaming multi-space bearer real smoke。
 
 下一步建议：继续收敛剩余 MVP E2E 验收缝隙，或补其他 auth/parser 一致性 hardening；避免 UI/docs 暴露真实秘密。
 
