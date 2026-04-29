@@ -6951,8 +6951,39 @@ Review/debug 结论：
 - 初轮 TypeScript review 发现 non-usage 分支用 broad `as ConnectorStreamEvent` 的 MEDIUM；已改为每个 union 分支显式 normalize。
 - Final code review、security review、TypeScript review 均通过，无 CRITICAL/HIGH/MEDIUM；security 仅保留非 streaming JSON path content-type fail-late 的 LOW 后续硬化建议。
 
+### 215. CLIProxy sidecar streaming real-smoke gated acceptance
+
+本轮 scope：
+
+- 文件：`tests/integration/cliproxy-sidecar-real-smoke.test.ts`
+- 目标：在已有 mocked-sidecar streaming adapter、`refreshHealth`、`startConnection` 与 auth-ready `completeConnection` real smoke 基础上，补齐真实 sidecar `executeStreamingRequest` 的最小 opt-in smoke 验收；继续不改 buyer route、不改 DB、不改 package script、不提交真实凭据、不接 ledger/payment/finalizer 或 marketplace scoring。
+
+完成回报：
+
+- 新增 streaming-specific 二级 gate：只有 `CLIPROXY_SIDECAR_SMOKE=1` 且 `CLIPROXY_SIDECAR_STREAM_SMOKE=1` 时才执行真实 streaming smoke；默认关闭时不发网络请求。
+- 新增 `CLIPROXY_SIDECAR_STREAM_MODEL` env 输入；enabled streaming smoke 要求 base URL、supplier account id、connector account ref、stream model 与 provider 配置完整。
+- Streaming smoke 复用 loopback-only preflight 与 URL userinfo 拒绝策略，构造最小 `executeStreamingRequest({ provider: 'openai', stream: true })` 请求。
+- Stream collection 增加 event count 上限与外层 no-yield timeout，避免 sidecar 无事件或无限事件导致测试挂死。
+- 使用 `ConnectorStreamEvent[]` 与 discriminated-union exhaustive `switch` 验证 `first_token`、`chunk`、`usage_received`、`completed`、`upstream_failed`；要求至少一个 success signal 与 `completed`，并将任何 `upstream_failed` 视为 smoke failure。
+- Sensitive-output guard 覆盖 serialized events、`upstream_failed.safeMessage` 与 thrown-error path，拒绝 bearer token、supplier account id、connector account ref、token/auth-like patterns 与 `kms://` URI 泄漏。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/cliproxy-sidecar-real-smoke.test.ts` 通过，1 file / 14 tests。
+- `npm test` 通过，67 files / 910 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+
+Review/debug 结论：
+
+- 初轮 TypeScript review 发现 streaming smoke 用 broad casts 与 partial branch validation 的 HIGH/MEDIUM；已改为导入 `ConnectorStreamEvent` 并用 exhaustive discriminated switch 验证。
+- 初轮 code review 发现 `upstream_failed` 事件可能被当作 sanitized success 的 HIGH；已改为 fail on upstream failure，并要求 `completed` 与 first-token/chunk success signal。
+- 初轮 code/security review 发现 no-yield stream 无外层 timeout 的 MEDIUM；已补 `setTimeout` 包裹 collection，保留 event-count 与 elapsed-time guard。
+- 初轮 security review 发现 exhaustive default error 与 `safeMessage` exact-value checks 存在泄漏缺口的 MEDIUM；已改为常量 default error，并在 `safeMessage` 上补 exact known-value assertions。
+- Final code review、security review、TypeScript review 均通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 本地 smoke 入口，并具备 mocked-sidecar streaming adapter。下一步可按最短路径推进真实 sidecar streaming through adapter 的 gated smoke/fixture 验收，或将 sidecar connector selection 接入受控内部 path。
+用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口，并具备 mocked-sidecar streaming adapter。下一步可按最短路径将 sidecar connector selection 接入受控内部 path，或继续补 fixture sidecar 验收以降低真实 sidecar 环境依赖。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。

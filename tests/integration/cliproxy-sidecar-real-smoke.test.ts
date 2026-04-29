@@ -1,15 +1,18 @@
 import { describe, expect, test } from 'vitest'
 
 import { createCLIProxySidecarConnector } from '@/modules/connector/cliproxy-sidecar-connector'
+import type { ConnectorStreamEvent } from '@/modules/connector/supplier-connector'
 
 type SmokeEnv = Readonly<{
   isExplicitlyEnabled: boolean
   isCompleteAuthReady: boolean
+  isStreamExplicitlyEnabled: boolean
   baseUrl: string
   supplierAccountId: string
   connectorAccountRef: string
   supplierUserId: string
   completeConnectorSessionRef: string
+  streamModel: string
   provider: 'openai'
   bearerToken: string
 }>
@@ -21,10 +24,13 @@ type LoopbackUrl = Readonly<{
 
 const HEALTH_STATES = Object.freeze(['unknown', 'healthy', 'degraded', 'unhealthy', 'cooldown'] as const)
 const LOOPBACK_HOSTNAMES = Object.freeze(['localhost', '127.0.0.1', '[::1]', '::1'])
+const MAX_STREAM_EVENTS = 64
+const MAX_STREAM_COLLECTION_MS = 15_000
 
 function readSmokeEnv(): SmokeEnv {
   const isExplicitlyEnabled = process.env.CLIPROXY_SIDECAR_SMOKE === '1'
   const isCompleteAuthReady = process.env.CLIPROXY_SIDECAR_COMPLETE_SMOKE_AUTH_READY === '1'
+  const isStreamExplicitlyEnabled = process.env.CLIPROXY_SIDECAR_STREAM_SMOKE === '1'
   const rawProvider = (process.env.CLIPROXY_SIDECAR_PROVIDER ?? '').trim()
   const isValidProvider = rawProvider === '' || rawProvider === 'openai'
 
@@ -35,11 +41,13 @@ function readSmokeEnv(): SmokeEnv {
   return Object.freeze({
     isExplicitlyEnabled,
     isCompleteAuthReady,
+    isStreamExplicitlyEnabled,
     baseUrl: (process.env.CLIPROXY_SIDECAR_BASE_URL ?? '').trim(),
     supplierAccountId: (process.env.CLIPROXY_SIDECAR_SUPPLIER_ACCOUNT_ID ?? '').trim(),
     connectorAccountRef: (process.env.CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF ?? '').trim(),
     supplierUserId: (process.env.CLIPROXY_SIDECAR_SUPPLIER_USER_ID ?? '').trim(),
     completeConnectorSessionRef: (process.env.CLIPROXY_SIDECAR_COMPLETE_CONNECTOR_SESSION_REF ?? '').trim(),
+    streamModel: (process.env.CLIPROXY_SIDECAR_STREAM_MODEL ?? '').trim(),
     provider: 'openai',
     bearerToken: (process.env.CLIPROXY_SIDECAR_BEARER_TOKEN ?? '').trim(),
   })
@@ -79,6 +87,20 @@ function assertEnabledCompleteSmokeEnvIsComplete(env: SmokeEnv): void {
   }
 
   if (!env.baseUrl || !env.supplierUserId || !env.completeConnectorSessionRef || env.provider !== 'openai') {
+    throw new Error('Smoke test is enabled but required configuration is missing.')
+  }
+}
+
+function shouldRunStreamingSmoke(env: SmokeEnv): boolean {
+  return env.isExplicitlyEnabled && env.isStreamExplicitlyEnabled
+}
+
+function assertEnabledStreamingSmokeEnvIsComplete(env: SmokeEnv): void {
+  if (!shouldRunStreamingSmoke(env)) {
+    return
+  }
+
+  if (!env.baseUrl || !env.supplierAccountId || !env.connectorAccountRef || !env.streamModel || env.provider !== 'openai') {
     throw new Error('Smoke test is enabled but required configuration is missing.')
   }
 }
@@ -172,11 +194,13 @@ describe('CLIProxy sidecar real smoke', () => {
     const env = Object.freeze({
       isExplicitlyEnabled: false,
       isCompleteAuthReady: false,
+      isStreamExplicitlyEnabled: false,
       baseUrl: 'http://127.0.0.1:4010',
       supplierAccountId: 'supplier-account-guard',
       connectorAccountRef: 'connector-account-guard',
       supplierUserId: 'supplier-user-guard',
       completeConnectorSessionRef: '',
+      streamModel: '',
       provider: 'openai' as const,
       bearerToken: '',
     })
@@ -189,11 +213,13 @@ describe('CLIProxy sidecar real smoke', () => {
     const env = Object.freeze({
       isExplicitlyEnabled: true,
       isCompleteAuthReady: false,
+      isStreamExplicitlyEnabled: false,
       baseUrl: 'http://127.0.0.1:4010',
       supplierAccountId: '',
       connectorAccountRef: 'connector-account-guard',
       supplierUserId: 'supplier-user-guard',
       completeConnectorSessionRef: '',
+      streamModel: '',
       provider: 'openai' as const,
       bearerToken: '',
     })
@@ -207,11 +233,13 @@ describe('CLIProxy sidecar real smoke', () => {
     const env = Object.freeze({
       isExplicitlyEnabled: true,
       isCompleteAuthReady: false,
+      isStreamExplicitlyEnabled: false,
       baseUrl: 'https://example.com:4010',
       supplierAccountId: 'supplier-account-guard',
       connectorAccountRef: 'connector-account-guard',
       supplierUserId: 'supplier-user-guard',
       completeConnectorSessionRef: '',
+      streamModel: '',
       provider: 'openai' as const,
       bearerToken: '',
     })
@@ -226,11 +254,13 @@ describe('CLIProxy sidecar real smoke', () => {
     const env = Object.freeze({
       isExplicitlyEnabled: true,
       isCompleteAuthReady: false,
+      isStreamExplicitlyEnabled: false,
       baseUrl: 'http://user:pass@127.0.0.1:4010',
       supplierAccountId: 'supplier-account-guard',
       connectorAccountRef: 'connector-account-guard',
       supplierUserId: 'supplier-user-guard',
       completeConnectorSessionRef: '',
+      streamModel: '',
       provider: 'openai' as const,
       bearerToken: '',
     })
@@ -245,11 +275,13 @@ describe('CLIProxy sidecar real smoke', () => {
     const env = Object.freeze({
       isExplicitlyEnabled: true,
       isCompleteAuthReady: false,
+      isStreamExplicitlyEnabled: false,
       baseUrl: 'http://127.0.0.1:4010',
       supplierAccountId: 'supplier-account-guard',
       connectorAccountRef: 'connector-account-guard',
       supplierUserId: '',
       completeConnectorSessionRef: '',
+      streamModel: '',
       provider: 'openai' as const,
       bearerToken: '',
     })
@@ -263,11 +295,13 @@ describe('CLIProxy sidecar real smoke', () => {
     const env = Object.freeze({
       isExplicitlyEnabled: true,
       isCompleteAuthReady: false,
+      isStreamExplicitlyEnabled: false,
       baseUrl: 'http://127.0.0.1:4010',
       supplierAccountId: 'supplier-account-guard',
       connectorAccountRef: 'connector-account-guard',
       supplierUserId: 'supplier-user-guard',
       completeConnectorSessionRef: 'connector-session-guard',
+      streamModel: '',
       provider: 'openai' as const,
       bearerToken: '',
     })
@@ -279,16 +313,56 @@ describe('CLIProxy sidecar real smoke', () => {
     const env = Object.freeze({
       isExplicitlyEnabled: true,
       isCompleteAuthReady: true,
+      isStreamExplicitlyEnabled: false,
       baseUrl: 'http://127.0.0.1:4010',
       supplierAccountId: 'supplier-account-guard',
       connectorAccountRef: 'connector-account-guard',
       supplierUserId: 'supplier-user-guard',
       completeConnectorSessionRef: '',
+      streamModel: '',
       provider: 'openai' as const,
       bearerToken: '',
     })
 
     expect(() => assertEnabledCompleteSmokeEnvIsComplete(env)).toThrowError(
+      'Smoke test is enabled but required configuration is missing.'
+    )
+  })
+
+  test('shouldRunStreamingSmoke returns false by default when overall smoke is enabled', () => {
+    const env = Object.freeze({
+      isExplicitlyEnabled: true,
+      isCompleteAuthReady: false,
+      isStreamExplicitlyEnabled: false,
+      baseUrl: 'http://127.0.0.1:4010',
+      supplierAccountId: 'supplier-account-guard',
+      connectorAccountRef: 'connector-account-guard',
+      supplierUserId: 'supplier-user-guard',
+      completeConnectorSessionRef: '',
+      streamModel: '',
+      provider: 'openai' as const,
+      bearerToken: '',
+    })
+
+    expect(shouldRunStreamingSmoke(env)).toBe(false)
+  })
+
+  test('fails fast when stream smoke gate is enabled but model is missing', () => {
+    const env = Object.freeze({
+      isExplicitlyEnabled: true,
+      isCompleteAuthReady: false,
+      isStreamExplicitlyEnabled: true,
+      baseUrl: 'http://127.0.0.1:4010',
+      supplierAccountId: 'supplier-account-guard',
+      connectorAccountRef: 'connector-account-guard',
+      supplierUserId: 'supplier-user-guard',
+      completeConnectorSessionRef: '',
+      streamModel: '',
+      provider: 'openai' as const,
+      bearerToken: '',
+    })
+
+    expect(() => assertEnabledStreamingSmokeEnvIsComplete(env)).toThrowError(
       'Smoke test is enabled but required configuration is missing.'
     )
   })
@@ -420,6 +494,130 @@ describe('CLIProxy sidecar real smoke', () => {
         knownConnectorAccountRef,
         knownEncryptedCredentialRef,
       ])
+    }
+  })
+
+  test('executeStreamingRequest real smoke is skipped by default and validates sanitized stream events when enabled', async () => {
+    const env = readSmokeEnv()
+
+    if (!shouldRunStreamingSmoke(env)) {
+      return
+    }
+
+    assertEnabledStreamingSmokeEnvIsComplete(env)
+    const loopback = parseAndAssertLoopbackBaseUrl(env.baseUrl)
+
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({
+        baseUrl: env.baseUrl,
+        timeoutMs: 5000,
+        authorizationUrlAllowlist: Object.freeze([
+          Object.freeze({ protocol: loopback.protocol, hostname: loopback.hostname, pathPrefix: '/' }),
+        ]),
+        ...(env.bearerToken ? { bearerToken: env.bearerToken } : {}),
+      }),
+    })
+
+    try {
+      const streamEvents: ConnectorStreamEvent[] = []
+      let eventCount = 0
+      const streamStartedAt = Date.now()
+
+      const collectStreamEvents = async (): Promise<void> => {
+        for await (const event of connector.executeStreamingRequest({
+          supplierAccountId: env.supplierAccountId,
+          connectorAccountRef: env.connectorAccountRef,
+          provider: env.provider,
+          model: env.streamModel,
+          messages: Object.freeze([
+            Object.freeze({ role: 'user' as const, content: 'Reply with a short greeting.' }),
+          ]),
+          stream: true,
+        })) {
+          eventCount += 1
+          if (eventCount > MAX_STREAM_EVENTS) {
+            throw new Error('Smoke stream produced too many events.')
+          }
+
+          if (Date.now() - streamStartedAt > MAX_STREAM_COLLECTION_MS) {
+            throw new Error('Smoke stream collection exceeded time guard.')
+          }
+
+          streamEvents.push(event)
+        }
+      }
+
+      await new Promise<void>((resolve, reject) => {
+        const timeoutHandle = setTimeout(() => {
+          reject(new Error('Smoke stream collection timed out.'))
+        }, MAX_STREAM_COLLECTION_MS)
+
+        collectStreamEvents()
+          .then(() => resolve())
+          .catch((error: unknown) => reject(error))
+          .finally(() => clearTimeout(timeoutHandle))
+      })
+
+      expect(streamEvents.length).toBeGreaterThan(0)
+
+      let hasCompletedEvent = false
+      let hasSuccessSignal = false
+
+      for (const event of streamEvents) {
+        const serialized = JSON.stringify(event)
+        assertNoSensitiveValue(serialized, 'bearer token', env.bearerToken)
+        assertNoSensitiveValue(serialized, 'supplier account identifier', env.supplierAccountId)
+        assertNoSensitiveValue(serialized, 'connector account reference', env.connectorAccountRef)
+        assertNoSensitivePattern(serialized)
+        assertNoKmsUri(serialized)
+
+        expect(Number.isNaN(Date.parse(event.occurredAt))).toBe(false)
+
+        switch (event.type) {
+          case 'first_token': {
+            hasSuccessSignal = true
+            expect(event.upstreamRequestId.trim().length).toBeGreaterThan(0)
+            break
+          }
+          case 'chunk': {
+            hasSuccessSignal = true
+            expect(typeof event.delta).toBe('string')
+            break
+          }
+          case 'usage_received': {
+            expect(Number.isInteger(event.usage.inputTokens)).toBe(true)
+            expect(event.usage.inputTokens).toBeGreaterThanOrEqual(0)
+            expect(Number.isInteger(event.usage.outputTokens)).toBe(true)
+            expect(event.usage.outputTokens).toBeGreaterThanOrEqual(0)
+            expect(Number.isInteger(event.usage.billableUnits)).toBe(true)
+            expect(event.usage.billableUnits).toBeGreaterThanOrEqual(0)
+            break
+          }
+          case 'completed': {
+            hasCompletedEvent = true
+            break
+          }
+          case 'upstream_failed': {
+            expect(event.safeMessage.trim().length).toBeGreaterThan(0)
+            assertNoSensitiveValue(event.safeMessage, 'bearer token', env.bearerToken)
+            assertNoSensitiveValue(event.safeMessage, 'supplier account identifier', env.supplierAccountId)
+            assertNoSensitiveValue(event.safeMessage, 'connector account reference', env.connectorAccountRef)
+            assertNoSensitivePattern(event.safeMessage)
+            assertNoKmsUri(event.safeMessage)
+            throw new Error('Smoke stream received upstream failure event.')
+          }
+          default: {
+            const exhaustiveCheck: never = event
+            void exhaustiveCheck
+            throw new Error('Unexpected stream event type in smoke stream.')
+          }
+        }
+      }
+
+      expect(hasCompletedEvent).toBe(true)
+      expect(hasSuccessSignal).toBe(true)
+    } catch (error: unknown) {
+      throw sanitizeUnknownError(error, [env.bearerToken, env.supplierAccountId, env.connectorAccountRef])
     }
   })
 
