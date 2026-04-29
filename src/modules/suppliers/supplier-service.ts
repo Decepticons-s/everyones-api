@@ -15,7 +15,7 @@ import type {
   SupplierConnector,
 } from '@/modules/connector/supplier-connector'
 
-import type { SupplierRepository } from './supplier-repository'
+import { SUPPLIER_REPOSITORY_EXPECTED_ROW_ERROR, type SupplierRepository } from './supplier-repository'
 import type { SupplierAccountRecord, SupplierAccountStatus, SupplierAccountView } from './supplier-types'
 
 export type { SupplierAccountRecord, SupplierAccountStatus, SupplierAccountView } from './supplier-types'
@@ -349,7 +349,16 @@ async function refreshAccountHealth(
   account: SupplierAccountRecord,
 ): Promise<Readonly<{ account: SupplierAccountView; health: Extract<RefreshHealthResult, { status: 'checked' }> }>> {
   assertSupplierStatusTransition(account.status, 'health_checking')
-  await repository.markSupplierHealthChecking(account.id, account.status)
+
+  try {
+    await repository.markSupplierHealthChecking(account.id, account.status)
+  } catch (error) {
+    if (error instanceof Error && error.message === SUPPLIER_REPOSITORY_EXPECTED_ROW_ERROR) {
+      throw new Error('invalid_supplier_status_transition')
+    }
+
+    throw error
+  }
 
   try {
     const result = await connector.refreshHealth({

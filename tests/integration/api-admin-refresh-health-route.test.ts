@@ -500,6 +500,70 @@ describe('admin refresh health API route', () => {
     }
   })
 
+  test('returns conflict envelope for invalid_supplier_status_transition and emits sanitized failure audit schema', async () => {
+    mocks.refreshHealthByAccountId.mockRejectedValue(new Error('invalid_supplier_status_transition'))
+
+    const poolEnd = vi.fn(async () => undefined)
+    mocks.createDatabasePool.mockReturnValueOnce({ end: poolEnd })
+
+    const stdoutWrite = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+    const request = new NextRequest('http://localhost/api/admin/supplier-accounts/refresh-health', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer expected-token',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ supplierAccountId: '40000000-0000-0000-0000-000000000001' }),
+    })
+
+    try {
+      const response = await POST(request)
+      const body = await response.json()
+
+      expect(response.status).toBe(409)
+      expect(body).toEqual({ success: false, data: null, error: 'invalid_supplier_status_transition' })
+
+      const stdoutOutput = stdoutWrite.mock.calls
+        .map((callArgs) => callArgs.map((arg) => String(arg)).join(''))
+        .join('')
+
+      const serviceFailureRouteAuditEntries = collectAuditEntriesByEventAndResult(
+        stdoutOutput,
+        EXPECTED_SERVICE_FAILURE_AUDIT_EVENT,
+        'failed',
+      )
+
+      expect(serviceFailureRouteAuditEntries.length).toBeGreaterThan(0)
+      assertEntriesDoNotContainSubstrings(serviceFailureRouteAuditEntries, FORBIDDEN_SERVICE_FAILURE_AUDIT_SUBSTRINGS)
+      assertEntriesDoNotContainExactValues(serviceFailureRouteAuditEntries, FORBIDDEN_SERVICE_FAILURE_AUDIT_EXACT_VALUES)
+      expect(
+        serviceFailureRouteAuditEntries.some((entry) => {
+          if (!entry || typeof entry !== 'object') {
+            return false
+          }
+
+          const metadata = (entry as { metadata?: unknown }).metadata
+
+          if (!metadata || typeof metadata !== 'object') {
+            return false
+          }
+
+          return (metadata as { errorCode?: unknown }).errorCode === 'invalid_supplier_status_transition'
+        }),
+      ).toBe(true)
+
+      expect(mocks.refreshHealthByAccountId).toHaveBeenCalledTimes(1)
+      expect(mocks.refreshHealthByAccountId).toHaveBeenCalledWith({ supplierAccountId: '40000000-0000-0000-0000-000000000001' })
+      expect(mocks.createDatabasePool).toHaveBeenCalledTimes(1)
+      expect(mocks.withDatabaseClient).toHaveBeenCalledTimes(1)
+      expect(mocks.createUnavailableSupplierConnector).toHaveBeenCalledTimes(1)
+      expect(mocks.createCLIProxySidecarConnector).not.toHaveBeenCalled()
+      expect(poolEnd).toHaveBeenCalledTimes(1)
+    } finally {
+      stdoutWrite.mockRestore()
+    }
+  })
+
   test('returns safe failure envelope for unexpected refresh service errors and emits sanitized failure audit schema', async () => {
     mocks.refreshHealthByAccountId.mockRejectedValue({
       message: [

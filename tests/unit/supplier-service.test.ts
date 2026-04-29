@@ -2,7 +2,10 @@ import { describe, expect, test } from 'vitest'
 
 import { ConnectorCompletionUnknownError } from '@/modules/connector/supplier-connector'
 import type { SupplierConnector } from '@/modules/connector/supplier-connector'
-import type { SupplierRepository } from '@/modules/suppliers/supplier-repository'
+import {
+  SUPPLIER_REPOSITORY_EXPECTED_ROW_ERROR,
+  type SupplierRepository,
+} from '@/modules/suppliers/supplier-repository'
 import {
   assertSupplierStatusTransition,
   createSupplierService,
@@ -2528,6 +2531,28 @@ describe('supplier service', () => {
     expect(serialized).not.toMatch(/connectorAccountRef|encryptedCredentialRef|cliproxy|kms:\/\//)
     expect(serialized).not.toContain(privateConnectorAccountRef)
     expect(serialized).not.toContain(privateCredentialRef)
+  })
+
+  test('manual refresh maps status-claim race to invalid_supplier_status_transition and never calls connector refresh', async () => {
+    let refreshHealthCallCount = 0
+    const service = createSupplierService({
+      repository: createRepository({
+        markSupplierHealthChecking: async () => {
+          throw new Error(SUPPLIER_REPOSITORY_EXPECTED_ROW_ERROR)
+        },
+      }),
+      connector: createConnector({
+        refreshHealth: async () => {
+          refreshHealthCallCount += 1
+          throw new Error('refreshHealth_should_not_be_called')
+        },
+      }),
+    })
+
+    await expect(service.refreshHealthByAccountId({ supplierAccountId: '40000000-0000-0000-0000-000000000001' })).rejects.toThrow(
+      'invalid_supplier_status_transition',
+    )
+    expect(refreshHealthCallCount).toBe(0)
   })
 
   test('manual refresh redacts connector errors and marks safe failure state', async () => {

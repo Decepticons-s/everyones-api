@@ -2,6 +2,8 @@ import type { DatabaseClient } from '@/modules/database/postgres'
 
 import type { SupplierAccountRecord, SupplierAccountStatus, SupplierConnectorSessionRecord } from './supplier-types'
 
+export const SUPPLIER_REPOSITORY_EXPECTED_ROW_ERROR = 'supplier_repository_expected_row'
+
 type SupplierAccountRow = Readonly<{
   id: string
   connector_session_id: string
@@ -481,7 +483,7 @@ RETURNING id
       )
 
       if (result.rows.length === 0) {
-        throw new Error('supplier_repository_expected_row')
+        throw new Error(SUPPLIER_REPOSITORY_EXPECTED_ROW_ERROR)
       }
     },
     failGatewayRequest: async (gatewayRequestId, failedAt) => {
@@ -496,7 +498,7 @@ RETURNING id
       )
 
       if (result.rows.length === 0) {
-        throw new Error('supplier_repository_expected_row')
+        throw new Error(SUPPLIER_REPOSITORY_EXPECTED_ROW_ERROR)
       }
     },
     abortGatewayRequest: async (gatewayRequestId, abortedAt) => {
@@ -511,7 +513,7 @@ RETURNING id
       )
 
       if (result.rows.length === 0) {
-        throw new Error('supplier_repository_expected_row')
+        throw new Error(SUPPLIER_REPOSITORY_EXPECTED_ROW_ERROR)
       }
     },
     createRouteAttempt: async (input) => {
@@ -541,7 +543,7 @@ RETURNING id
       )
 
       if (result.rows.length === 0) {
-        throw new Error('supplier_repository_expected_row')
+        throw new Error(SUPPLIER_REPOSITORY_EXPECTED_ROW_ERROR)
       }
     },
     failRouteAttempt: async (routeAttemptId, failedAt) => {
@@ -556,7 +558,7 @@ RETURNING id
       )
 
       if (result.rows.length === 0) {
-        throw new Error('supplier_repository_expected_row')
+        throw new Error(SUPPLIER_REPOSITORY_EXPECTED_ROW_ERROR)
       }
     },
     abortRouteAttempt: async (routeAttemptId, abortedAt) => {
@@ -571,7 +573,7 @@ RETURNING id
       )
 
       if (result.rows.length === 0) {
-        throw new Error('supplier_repository_expected_row')
+        throw new Error(SUPPLIER_REPOSITORY_EXPECTED_ROW_ERROR)
       }
     },
     appendUsageEvent: async (input) => {
@@ -786,7 +788,7 @@ function requireSingleRow<Row>(rows: readonly Row[]): Row {
   const row = rows[0]
 
   if (!row) {
-    throw new Error('supplier_repository_expected_row')
+    throw new Error(SUPPLIER_REPOSITORY_EXPECTED_ROW_ERROR)
   }
 
   return row
