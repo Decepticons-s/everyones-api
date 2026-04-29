@@ -26,6 +26,7 @@
 
 ## 最近完成切片
 
+- Public gateway chat missing bearer real smoke — opt-in 真实 sidecar public gateway `POST /api/v1/chat/completions` missing Authorization 负路径 fail closed 为 JSON/non-SSE 401、strict unauthorized envelope，且不进入 downstream gateway handler。
 - Public gateway models malformed bearer real smoke — opt-in 真实 sidecar public gateway `GET /api/v1/models` malformed Authorization 负路径 fail closed 为 JSON/non-SSE 401、strict unauthorized envelope，且不进入 authenticated models success path。
 - Public gateway streaming lowercase bearer real smoke — opt-in 真实 sidecar public gateway `POST /api/v1/chat/completions` streaming lowercase `bearer` valid-buyer bootstrap-to-SSE 路径返回 200/OpenAI SSE frames 且无 secret leakage。
 - Public gateway models lowercase bearer real smoke — opt-in 真实 sidecar public gateway `GET /api/v1/models` lowercase `bearer` valid-buyer bootstrap-to-models 路径返回 200/OpenAI list 且无 secret leakage。
@@ -70,7 +71,7 @@
 - `/api/ready` 已暴露 sanitized sidecar readiness diagnostic，且已纳入 operator readiness smoke/runbook evidence。
 - Dev bootstrap buyer key 已能在 sidecar fixture config 下驱动 public chat completions JSON/SSE。
 - Dev bootstrap 可显式 seed 真实 sidecar smoke 所需 connector account ref/model profile，且 bootstrap HTTP response 已投影为仅 `buyerApiKey`/`model`。
-- 已有显式 opt-in 真实 sidecar public gateway bootstrap-to-models、models lowercase-bearer、bootstrap-to-chat non-stream、chat lowercase-bearer non-stream/streaming、streaming、invalid-bearer models/chat negative、models missing/malformed-bearer negative、chat streaming invalid/malformed-bearer negative 与 chat non-stream/streaming upstream-unavailable negative smoke；invalid/missing/malformed-bearer models tests 已显式断言 auth failure 不进入 authenticated models success path，invalid-bearer chat tests 已显式断言 auth failure 不进入 downstream gateway handler，models invalid/missing/malformed-bearer 已收紧 JSON/non-SSE、strict unauthorized envelope 与 no-success-path assertion。
+- 已有显式 opt-in 真实 sidecar public gateway bootstrap-to-models、models lowercase-bearer、bootstrap-to-chat non-stream、chat lowercase-bearer non-stream/streaming、streaming、invalid-bearer models/chat negative、models missing/malformed-bearer negative、chat missing/invalid-bearer negative、chat streaming invalid/malformed-bearer negative 与 chat non-stream/streaming upstream-unavailable negative smoke；invalid/missing/malformed-bearer models tests 已显式断言 auth failure 不进入 authenticated models success path，invalid/missing-bearer chat tests 已显式断言 auth failure 不进入 downstream gateway handler，models invalid/missing/malformed-bearer 与 chat missing-bearer 已收紧 JSON/non-SSE、strict unauthorized envelope 与 no-success-path assertion。
 - 已完成最小 buyer-visible browser quickstart E2E。
 - 已新增 operator runbook 收敛 smoke gates 与 MVP E2E 验收命令。
 - 已补 supplier/operator 最小 system visibility E2E。
@@ -78,7 +79,7 @@
 
 ## Loop handoff
 
-当前真实最新完成 slice：Public gateway models malformed bearer real smoke。上一业务 slice：Public gateway streaming lowercase bearer real smoke。
+当前真实最新完成 slice：Public gateway chat missing bearer real smoke。上一业务 slice：Public gateway models malformed bearer real smoke。
 
 下一步建议：继续收敛剩余 MVP E2E 验收缝隙，或补 public gateway auth/parser contract 的剩余一致性 hardening；避免 UI/docs 暴露真实秘密。
 
