@@ -40,6 +40,7 @@
 - Health refresh final persistence race guard — connector 成功后的最终 health persistence expected-row race fail closed 为 `invalid_supplier_status_transition`，且不执行 failure cleanup 覆盖新状态。
 - Public gateway invalid bearer real smoke — opt-in 真实 sidecar public gateway `GET /api/v1/models` invalid bearer 负路径 fail closed 为 sanitized 401。
 - Public gateway chat invalid bearer real smoke — opt-in 真实 sidecar public gateway `POST /api/v1/chat/completions` invalid bearer 负路径 fail closed 为 sanitized 401。
+- Public gateway sidecar unavailable real smoke — opt-in 真实 sidecar public gateway chat valid-buyer upstream unavailable 负路径 fail closed 为 sanitized 503。
 
 ## 当前已具备能力
 
@@ -57,16 +58,16 @@
 - `/api/ready` 已暴露 sanitized sidecar readiness diagnostic。
 - Dev bootstrap buyer key 已能在 sidecar fixture config 下驱动 public chat completions JSON/SSE。
 - Dev bootstrap 可显式 seed 真实 sidecar smoke 所需 connector account ref/model profile，且 bootstrap HTTP response 已投影为仅 `buyerApiKey`/`model`。
-- 已有显式 opt-in 真实 sidecar public gateway bootstrap-to-models、bootstrap-to-chat non-stream、streaming 与 invalid-bearer models/chat negative smoke。
+- 已有显式 opt-in 真实 sidecar public gateway bootstrap-to-models、bootstrap-to-chat non-stream、streaming、invalid-bearer models/chat negative 与 chat upstream-unavailable negative smoke。
 - 已完成最小 buyer-visible browser quickstart E2E。
 - 已新增 operator runbook 收敛 smoke gates 与 MVP E2E 验收命令。
 - 已补 supplier/operator 最小 system visibility E2E。
 
 ## Loop handoff
 
-当前真实最新完成 slice：Public gateway chat invalid bearer real smoke。上一业务 slice：Public gateway invalid bearer real smoke。
+当前真实最新完成 slice：Public gateway sidecar unavailable real smoke。上一业务 slice：Public gateway chat invalid bearer real smoke。
 
-下一步建议：继续收敛剩余 MVP E2E 验收缝隙，或补 public gateway sidecar unavailable 等负路径 smoke；避免 UI/docs 暴露真实秘密。
+下一步建议：继续收敛剩余 MVP E2E 验收缝隙，或补 streaming/sidecar unavailable 等负路径 smoke；避免 UI/docs 暴露真实秘密。
 
 每轮继续执行：先读取本文件和当天 `docs/progress/YYYY-MM-DD.md` 尾部、`git status --short`、必要 PRP Phase 2/3 小段；确认只剩排除项或当前 slice 文件；选择最小可测试可恢复 slice；分派 planner/code-architect 做计划和边界检查；分派 tdd-guide/dev agents RED→GREEN；主窗口验收 diff 并运行 targeted tests、`npm test`、`npm run typecheck`、`npm run lint`；并行 code/security/typescript review；修复所有 CRITICAL/HIGH/MEDIUM；把详细 checkpoint 写入当天进度文件；更新本 handoff；checks/review 通过后自动 commit。
 

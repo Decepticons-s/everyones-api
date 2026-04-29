@@ -7,7 +7,11 @@ import { createCLIProxySidecarConnector } from '@/modules/connector/cliproxy-sid
 import type { ConnectorStreamEvent } from '@/modules/connector/supplier-connector'
 
 import { POST as POST_DEV_BUYER_BOOTSTRAP } from '../../app/api/auth/dev-buyer-bootstrap/route'
-import { POST as POST_V1_CHAT_COMPLETIONS } from '../../app/api/v1/chat/completions/route'
+import {
+  POST as POST_V1_CHAT_COMPLETIONS,
+  resetV1ChatCompletionsRouteStateForTests,
+  setV1ChatCompletionsGatewayHandlerForTests,
+} from '../../app/api/v1/chat/completions/route'
 import { GET as GET_V1_MODELS } from '../../app/api/v1/models/route'
 
 type SmokeEnv = Readonly<{
@@ -1240,6 +1244,101 @@ describe('CLIProxy sidecar real smoke', () => {
         env.baseUrl,
       ])
     } finally {
+      restorePublicGatewaySmokeProcessEnv(originalEnv)
+    }
+  })
+
+  test('public gateway chat sidecar unavailable real smoke fails closed when enabled', async () => {
+    const env = readSmokeEnv()
+
+    if (!shouldRunPublicGatewaySmoke(env)) {
+      return
+    }
+
+    assertEnabledPublicGatewaySmokeEnvIsComplete(env)
+    parseAndAssertLoopbackBaseUrl(env.baseUrl)
+
+    const originalEnv = snapshotPublicGatewaySmokeProcessEnv()
+
+    const bootstrapToken = `dev-bootstrap-${randomUUID()}`
+    const sentinel = `sidecar-unavailable-${randomUUID()}`
+
+    let buyerApiKey = ''
+
+    try {
+      applyPublicGatewaySmokeProcessEnv(env.connectorAccountRef, env.streamModel, bootstrapToken)
+
+      const bootstrapRequest = new NextRequest('http://localhost/api/auth/dev-buyer-bootstrap', {
+        method: 'POST',
+        headers: Object.freeze({
+          'x-dev-buyer-bootstrap-token': bootstrapToken,
+        }),
+      })
+
+      const bootstrapResponse = await POST_DEV_BUYER_BOOTSTRAP(bootstrapRequest)
+      expect(bootstrapResponse.status).toBe(200)
+
+      const bootstrapBody = await bootstrapResponse.json()
+      expect(isDevBuyerBootstrapSuccessBody(bootstrapBody)).toBe(true)
+      if (!isDevBuyerBootstrapSuccessBody(bootstrapBody)) {
+        throw new Error('Expected dev buyer bootstrap success response in public gateway sidecar unavailable smoke test')
+      }
+
+      expect(bootstrapBody.model).toBe(env.streamModel)
+      buyerApiKey = bootstrapBody.buyerApiKey
+      expect(buyerApiKey.trim().length).toBeGreaterThan(0)
+
+      setV1ChatCompletionsGatewayHandlerForTests(async () => {
+        throw new Error(sentinel)
+      })
+
+      const authorizationHeader = `Bearer ${buyerApiKey}`
+      const chatRequest = new NextRequest('http://localhost/api/v1/chat/completions', {
+        method: 'POST',
+        headers: Object.freeze({
+          authorization: authorizationHeader,
+          'content-type': 'application/json',
+        }),
+        body: JSON.stringify(
+          Object.freeze({
+            model: env.streamModel,
+            stream: false,
+            messages: Object.freeze([Object.freeze({ role: 'user', content: 'Reply with ok.' })]),
+          }),
+        ),
+      })
+
+      const chatResponse = await POST_V1_CHAT_COMPLETIONS(chatRequest)
+      expect(chatResponse.status).toBe(503)
+
+      const chatBody = await chatResponse.json()
+      const serialized = JSON.stringify(chatBody)
+      assertNoSensitiveValue(serialized, 'buyer api key', buyerApiKey)
+      assertNoSensitiveValue(serialized, 'authorization header', authorizationHeader)
+      assertNoSensitiveValue(serialized, 'bootstrap token', bootstrapToken)
+      assertNoSensitiveValue(serialized, 'connector account reference', env.connectorAccountRef)
+      assertNoSensitiveValue(serialized, 'sidecar bearer token', env.bearerToken)
+      assertNoSensitiveValue(serialized, 'sidecar base url', env.baseUrl)
+      assertNoSensitiveValue(serialized, 'sentinel string', sentinel)
+      assertNoSensitivePattern(serialized)
+      assertNoKmsUri(serialized)
+
+      expect(chatBody).toStrictEqual({ success: false, data: null, error: 'upstream_unavailable' })
+    } catch (error: unknown) {
+      const buyerAuthorizationHeader = buyerApiKey.length > 0 ? `Bearer ${buyerApiKey}` : ''
+      const sanitizedError = sanitizeUnknownError(error, [
+        buyerApiKey,
+        buyerAuthorizationHeader,
+        bootstrapToken,
+        env.connectorAccountRef,
+        env.bearerToken,
+        env.baseUrl,
+        sentinel,
+      ])
+      assertSanitizedErrorHasNoSensitivePatterns(sanitizedError)
+      throw sanitizedError
+    } finally {
+      resetV1ChatCompletionsRouteStateForTests()
       restorePublicGatewaySmokeProcessEnv(originalEnv)
     }
   })
