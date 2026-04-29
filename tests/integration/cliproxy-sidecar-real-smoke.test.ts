@@ -1203,6 +1203,96 @@ describe.sequential('CLIProxy sidecar real smoke', () => {
     }
   })
 
+  test('public gateway chat multi-space bearer real smoke is skipped by default and validates bootstrap-to-chat flow when enabled', async () => {
+    const env = readSmokeEnv()
+
+    if (!shouldRunPublicGatewaySmoke(env)) {
+      return
+    }
+
+    assertEnabledPublicGatewaySmokeEnvIsComplete(env)
+    parseAndAssertLoopbackBaseUrl(env.baseUrl)
+
+    const originalEnv = snapshotPublicGatewaySmokeProcessEnv()
+
+    const bootstrapToken = `dev-bootstrap-${randomUUID()}`
+
+    let buyerApiKey = ''
+
+    try {
+      applyPublicGatewaySmokeProcessEnv(env.connectorAccountRef, env.streamModel, bootstrapToken)
+
+      const bootstrapRequest = new NextRequest('http://localhost/api/auth/dev-buyer-bootstrap', {
+        method: 'POST',
+        headers: Object.freeze({
+          'x-dev-buyer-bootstrap-token': bootstrapToken,
+        }),
+      })
+
+      const bootstrapResponse = await POST_DEV_BUYER_BOOTSTRAP(bootstrapRequest)
+      expect(bootstrapResponse.status).toBe(200)
+
+      const bootstrapBody = await bootstrapResponse.json()
+      expect(isDevBuyerBootstrapSuccessBody(bootstrapBody)).toBe(true)
+      if (!isDevBuyerBootstrapSuccessBody(bootstrapBody)) {
+        throw new Error('Expected dev buyer bootstrap success response in public gateway multi-space bearer chat smoke test')
+      }
+
+      expect(bootstrapBody.model).toBe(env.streamModel)
+      buyerApiKey = bootstrapBody.buyerApiKey
+      expect(buyerApiKey.trim().length).toBeGreaterThan(0)
+
+      const multiSpaceAuthorizationHeader = `Bearer   ${buyerApiKey}`
+      const chatRequest = new NextRequest('http://localhost/api/v1/chat/completions', {
+        method: 'POST',
+        headers: Object.freeze({
+          authorization: multiSpaceAuthorizationHeader,
+          'content-type': 'application/json',
+        }),
+        body: JSON.stringify(
+          Object.freeze({
+            model: env.streamModel,
+            stream: false,
+            messages: Object.freeze([Object.freeze({ role: 'user', content: 'Reply with ok.' })]),
+          }),
+        ),
+      })
+
+      const chatResponse = await POST_V1_CHAT_COMPLETIONS(chatRequest)
+      expect(chatResponse.status).toBe(200)
+      expect(chatResponse.headers.get('www-authenticate')).toBeNull()
+
+      const chatBody = await chatResponse.json()
+      expect(isNonStreamOpenAiLikeCompletionBody(chatBody)).toBe(true)
+      if (!isNonStreamOpenAiLikeCompletionBody(chatBody)) {
+        throw new Error('Expected OpenAI-compatible non-stream chat completion response in public gateway multi-space bearer chat smoke test')
+      }
+
+      expect(chatBody.choices[0].message.content.trim().length).toBeGreaterThan(0)
+
+      const serialized = JSON.stringify(chatBody)
+      assertNoSensitiveValue(serialized, 'buyer api key', buyerApiKey)
+      assertNoSensitiveValue(serialized, 'bootstrap token', bootstrapToken)
+      assertNoSensitiveValue(serialized, 'authorization header', multiSpaceAuthorizationHeader)
+      assertNoSensitiveValue(serialized, 'connector account reference', env.connectorAccountRef)
+      assertNoSensitiveValue(serialized, 'sidecar bearer token', env.bearerToken)
+      assertNoSensitiveValue(serialized, 'sidecar base url', env.baseUrl)
+      assertNoSensitivePattern(serialized)
+      assertNoKmsUri(serialized)
+    } catch (error: unknown) {
+      throw sanitizeUnknownError(error, [
+        buyerApiKey,
+        bootstrapToken,
+        `Bearer   ${buyerApiKey}`,
+        env.connectorAccountRef,
+        env.bearerToken,
+        env.baseUrl,
+      ])
+    } finally {
+      restorePublicGatewaySmokeProcessEnv(originalEnv)
+    }
+  })
+
   test('public gateway models real smoke is skipped by default and validates bootstrap-to-models flow when enabled', async () => {
     const env = readSmokeEnv()
 
@@ -1358,6 +1448,89 @@ describe.sequential('CLIProxy sidecar real smoke', () => {
         buyerApiKey,
         bootstrapToken,
         `bearer ${buyerApiKey}`,
+        env.connectorAccountRef,
+        env.bearerToken,
+        env.baseUrl,
+      ])
+    } finally {
+      restorePublicGatewaySmokeProcessEnv(originalEnv)
+    }
+  })
+
+  test('public gateway models multi-space bearer real smoke is skipped by default and validates bootstrap-to-models flow when enabled', async () => {
+    const env = readSmokeEnv()
+
+    if (!shouldRunPublicGatewaySmoke(env)) {
+      return
+    }
+
+    assertEnabledPublicGatewaySmokeEnvIsComplete(env)
+    parseAndAssertLoopbackBaseUrl(env.baseUrl)
+
+    const originalEnv = snapshotPublicGatewaySmokeProcessEnv()
+
+    const bootstrapToken = `dev-bootstrap-${randomUUID()}`
+
+    let buyerApiKey = ''
+
+    try {
+      applyPublicGatewaySmokeProcessEnv(env.connectorAccountRef, env.streamModel, bootstrapToken)
+
+      const bootstrapRequest = new NextRequest('http://localhost/api/auth/dev-buyer-bootstrap', {
+        method: 'POST',
+        headers: Object.freeze({
+          'x-dev-buyer-bootstrap-token': bootstrapToken,
+        }),
+      })
+
+      const bootstrapResponse = await POST_DEV_BUYER_BOOTSTRAP(bootstrapRequest)
+      expect(bootstrapResponse.status).toBe(200)
+
+      const bootstrapBody = await bootstrapResponse.json()
+      expect(isDevBuyerBootstrapSuccessBody(bootstrapBody)).toBe(true)
+      if (!isDevBuyerBootstrapSuccessBody(bootstrapBody)) {
+        throw new Error('Expected dev buyer bootstrap success response in public gateway multi-space bearer models smoke test')
+      }
+
+      expect(bootstrapBody.model).toBe(env.streamModel)
+      buyerApiKey = bootstrapBody.buyerApiKey
+      expect(buyerApiKey.trim().length).toBeGreaterThan(0)
+
+      const multiSpaceAuthorizationHeader = `Bearer   ${buyerApiKey}`
+      const modelsRequest = new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+        headers: Object.freeze({
+          authorization: multiSpaceAuthorizationHeader,
+        }),
+      })
+
+      const modelsResponse = await GET_V1_MODELS(modelsRequest)
+      expect(modelsResponse.status).toBe(200)
+      expect(modelsResponse.headers.get('www-authenticate')).toBeNull()
+
+      const modelsBody = await modelsResponse.json()
+      expect(isOpenAiLikeModelsListBody(modelsBody)).toBe(true)
+      if (!isOpenAiLikeModelsListBody(modelsBody)) {
+        throw new Error('Expected OpenAI-compatible models list response in public gateway multi-space bearer models smoke test')
+      }
+
+      expect(modelsBody.data.length).toBeGreaterThan(0)
+      expect(modelsBody.data.some((candidateModel) => candidateModel.id === bootstrapBody.model)).toBe(true)
+
+      const serialized = JSON.stringify(modelsBody)
+      assertNoSensitiveValue(serialized, 'buyer api key', buyerApiKey)
+      assertNoSensitiveValue(serialized, 'bootstrap token', bootstrapToken)
+      assertNoSensitiveValue(serialized, 'authorization header', multiSpaceAuthorizationHeader)
+      assertNoSensitiveValue(serialized, 'connector account reference', env.connectorAccountRef)
+      assertNoSensitiveValue(serialized, 'sidecar bearer token', env.bearerToken)
+      assertNoSensitiveValue(serialized, 'sidecar base url', env.baseUrl)
+      assertNoSensitivePattern(serialized)
+      assertNoKmsUri(serialized)
+    } catch (error: unknown) {
+      throw sanitizeUnknownError(error, [
+        buyerApiKey,
+        bootstrapToken,
+        `Bearer   ${buyerApiKey}`,
         env.connectorAccountRef,
         env.bearerToken,
         env.baseUrl,
