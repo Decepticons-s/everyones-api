@@ -95,6 +95,7 @@ describe('api v1 models route', () => {
     const body = await response.json()
 
     expect(response.status).toBe(401)
+    expect(response.headers.get('www-authenticate')).toBe('Bearer realm="everyones-api"')
     expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
     expect(mocks.createDatabasePool).not.toHaveBeenCalled()
     expect(observerCallCount).toBe(0)
@@ -115,6 +116,7 @@ describe('api v1 models route', () => {
     const body = await response.json()
 
     expect(response.status).toBe(401)
+    expect(response.headers.get('www-authenticate')).toBe('Bearer realm="everyones-api"')
     expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
     expect(mocks.createDatabasePool).not.toHaveBeenCalled()
     expect(observerCallCount).toBe(0)
@@ -135,6 +137,7 @@ describe('api v1 models route', () => {
     const body = await response.json()
 
     expect(response.status).toBe(429)
+    expect(response.headers.get('www-authenticate')).toBeNull()
     expect(body).toEqual({ success: false, data: null, error: 'rate_limited' })
     expect(mocks.createDatabasePool).not.toHaveBeenCalled()
   })
@@ -227,6 +230,7 @@ describe('api v1 models route', () => {
     const body = await response.json()
 
     expect(response.status).toBe(401)
+    expect(response.headers.get('www-authenticate')).toBe('Bearer realm="everyones-api"')
     expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
     expect(observerCallCount).toBe(0)
     expect(mocks.poolEnd).toHaveBeenCalledTimes(1)

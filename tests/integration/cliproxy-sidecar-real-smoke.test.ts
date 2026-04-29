@@ -1219,6 +1219,7 @@ describe('CLIProxy sidecar real smoke', () => {
 
       const modelsResponse = await GET_V1_MODELS(modelsRequest)
       expect(modelsResponse.status).toBe(401)
+      expect(modelsResponse.headers.get('www-authenticate')).toBe('Bearer realm="everyones-api"')
       const contentType = modelsResponse.headers.get('content-type') ?? ''
       expect(contentType).toContain('application/json')
       expect(contentType).not.toContain('text/event-stream')
@@ -1283,6 +1284,7 @@ describe('CLIProxy sidecar real smoke', () => {
 
       const modelsResponse = await GET_V1_MODELS(modelsRequest)
       expect(modelsResponse.status).toBe(401)
+      expect(modelsResponse.headers.get('www-authenticate')).toBe('Bearer realm="everyones-api"')
       const contentType = modelsResponse.headers.get('content-type') ?? ''
       expect(contentType).toContain('application/json')
       expect(contentType).not.toContain('text/event-stream')
@@ -1356,6 +1358,7 @@ describe('CLIProxy sidecar real smoke', () => {
 
       const chatResponse = await POST_V1_CHAT_COMPLETIONS(chatRequest)
       expect(chatResponse.status).toBe(401)
+      expect(chatResponse.headers.get('www-authenticate')).toBe('Bearer realm="everyones-api"')
       const contentType = chatResponse.headers.get('content-type') ?? ''
       expect(contentType).toContain('application/json')
       expect(contentType).not.toContain('text/event-stream')
@@ -1433,6 +1436,7 @@ describe('CLIProxy sidecar real smoke', () => {
 
       const chatResponse = await POST_V1_CHAT_COMPLETIONS(chatRequest)
       expect(chatResponse.status).toBe(401)
+      expect(chatResponse.headers.get('www-authenticate')).toBe('Bearer realm="everyones-api"')
       const contentType = chatResponse.headers.get('content-type') ?? ''
       expect(contentType).toContain('application/json')
       expect(contentType).not.toContain('text/event-stream')
@@ -1508,6 +1512,7 @@ describe('CLIProxy sidecar real smoke', () => {
 
       const chatResponse = await POST_V1_CHAT_COMPLETIONS(chatRequest)
       expect(chatResponse.status).toBe(401)
+      expect(chatResponse.headers.get('www-authenticate')).toBe('Bearer realm="everyones-api"')
       const contentType = chatResponse.headers.get('content-type') ?? ''
       expect(contentType).toContain('application/json')
       expect(contentType).not.toContain('text/event-stream')

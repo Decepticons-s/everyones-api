@@ -26,6 +26,7 @@
 
 ## 最近完成切片
 
+- Public gateway auth challenge header contract — public gateway models/chat 401 unauthorized 响应新增 `WWW-Authenticate: Bearer realm="everyones-api"`，非 401 不带该 header。
 - Public gateway missing/malformed bearer real smoke — opt-in 真实 sidecar public gateway models missing-bearer 与 streaming chat malformed-bearer 负路径 fail closed 且不进入 success/downstream path。
 - Public gateway models no-downstream seam — models route 新增 test-only success observer seam，并证明 invalid-bearer auth failure 不进入 authenticated models success path。
 - Public gateway models invalid bearer strict contract — opt-in 真实 sidecar public gateway models invalid-bearer 负路径收紧为 JSON/non-SSE 401 与 strict unauthorized envelope。
@@ -57,6 +58,7 @@
 - Mocked-sidecar streaming adapter 已接入。
 - v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam。
 - models route 已具备 test-only authenticated success observer seam，可验证 auth failure 不进入 models success path。
+- Public gateway models/chat 401 auth failures 已具备 `WWW-Authenticate: Bearer realm="everyones-api"` challenge header contract，非 401 不带该 header。
 - Deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract。
 - Production missing-sidecar mock fallback 已 fail closed。
 - Production sidecar bearer token guard 已 fail closed。
@@ -75,9 +77,9 @@
 
 ## Loop handoff
 
-当前真实最新完成 slice：Public gateway missing/malformed bearer real smoke。上一业务 slice：Public gateway models no-downstream seam。
+当前真实最新完成 slice：Public gateway auth challenge header contract。上一业务 slice：Public gateway missing/malformed bearer real smoke。
 
-下一步建议：继续收敛剩余 MVP E2E 验收缝隙，或补 public gateway auth challenge/header contract 等更细负路径；避免 UI/docs 暴露真实秘密。
+下一步建议：继续收敛剩余 MVP E2E 验收缝隙，或补 chat/models Bearer scheme parsing 一致性 hardening；避免 UI/docs 暴露真实秘密。
 
 每轮继续执行：先读取本文件和当天 `docs/progress/YYYY-MM-DD.md` 尾部、`git status --short`、必要 PRP Phase 2/3 小段；确认只剩排除项或当前 slice 文件；选择最小可测试可恢复 slice；分派 planner/code-architect 做计划和边界检查；分派 tdd-guide/dev agents RED→GREEN；主窗口验收 diff 并运行 targeted tests、`npm test`、`npm run typecheck`、`npm run lint`；并行 code/security/typescript review；修复所有 CRITICAL/HIGH/MEDIUM；把详细 checkpoint 写入当天进度文件；更新本 handoff；checks/review 通过后自动 commit。
 

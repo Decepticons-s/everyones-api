@@ -57,6 +57,8 @@ const modelsRouteGlobalRateLimiter = createAdminManualInMemorySlidingWindowRateL
 
 let apiV1ModelsSuccessObserverForTests: ApiV1ModelsSuccessObserverForTests | null = null
 
+const BEARER_AUTH_CHALLENGE = 'Bearer realm="everyones-api"'
+
 const createFailureResponse = (status: number, error: ApiFailure['error']): NextResponse<ApiFailure> => {
   return NextResponse.json(
     Object.freeze({
@@ -64,7 +66,14 @@ const createFailureResponse = (status: number, error: ApiFailure['error']): Next
       data: null,
       error,
     }),
-    { status },
+    status === 401
+      ? {
+          status,
+          headers: Object.freeze({
+            'www-authenticate': BEARER_AUTH_CHALLENGE,
+          }),
+        }
+      : { status },
   )
 }
 
