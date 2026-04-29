@@ -7162,8 +7162,38 @@ Review/debug 结论：
 - Security re-review 发现 token direct equality MEDIUM；已改为 `timingSafeEqual`。
 - Final code review、security review、TypeScript review 均通过，无 CRITICAL/HIGH/MEDIUM；剩余仅 security LOW length-mismatch early return 与 TypeScript LOW options allocation/readability note，均不阻塞。
 
+### 222. Opt-in real sidecar public gateway smoke
+
+本轮 scope：
+
+- 文件：`tests/integration/cliproxy-sidecar-real-smoke.test.ts`
+- 目标：新增 test-only、skip-by-default 的真实 sidecar public gateway smoke，显式 opt-in 时验证 dev bootstrap 返回的 buyer key 可经 public `/api/v1/chat/completions` 打到真实 CLIProxy sidecar path；不改 production code、不提交凭据、不改 package scripts。
+
+完成回报：
+
+- 新增 `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1` gate，并要求同时启用既有 `CLIPROXY_SIDECAR_SMOKE=1`，默认 CI/local 普通 test run 只验证 guard/skip 行为。
+- 新增 public gateway smoke env completeness guard，启用时要求 sidecar base URL、connector account ref、stream model，以及 route 所需 `DATABASE_URL`、`REDIS_URL`、`AUTH_SESSION_SECRET`。
+- Smoke test 复用 loopback-only sidecar base URL guard，防止误打非本机 sidecar URL。
+- Smoke test 临时生成 dev bootstrap token，设置 dev bootstrap gate/env override，调用 `/api/auth/dev-buyer-bootstrap`，断言返回 model 匹配 smoke model 且 buyer key 非空。
+- 使用 bootstrap buyer key 调用 public `/api/v1/chat/completions` non-stream path，断言 OpenAI-compatible response shape 与非空 assistant content。
+- 对 public chat response 做 sensitive leak assertions：不包含 buyer key、bootstrap token、bearer token、connector account ref、`kms://` 或 token-like sensitive patterns。
+- Test 在 `finally` 恢复被临时修改的 env 值，避免污染同文件后续测试。
+
+验证：
+
+- Targeted tests：`npm test -- tests/integration/cliproxy-sidecar-real-smoke.test.ts` 通过，1 file / 17 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+- `npm test` 通过，69 files / 935 tests。
+
+Review/debug 结论：
+
+- Code review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW 提醒 process-wide env mutation 在并发 worker 下可能脆弱，当前测试有 `finally` restore 且默认 skip，不阻塞。
+- Security review 通过，无 CRITICAL/HIGH/MEDIUM；确认默认跳过、显式 gate、loopback-only、env restore、failure sanitization 与 public response leak assertions。
+- TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM/LOW；确认 NextRequest route invocation、process.env restore typing、unknown narrowing、readonly patterns 与 async correctness 均可接受。
+
 ## 当前下一步
 
-用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口，mocked-sidecar streaming adapter 已接入，v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，已有 deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract，production missing-sidecar mock fallback 已 fail closed，`/api/ready` 已暴露 sanitized sidecar readiness diagnostic，dev bootstrap buyer key 已能在 sidecar fixture config 下驱动 public chat completions JSON/SSE，并且 dev bootstrap 可显式 seed 真实 sidecar smoke 所需 connector account ref/model profile。下一步可继续推进真实 sidecar opt-in E2E bootstrap smoke 或最小 UI/browser E2E 验收。
+用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口，mocked-sidecar streaming adapter 已接入，v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，已有 deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract，production missing-sidecar mock fallback 已 fail closed，`/api/ready` 已暴露 sanitized sidecar readiness diagnostic，dev bootstrap buyer key 已能在 sidecar fixture config 下驱动 public chat completions JSON/SSE，dev bootstrap 可显式 seed 真实 sidecar smoke 所需 connector account ref/model profile，并已有显式 opt-in 真实 sidecar public gateway bootstrap-to-chat smoke。下一步可继续推进最小 UI/browser E2E 验收或真实 sidecar streaming public gateway smoke。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
