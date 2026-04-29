@@ -6,6 +6,19 @@ import { applyMigrations } from '@/modules/database/migration-runner'
 import { bootstrapDevBuyerHarness } from '@/modules/auth/dev-buyer-bootstrap-service'
 import type { DatabaseClient } from '@/modules/database/postgres'
 
+import { createSidecarFixtureServer, type SidecarFixtureServer } from './helpers/sidecar-fixture-server'
+
+type SidecarConfig = Readonly<{
+  baseUrl: string
+  timeoutMs: number
+  authorizationUrlAllowlist: readonly Readonly<{
+    protocol: 'http:'
+    hostname: '127.0.0.1'
+    port: string
+    pathPrefix: '/oauth'
+  }>[]
+}>
+
 type PoolShape = Readonly<{ end: () => Promise<void> }>
 
 type QueryableClient = Readonly<{
@@ -31,6 +44,16 @@ type StreamChunk = Readonly<{
       index: 0
       delta: Readonly<Record<string, unknown>>
       finish_reason: null | 'stop'
+    }>,
+  ]
+}>
+
+type NonStreamChatCompletionBody = Readonly<{
+  choices: readonly [
+    Readonly<{
+      message: Readonly<{
+        content: string
+      }>
     }>,
   ]
 }>
@@ -63,13 +86,14 @@ const mocks = vi.hoisted(() => {
   const poolEnd = vi.fn(async () => undefined)
 
   return {
+    sidecarConfig: null as SidecarConfig | null,
     loadConfig: vi.fn(() =>
       Object.freeze({
         databaseUrl: 'postgres://ignored-in-test',
         redisUrl: 'redis://ignored-in-test',
         authSessionSecret: 'a'.repeat(32),
         nodeEnv: 'test',
-        cliproxySidecar: null,
+        cliproxySidecar: mocks.sidecarConfig,
       }),
     ),
     createDatabasePool: vi.fn<() => PoolShape>(() => Object.freeze({ end: poolEnd })),
@@ -159,13 +183,29 @@ function isStreamChunk(value: unknown): value is StreamChunk {
   return true
 }
 
+function isNonStreamChatCompletionBody(value: unknown): value is NonStreamChatCompletionBody {
+  if (!isPlainObject(value) || !Array.isArray(value.choices) || value.choices.length !== 1) {
+    return false
+  }
+
+  const choice = value.choices[0]
+  if (!isPlainObject(choice) || !isPlainObject(choice.message)) {
+    return false
+  }
+
+  return typeof choice.message.content === 'string'
+}
+
 describe('api auth dev buyer bootstrap', () => {
+  let sidecarFixture: SidecarFixtureServer | null = null
+
   beforeEach(() => {
     resetApiV1ModelsRouteRateLimiterForTests()
     mocks.poolEnd.mockClear()
     mocks.createDatabasePool.mockClear()
     mocks.withDatabaseClient.mockReset()
     mocks.state.database = null
+    mocks.sidecarConfig = null
 
     mocks.withDatabaseClient.mockImplementation(async (_pool: unknown, callback: (client: DatabaseClient) => Promise<unknown>) => {
       const database = mocks.state.database
@@ -176,8 +216,13 @@ describe('api auth dev buyer bootstrap', () => {
     })
   })
 
-  afterEach(() => {
+  afterEach(async () => {
     vi.unstubAllEnvs()
+
+    if (sidecarFixture !== null) {
+      await sidecarFixture.stop()
+      sidecarFixture = null
+    }
   })
 
   test('is disabled outside development and test', async () => {
@@ -331,10 +376,85 @@ describe('api auth dev buyer bootstrap', () => {
     }
   })
 
+  test('bootstrapped buyer key routes non-stream completions through sidecar fixture when configured', async () => {
+    vi.stubEnv('NODE_ENV', 'test')
+    vi.stubEnv('DEV_BUYER_BOOTSTRAP_ENABLED', 'true')
+    vi.stubEnv('DEV_BUYER_BOOTSTRAP_TOKEN', 'dev-bootstrap-token')
+
+    sidecarFixture = await createSidecarFixtureServer()
+    sidecarFixture.setMode('success')
+    const sidecarFixtureUrl = new URL(sidecarFixture.baseUrl)
+    expect(sidecarFixtureUrl.hostname).toBe('127.0.0.1')
+    mocks.sidecarConfig = Object.freeze({
+      baseUrl: sidecarFixture.baseUrl,
+      timeoutMs: 1_000,
+      authorizationUrlAllowlist: Object.freeze([sidecarFixture.authorizationAllowlistEntry]),
+    })
+
+    const database = await createMigratedDatabase()
+    mocks.state.database = database
+
+    try {
+      const bootstrapResponse = await POST_DEV_BUYER_BOOTSTRAP(
+        new NextRequest('http://localhost/api/auth/dev-buyer-bootstrap', {
+          method: 'POST',
+          headers: {
+            'x-dev-buyer-bootstrap-token': 'dev-bootstrap-token',
+          },
+        }),
+      )
+      const bootstrapBody: unknown = await bootstrapResponse.json()
+
+      expect(bootstrapResponse.status).toBe(200)
+      expect(isBootstrapSuccessBody(bootstrapBody)).toBe(true)
+      if (!isBootstrapSuccessBody(bootstrapBody)) {
+        throw new Error('expected_bootstrap_success_body')
+      }
+
+      const chatRequest = new NextRequest('http://localhost/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${bootstrapBody.buyerApiKey}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(
+          Object.freeze({
+            model: bootstrapBody.model,
+            stream: false,
+            messages: Object.freeze([{ role: 'user', content: 'bootstrap sidecar json' }]),
+          }),
+        ),
+      })
+
+      const chatResponse = await POST_V1_CHAT_COMPLETIONS(chatRequest)
+      const chatBody: unknown = await chatResponse.json()
+
+      expect(chatResponse.status).toBe(200)
+      expect(isNonStreamChatCompletionBody(chatBody)).toBe(true)
+      if (!isNonStreamChatCompletionBody(chatBody)) {
+        throw new Error('expected_non_stream_chat_completion_body')
+      }
+      expect(chatBody.choices[0].message.content).toBe('hello sidecar')
+      expect(sidecarFixture.getStreamRequestCount()).toBe(1)
+    } finally {
+      await closeDatabaseIfSupported(database)
+    }
+  })
+
   test('bootstrapped buyer key works for openai-compatible streaming chat completions', async () => {
     vi.stubEnv('NODE_ENV', 'test')
     vi.stubEnv('DEV_BUYER_BOOTSTRAP_ENABLED', 'true')
     vi.stubEnv('DEV_BUYER_BOOTSTRAP_TOKEN', 'dev-bootstrap-token')
+
+    sidecarFixture = await createSidecarFixtureServer()
+    sidecarFixture.setMode('success')
+    const sidecarFixtureUrl = new URL(sidecarFixture.baseUrl)
+    expect(sidecarFixtureUrl.hostname).toBe('127.0.0.1')
+    mocks.sidecarConfig = Object.freeze({
+      baseUrl: sidecarFixture.baseUrl,
+      timeoutMs: 1_000,
+      authorizationUrlAllowlist: Object.freeze([sidecarFixture.authorizationAllowlistEntry]),
+    })
 
     const database = await createMigratedDatabase()
     mocks.state.database = database
@@ -387,6 +507,9 @@ describe('api auth dev buyer bootstrap', () => {
       expect(chatResponse.status).toBe(200)
       expect(chatResponse.headers.get('content-type')).toContain('text/event-stream')
       expect(dataLines.at(-1)).toBe('data: [DONE]')
+      expect(streamBodyText).toContain('"content":"hello "')
+      expect(streamBodyText).toContain('"content":"sidecar"')
+      expect(sidecarFixture.getStreamRequestCount()).toBe(1)
 
       const chunks = dataLines.slice(0, -1).map((line) => {
         expect(line).toBeDefined()

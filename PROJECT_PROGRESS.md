@@ -7101,8 +7101,37 @@ Review/debug 结论：
 - 后续 TypeScript review 发现 `combineHealthChecks` 与 public sanitizer boundary 混合的 MEDIUM；已改回 internal combiner 保留原始 dependency messages，仅 `toPublicCombinedHealth` 做 public shaping。
 - Final code review、security review、TypeScript review 均通过，无 CRITICAL/HIGH/MEDIUM/LOW。
 
+### 220. Dev bootstrap sidecar fixture buyer E2E
+
+本轮 scope：
+
+- 文件：`tests/integration/api-auth-dev-buyer-bootstrap.test.ts`
+- 目标：tests-only 验收 dev buyer bootstrap 返回的真实 buyer key 可以在 sidecar config 存在时驱动 public `/api/v1/chat/completions` 走 CLIProxy sidecar fixture path；继续不改 production code、DB schema、package scripts、真实凭据、ledger/payment/finalizer 或 marketplace scoring。
+
+完成回报：
+
+- Dev bootstrap integration test 现在可按 test-local state 注入 loopback sidecar fixture config，同时默认仍保持 `cliproxySidecar: null`，不影响既有 mock/default bootstrap coverage。
+- 新增 non-stream bootstrap-issued-key sidecar fixture 验收：启动 `127.0.0.1` fixture，bootstrap buyer key，调用 public chat completions，并断言 assistant content 为 fixture 输出 `hello sidecar`。
+- 既有 streaming bootstrap test 改为在 sidecar fixture config 下运行，断言 SSE 包含 fixture chunks `hello ` / `sidecar` 与 `[DONE]`，并确认 fixture request count 为 1。
+- Tests 增加 runtime loopback assertion，确保 fixture base URL hostname 为 `127.0.0.1`。
+- Non-stream JSON body 改为 `unknown` 后通过 test-local guard narrowing，再读取 assistant content，避免测试侧结构访问过宽。
+
+验证：
+
+- RED：development subagent 先新增 sidecar-focused non-stream test，targeted run 失败，实际返回 `mock response`，证明测试先捕获未接入 sidecar fixture path。
+- Targeted tests：`npm test -- tests/integration/api-auth-dev-buyer-bootstrap.test.ts tests/integration/api-v1-chat-completions-sidecar-fixture.test.ts` 通过，2 files / 14 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+- `npm test` 通过，69 files / 928 tests。
+
+Review/debug 结论：
+
+- Initial code/security/TypeScript review 无 CRITICAL/HIGH/MEDIUM；security LOW 建议显式断言 fixture loopback，TypeScript LOW 建议 non-stream JSON body 使用 `unknown` + guard。
+- Dev 已完成 LOW hardening：新增 `127.0.0.1` hostname assertions，并为 non-stream completion response 增加 narrow helper。
+- Final code review、security review、TypeScript review 均通过，无 CRITICAL/HIGH/MEDIUM/LOW。
+
 ## 当前下一步
 
-用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口，mocked-sidecar streaming adapter 已接入，v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，已有 deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract，production missing-sidecar mock fallback 已 fail closed，并且 `/api/ready` 已暴露 sanitized sidecar readiness diagnostic。下一步可按最短路径继续推进 dev/bootstrap 配置到 sidecar fixture/real sidecar 的可操作 E2E。
+用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口，mocked-sidecar streaming adapter 已接入，v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，已有 deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract，production missing-sidecar mock fallback 已 fail closed，`/api/ready` 已暴露 sanitized sidecar readiness diagnostic，并且 dev bootstrap buyer key 已能在 sidecar fixture config 下驱动 public chat completions JSON/SSE。下一步可继续推进真实 sidecar opt-in E2E bootstrap smoke 或最小 UI/browser E2E 验收。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
