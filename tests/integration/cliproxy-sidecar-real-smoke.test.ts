@@ -1183,6 +1183,89 @@ describe('CLIProxy sidecar real smoke', () => {
     }
   })
 
+  test('public gateway models lowercase bearer real smoke is skipped by default and validates bootstrap-to-models flow when enabled', async () => {
+    const env = readSmokeEnv()
+
+    if (!shouldRunPublicGatewaySmoke(env)) {
+      return
+    }
+
+    assertEnabledPublicGatewaySmokeEnvIsComplete(env)
+    parseAndAssertLoopbackBaseUrl(env.baseUrl)
+
+    const originalEnv = snapshotPublicGatewaySmokeProcessEnv()
+
+    const bootstrapToken = `dev-bootstrap-${randomUUID()}`
+
+    let buyerApiKey = ''
+
+    try {
+      applyPublicGatewaySmokeProcessEnv(env.connectorAccountRef, env.streamModel, bootstrapToken)
+
+      const bootstrapRequest = new NextRequest('http://localhost/api/auth/dev-buyer-bootstrap', {
+        method: 'POST',
+        headers: Object.freeze({
+          'x-dev-buyer-bootstrap-token': bootstrapToken,
+        }),
+      })
+
+      const bootstrapResponse = await POST_DEV_BUYER_BOOTSTRAP(bootstrapRequest)
+      expect(bootstrapResponse.status).toBe(200)
+
+      const bootstrapBody = await bootstrapResponse.json()
+      expect(isDevBuyerBootstrapSuccessBody(bootstrapBody)).toBe(true)
+      if (!isDevBuyerBootstrapSuccessBody(bootstrapBody)) {
+        throw new Error('Expected dev buyer bootstrap success response in public gateway lowercase bearer models smoke test')
+      }
+
+      expect(bootstrapBody.model).toBe(env.streamModel)
+      buyerApiKey = bootstrapBody.buyerApiKey
+      expect(buyerApiKey.trim().length).toBeGreaterThan(0)
+
+      const lowercaseAuthorizationHeader = `bearer ${buyerApiKey}`
+      const modelsRequest = new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+        headers: Object.freeze({
+          authorization: lowercaseAuthorizationHeader,
+        }),
+      })
+
+      const modelsResponse = await GET_V1_MODELS(modelsRequest)
+      expect(modelsResponse.status).toBe(200)
+      expect(modelsResponse.headers.get('www-authenticate')).toBeNull()
+
+      const modelsBody = await modelsResponse.json()
+      expect(isOpenAiLikeModelsListBody(modelsBody)).toBe(true)
+      if (!isOpenAiLikeModelsListBody(modelsBody)) {
+        throw new Error('Expected OpenAI-compatible models list response in public gateway lowercase bearer models smoke test')
+      }
+
+      expect(modelsBody.data.length).toBeGreaterThan(0)
+      expect(modelsBody.data.some((candidateModel) => candidateModel.id === bootstrapBody.model)).toBe(true)
+
+      const serialized = JSON.stringify(modelsBody)
+      assertNoSensitiveValue(serialized, 'buyer api key', buyerApiKey)
+      assertNoSensitiveValue(serialized, 'bootstrap token', bootstrapToken)
+      assertNoSensitiveValue(serialized, 'lowercase bearer token', lowercaseAuthorizationHeader)
+      assertNoSensitiveValue(serialized, 'connector account reference', env.connectorAccountRef)
+      assertNoSensitiveValue(serialized, 'sidecar bearer token', env.bearerToken)
+      assertNoSensitiveValue(serialized, 'sidecar base url', env.baseUrl)
+      assertNoSensitivePattern(serialized)
+      assertNoKmsUri(serialized)
+    } catch (error: unknown) {
+      throw sanitizeUnknownError(error, [
+        buyerApiKey,
+        bootstrapToken,
+        `bearer ${buyerApiKey}`,
+        env.connectorAccountRef,
+        env.bearerToken,
+        env.baseUrl,
+      ])
+    } finally {
+      restorePublicGatewaySmokeProcessEnv(originalEnv)
+    }
+  })
+
   test('public gateway invalid bearer real smoke fails closed when enabled', async () => {
     const env = readSmokeEnv()
 
