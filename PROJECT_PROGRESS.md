@@ -7222,8 +7222,36 @@ Review/debug 结论：
 - Security review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW 提醒 broad sensitive-pattern assertion 可能因模型输出命中普通词而 flaky，但这是保守防泄漏 guard，不阻塞。
 - TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；仅 LOW 提醒相同 DRY/readability duplication，不阻塞。
 
+### 224. Buyer-visible gateway quickstart E2E
+
+本轮 scope：
+
+- 文件：`app/buyer/page.tsx`、`tests/e2e/buyer-visible-flow.spec.ts`
+- 目标：新增最小 buyer-visible browser E2E 验收，让 buyer 在 `/buyer` 页面能看到 OpenAI-compatible gateway quickstart，并验证浏览器 UI 不暴露真实密钥、sidecar/internal refs 或本机 sidecar URL；不新增 browser-side backend calls，不读取 env，不触碰 autopilot scripts。
+
+完成回报：
+
+- `/buyer` 页面新增静态 `OpenAI-compatible gateway quickstart` region，展示 `/v1/chat/completions` endpoint、`Authorization: Bearer YOUR_API_KEY` 安全 placeholder、non-streaming/streaming 能力提示与不要在浏览器粘贴真实 secrets 的警示。
+- Endpoint 与 header 示例使用 `<code>` 呈现，保持 copy 简洁且不会包含真实 API key、connector ref、credential ref、sidecar URL 或 env 名。
+- 新增 Playwright E2E：通过 dev-session 进入 buyer 页面，按 region scope 验证 quickstart 可见，并显式断言安全 placeholder 可见。
+- E2E leak guard 已从单一 `sk-` 扩展到 visible main text：移除已知安全 placeholder 后，禁止 real-looking `sk-` key、非 placeholder Bearer token、JWT-like token、`process.env`、`CLIPROXY`、`SIDECAR`、connector/credential refs、`kms://` 与 localhost/127.0.0.1 URL。
+
+验证：
+
+- Targeted E2E：`npx playwright test tests/e2e/buyer-visible-flow.spec.ts` 通过，1 chromium test。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+- `npm test` 通过，69 files / 937 tests。
+
+Review/debug 结论：
+
+- Code review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Security review 通过，无 CRITICAL/HIGH/MEDIUM；此前 E2E leak guard 过窄的 MEDIUM 已通过 scoped placeholder assertion 与 broader forbidden-pattern guard 解决。
+- TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM。
+- Accessibility review 通过，无 CRITICAL/HIGH/MEDIUM。
+
 ## 当前下一步
 
-用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口，mocked-sidecar streaming adapter 已接入，v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，已有 deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract，production missing-sidecar mock fallback 已 fail closed，`/api/ready` 已暴露 sanitized sidecar readiness diagnostic，dev bootstrap buyer key 已能在 sidecar fixture config 下驱动 public chat completions JSON/SSE，dev bootstrap 可显式 seed 真实 sidecar smoke 所需 connector account ref/model profile，并已有显式 opt-in 真实 sidecar public gateway bootstrap-to-chat non-stream 与 streaming smoke。下一步可继续推进最小 UI/browser E2E 验收，或收敛 docs/operator runbook 说明 smoke env gates 与 MVP E2E 手动验收命令。
+用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口，mocked-sidecar streaming adapter 已接入，v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，已有 deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract，production missing-sidecar mock fallback 已 fail closed，`/api/ready` 已暴露 sanitized sidecar readiness diagnostic，dev bootstrap buyer key 已能在 sidecar fixture config 下驱动 public chat completions JSON/SSE，dev bootstrap 可显式 seed 真实 sidecar smoke 所需 connector account ref/model profile，已有显式 opt-in 真实 sidecar public gateway bootstrap-to-chat non-stream 与 streaming smoke，并已完成最小 buyer-visible browser quickstart E2E。下一步可收敛 docs/operator runbook 说明 smoke env gates 与 MVP E2E 手动验收命令，或继续补 supplier/operator UI 可见性。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
