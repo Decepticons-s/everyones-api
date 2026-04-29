@@ -13,7 +13,11 @@ import {
   setV1ChatCompletionsGatewayHandlerForTests,
 } from '../../app/api/v1/chat/completions/route'
 import { GET as GET_READY } from '../../app/api/ready/route'
-import { GET as GET_V1_MODELS } from '../../app/api/v1/models/route'
+import {
+  GET as GET_V1_MODELS,
+  resetApiV1ModelsRouteRateLimiterForTests,
+  setApiV1ModelsSuccessObserverForTests,
+} from '../../app/api/v1/models/route'
 
 type SmokeEnv = Readonly<{
   isExplicitlyEnabled: boolean
@@ -1194,9 +1198,17 @@ describe('CLIProxy sidecar real smoke', () => {
     const bootstrapToken = `dev-bootstrap-${randomUUID()}`
     const invalidBearerToken = `invalid-bearer-${randomUUID()}`
     const invalidAuthorizationHeader = `Bearer ${invalidBearerToken}`
+    const sentinel = `invalid-bearer-models-success-path-should-not-run-${randomUUID()}`
+    let modelsSuccessPathInvocationCount = 0
+
+    resetApiV1ModelsRouteRateLimiterForTests()
 
     try {
       applyPublicGatewaySmokeProcessEnv(env.connectorAccountRef, env.streamModel, bootstrapToken)
+      setApiV1ModelsSuccessObserverForTests(async () => {
+        modelsSuccessPathInvocationCount += 1
+        throw new Error(sentinel)
+      })
 
       const modelsRequest = new NextRequest('http://localhost/api/v1/models', {
         method: 'GET',
@@ -1219,9 +1231,11 @@ describe('CLIProxy sidecar real smoke', () => {
       assertNoSensitiveValue(serialized, 'connector account reference', env.connectorAccountRef)
       assertNoSensitiveValue(serialized, 'sidecar bearer token', env.bearerToken)
       assertNoSensitiveValue(serialized, 'sidecar base url', env.baseUrl)
+      assertNoSensitiveValue(serialized, 'sentinel string', sentinel)
       assertNoSensitivePattern(serialized)
       assertNoKmsUri(serialized)
 
+      expect(modelsSuccessPathInvocationCount).toBe(0)
       expect(modelsBody).toStrictEqual({ success: false, data: null, error: 'unauthorized' })
     } catch (error: unknown) {
       throw sanitizeUnknownError(error, [
@@ -1230,8 +1244,10 @@ describe('CLIProxy sidecar real smoke', () => {
         env.connectorAccountRef,
         env.bearerToken,
         env.baseUrl,
+        sentinel,
       ])
     } finally {
+      resetApiV1ModelsRouteRateLimiterForTests()
       restorePublicGatewaySmokeProcessEnv(originalEnv)
     }
   })

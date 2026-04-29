@@ -30,6 +30,8 @@ type OpenAiModelsListResponse = Readonly<{
   data: readonly OpenAiModel[]
 }>
 
+export type ApiV1ModelsSuccessObserverForTests = (models: readonly string[]) => void | Promise<void>
+
 const MODEL_OWNER = 'everyones-api'
 const MODELS_ROUTE_LIMIT_WINDOW_MS = 60_000
 const MODELS_ROUTE_LIMIT_MAX_REQUESTS_PER_WINDOW = 20
@@ -52,6 +54,8 @@ const modelsRouteGlobalRateLimiter = createAdminManualInMemorySlidingWindowRateL
   staleKeyTtlMs: MODELS_ROUTE_LIMIT_STALE_KEY_TTL_MS,
   maxEntries: MODELS_ROUTE_LIMIT_MAX_ENTRIES,
 })
+
+let apiV1ModelsSuccessObserverForTests: ApiV1ModelsSuccessObserverForTests | null = null
 
 const createFailureResponse = (status: number, error: ApiFailure['error']): NextResponse<ApiFailure> => {
   return NextResponse.json(
@@ -178,7 +182,13 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         return createFailureResponse(401, 'unauthorized')
       }
 
-      return NextResponse.json(createOpenAiModelsListResponse(Array.from(authenticatedModels)), { status: 200 })
+      const authenticatedModelList = Object.freeze(Array.from(authenticatedModels))
+
+      if (apiV1ModelsSuccessObserverForTests !== null) {
+        await apiV1ModelsSuccessObserverForTests(authenticatedModelList)
+      }
+
+      return NextResponse.json(createOpenAiModelsListResponse(authenticatedModelList), { status: 200 })
     })
   } catch {
     process.stderr.write(
@@ -208,6 +218,14 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   return response
 }
 
+export function setApiV1ModelsSuccessObserverForTests(observer: ApiV1ModelsSuccessObserverForTests): void {
+  if (process.env.NODE_ENV !== 'test') {
+    return
+  }
+
+  apiV1ModelsSuccessObserverForTests = observer
+}
+
 export function resetApiV1ModelsRouteRateLimiterForTests(): void {
   if (process.env.NODE_ENV !== 'test') {
     return
@@ -215,4 +233,5 @@ export function resetApiV1ModelsRouteRateLimiterForTests(): void {
 
   modelsRouteRateLimiter.reset()
   modelsRouteGlobalRateLimiter.reset()
+  apiV1ModelsSuccessObserverForTests = null
 }

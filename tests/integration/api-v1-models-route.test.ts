@@ -37,7 +37,11 @@ vi.mock('@/modules/observability/logger', () => ({
   createStructuredLog: mocks.createStructuredLog,
 }))
 
-import { GET, resetApiV1ModelsRouteRateLimiterForTests } from '../../app/api/v1/models/route'
+import {
+  GET,
+  resetApiV1ModelsRouteRateLimiterForTests,
+  setApiV1ModelsSuccessObserverForTests,
+} from '../../app/api/v1/models/route'
 
 describe('api v1 models route', () => {
   beforeEach(() => {
@@ -79,7 +83,12 @@ describe('api v1 models route', () => {
     mocks.createStructuredLog.mockReturnValue('structured-log')
   })
 
-  test('returns 401 for missing Authorization and does not allocate DB', async () => {
+  test('returns 401 for missing Authorization and does not allocate DB or invoke success observer', async () => {
+    let observerCallCount = 0
+    setApiV1ModelsSuccessObserverForTests(async () => {
+      observerCallCount += 1
+    })
+
     const request = new NextRequest('http://localhost/api/v1/models', { method: 'GET' })
 
     const response = await GET(request)
@@ -88,9 +97,15 @@ describe('api v1 models route', () => {
     expect(response.status).toBe(401)
     expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
     expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+    expect(observerCallCount).toBe(0)
   })
 
-  test('returns 401 for malformed Authorization and does not allocate DB', async () => {
+  test('returns 401 for malformed Authorization and does not allocate DB or invoke success observer', async () => {
+    let observerCallCount = 0
+    setApiV1ModelsSuccessObserverForTests(async () => {
+      observerCallCount += 1
+    })
+
     const request = new NextRequest('http://localhost/api/v1/models', {
       method: 'GET',
       headers: { authorization: 'Token abc' },
@@ -102,6 +117,7 @@ describe('api v1 models route', () => {
     expect(response.status).toBe(401)
     expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
     expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+    expect(observerCallCount).toBe(0)
   })
 
   test('rate limits repeated missing Authorization requests before DB allocation', async () => {
@@ -157,7 +173,10 @@ describe('api v1 models route', () => {
     expect(mocks.createDatabasePool).not.toHaveBeenCalled()
   })
 
-  test('accepts lowercase bearer auth scheme with valid key', async () => {
+  test('accepts lowercase bearer auth scheme with valid key and invokes success observer once', async () => {
+    const observer = vi.fn(async () => undefined)
+    setApiV1ModelsSuccessObserverForTests(observer)
+
     mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
       Object.freeze({
         authenticate: vi.fn(async ({ model }: { model: string }) => {
@@ -188,10 +207,17 @@ describe('api v1 models route', () => {
       object: 'list',
       data: [{ id: 'gpt-5.4', object: 'model', created: 0, owned_by: 'everyones-api' }],
     })
+    expect(observer).toHaveBeenCalledTimes(1)
+    expect(observer).toHaveBeenCalledWith(['gpt-5.4'])
     expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
   })
 
-  test('returns 401 on auth rejection and closes pool', async () => {
+  test('returns 401 on auth rejection, does not invoke success observer, and closes pool', async () => {
+    let observerCallCount = 0
+    setApiV1ModelsSuccessObserverForTests(async () => {
+      observerCallCount += 1
+    })
+
     const request = new NextRequest('http://localhost/api/v1/models', {
       method: 'GET',
       headers: { authorization: 'Bearer eak_invalid' },
@@ -202,6 +228,7 @@ describe('api v1 models route', () => {
 
     expect(response.status).toBe(401)
     expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
+    expect(observerCallCount).toBe(0)
     expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
   })
 
