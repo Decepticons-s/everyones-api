@@ -144,4 +144,54 @@ describe('supplier connector runtime selector', () => {
     expect(createCLIProxySidecarConnector).toHaveBeenCalledWith(Object.freeze({ config: sidecarConfig }))
     expect(createMockSupplierConnector).not.toHaveBeenCalled()
   })
+
+  test('returns mock runtime for sidecar connector type when sidecar config is null in non-production', () => {
+    const config = Object.freeze({
+      databaseUrl: 'postgres://test',
+      redisUrl: 'redis://test',
+      authSessionSecret: 'a'.repeat(32),
+      nodeEnv: 'test',
+      cliproxySidecar: null,
+    }) satisfies AppConfig
+
+    const createMockSupplierConnector = vi.fn(() => createTestSupplierConnector())
+    const createCLIProxySidecarConnector = vi.fn(() => createTestSupplierConnector())
+
+    const factory = resolveSupplierConnectorFactory({
+      config,
+      connectorType: 'cliproxy_sidecar',
+      createMockSupplierConnector,
+      createCLIProxySidecarConnector,
+    })
+
+    factory()
+
+    expect(createMockSupplierConnector).toHaveBeenCalledTimes(1)
+    expect(createCLIProxySidecarConnector).not.toHaveBeenCalled()
+  })
+
+  test('throws when sidecar connector type is requested in production but sidecar config is null', () => {
+    const config = Object.freeze({
+      databaseUrl: 'postgres://test',
+      redisUrl: 'redis://test',
+      authSessionSecret: 'a'.repeat(32),
+      nodeEnv: 'production',
+      cliproxySidecar: null,
+    }) satisfies AppConfig
+
+    const createMockSupplierConnector = vi.fn(() => createTestSupplierConnector())
+    const createCLIProxySidecarConnector = vi.fn(() => createTestSupplierConnector())
+
+    expect(() =>
+      resolveSupplierConnectorFactory({
+        config,
+        connectorType: 'cliproxy_sidecar',
+        createMockSupplierConnector,
+        createCLIProxySidecarConnector,
+      }),
+    ).toThrow('supplier_connector_not_configured')
+
+    expect(createMockSupplierConnector).not.toHaveBeenCalled()
+    expect(createCLIProxySidecarConnector).not.toHaveBeenCalled()
+  })
 })

@@ -17,10 +17,18 @@ function shouldUseSidecarConnector(config: AppConfig, connectorType: SupplierCon
   return config.cliproxySidecar !== null && connectorType === 'cliproxy_sidecar'
 }
 
+function shouldThrowForMissingSidecarConfig(input: Readonly<{ config: AppConfig; connectorType: SupplierConnectorRuntime }>): boolean {
+  return input.connectorType === 'cliproxy_sidecar' && input.config.cliproxySidecar === null && input.config.nodeEnv === 'production'
+}
+
 export function resolveSupplierConnectorFactory(input: ResolveSupplierConnectorFactoryInput): SupplierConnectorFactory {
   const createMock = input.createMockSupplierConnector ?? createMockSupplierConnector
   const createSidecar = input.createCLIProxySidecarConnector ?? createCLIProxySidecarConnector
   const connectorType = input.connectorType ?? 'mock'
+
+  if (shouldThrowForMissingSidecarConfig(Object.freeze({ config: input.config, connectorType }))) {
+    throw new Error('supplier_connector_not_configured')
+  }
 
   if (!shouldUseSidecarConnector(input.config, connectorType)) {
     return createMock

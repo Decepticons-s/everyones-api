@@ -523,6 +523,59 @@ describe('api v1 chat completions route', () => {
     expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
   })
 
+  test('returns 503 when sidecar connector type is routed in production and sidecar config is null', async () => {
+    mocks.loadConfig.mockReturnValue(
+      Object.freeze({
+        databaseUrl: 'postgres://test',
+        redisUrl: 'redis://test',
+        authSessionSecret: 'a'.repeat(32),
+        nodeEnv: 'production',
+        cliproxySidecar: null,
+      }),
+    )
+
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+      Object.freeze({
+        authenticate: vi.fn(async () =>
+          Object.freeze({
+            ok: true,
+            model: 'gpt-5.5',
+            buyerApiKeyId: 'buyer-key-id',
+            buyerUserId: 'buyer-user-id',
+          }),
+        ),
+      }),
+    )
+
+    const repository = createRepositoryMock(createSupplierAccount('cliproxy_sidecar'))
+    mocks.createSupplierRepository.mockReturnValue(repository)
+
+    setV1ChatCompletionsSupplierRouteResolverForTests(async () =>
+      Object.freeze({
+        supplierUserId: 'supplier-user-id',
+        supplierAccountId: 'supplier-account-id',
+      }),
+    )
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer eak_valid',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ model: 'gpt-5.5', messages: [{ role: 'user', content: 'hi' }] }),
+    })
+
+    const response = await POST(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(503)
+    expect(body).toEqual({ success: false, data: null, error: 'upstream_unavailable' })
+    expect(mocks.createMockSupplierConnector).not.toHaveBeenCalled()
+    expect(mocks.createCLIProxySidecarConnector).not.toHaveBeenCalled()
+    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+  })
+
   test('default handler path returns OpenAI-compatible JSON for non-stream request and persists lifecycle events', async () => {
     mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
       Object.freeze({

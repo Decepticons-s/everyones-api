@@ -7043,8 +7043,36 @@ Review/debug 结论：
 - 初轮 code review 发现 malformed fixture sentinel 命名过像 secret 的 MEDIUM；已改为 clearly non-secret `fixture_non_secret_sentinel_should_not_leak` 并保留 non-leak assertion。
 - Final code review、security review、TypeScript review 均通过，无 CRITICAL/HIGH/MEDIUM。
 
+### 218. Production sidecar missing-config mock-fallback guard
+
+本轮 scope：
+
+- 文件：`src/modules/connector/supplier-connector-runtime.ts`、`tests/unit/supplier-connector-runtime.test.ts`、`tests/integration/api-v1-chat-completions-route.test.ts`
+- 目标：补 production-like runtime 的 mock-fallback policy guard，避免 routed `cliproxy_sidecar` supplier account 在 `cliproxySidecar` config 缺失时静默降级到 mock connector；继续不改 DB schema、package script、真实凭据、ledger/payment/finalizer 或 marketplace scoring。
+
+完成回报：
+
+- `resolveSupplierConnectorFactory` 新增 production missing-sidecar guard：当 `connectorType === 'cliproxy_sidecar'`、`config.cliproxySidecar === null` 且 `config.nodeEnv === 'production'` 时抛出 generic `supplier_connector_not_configured`，并且不实例化 mock 或 sidecar factory。
+- 保留既有 dev/test ergonomics：`connectorType` omitted 仍默认 mock，explicit `mock` 仍走 mock，non-production `cliproxy_sidecar` + missing sidecar config 仍允许 mock fallback，已有 fixture/local acceptance 不受影响。
+- Route integration 覆盖 authenticated public v1 chat completions 在 production + routed sidecar account + null sidecar config 下 fail closed 为 generic `503 upstream_unavailable`，并断言 mock/sidecar connector factory 均未调用、pool 仍关闭。
+- Unit tests 覆盖 non-production sidecar-missing fallback 与 production sidecar-missing throw/no-factory-call 行为。
+
+验证：
+
+- RED：初次 `npm test -- tests/unit/supplier-connector-runtime.test.ts tests/integration/api-v1-chat-completions-route.test.ts` 失败，unit 未 throw 且 integration 返回 200，证明 guard 测试先失败。
+- Targeted tests：`npm test -- tests/unit/supplier-connector-runtime.test.ts tests/integration/api-v1-chat-completions-route.test.ts` 通过，2 files / 30 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+- `npm test` 通过，69 files / 922 tests。
+
+Review/debug 结论：
+
+- Code review 通过，无 CRITICAL/HIGH/MEDIUM；确认 production missing-sidecar guard 防止 silent downgrade，non-production fallback 与 route 503 行为符合预期。
+- Security review 通过，无 CRITICAL/HIGH/MEDIUM；确认不泄漏 config/account details、不绕过 auth/routing，public error 仍为 generic `upstream_unavailable`。
+- TypeScript review 通过，无 CRITICAL/HIGH/MEDIUM；确认 narrowing、mock typing、async correctness 与 assertion/any hygiene 均可接受。
+
 ## 当前下一步
 
-用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口，mocked-sidecar streaming adapter 已接入，v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，并且已有 deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract。下一步可补 production mock-fallback policy guard，避免 production-like runtime 在 sidecar config 缺失时静默走 mock。
+用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口，mocked-sidecar streaming adapter 已接入，v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，已有 deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract，并且 production missing-sidecar mock fallback 已 fail closed。下一步可按最短路径继续推进 dev/bootstrap 配置到 sidecar fixture/real sidecar 的可操作 E2E，或补 buyer-visible/documented operational readiness guard。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
