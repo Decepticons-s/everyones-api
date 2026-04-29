@@ -11,7 +11,19 @@ const SUPPLIER_CONNECTOR_SESSION_ID = '40000000-0000-0000-0000-000000000702'
 const SUPPLIER_ACCOUNT_ID = '20000000-0000-0000-0000-000000000702'
 const SUPPLIER_QUOTA_POLICY_ID = '30000000-0000-0000-0000-000000000702'
 const MODEL = 'gpt-5.5'
+const SUPPLIER_CONNECTOR_ACCOUNT_REF = 'cliproxy-bootstrap-account-702'
+const SUPPLIER_ENCRYPTED_CREDENTIAL_REF = 'kms://dev-supplier-bootstrap-account-702'
 const DEV_BUYER_BOOTSTRAP_KEY_NAME = 'dev buyer bootstrap key'
+
+export type DevBuyerBootstrapSupplierProfile = Readonly<{
+  connectorAccountRef: string
+  encryptedCredentialRef: string
+  model: string
+}>
+
+type DevBuyerBootstrapOptions = Readonly<{
+  supplierProfile?: DevBuyerBootstrapSupplierProfile
+}>
 
 export type DevBuyerBootstrapResult = Readonly<{
   buyerApiKey: string
@@ -22,7 +34,11 @@ export type DevBuyerBootstrapResult = Readonly<{
   model: string
 }>
 
-export async function bootstrapDevBuyerHarness(client: DatabaseClient): Promise<DevBuyerBootstrapResult> {
+export async function bootstrapDevBuyerHarness(
+  client: DatabaseClient,
+  options: DevBuyerBootstrapOptions = Object.freeze({}),
+): Promise<DevBuyerBootstrapResult> {
+  const supplierProfile = options.supplierProfile ?? createDefaultSupplierProfile()
   const buyerApiKeyRepository = createBuyerApiKeyRepository(client)
   const keyMaterial = await createBuyerApiKeyMaterial()
   const buyerApiKeyId = crypto.randomUUID()
@@ -31,8 +47,8 @@ export async function bootstrapDevBuyerHarness(client: DatabaseClient): Promise<
     await client.query('BEGIN')
 
     await ensureBuyerFixture(client)
-    await ensureSupplierFixture(client)
-    await ensureSupplierQuotaFixture(client)
+    await ensureSupplierFixture(client, supplierProfile)
+    await ensureSupplierQuotaFixture(client, supplierProfile)
     await lockBootstrapBuyerRow(client)
 
     await revokeActiveBootstrapKeys(client)
@@ -64,6 +80,14 @@ export async function bootstrapDevBuyerHarness(client: DatabaseClient): Promise<
     buyerApiKeyId,
     supplierUserId: SUPPLIER_USER_ID,
     supplierAccountId: SUPPLIER_ACCOUNT_ID,
+    model: supplierProfile.model,
+  })
+}
+
+function createDefaultSupplierProfile(): DevBuyerBootstrapSupplierProfile {
+  return Object.freeze({
+    connectorAccountRef: SUPPLIER_CONNECTOR_ACCOUNT_REF,
+    encryptedCredentialRef: SUPPLIER_ENCRYPTED_CREDENTIAL_REF,
     model: MODEL,
   })
 }
@@ -98,7 +122,10 @@ async function ensureBuyerFixture(client: DatabaseClient): Promise<void> {
   )
 }
 
-async function ensureSupplierFixture(client: DatabaseClient): Promise<void> {
+async function ensureSupplierFixture(
+  client: DatabaseClient,
+  supplierProfile: DevBuyerBootstrapSupplierProfile,
+): Promise<void> {
   await client.query(
     'INSERT INTO users (id, email, display_name, status) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING',
     [SUPPLIER_USER_ID, 'dev-supplier-bootstrap@example.com', 'Dev Supplier Bootstrap', 'active'],
@@ -142,20 +169,32 @@ INSERT INTO supplier_accounts (
   health_state
 )
 VALUES ($1, $2, $3, 'openai', $4, 'cliproxy_sidecar', $5, $6, 'active', 'healthy')
-ON CONFLICT (id) DO NOTHING
+ON CONFLICT (id) DO UPDATE
+SET connector_session_id = EXCLUDED.connector_session_id,
+    supplier_user_id = EXCLUDED.supplier_user_id,
+    provider = EXCLUDED.provider,
+    account_label = EXCLUDED.account_label,
+    connector_type = EXCLUDED.connector_type,
+    connector_account_ref = EXCLUDED.connector_account_ref,
+    encrypted_credential_ref = EXCLUDED.encrypted_credential_ref,
+    status = EXCLUDED.status,
+    health_state = EXCLUDED.health_state
 `,
     [
       SUPPLIER_ACCOUNT_ID,
       SUPPLIER_CONNECTOR_SESSION_ID,
       SUPPLIER_USER_ID,
       'Dev Supplier Bootstrap Account',
-      'cliproxy-bootstrap-account-702',
-      'kms://dev-supplier-bootstrap-account-702',
+      supplierProfile.connectorAccountRef,
+      supplierProfile.encryptedCredentialRef,
     ],
   )
 }
 
-async function ensureSupplierQuotaFixture(client: DatabaseClient): Promise<void> {
+async function ensureSupplierQuotaFixture(
+  client: DatabaseClient,
+  supplierProfile: DevBuyerBootstrapSupplierProfile,
+): Promise<void> {
   await client.query(
     `
 INSERT INTO supplier_quota_policies (
@@ -174,6 +213,6 @@ SET model_allowlist = EXCLUDED.model_allowlist,
     sellable_percentage = EXCLUDED.sellable_percentage,
     activated_at = COALESCE(supplier_quota_policies.activated_at, EXCLUDED.activated_at)
 `,
-    [SUPPLIER_QUOTA_POLICY_ID, SUPPLIER_ACCOUNT_ID, JSON.stringify([MODEL])],
+    [SUPPLIER_QUOTA_POLICY_ID, SUPPLIER_ACCOUNT_ID, JSON.stringify([supplierProfile.model])],
   )
 }

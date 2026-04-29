@@ -34,6 +34,15 @@ type BootstrapSuccessBody = Readonly<{
   model: string
 }>
 
+type SupplierAccountSeedRow = Readonly<{
+  connector_account_ref: string
+  encrypted_credential_ref: string
+}>
+
+type SupplierQuotaSeedRow = Readonly<{
+  model_allowlist: readonly string[]
+}>
+
 type StreamChunk = Readonly<{
   object: 'chat.completion.chunk'
   id: string
@@ -371,6 +380,201 @@ describe('api auth dev buyer bootstrap', () => {
       expect(chatBody.choices[0]?.message?.role).toBe('assistant')
       expect(typeof chatBody.choices[0]?.message?.content).toBe('string')
       expect(mocks.poolEnd).toHaveBeenCalled()
+    } finally {
+      await closeDatabaseIfSupported(database)
+    }
+  })
+
+  test('uses default supplier bootstrap profile when sidecar override env is not configured', async () => {
+    vi.stubEnv('NODE_ENV', 'test')
+    vi.stubEnv('DEV_BUYER_BOOTSTRAP_ENABLED', 'true')
+    vi.stubEnv('DEV_BUYER_BOOTSTRAP_TOKEN', 'dev-bootstrap-token')
+    vi.stubEnv('CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF', '')
+    vi.stubEnv('CLIPROXY_SIDECAR_STREAM_MODEL', '')
+
+    const database = await createMigratedDatabase()
+    mocks.state.database = database
+
+    try {
+      const response = await POST_DEV_BUYER_BOOTSTRAP(
+        new NextRequest('http://localhost/api/auth/dev-buyer-bootstrap', {
+          method: 'POST',
+          headers: {
+            'x-dev-buyer-bootstrap-token': 'dev-bootstrap-token',
+          },
+        }),
+      )
+
+      const body: unknown = await response.json()
+      expect(response.status).toBe(200)
+      expect(isBootstrapSuccessBody(body)).toBe(true)
+      if (!isBootstrapSuccessBody(body)) {
+        throw new Error('expected_bootstrap_success_body')
+      }
+
+      expect(body.model).toBe('gpt-5.5')
+
+      const seededAccountResult = await asDatabaseClient(database).query<SupplierAccountSeedRow>(
+        'SELECT connector_account_ref, encrypted_credential_ref FROM supplier_accounts WHERE id = $1',
+        [body.supplierAccountId],
+      )
+      const seededQuotaResult = await asDatabaseClient(database).query<SupplierQuotaSeedRow>(
+        'SELECT model_allowlist FROM supplier_quota_policies WHERE supplier_account_id = $1 AND status = $2',
+        [body.supplierAccountId, 'active'],
+      )
+
+      const seededAccount = seededAccountResult.rows[0]
+      const seededQuota = seededQuotaResult.rows[0]
+      expect(seededAccount).toEqual(
+        expect.objectContaining({
+          connector_account_ref: 'cliproxy-bootstrap-account-702',
+          encrypted_credential_ref: 'kms://dev-supplier-bootstrap-account-702',
+        }),
+      )
+      expect(seededQuota?.model_allowlist).toEqual(['gpt-5.5'])
+    } finally {
+      await closeDatabaseIfSupported(database)
+    }
+  })
+
+  test('bootstraps sidecar-compatible supplier profile from explicit env override without leaking refs in response', async () => {
+    vi.stubEnv('NODE_ENV', 'test')
+    vi.stubEnv('DEV_BUYER_BOOTSTRAP_ENABLED', 'true')
+    vi.stubEnv('DEV_BUYER_BOOTSTRAP_TOKEN', 'dev-bootstrap-token')
+    vi.stubEnv('CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF', 'cliproxy-real-account-override-1')
+    vi.stubEnv('CLIPROXY_SIDECAR_STREAM_MODEL', 'gpt-4.1-mini')
+
+    const database = await createMigratedDatabase()
+    mocks.state.database = database
+
+    try {
+      const response = await POST_DEV_BUYER_BOOTSTRAP(
+        new NextRequest('http://localhost/api/auth/dev-buyer-bootstrap', {
+          method: 'POST',
+          headers: {
+            'x-dev-buyer-bootstrap-token': 'dev-bootstrap-token',
+          },
+        }),
+      )
+
+      const body: unknown = await response.json()
+      expect(response.status).toBe(200)
+      expect(isBootstrapSuccessBody(body)).toBe(true)
+      if (!isBootstrapSuccessBody(body)) {
+        throw new Error('expected_bootstrap_success_body')
+      }
+
+      expect(body.model).toBe('gpt-4.1-mini')
+      expect(JSON.stringify(body)).not.toContain('cliproxy-real-account-override-1')
+      expect(JSON.stringify(body)).not.toContain('kms://')
+
+      const seededAccountResult = await asDatabaseClient(database).query<SupplierAccountSeedRow>(
+        'SELECT connector_account_ref, encrypted_credential_ref FROM supplier_accounts WHERE id = $1',
+        [body.supplierAccountId],
+      )
+      const seededQuotaResult = await asDatabaseClient(database).query<SupplierQuotaSeedRow>(
+        'SELECT model_allowlist FROM supplier_quota_policies WHERE supplier_account_id = $1 AND status = $2',
+        [body.supplierAccountId, 'active'],
+      )
+
+      const seededAccount = seededAccountResult.rows[0]
+      const seededQuota = seededQuotaResult.rows[0]
+      expect(seededAccount?.connector_account_ref).toBe('cliproxy-real-account-override-1')
+      expect(seededAccount?.encrypted_credential_ref).toContain('kms://dev-supplier-bootstrap-')
+      expect(seededAccount?.encrypted_credential_ref).not.toContain('cliproxy-real-account-override-1')
+      expect(seededQuota?.model_allowlist).toEqual(['gpt-4.1-mini'])
+    } finally {
+      await closeDatabaseIfSupported(database)
+    }
+  })
+
+  test('re-applies sidecar override profile on repeated bootstrap in same database', async () => {
+    vi.stubEnv('NODE_ENV', 'test')
+    vi.stubEnv('DEV_BUYER_BOOTSTRAP_ENABLED', 'true')
+    vi.stubEnv('DEV_BUYER_BOOTSTRAP_TOKEN', 'dev-bootstrap-token')
+
+    const database = await createMigratedDatabase()
+    mocks.state.database = database
+
+    try {
+      vi.stubEnv('CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF', 'cliproxy-override-a')
+      vi.stubEnv('CLIPROXY_SIDECAR_STREAM_MODEL', 'gpt-4.1-mini')
+
+      const firstResponse = await POST_DEV_BUYER_BOOTSTRAP(
+        new NextRequest('http://localhost/api/auth/dev-buyer-bootstrap', {
+          method: 'POST',
+          headers: {
+            'x-dev-buyer-bootstrap-token': 'dev-bootstrap-token',
+          },
+        }),
+      )
+      const firstBody: unknown = await firstResponse.json()
+      expect(firstResponse.status).toBe(200)
+      expect(isBootstrapSuccessBody(firstBody)).toBe(true)
+      if (!isBootstrapSuccessBody(firstBody)) {
+        throw new Error('expected_first_bootstrap_success_body')
+      }
+
+      vi.stubEnv('CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF', 'cliproxy-override-b')
+      vi.stubEnv('CLIPROXY_SIDECAR_STREAM_MODEL', 'gpt-4.1')
+
+      const secondResponse = await POST_DEV_BUYER_BOOTSTRAP(
+        new NextRequest('http://localhost/api/auth/dev-buyer-bootstrap', {
+          method: 'POST',
+          headers: {
+            'x-dev-buyer-bootstrap-token': 'dev-bootstrap-token',
+          },
+        }),
+      )
+      const secondBody: unknown = await secondResponse.json()
+      expect(secondResponse.status).toBe(200)
+      expect(isBootstrapSuccessBody(secondBody)).toBe(true)
+      if (!isBootstrapSuccessBody(secondBody)) {
+        throw new Error('expected_second_bootstrap_success_body')
+      }
+
+      const seededAccountResult = await asDatabaseClient(database).query<SupplierAccountSeedRow>(
+        'SELECT connector_account_ref, encrypted_credential_ref FROM supplier_accounts WHERE id = $1',
+        [secondBody.supplierAccountId],
+      )
+      const seededQuotaResult = await asDatabaseClient(database).query<SupplierQuotaSeedRow>(
+        'SELECT model_allowlist FROM supplier_quota_policies WHERE supplier_account_id = $1 AND status = $2',
+        [secondBody.supplierAccountId, 'active'],
+      )
+
+      const seededAccount = seededAccountResult.rows[0]
+      const seededQuota = seededQuotaResult.rows[0]
+      expect(seededAccount?.connector_account_ref).toBe('cliproxy-override-b')
+      expect(seededAccount?.encrypted_credential_ref).toContain('kms://dev-supplier-bootstrap-')
+      expect(seededQuota?.model_allowlist).toEqual(['gpt-4.1'])
+    } finally {
+      await closeDatabaseIfSupported(database)
+    }
+  })
+
+  test('returns generic 503 when sidecar override env is enabled with invalid connector account ref', async () => {
+    vi.stubEnv('NODE_ENV', 'test')
+    vi.stubEnv('DEV_BUYER_BOOTSTRAP_ENABLED', 'true')
+    vi.stubEnv('DEV_BUYER_BOOTSTRAP_TOKEN', 'dev-bootstrap-token')
+    vi.stubEnv('CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF', '   ')
+    vi.stubEnv('CLIPROXY_SIDECAR_STREAM_MODEL', 'gpt-4.1-mini')
+
+    const database = await createMigratedDatabase()
+    mocks.state.database = database
+
+    try {
+      const response = await POST_DEV_BUYER_BOOTSTRAP(
+        new NextRequest('http://localhost/api/auth/dev-buyer-bootstrap', {
+          method: 'POST',
+          headers: {
+            'x-dev-buyer-bootstrap-token': 'dev-bootstrap-token',
+          },
+        }),
+      )
+
+      const body = await response.json()
+      expect(response.status).toBe(503)
+      expect(body).toEqual({ error: 'upstream_unavailable' })
     } finally {
       await closeDatabaseIfSupported(database)
     }

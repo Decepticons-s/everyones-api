@@ -7130,8 +7130,40 @@ Review/debug 结论：
 - Dev 已完成 LOW hardening：新增 `127.0.0.1` hostname assertions，并为 non-stream completion response 增加 narrow helper。
 - Final code review、security review、TypeScript review 均通过，无 CRITICAL/HIGH/MEDIUM/LOW。
 
+### 221. Dev bootstrap sidecar profile override
+
+本轮 scope：
+
+- 文件：`app/api/auth/dev-buyer-bootstrap/route.ts`、`src/modules/auth/dev-buyer-bootstrap-service.ts`、`tests/integration/api-auth-dev-buyer-bootstrap.test.ts`
+- 目标：为 dev/test-only buyer bootstrap 增加显式 sidecar supplier profile override，使真实 sidecar smoke 可通过 `CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF` 与 `CLIPROXY_SIDECAR_STREAM_MODEL` seed 出匹配真实 sidecar account/model 的 supplier fixture；默认 mocked/bootstrap 行为保持不变，public response/logs 不泄漏 connector ref、credential ref、token 或 raw error。
+
+完成回报：
+
+- `/api/auth/dev-buyer-bootstrap` 在既有 `NODE_ENV`、`DEV_BUYER_BOOTSTRAP_ENABLED`、`DEV_BUYER_BOOTSTRAP_TOKEN` gate 之后解析 sidecar override env；未配置 override 时继续使用默认 bootstrap supplier profile。
+- Override 配置为 all-or-nothing：connector account ref 与 stream model 任一非空时两者都必须通过边界校验；无效配置返回 generic `503 { error: 'upstream_unavailable' }` 并只记录非敏感 structured log metadata。
+- Dev bootstrap supplier fixture 现在支持 `DevBuyerBootstrapSupplierProfile`，返回 model 跟随 active profile，同时 supplier quota allowlist 使用 profile model。
+- Supplier account seed 改为 `ON CONFLICT (id) DO UPDATE`，避免持久 dev/test DB 反复 bootstrap 时保留旧 `connector_account_ref` / credential ref / model-coupled account fields。
+- Override credential ref 改为由 `sha256(connectorAccountRef)` 的 base64url digest 派生为 `kms://dev-supplier-bootstrap-...`，避免 slug collision 与 raw connector ref 嵌入。
+- Bootstrap token comparison 从直接 string equality 改为 `timingSafeEqual` + length guard，保留 missing/mismatch token 的 404 masking 行为。
+- Integration tests 覆盖默认 profile、显式 override、同一 DB 重复 bootstrap re-apply、无效 override generic 503，以及 response 不泄漏 override connector/credential refs。
+
+验证：
+
+- RED：新增 repeated bootstrap regression 后，targeted run 曾失败并显示 DB 中仍保留 `cliproxy-override-a`，证明测试捕获 stale account profile bug。
+- Targeted tests：`npm test -- tests/integration/api-auth-dev-buyer-bootstrap.test.ts tests/integration/cliproxy-sidecar-real-smoke.test.ts` 通过，2 files / 29 tests。
+- `npm run typecheck` 通过。
+- `npm run lint` 通过。
+- `npm test` 通过，69 files / 932 tests。
+
+Review/debug 结论：
+
+- Initial code/security/TypeScript review 发现 HIGH：`supplier_accounts` conflict path 不更新 profile-coupled fields；已改为 `ON CONFLICT (id) DO UPDATE` 并补 repeated bootstrap regression。
+- Initial review 发现 MEDIUM：slug-based deterministic credential ref 可能碰撞且嵌入 raw connector ref；已改为 SHA-256 base64url digest 派生。
+- Security re-review 发现 token direct equality MEDIUM；已改为 `timingSafeEqual`。
+- Final code review、security review、TypeScript review 均通过，无 CRITICAL/HIGH/MEDIUM；剩余仅 security LOW length-mismatch early return 与 TypeScript LOW options allocation/readability note，均不阻塞。
+
 ## 当前下一步
 
-用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口，mocked-sidecar streaming adapter 已接入，v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，已有 deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract，production missing-sidecar mock fallback 已 fail closed，`/api/ready` 已暴露 sanitized sidecar readiness diagnostic，并且 dev bootstrap buyer key 已能在 sidecar fixture config 下驱动 public chat completions JSON/SSE。下一步可继续推进真实 sidecar opt-in E2E bootstrap smoke 或最小 UI/browser E2E 验收。
+用户已开放此前 Phase 2/3 边界，并要求继续使用 Claude Code native `/loop` 将链路逐个完成，目标是在 2026-04-29 能做 MVP E2E。当前 public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing；真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口，mocked-sidecar streaming adapter 已接入，v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，已有 deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract，production missing-sidecar mock fallback 已 fail closed，`/api/ready` 已暴露 sanitized sidecar readiness diagnostic，dev bootstrap buyer key 已能在 sidecar fixture config 下驱动 public chat completions JSON/SSE，并且 dev bootstrap 可显式 seed 真实 sidecar smoke 所需 connector account ref/model profile。下一步可继续推进真实 sidecar opt-in E2E bootstrap smoke 或最小 UI/browser E2E 验收。
 
 注意：`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/本 slice 外工作区改动；均不属于本 slice，后续提交前需继续排除。
