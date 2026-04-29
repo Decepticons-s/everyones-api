@@ -901,14 +901,24 @@ WHERE supplier_user_id = '10000000-0000-0000-0000-000000000301'
       connectorSessionRef: started.connectorSessionRef,
     })
 
-    await expect(
-      service.refreshHealth({ supplierUserId: '10000000-0000-0000-0000-000000000301', supplierAccountId: completed.account.id }),
-    ).rejects.toMatchObject({
-      errors: [
-        expect.objectContaining({ message: 'supplier_connector_operation_failed' }),
-        expect.objectContaining({ message: 'supplier_cleanup_operation_failed' }),
-      ],
-    })
+    let refreshError: unknown
+    try {
+      await service.refreshHealth({ supplierUserId: '10000000-0000-0000-0000-000000000301', supplierAccountId: completed.account.id })
+    } catch (error) {
+      refreshError = error
+    }
+
+    expect(refreshError).toBeInstanceOf(Error)
+    const refreshErrorMessage = (refreshError as Error).message
+    expect(refreshErrorMessage).toBe('invalid_supplier_status_transition')
+    expect(refreshErrorMessage).not.toMatch(/connectorAccountRef|encryptedCredentialRef|kms:\/\//i)
+    expect(refreshError as { connectorAccountRef?: unknown; encryptedCredentialRef?: unknown }).toEqual(
+      expect.not.objectContaining({
+        connectorAccountRef: expect.anything(),
+        encryptedCredentialRef: expect.anything(),
+      }),
+    )
+
     const accountViews = await service.listAccountViews('10000000-0000-0000-0000-000000000301')
 
     expect(accountViews[0]).toMatchObject({ status: 'disabled' })

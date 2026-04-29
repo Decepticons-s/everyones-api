@@ -2555,6 +2555,118 @@ describe('supplier service', () => {
     expect(refreshHealthCallCount).toBe(0)
   })
 
+  test('manual refresh keeps connector sentinel errors on generic/sanitized failure path and persists failure cleanup', async () => {
+    const updateSupplierHealthInputs: Array<Parameters<SupplierRepository['updateSupplierHealth']>[0]> = []
+    const service = createSupplierService({
+      repository: createRepository({
+        updateSupplierHealth: async (input) => {
+          updateSupplierHealthInputs.push(input)
+          return baseSupplierAccount
+        },
+      }),
+      connector: createConnector({
+        refreshHealth: async () => {
+          throw new Error(SUPPLIER_REPOSITORY_EXPECTED_ROW_ERROR)
+        },
+      }),
+    })
+
+    const rejection = await service
+      .refreshHealthByAccountId({ supplierAccountId: '40000000-0000-0000-0000-000000000001' })
+      .then(() => null)
+      .catch((error: unknown) => error)
+
+    expect(rejection).not.toBeNull()
+    expect(rejection).toMatchObject({ message: 'supplier_connector_operation_failed' })
+    expect(rejection).not.toMatchObject({ message: 'invalid_supplier_status_transition' })
+    expect(updateSupplierHealthInputs).toEqual([
+      {
+        id: 'supplier-account-1',
+        expectedStatus: 'health_checking',
+        status: 'error',
+        healthState: 'unhealthy',
+        checkedAt: expect.any(String),
+        lastTokenRefreshAt: null,
+        cooldownUntil: null,
+      },
+    ])
+  })
+
+  test('manual refresh does not treat connector-controlled invalid transition message as race sentinel', async () => {
+    const updateSupplierHealthInputs: Array<Parameters<SupplierRepository['updateSupplierHealth']>[0]> = []
+    const service = createSupplierService({
+      repository: createRepository({
+        updateSupplierHealth: async (input) => {
+          updateSupplierHealthInputs.push(input)
+          return baseSupplierAccount
+        },
+      }),
+      connector: createConnector({
+        refreshHealth: async () => {
+          throw new Error('invalid_supplier_status_transition')
+        },
+      }),
+    })
+
+    const rejection = await service
+      .refreshHealthByAccountId({ supplierAccountId: '40000000-0000-0000-0000-000000000001' })
+      .then(() => null)
+      .catch((error: unknown) => error)
+
+    expect(rejection).not.toBeNull()
+    expect(rejection).toMatchObject({ message: 'supplier_connector_operation_failed' })
+    expect(rejection).not.toMatchObject({ message: 'invalid_supplier_status_transition' })
+    expect(updateSupplierHealthInputs).toEqual([
+      {
+        id: 'supplier-account-1',
+        expectedStatus: 'health_checking',
+        status: 'error',
+        healthState: 'unhealthy',
+        checkedAt: expect.any(String),
+        lastTokenRefreshAt: null,
+        cooldownUntil: null,
+      },
+    ])
+  })
+
+  test('manual refresh maps final persistence race to invalid_supplier_status_transition and skips failure cleanup persistence', async () => {
+    const updateSupplierHealthInputs: Array<Parameters<SupplierRepository['updateSupplierHealth']>[0]> = []
+    const service = createSupplierService({
+      repository: createRepository({
+        updateSupplierHealth: async (input) => {
+          updateSupplierHealthInputs.push(input)
+          throw new Error(SUPPLIER_REPOSITORY_EXPECTED_ROW_ERROR)
+        },
+      }),
+      connector: createConnector({
+        refreshHealth: async () =>
+          Object.freeze({
+            status: 'checked' as const,
+            healthState: 'healthy' as const,
+            supportedModels: Object.freeze(['gpt-5.5']),
+            checkedAt: '2026-04-25T00:00:00.000Z',
+            lastTokenRefreshAt: null,
+            cooldownUntil: null,
+          }),
+      }),
+    })
+
+    await expect(service.refreshHealthByAccountId({ supplierAccountId: '40000000-0000-0000-0000-000000000001' })).rejects.toThrow(
+      'invalid_supplier_status_transition',
+    )
+    expect(updateSupplierHealthInputs).toEqual([
+      {
+        id: 'supplier-account-1',
+        expectedStatus: 'health_checking',
+        status: 'active',
+        healthState: 'healthy',
+        checkedAt: '2026-04-25T00:00:00.000Z',
+        lastTokenRefreshAt: null,
+        cooldownUntil: null,
+      },
+    ])
+  })
+
   test('manual refresh redacts connector errors and marks safe failure state', async () => {
     const updatedStatuses: string[] = []
     const service = createSupplierService({

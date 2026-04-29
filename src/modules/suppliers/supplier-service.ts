@@ -360,21 +360,31 @@ async function refreshAccountHealth(
     throw error
   }
 
+  let result: Extract<RefreshHealthResult, { status: 'checked' }>
+
   try {
-    const result = await connector.refreshHealth({
+    const connectorResult = await connector.refreshHealth({
       supplierAccountId: account.id,
       connectorAccountRef: account.connectorAccountRef,
       provider: account.provider,
     })
 
-    if (result.status === 'unavailable') {
-      throw toSafeConnectorError(result)
+    if (connectorResult.status === 'unavailable') {
+      throw toSafeConnectorError(connectorResult)
     }
 
-    assertConnectorResultHasNoFinancialTruth(result)
-    const safeHealth = toRefreshHealthView(result)
-    const nextStatus = getStatusForHealth(result.healthState)
+    assertConnectorResultHasNoFinancialTruth(connectorResult)
+    result = connectorResult
+  } catch (error) {
+    return await markSupplierHealthFailed(repository, account, toSafeConnectorError(error))
+  }
+
+  const safeHealth = toRefreshHealthView(result)
+  const nextStatus = getStatusForHealth(result.healthState)
+
+  try {
     assertSupplierStatusTransition('health_checking', nextStatus)
+
     const updatedAccount = await repository.updateSupplierHealth({
       id: account.id,
       expectedStatus: 'health_checking',
@@ -390,6 +400,10 @@ async function refreshAccountHealth(
       health: safeHealth,
     })
   } catch (error) {
+    if (error instanceof Error && error.message === SUPPLIER_REPOSITORY_EXPECTED_ROW_ERROR) {
+      throw new Error('invalid_supplier_status_transition')
+    }
+
     return await markSupplierHealthFailed(repository, account, toSafeConnectorError(error))
   }
 }
