@@ -1544,6 +1544,168 @@ describe('supplier service', () => {
     expect(serialized).not.toMatch(/connectorSessionRef|completionReservationToken|private-connector-session-ref-equivalent-unknown|private-reservation-token-equivalent-unknown/)
   })
 
+  test('session-id reconcile maps wrapped ConnectorCompletionUnknownError to completion_unknown', async () => {
+    let failedSessionId: string | null = null
+    let unknownSessionId: string | null = null
+    const service = createSupplierService({
+      repository: createRepository({
+        markConnectorSessionCompletionUnknown: async (connectorSessionId) => {
+          unknownSessionId = connectorSessionId
+        },
+        failConnectorSession: async (connectorSessionId) => {
+          failedSessionId = connectorSessionId
+        },
+      }),
+      connector: createConnector({
+        completeConnection: async () => {
+          throw new Error('wrapped connector completion failed', { cause: new ConnectorCompletionUnknownError() })
+        },
+      }),
+    })
+
+    await expect(service.reconcileConnectionCompletionBySessionId({ connectorSessionId: '40000000-0000-0000-0000-000000000001' })).rejects.toThrow(
+      'supplier_connector_operation_failed',
+    )
+    expect(unknownSessionId).toBe('40000000-0000-0000-0000-000000000001')
+    expect(failedSessionId).toBeNull()
+  })
+
+  test('session-id reconcile maps exact unknown error nested in AggregateError cause chain to completion_unknown', async () => {
+    let failedSessionId: string | null = null
+    let unknownSessionId: string | null = null
+    const service = createSupplierService({
+      repository: createRepository({
+        markConnectorSessionCompletionUnknown: async (connectorSessionId) => {
+          unknownSessionId = connectorSessionId
+        },
+        failConnectorSession: async (connectorSessionId) => {
+          failedSessionId = connectorSessionId
+        },
+      }),
+      connector: createConnector({
+        completeConnection: async () => {
+          throw new Error('wrapped aggregate failure', {
+            cause: new AggregateError([new Error('supplier_connector_completion_unknown')], 'aggregate wrapper'),
+          })
+        },
+      }),
+    })
+
+    await expect(service.reconcileConnectionCompletionBySessionId({ connectorSessionId: '40000000-0000-0000-0000-000000000001' })).rejects.toThrow(
+      'supplier_connector_operation_failed',
+    )
+    expect(unknownSessionId).toBe('40000000-0000-0000-0000-000000000001')
+    expect(failedSessionId).toBeNull()
+  })
+
+  test('session-id reconcile keeps >32-node unknown sentinel cause chain on failed path', async () => {
+    let failedSessionId: string | null = null
+    let unknownSessionId: string | null = null
+    const service = createSupplierService({
+      repository: createRepository({
+        markConnectorSessionCompletionUnknown: async (connectorSessionId) => {
+          unknownSessionId = connectorSessionId
+        },
+        failConnectorSession: async (connectorSessionId) => {
+          failedSessionId = connectorSessionId
+        },
+      }),
+      connector: createConnector({
+        completeConnection: async () => {
+          const chainLength = 40
+          let nestedError: Error = new Error('supplier_connector_completion_unknown')
+
+          for (let index = 0; index < chainLength; index += 1) {
+            nestedError = new Error(`wrapped-depth-${index}`, { cause: nestedError })
+          }
+
+          throw nestedError
+        },
+      }),
+    })
+
+    const rejection = await service
+      .reconcileConnectionCompletionBySessionId({ connectorSessionId: '40000000-0000-0000-0000-000000000001' })
+      .then(() => null)
+      .catch((error: unknown) => error)
+
+    expect(rejection).not.toBeNull()
+    expect(rejection).toMatchObject({ message: 'supplier_connector_operation_failed' })
+    expect(failedSessionId).toBe('40000000-0000-0000-0000-000000000001')
+    expect(unknownSessionId).toBeNull()
+  })
+
+  test('session-id reconcile terminates deterministic cycle traversal without unknown sentinel on failed path', async () => {
+    let failedSessionId: string | null = null
+    let unknownSessionId: string | null = null
+    const service = createSupplierService({
+      repository: createRepository({
+        markConnectorSessionCompletionUnknown: async (connectorSessionId) => {
+          unknownSessionId = connectorSessionId
+        },
+        failConnectorSession: async (connectorSessionId) => {
+          failedSessionId = connectorSessionId
+        },
+      }),
+      connector: createConnector({
+        completeConnection: async () => {
+          const firstError: Error & { cause?: unknown } = new Error('cycle-first')
+          const secondError: Error & { cause?: unknown } = new Error('cycle-second')
+          firstError.cause = secondError
+          secondError.cause = firstError
+
+          throw new Error('cycle-wrapper', { cause: firstError })
+        },
+      }),
+    })
+
+    const rejection = await service
+      .reconcileConnectionCompletionBySessionId({ connectorSessionId: '40000000-0000-0000-0000-000000000001' })
+      .then(() => null)
+      .catch((error: unknown) => error)
+
+    expect(rejection).not.toBeNull()
+    expect(rejection).toMatchObject({ message: 'supplier_connector_operation_failed' })
+    expect(failedSessionId).toBe('40000000-0000-0000-0000-000000000001')
+    expect(unknownSessionId).toBeNull()
+  })
+
+  test('session-id reconcile keeps wrapped extended unknown text on failed path and redacts token text', async () => {
+    let failedSessionId: string | null = null
+    let unknownSessionId: string | null = null
+    const privateTokenText = 'private-token-text-wrapped-extended-error'
+    const service = createSupplierService({
+      repository: createRepository({
+        markConnectorSessionCompletionUnknown: async (connectorSessionId) => {
+          unknownSessionId = connectorSessionId
+        },
+        failConnectorSession: async (connectorSessionId) => {
+          failedSessionId = connectorSessionId
+        },
+      }),
+      connector: createConnector({
+        completeConnection: async () => {
+          throw new Error('wrapped completion failed', {
+            cause: new Error(`supplier_connector_completion_unknown token=${privateTokenText}`),
+          })
+        },
+      }),
+    })
+
+    const rejection = await service
+      .reconcileConnectionCompletionBySessionId({ connectorSessionId: '40000000-0000-0000-0000-000000000001' })
+      .then(() => null)
+      .catch((error: unknown) => error)
+
+    expect(rejection).not.toBeNull()
+    expect(rejection).toMatchObject({ message: 'supplier_connector_operation_failed' })
+    expect(failedSessionId).toBe('40000000-0000-0000-0000-000000000001')
+    expect(unknownSessionId).toBeNull()
+
+    const serialized = serializeRejectionForRedactionAssertions(rejection)
+    expect(serialized).not.toContain(privateTokenText)
+  })
+
   test('preserves connector completion error when session cleanup fails', async () => {
     const service = createSupplierService({
       repository: createRepository({

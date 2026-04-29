@@ -32,7 +32,8 @@
 - `45b3919 feat: add supplier operator visibility e2e` — supplier/admin system visibility static UI 与 E2E leak guard。
 - `71248a4 fix: project dev bootstrap response` — dev buyer bootstrap HTTP response 投影为仅 `buyerApiKey`/`model`。
 - Progress date split — 根进度文件改为 loop handoff，详细记录按日期写入 `docs/progress/`。
-- Production sidecar bearer token guard — production sidecar config 必须配置 `CLIPROXY_SIDECAR_BEARER_TOKEN`，fail closed。
+- `0b843d6 fix: require production sidecar bearer token` — production sidecar config 必须配置 `CLIPROXY_SIDECAR_BEARER_TOKEN`，fail closed。
+- Completion unknown cause-chain reconcile guard — session-id reconcile 对 wrapped cause/AggregateError unknown outcome 保持 completion_unknown 且 bounded/cycle-safe。
 
 ## 当前已具备能力
 
@@ -42,6 +43,8 @@
 - v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam。
 - Deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract。
 - Production missing-sidecar mock fallback 已 fail closed。
+- Production sidecar bearer token guard 已 fail closed。
+- Completion unknown reconcile 已能 strict exact-match 识别 bounded cause/AggregateError 链中的 unknown outcome，并对深链/循环 fail safe。
 - `/api/ready` 已暴露 sanitized sidecar readiness diagnostic。
 - Dev bootstrap buyer key 已能在 sidecar fixture config 下驱动 public chat completions JSON/SSE。
 - Dev bootstrap 可显式 seed 真实 sidecar smoke 所需 connector account ref/model profile，且 bootstrap HTTP response 已投影为仅 `buyerApiKey`/`model`。
@@ -52,9 +55,9 @@
 
 ## Loop handoff
 
-当前真实最新完成 slice：Production sidecar bearer token guard。上一业务 slice：`71248a4 fix: project dev bootstrap response`。
+当前真实最新完成 slice：Completion unknown cause-chain reconcile guard。上一业务 slice：`0b843d6 fix: require production sidecar bearer token`。
 
-下一步建议：继续收敛 completion_unknown reconcile 或 health refresh 的真实 sidecar 安全验收；避免 UI/docs 暴露真实秘密。
+下一步建议：继续收敛 health refresh 的真实 sidecar 安全验收，或转入剩余 MVP E2E 验收缝隙；避免 UI/docs 暴露真实秘密。
 
 每轮继续执行：先读取本文件和当天 `docs/progress/YYYY-MM-DD.md` 尾部、`git status --short`、必要 PRP Phase 2/3 小段；确认只剩排除项或当前 slice 文件；选择最小可测试可恢复 slice；分派 planner/code-architect 做计划和边界检查；分派 tdd-guide/dev agents RED→GREEN；主窗口验收 diff 并运行 targeted tests、`npm test`、`npm run typecheck`、`npm run lint`；并行 code/security/typescript review；修复所有 CRITICAL/HIGH/MEDIUM；把详细 checkpoint 写入当天进度文件；更新本 handoff；checks/review 通过后自动 commit。
 

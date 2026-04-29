@@ -439,12 +439,43 @@ function requireCompletionReservationToken(completionReservationToken: string | 
 }
 
 function isConnectorCompletionUnknownOutcome(error: unknown): boolean {
-  if (error instanceof ConnectorCompletionUnknownError) {
-    return true
-  }
+  const maxNodes = 32
+  const nodesToVisit: readonly unknown[] = Object.freeze([error])
+  const visitedNodes = new Set<unknown>()
+  let pendingNodes: readonly unknown[] = nodesToVisit
+  let inspectedNodeCount = 0
 
-  if (error instanceof Error) {
-    return error.message === 'supplier_connector_completion_unknown'
+  while (pendingNodes.length > 0 && inspectedNodeCount < maxNodes) {
+    const currentNode = pendingNodes[0]
+    pendingNodes = pendingNodes.slice(1)
+
+    if (visitedNodes.has(currentNode)) {
+      continue
+    }
+
+    visitedNodes.add(currentNode)
+    inspectedNodeCount += 1
+
+    if (currentNode instanceof ConnectorCompletionUnknownError) {
+      return true
+    }
+
+    if (!(currentNode instanceof Error)) {
+      continue
+    }
+
+    if (currentNode.message === 'supplier_connector_completion_unknown') {
+      return true
+    }
+
+    const causeNode = currentNode.cause
+    if (causeNode !== undefined) {
+      pendingNodes = Object.freeze([...pendingNodes, causeNode])
+    }
+
+    if (currentNode instanceof AggregateError) {
+      pendingNodes = Object.freeze([...pendingNodes, ...currentNode.errors])
+    }
   }
 
   return false
