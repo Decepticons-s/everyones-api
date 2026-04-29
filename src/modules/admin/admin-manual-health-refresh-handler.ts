@@ -96,13 +96,26 @@ export async function preflightAdminManualHealthRefreshRequest(
   }
 
   if (dependencies.shouldAllowManualHealthRefreshRequest) {
-    const shouldAllow = await dependencies.shouldAllowManualHealthRefreshRequest({ supplierAccountId: parsedRequest.value.supplierAccountId })
+    const targetSupplierAccountId = parsedRequest.value.supplierAccountId
 
-    if (!shouldAllow) {
+    try {
+      const shouldAllow = await dependencies.shouldAllowManualHealthRefreshRequest({ supplierAccountId: targetSupplierAccountId })
+
+      if (!shouldAllow) {
+        await emitAuditEvent(dependencies, {
+          action: 'admin_manual_health_refresh',
+          result: 'rate_limited',
+          targetSupplierAccountId,
+          errorCode: 'rate_limited',
+        })
+
+        return Object.freeze({ ok: false, response: NextResponse.json(createFailureResponse('rate_limited'), { status: 429 }) })
+      }
+    } catch {
       await emitAuditEvent(dependencies, {
         action: 'admin_manual_health_refresh',
         result: 'rate_limited',
-        targetSupplierAccountId: parsedRequest.value.supplierAccountId,
+        targetSupplierAccountId,
         errorCode: 'rate_limited',
       })
 

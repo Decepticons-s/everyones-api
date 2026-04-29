@@ -260,6 +260,47 @@ describe('admin manual health refresh handler', () => {
     )
   })
 
+  test('fails closed with sanitized rate_limited response when rate limiter throws', async () => {
+    const refreshHealthByAccountId = vi.fn()
+    const sensitiveBait = 'bearer=super-secret api_key=abc123 token=xyz secret=hidden'
+    const shouldAllowManualHealthRefreshRequest = vi.fn().mockRejectedValue(new Error(sensitiveBait))
+    const audit = vi.fn()
+    const handler = createAdminManualHealthRefreshHandler({
+      adminTriggerToken: 'expected-token',
+      refreshHealthByAccountId,
+      shouldAllowManualHealthRefreshRequest,
+      onAuditEvent: audit,
+    })
+
+    const response = await handler(createRequest(JSON.stringify({ supplierAccountId: '40000000-0000-0000-0000-000000000001' }), 'Bearer expected-token'))
+    const body = await response.json()
+
+    expect(response.status).toBe(429)
+    expect(body).toEqual({ success: false, data: null, error: 'rate_limited' })
+    expect(refreshHealthByAccountId).not.toHaveBeenCalled()
+    expect(audit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'admin_manual_health_refresh',
+        result: 'rate_limited',
+        targetSupplierAccountId: '40000000-0000-0000-0000-000000000001',
+        errorCode: 'rate_limited',
+      }),
+    )
+
+    const serializedBody = JSON.stringify(body)
+    const serializedAuditCall = JSON.stringify(audit.mock.calls[0]?.[0])
+    expect(serializedBody).not.toContain('bearer')
+    expect(serializedBody).not.toContain('api_key')
+    expect(serializedBody).not.toContain('token')
+    expect(serializedBody).not.toContain('secret')
+    expect(serializedBody).not.toContain(sensitiveBait)
+    expect(serializedAuditCall).not.toContain('bearer')
+    expect(serializedAuditCall).not.toContain('api_key')
+    expect(serializedAuditCall).not.toContain('token')
+    expect(serializedAuditCall).not.toContain('secret')
+    expect(serializedAuditCall).not.toContain(sensitiveBait)
+  })
+
   test('returns success envelope with safe account view on successful refresh', async () => {
     const account = createAccountView()
     const refreshHealthByAccountId = vi.fn().mockResolvedValue({ account })
