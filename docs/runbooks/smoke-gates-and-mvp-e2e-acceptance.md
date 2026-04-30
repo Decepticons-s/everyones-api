@@ -1,6 +1,6 @@
 # Smoke Gates and MVP E2E Acceptance Runbook
 
-**Last Updated:** 2026-04-29
+**Last Updated:** 2026-04-30
 
 ## Purpose
 
@@ -40,6 +40,76 @@ npm test -- tests/integration/cliproxy-sidecar-real-smoke.test.ts
 # Buyer-visible browser E2E
 npm run test:e2e -- tests/e2e/buyer-visible-flow.spec.ts
 ```
+
+## Staging launch checklist
+
+Use this checklist for controlled staging/MVP launch evidence. Record env var names only; never paste secret values into shared notes.
+
+### Evidence header
+
+Capture this header once per launch attempt:
+
+```bash
+date -u
+git rev-parse --abbrev-ref HEAD
+git rev-parse HEAD
+git status --short
+```
+
+Attach the deployment target identifier, operator name, exact command, exit code, and final pass/fail summary for every gate. Evidence is stale if older than 7 days or if deployment, ingress, rate-limit, sidecar, or database config changes.
+
+### Ordered gates
+
+1. Confirm required env names are present in the secure staging shell: `NODE_ENV`, `DATABASE_URL`, `REDIS_URL`, `AUTH_SESSION_SECRET`, sidecar `CLIPROXY_*` smoke/config names, and admin seed names if seeding is required.
+2. Run local deterministic gates before touching staging state: `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build`.
+3. Run non-mutating migration preflight: `npm run db:check`.
+4. Apply migrations only after isolated staging DB, backup/snapshot, and rollback owner are confirmed: `npm run db:migrate`.
+5. Seed or update the admin account only when required for acceptance: `npm run seed:admin`.
+6. Deploy the intended commit and capture sanitized readiness:
+
+```bash
+curl -sS -i https://<staging-host>/api/ready
+```
+
+7. Run real sidecar smoke with the gate matrix below: `npm test -- tests/integration/cliproxy-sidecar-real-smoke.test.ts`.
+8. Run browser acceptance: `npm run test:e2e -- tests/e2e/buyer-visible-flow.spec.ts`.
+9. Attach ingress body-size and edge/shared rate-limit evidence packs before unrestricted public traffic.
+
+### Mutating command cautions
+
+- `npm run db:migrate` changes schema; require staging DB target confirmation and backup/snapshot evidence.
+- `npm run seed:admin` writes account data; require admin env names and confirm idempotent acceptance behavior.
+- `npm run db:rollback` can revert all applied migrations; use only with explicit rollback approval and prefer restoring a pre-deploy snapshot for production/shared staging.
+- Do not use `npm run autopilot:once` or `npm run autopilot:loop` for deterministic smoke acceptance.
+
+### Ingress body-size evidence pack
+
+Launch blocker remains open until this pack is attached or a time-bound risk exception is signed by security and platform owners.
+
+Required evidence:
+- Edge/proxy component name, managed policy ID or source-of-truth config location, exact max request size in bytes, last change timestamp, and approver.
+- Proof enforcement happens before app execution, with expected status/body such as HTTP 413.
+- Test transcript for a payload just below the limit and a payload above the limit.
+- Environment identifier and timestamp.
+
+### Edge/shared rate-limit evidence pack
+
+Launch blocker remains open until this pack is attached or a time-bound risk exception is signed by security and platform owners.
+
+Required evidence:
+- Edge/shared control component, managed policy ID or source-of-truth config location, keying scope such as IP/token/account/route, burst and sustained thresholds, window, retry semantics, and approver.
+- Proof enforcement is shared across instances or enforced before app routing.
+- Test transcript showing threshold crossing, HTTP 429 response behavior, and recovery window behavior.
+- Reduced-exposure controls if evidence is unavailable: allowlist, limited cohort, low quota, manual monitoring, rollback trigger, and exception expiry.
+
+### Rollback evidence
+
+If any gate fails:
+1. Remove the failed app instance from traffic or keep the previous healthy revision active.
+2. Roll back the app to the previous known-good revision using the deployment platform.
+3. Probe sanitized readiness with `curl -sS -i https://<staging-host>/api/ready` unless the probe is loopback-only or inside an explicitly trusted private network segment.
+4. Prefer DB snapshot restore over `npm run db:rollback` for production/shared staging.
+5. Re-run the failed smoke/E2E gate and capture command, exit code, timestamp, branch, commit, and env gate names.
 
 ## Real sidecar smoke gate matrix
 
