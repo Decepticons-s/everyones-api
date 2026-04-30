@@ -292,6 +292,110 @@ describe('api v1 models route', () => {
     }
   })
 
+  test('keeps limiter dependency failure fail-closed when structured logger throws', async () => {
+    const observer = vi.fn(async () => undefined)
+    const thrownSecretSentinel = 'logger-throw-sentinel-c3d4e5'
+    const stderrWriteSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+
+    try {
+      setApiV1ModelsSuccessObserverForTests(observer)
+      setApiV1ModelsLimiterFailureInjectionMessageForTests(thrownSecretSentinel)
+      setApiV1ModelsLimiterFailureInjectionStageForTests('token')
+      mocks.createStructuredLog.mockImplementation(() => {
+        throw new Error(`structured-log-failed-${thrownSecretSentinel}`)
+      })
+
+      const request = new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+        headers: { authorization: 'Bearer eak_logger_throw_case' },
+      })
+
+      const response = await GET(request)
+      const body = await response.json()
+
+      expect(response.status).toBe(429)
+      expect(response.headers.get('www-authenticate')).toBeNull()
+      expect(response.headers.get('content-type')).toContain('application/json')
+      expect(response.headers.get('content-type')).not.toContain('text/event-stream')
+      expect(body).toEqual({ success: false, data: null, error: 'rate_limited' })
+      expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+      expect(observer).not.toHaveBeenCalled()
+      expect(stderrWriteSpy).not.toHaveBeenCalled()
+      expect(mocks.createStructuredLog).toHaveBeenCalledWith({
+        level: 'warn',
+        event: 'api_v1_models_rate_limiter_failed',
+        metadata: { stage: 'rate_limit_token' },
+      })
+      expect(JSON.stringify(body)).not.toContain(thrownSecretSentinel)
+    } finally {
+      stderrWriteSpy.mockRestore()
+    }
+  })
+
+  test('throttles limiter dependency failure telemetry to one emission per stage per 10s window', async () => {
+    vi.useFakeTimers()
+    const stderrWriteSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+
+    try {
+      const requestByStage = Object.freeze({
+        anonymous: new NextRequest('http://localhost/api/v1/models', { method: 'GET' }),
+        token_present: new NextRequest('http://localhost/api/v1/models', {
+          method: 'GET',
+          headers: { authorization: 'Bearer eak_throttle_present' },
+        }),
+        token: new NextRequest('http://localhost/api/v1/models', {
+          method: 'GET',
+          headers: { authorization: 'Bearer eak_throttle_token' },
+        }),
+      })
+
+      for (const stage of ['anonymous', 'token_present', 'token'] as const) {
+        setApiV1ModelsLimiterFailureInjectionStageForTests(stage)
+
+        const firstResponse = await GET(requestByStage[stage])
+        const secondResponse = await GET(requestByStage[stage])
+
+        expect(firstResponse.status).toBe(429)
+        expect(await firstResponse.json()).toEqual({ success: false, data: null, error: 'rate_limited' })
+        expect(secondResponse.status).toBe(429)
+        expect(await secondResponse.json()).toEqual({ success: false, data: null, error: 'rate_limited' })
+      }
+
+      setApiV1ModelsLimiterFailureInjectionStageForTests('anonymous')
+      vi.advanceTimersByTime(10_001)
+
+      const anonymousAfterWindowResponse = await GET(requestByStage.anonymous)
+      expect(anonymousAfterWindowResponse.status).toBe(429)
+      expect(await anonymousAfterWindowResponse.json()).toEqual({ success: false, data: null, error: 'rate_limited' })
+
+      expect(mocks.createStructuredLog).toHaveBeenCalledTimes(4)
+      expect(mocks.createStructuredLog).toHaveBeenNthCalledWith(1, {
+        level: 'warn',
+        event: 'api_v1_models_rate_limiter_failed',
+        metadata: { stage: 'rate_limit_anonymous' },
+      })
+      expect(mocks.createStructuredLog).toHaveBeenNthCalledWith(2, {
+        level: 'warn',
+        event: 'api_v1_models_rate_limiter_failed',
+        metadata: { stage: 'rate_limit_token_present' },
+      })
+      expect(mocks.createStructuredLog).toHaveBeenNthCalledWith(3, {
+        level: 'warn',
+        event: 'api_v1_models_rate_limiter_failed',
+        metadata: { stage: 'rate_limit_token' },
+      })
+      expect(mocks.createStructuredLog).toHaveBeenNthCalledWith(4, {
+        level: 'warn',
+        event: 'api_v1_models_rate_limiter_failed',
+        metadata: { stage: 'rate_limit_anonymous' },
+      })
+      expect(stderrWriteSpy).toHaveBeenCalledTimes(4)
+    } finally {
+      vi.useRealTimers()
+      stderrWriteSpy.mockRestore()
+    }
+  })
+
   test('rate limits repeated missing Authorization requests before DB allocation', async () => {
     const request = new NextRequest('http://localhost/api/v1/models', { method: 'GET' })
 

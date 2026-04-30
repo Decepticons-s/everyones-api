@@ -40,6 +40,8 @@ const MODELS_ROUTE_LIMIT_MAX_ENTRIES = 2_000
 const MODELS_ROUTE_ANONYMOUS_KEY = 'anon:global'
 const MODELS_ROUTE_TOKEN_PRESENT_KEY = 'token_present:global'
 const MODELS_ROUTE_TOKEN_KEY_PREFIX = 'token:'
+const RATE_LIMITER_FAILURE_TELEMETRY_WINDOW_MS = 10_000
+const RATE_LIMITER_FAILURE_TELEMETRY_MAX_EMISSIONS_PER_WINDOW = 1
 const modelsRouteRateLimiter = createAdminManualInMemorySlidingWindowRateLimiter({
   windowMs: MODELS_ROUTE_LIMIT_WINDOW_MS,
   maxRequestsPerWindow: MODELS_ROUTE_LIMIT_MAX_REQUESTS_PER_WINDOW,
@@ -65,10 +67,22 @@ let apiV1ModelsSuccessObserverForTests: ApiV1ModelsSuccessObserverForTests | nul
 
 type LimiterFailureInjectionStage = 'anonymous' | 'token_present' | 'token'
 
+type LimiterFailureTelemetryStage = 'rate_limit_anonymous' | 'rate_limit_token_present' | 'rate_limit_token'
+
+type LimiterFailureTelemetryState = Readonly<{
+  windowStartedAtMs: number
+  emittedCount: number
+}>
+
 const MODELS_ROUTE_LIMITER_DEPENDENCY_FAILURE_FOR_TESTS = 'models_route_limiter_dependency_failure_for_tests'
 
 let limiterFailureInjectionStageForTests: LimiterFailureInjectionStage | null = null
 let limiterFailureInjectionMessageForTests: string | null = null
+let limiterFailureTelemetryStateByStage: Readonly<Record<LimiterFailureTelemetryStage, LimiterFailureTelemetryState>> = Object.freeze({
+  rate_limit_anonymous: Object.freeze({ windowStartedAtMs: 0, emittedCount: 0 }),
+  rate_limit_token_present: Object.freeze({ windowStartedAtMs: 0, emittedCount: 0 }),
+  rate_limit_token: Object.freeze({ windowStartedAtMs: 0, emittedCount: 0 }),
+})
 
 const BEARER_AUTH_CHALLENGE = 'Bearer realm="everyones-api"'
 
@@ -122,7 +136,7 @@ const getRateLimitKey = (presentedKey: string | null): string => {
 
 const mapLimiterFailureStageForTelemetry = (
   stage: LimiterFailureInjectionStage,
-): 'rate_limit_anonymous' | 'rate_limit_token_present' | 'rate_limit_token' => {
+): LimiterFailureTelemetryStage => {
   if (stage === 'anonymous') {
     return 'rate_limit_anonymous'
   }
@@ -132,6 +146,58 @@ const mapLimiterFailureStageForTelemetry = (
   }
 
   return 'rate_limit_token'
+}
+
+const shouldEmitLimiterFailureTelemetry = (telemetryStage: LimiterFailureTelemetryStage): boolean => {
+  const nowMs = Date.now()
+  const currentState = limiterFailureTelemetryStateByStage[telemetryStage]
+  const elapsedMs = nowMs - currentState.windowStartedAtMs
+  const isWindowExpired = elapsedMs >= RATE_LIMITER_FAILURE_TELEMETRY_WINDOW_MS
+
+  if (isWindowExpired) {
+    limiterFailureTelemetryStateByStage = Object.freeze({
+      ...limiterFailureTelemetryStateByStage,
+      [telemetryStage]: Object.freeze({
+        windowStartedAtMs: nowMs,
+        emittedCount: 1,
+      }),
+    })
+
+    return true
+  }
+
+  const nextEmittedCount = currentState.emittedCount + 1
+  limiterFailureTelemetryStateByStage = Object.freeze({
+    ...limiterFailureTelemetryStateByStage,
+    [telemetryStage]: Object.freeze({
+      windowStartedAtMs: currentState.windowStartedAtMs,
+      emittedCount: nextEmittedCount,
+    }),
+  })
+
+  return currentState.emittedCount < RATE_LIMITER_FAILURE_TELEMETRY_MAX_EMISSIONS_PER_WINDOW
+}
+
+const writeLimiterFailureTelemetry = (telemetryStage: LimiterFailureTelemetryStage): void => {
+  if (!shouldEmitLimiterFailureTelemetry(telemetryStage)) {
+    return
+  }
+
+  try {
+    const structuredLogLine = createStructuredLog({
+      level: 'warn',
+      event: 'api_v1_models_rate_limiter_failed',
+      metadata: Object.freeze({ stage: telemetryStage }),
+    })
+
+    try {
+      process.stderr.write(`${structuredLogLine}\n`)
+    } catch {
+      // Best-effort telemetry only.
+    }
+  } catch {
+    // Best-effort telemetry only.
+  }
 }
 
 const shouldAllowLimiterKey = (
@@ -148,14 +214,7 @@ const shouldAllowLimiterKey = (
 
     return shouldAllowByKey(key)
   } catch {
-    process.stderr.write(
-      `${createStructuredLog({
-        level: 'warn',
-        event: 'api_v1_models_rate_limiter_failed',
-        metadata: Object.freeze({ stage: mapLimiterFailureStageForTelemetry(stage) }),
-      })}\n`,
-    )
-
+    writeLimiterFailureTelemetry(mapLimiterFailureStageForTelemetry(stage))
     return false
   }
 }
@@ -333,5 +392,10 @@ export function resetApiV1ModelsRouteRateLimiterForTests(): void {
   modelsRouteTokenPresentRateLimiter.reset()
   limiterFailureInjectionStageForTests = null
   limiterFailureInjectionMessageForTests = null
+  limiterFailureTelemetryStateByStage = Object.freeze({
+    rate_limit_anonymous: Object.freeze({ windowStartedAtMs: 0, emittedCount: 0 }),
+    rate_limit_token_present: Object.freeze({ windowStartedAtMs: 0, emittedCount: 0 }),
+    rate_limit_token: Object.freeze({ windowStartedAtMs: 0, emittedCount: 0 }),
+  })
   apiV1ModelsSuccessObserverForTests = null
 }
