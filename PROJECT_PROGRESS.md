@@ -27,6 +27,7 @@
 
 ## 最近完成切片
 
+- Public gateway chat message-level unknown field request rejection — chat completions request boundary 显式拒绝当前不支持的 message-level OpenAI fields 与 symbol-keyed own properties，返回 strict JSON 400 且不进入 DB/auth/downstream。
 - Public gateway models Accept-header negotiation guard — models route 对显式不兼容的 `Accept` header 返回 strict JSON/non-SSE 400，且在 config/DB/auth/success observer 前 fail closed。
 - Public gateway chat Accept-header negotiation guard — chat completions 对显式不兼容的 `Accept` header 返回 strict JSON/non-SSE 400，且在 DB/auth/downstream 前 fail closed。
 - Public gateway chat unknown top-level field request rejection — chat completions request boundary 显式拒绝当前不支持的 top-level OpenAI fields，返回 strict JSON 400 且不进入 DB/auth/downstream。
@@ -95,7 +96,7 @@
 - Mocked-sidecar streaming adapter 已接入。
 - v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，并已具备 prefix-keyed coarse/pre-keyed route limiter，可在 rate-limited request 前 fail closed；chat limiter dependency failure 已具备 sanitized structured warning telemetry、best-effort logging 与 per-stage telemetry throttle，且保持 presented-bearer coarse limiter rotating-token churn 第 21 次在额外 DB/auth 前 fail closed；chat request/bootstrap unavailable 与 pool cleanup failure telemetry 也已 best-effort，sink failure 不破坏 primary response 且 metadata 仅保留 bounded stage。
 - models route 已具备 test-only authenticated success observer seam，可验证 auth/rate-limit failure 不进入 models success path；并已具备 anonymous/token-present/per-token limiter partition 与 dependency failure fail-closed guard，valid-looking token churn 会在 DB/auth 前被 token-present coarse limiter 拦截；models limiter dependency failure 已具备 best-effort sanitized structured warning telemetry 与 per-stage telemetry throttle；models Accept negotiation guard 已能在 config/DB/auth/success observer 前拒绝显式不兼容 Accept。
-- Public gateway models/chat 401 auth failures 已具备 `WWW-Authenticate: Bearer realm="everyones-api"` challenge header contract，非 401 不带该 header；chat/models Bearer auth scheme parsing 已统一为 case-insensitive，且接受 scheme 后多个 ASCII spaces、拒绝 malformed whitespace/token variants；route-level 共享 parser parity corpus 已断言 accepted headers 的 parsed token 精确传入 auth layer，rejected corpus strict 401 且不进入 DB/downstream；chat completions request boundary 已显式拒绝当前不支持的 OpenAI tools/functions request shapes、response_format/structured-output fields、unknown top-level fields、multimodal/message-part content shapes、non-JSON Content-Type、missing/malformed/unsafe/over-limit Content-Length 与显式不兼容的 Accept header。
+- Public gateway models/chat 401 auth failures 已具备 `WWW-Authenticate: Bearer realm="everyones-api"` challenge header contract，非 401 不带该 header；chat/models Bearer auth scheme parsing 已统一为 case-insensitive，且接受 scheme 后多个 ASCII spaces、拒绝 malformed whitespace/token variants；route-level 共享 parser parity corpus 已断言 accepted headers 的 parsed token 精确传入 auth layer，rejected corpus strict 401 且不进入 DB/downstream；chat completions request boundary 已显式拒绝当前不支持的 OpenAI tools/functions request shapes、response_format/structured-output fields、unknown top-level fields、message-level unknown fields（含 symbol-keyed own properties）、multimodal/message-part content shapes、non-JSON Content-Type、missing/malformed/unsafe/over-limit Content-Length 与显式不兼容的 Accept header。
 - Deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract。
 - Production missing-sidecar mock fallback 已 fail closed。
 - Production sidecar bearer token guard 已 fail closed。
@@ -114,9 +115,9 @@
 
 ## Loop handoff
 
-当前真实最新完成 slice：Public gateway models Accept-header negotiation guard。上一业务 slice：Public gateway chat Accept-header negotiation guard。
+当前真实最新完成 slice：Public gateway chat message-level unknown field request rejection。上一业务 slice：Public gateway models Accept-header negotiation guard。
 
-下一步建议：继续收敛剩余 MVP E2E 验收缝隙，或补其他 auth/parser/rate-limit 一致性 hardening；public gateway models limiter dependency、非 limiter telemetry 与 Accept negotiation guard 已具备 fail-closed/best-effort guard，chat completions limiter 与 non-limiter unavailable/pool cleanup telemetry 已具备 best-effort guard，chat completions request boundary 已显式拒绝当前不支持的 tools/functions、response_format/structured-output、unknown top-level OpenAI fields、multimodal/message-part content shapes、non-JSON Content-Type、missing/malformed/unsafe/over-limit Content-Length 与显式不兼容的 Accept header；分布式/shared limiter state 与 ingress/proxy byte-level request-size enforcement 属于后续独立架构/部署 hardening；避免 UI/docs 暴露真实秘密。
+下一步建议：继续收敛剩余 MVP E2E 验收缝隙，或补其他 auth/parser/rate-limit 一致性 hardening；public gateway models limiter dependency、非 limiter telemetry 与 Accept negotiation guard 已具备 fail-closed/best-effort guard，chat completions limiter 与 non-limiter unavailable/pool cleanup telemetry 已具备 best-effort guard，chat completions request boundary 已显式拒绝当前不支持的 tools/functions、response_format/structured-output、unknown top-level OpenAI fields、message-level unknown fields（含 symbol-keyed own properties）、multimodal/message-part content shapes、non-JSON Content-Type、missing/malformed/unsafe/over-limit Content-Length 与显式不兼容的 Accept header；分布式/shared limiter state 与 ingress/proxy byte-level request-size enforcement 属于后续独立架构/部署 hardening；避免 UI/docs 暴露真实秘密。
 
 每轮继续执行：先读取本文件和当天 `docs/progress/YYYY-MM-DD.md` 尾部、`git status --short`、必要 PRP Phase 2/3 小段；确认只剩排除项或当前 slice 文件；选择最小可测试可恢复 slice；分派 planner/code-architect 做计划和边界检查；分派 tdd-guide/dev agents RED→GREEN；主窗口验收 diff 并运行 targeted tests、`npm test`、`npm run typecheck`、`npm run lint`；并行 code/security/typescript review；修复所有 CRITICAL/HIGH/MEDIUM；把详细 checkpoint 写入当天进度文件；更新本 handoff；checks/review 通过后自动 commit。
 

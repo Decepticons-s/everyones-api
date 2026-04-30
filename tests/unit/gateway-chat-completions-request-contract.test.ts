@@ -28,6 +28,7 @@ describe('gateway chat completions request contract', () => {
       'gateway_chat_completions_message_not_object',
       'gateway_chat_completions_message_role_invalid',
       'gateway_chat_completions_unsupported_multimodal_content',
+      'gateway_chat_completions_unsupported_message_field',
       'gateway_chat_completions_message_content_not_string',
       'gateway_chat_completions_message_content_blank',
       'gateway_chat_completions_message_content_too_long',
@@ -359,6 +360,68 @@ describe('gateway chat completions request contract', () => {
           role: 'user',
           content: 'hello',
           [unsupportedKey]: unsupportedValue,
+        },
+      ],
+    })
+
+    expect(result).toEqual({
+      ok: false,
+      errorCode: 'gateway_chat_completions_unsupported_openai_tools_or_functions',
+    })
+  })
+
+  test.each([
+    ['metadata', Object.freeze({ trace_id: 'abc' })],
+    ['refusal', 'cannot comply'],
+    ['audio', Object.freeze({ voice: 'alloy' })],
+    ['annotations', Object.freeze([])],
+    ['extra', Object.freeze({ any: true })],
+  ])('rejects unsupported unknown message-level field: %s', (unsupportedKey, unsupportedValue) => {
+    const result = normalizeGatewayChatCompletionsRequest({
+      model: 'gpt-4o-mini',
+      messages: [
+        {
+          role: 'user',
+          content: 'hello',
+          [unsupportedKey]: unsupportedValue,
+        },
+      ],
+    })
+
+    expect(result).toEqual({
+      ok: false,
+      errorCode: 'gateway_chat_completions_unsupported_message_field',
+    })
+  })
+
+  test('rejects message objects with own symbol-keyed fields as unsupported message field', () => {
+    const extraKey = Symbol('extra')
+    const message = {
+      role: 'user',
+      content: 'hello',
+      [extraKey]: true,
+    }
+
+    const result = normalizeGatewayChatCompletionsRequest({
+      model: 'gpt-4o-mini',
+      messages: [message],
+    })
+
+    expect(result).toEqual({
+      ok: false,
+      errorCode: 'gateway_chat_completions_unsupported_message_field',
+    })
+  })
+
+  test('keeps message-level OpenAI tool/function precedence over unsupported unknown message fields', () => {
+    const result = normalizeGatewayChatCompletionsRequest({
+      model: 'gpt-4o-mini',
+      messages: [
+        {
+          role: 'user',
+          content: 'hello',
+          metadata: { trace_id: 'abc' },
+          tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'x', arguments: '{}' } }],
         },
       ],
     })

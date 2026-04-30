@@ -1628,6 +1628,49 @@ describe('api v1 chat completions route', () => {
     expect(injectedGatewayHandler).not.toHaveBeenCalled()
   })
 
+  test.each([
+    Object.freeze({ messageField: 'metadata', messageFieldValue: Object.freeze({ trace_id: 'abc' }) }),
+    Object.freeze({ messageField: 'refusal', messageFieldValue: 'cannot comply' }),
+    Object.freeze({ messageField: 'audio', messageFieldValue: Object.freeze({ voice: 'alloy' }) }),
+    Object.freeze({ messageField: 'annotations', messageFieldValue: Object.freeze([]) }),
+    Object.freeze({ messageField: 'extra', messageFieldValue: Object.freeze({ any: true }) }),
+  ])('returns strict 400 for unsupported unknown message field $messageField before DB/auth/downstream', async ({ messageField, messageFieldValue }) => {
+    const injectedGatewayHandler = vi.fn<InjectedGatewayHandler>(async () => {
+      return Object.freeze({
+        success: true,
+        data: Object.freeze({
+          frames: Object.freeze([Object.freeze({ type: 'done' })]),
+        }),
+      })
+    })
+    setV1ChatCompletionsGatewayHandlerForTests(injectedGatewayHandler)
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer eak_valid',
+        'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
+      },
+      body: JSON.stringify({
+        model: 'gpt-4.1',
+        messages: [{ role: 'user', content: 'hi', [messageField]: messageFieldValue }],
+      }),
+    })
+
+    const response = await POST(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(400)
+    expect(response.headers.get('www-authenticate')).toBeNull()
+    expect(response.headers.get('content-type') ?? '').toContain('application/json')
+    expect(response.headers.get('content-type') ?? '').not.toContain('text/event-stream')
+    expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+    expect(mocks.createGatewayBuyerKeyDbAuthService).not.toHaveBeenCalled()
+    expect(injectedGatewayHandler).not.toHaveBeenCalled()
+  })
+
   test('returns 401 on auth rejection and closes pool', async () => {
     const request = new NextRequest('http://localhost/api/v1/chat/completions', {
       method: 'POST',

@@ -4,6 +4,7 @@ export const GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH = 8_000
 
 const GATEWAY_CHAT_COMPLETIONS_ROLES = ['system', 'user', 'assistant'] as const
 const GATEWAY_CHAT_COMPLETIONS_SUPPORTED_TOP_LEVEL_FIELDS = Object.freeze(['model', 'messages', 'stream'] as const)
+const GATEWAY_CHAT_COMPLETIONS_SUPPORTED_MESSAGE_FIELDS = Object.freeze(['role', 'content'] as const)
 
 type GatewayChatCompletionsMessageRole = (typeof GATEWAY_CHAT_COMPLETIONS_ROLES)[number]
 
@@ -34,6 +35,7 @@ export const GATEWAY_CHAT_COMPLETIONS_PARSE_ERROR_CODES = Object.freeze([
   'gateway_chat_completions_message_not_object',
   'gateway_chat_completions_message_role_invalid',
   'gateway_chat_completions_unsupported_multimodal_content',
+  'gateway_chat_completions_unsupported_message_field',
   'gateway_chat_completions_message_content_not_string',
   'gateway_chat_completions_message_content_blank',
   'gateway_chat_completions_message_content_too_long',
@@ -115,6 +117,10 @@ export function normalizeGatewayChatCompletionsRequest(rawBody: unknown): Gatewa
       return Object.freeze({ ok: false, errorCode: 'gateway_chat_completions_unsupported_multimodal_content' as const })
     }
 
+    if (hasUnsupportedMessageField(message)) {
+      return Object.freeze({ ok: false, errorCode: 'gateway_chat_completions_unsupported_message_field' as const })
+    }
+
     if (!hasOwn(message, 'content') || typeof message.content !== 'string') {
       return Object.freeze({ ok: false, errorCode: 'gateway_chat_completions_message_content_not_string' as const })
     }
@@ -156,6 +162,18 @@ function hasUnsupportedTopLevelField(rawBody: Record<string, unknown>): boolean 
   return Object.keys(rawBody).some((key) => {
     return !GATEWAY_CHAT_COMPLETIONS_SUPPORTED_TOP_LEVEL_FIELDS.includes(
       key as (typeof GATEWAY_CHAT_COMPLETIONS_SUPPORTED_TOP_LEVEL_FIELDS)[number],
+    )
+  })
+}
+
+function hasUnsupportedMessageField(message: Record<string, unknown>): boolean {
+  return Reflect.ownKeys(message).some((key) => {
+    if (typeof key !== 'string') {
+      return true
+    }
+
+    return !GATEWAY_CHAT_COMPLETIONS_SUPPORTED_MESSAGE_FIELDS.includes(
+      key as (typeof GATEWAY_CHAT_COMPLETIONS_SUPPORTED_MESSAGE_FIELDS)[number],
     )
   })
 }
