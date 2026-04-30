@@ -13,6 +13,7 @@ describe('gateway chat completions request contract', () => {
     expect(Object.isFrozen(GATEWAY_CHAT_COMPLETIONS_PARSE_ERROR_CODES)).toBe(true)
     expect(GATEWAY_CHAT_COMPLETIONS_PARSE_ERROR_CODES).toEqual([
       'gateway_chat_completions_body_not_object',
+      'gateway_chat_completions_unsupported_openai_tools_or_functions',
       'gateway_chat_completions_model_missing',
       'gateway_chat_completions_model_not_string',
       'gateway_chat_completions_model_blank',
@@ -211,5 +212,46 @@ describe('gateway chat completions request contract', () => {
     })
 
     expect(result).toEqual({ ok: false, errorCode: 'gateway_chat_completions_stream_not_boolean' })
+  })
+
+  test.each([
+    ['tools', Object.freeze([{ type: 'function', function: Object.freeze({ name: 'x' }) }])],
+    ['tool_choice', 'auto'],
+    ['functions', Object.freeze([Object.freeze({ name: 'x' })])],
+    ['function_call', 'auto'],
+  ])('rejects unsupported top-level OpenAI tool/function field: %s', (unsupportedKey, unsupportedValue) => {
+    const result = normalizeGatewayChatCompletionsRequest({
+      model: 'gpt-4o-mini',
+      messages: [{ role: 'user', content: 'hello' }],
+      [unsupportedKey]: unsupportedValue,
+    })
+
+    expect(result).toEqual({
+      ok: false,
+      errorCode: 'gateway_chat_completions_unsupported_openai_tools_or_functions',
+    })
+  })
+
+  test.each([
+    ['tool_calls', Object.freeze([Object.freeze({ id: 'call_1', type: 'function', function: Object.freeze({ name: 'x', arguments: '{}' }) })])],
+    ['function_call', Object.freeze({ name: 'x', arguments: '{}' })],
+    ['tool_call_id', 'call_1'],
+    ['name', 'legacy-function-name'],
+  ])('rejects unsupported message-level OpenAI tool/function field: %s', (unsupportedKey, unsupportedValue) => {
+    const result = normalizeGatewayChatCompletionsRequest({
+      model: 'gpt-4o-mini',
+      messages: [
+        {
+          role: 'user',
+          content: 'hello',
+          [unsupportedKey]: unsupportedValue,
+        },
+      ],
+    })
+
+    expect(result).toEqual({
+      ok: false,
+      errorCode: 'gateway_chat_completions_unsupported_openai_tools_or_functions',
+    })
   })
 })

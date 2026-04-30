@@ -19,6 +19,7 @@ export type GatewayChatCompletionsRequest = Readonly<{
 
 export const GATEWAY_CHAT_COMPLETIONS_PARSE_ERROR_CODES = Object.freeze([
   'gateway_chat_completions_body_not_object',
+  'gateway_chat_completions_unsupported_openai_tools_or_functions',
   'gateway_chat_completions_model_missing',
   'gateway_chat_completions_model_not_string',
   'gateway_chat_completions_model_blank',
@@ -44,6 +45,10 @@ export type GatewayChatCompletionsParseResult =
 export function normalizeGatewayChatCompletionsRequest(rawBody: unknown): GatewayChatCompletionsParseResult {
   if (!isPlainJsonObject(rawBody)) {
     return Object.freeze({ ok: false, errorCode: 'gateway_chat_completions_body_not_object' as const })
+  }
+
+  if (hasOwn(rawBody, 'tools') || hasOwn(rawBody, 'tool_choice') || hasOwn(rawBody, 'functions') || hasOwn(rawBody, 'function_call')) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_chat_completions_unsupported_openai_tools_or_functions' as const })
   }
 
   if (!hasOwn(rawBody, 'model')) {
@@ -84,6 +89,10 @@ export function normalizeGatewayChatCompletionsRequest(rawBody: unknown): Gatewa
   for (const message of rawBody.messages) {
     if (!isPlainJsonObject(message)) {
       return Object.freeze({ ok: false, errorCode: 'gateway_chat_completions_message_not_object' as const })
+    }
+
+    if (hasOwn(message, 'tool_calls') || hasOwn(message, 'function_call') || hasOwn(message, 'tool_call_id') || hasOwn(message, 'name')) {
+      return Object.freeze({ ok: false, errorCode: 'gateway_chat_completions_unsupported_openai_tools_or_functions' as const })
     }
 
     if (!hasOwn(message, 'role') || !isGatewayChatCompletionsMessageRole(message.role)) {
