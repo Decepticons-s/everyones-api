@@ -400,16 +400,32 @@ function shouldEmitRateLimiterFailureTelemetry(failurePhase: Exclude<RateLimiter
   return currentState.emittedCount < RATE_LIMITER_FAILURE_TELEMETRY_MAX_EMISSIONS_PER_WINDOW
 }
 
-function writeRateLimiterFailureTelemetry(failurePhase: Exclude<RateLimiterFailurePhase, 'none'>): void {
-  if (!shouldEmitRateLimiterFailureTelemetry(failurePhase)) {
-    return
-  }
-
+function writeBestEffortChatTelemetry({
+  level,
+  event,
+  stage,
+}: Readonly<
+  | {
+      level: 'warn'
+      event: 'api_v1_chat_completions_rate_limiter_failed'
+      stage: 'rate_limit_unauthenticated' | 'rate_limit_presented_bearer' | 'rate_limit_authenticated'
+    }
+  | {
+      level: 'error'
+      event: 'api_v1_chat_completions_unavailable'
+      stage: 'request'
+    }
+  | {
+      level: 'warn'
+      event: 'api_v1_chat_completions_pool_cleanup_failed'
+      stage: 'pool_end'
+    }
+>): void {
   try {
     const structuredLogLine = createStructuredLog({
-      level: 'warn',
-      event: 'api_v1_chat_completions_rate_limiter_failed',
-      metadata: Object.freeze({ stage: mapRateLimiterFailurePhaseForTelemetry(failurePhase) }),
+      level,
+      event,
+      metadata: Object.freeze({ stage }),
     })
 
     try {
@@ -420,6 +436,18 @@ function writeRateLimiterFailureTelemetry(failurePhase: Exclude<RateLimiterFailu
   } catch {
     // Best-effort telemetry only.
   }
+}
+
+function writeRateLimiterFailureTelemetry(failurePhase: Exclude<RateLimiterFailurePhase, 'none'>): void {
+  if (!shouldEmitRateLimiterFailureTelemetry(failurePhase)) {
+    return
+  }
+
+  writeBestEffortChatTelemetry({
+    level: 'warn',
+    event: 'api_v1_chat_completions_rate_limiter_failed',
+    stage: mapRateLimiterFailurePhaseForTelemetry(failurePhase),
+  })
 }
 
 function shouldAllowWithLimiterGuard(
@@ -617,6 +645,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       }
     })
   } catch {
+    writeBestEffortChatTelemetry({
+      level: 'error',
+      event: 'api_v1_chat_completions_unavailable',
+      stage: 'request',
+    })
     response = createFailureResponse(503, 'upstream_unavailable')
   }
 
@@ -624,7 +657,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     try {
       await pool.end()
     } catch {
-      return createFailureResponse(503, 'upstream_unavailable')
+      writeBestEffortChatTelemetry({
+        level: 'warn',
+        event: 'api_v1_chat_completions_pool_cleanup_failed',
+        stage: 'pool_end',
+      })
     }
   }
 

@@ -2019,7 +2019,135 @@ describe('api v1 chat completions route', () => {
     expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
   })
 
-  test('returns sanitized 503 when loadConfig throws and does not allocate pool', async () => {
+  test('returns sanitized 503 and emits unavailable telemetry when loadConfig throws and does not allocate pool', async () => {
+    const thrownSentinel = 'sensitive config failure eak_valid'
+    const stderrSpy = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+
+    try {
+      mocks.loadConfig.mockImplementation(() => {
+        throw new Error(thrownSentinel)
+      })
+
+      const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer eak_valid',
+          'content-type': 'application/json',
+          'content-length': VALID_JSON_CONTENT_LENGTH,
+        },
+        body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
+      })
+
+      const response = await POST(request)
+      const body = await response.json()
+
+      expect(response.status).toBe(503)
+      expect(body).toEqual({ success: false, data: null, error: 'upstream_unavailable' })
+      expect(JSON.stringify(body)).not.toContain('eak_valid')
+      expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+      expect(mocks.poolEnd).not.toHaveBeenCalled()
+      expect(mocks.createStructuredLog).toHaveBeenCalledWith(
+        Object.freeze({
+          level: 'error',
+          event: 'api_v1_chat_completions_unavailable',
+          metadata: Object.freeze({ stage: 'request' }),
+        }),
+      )
+      expect(stderrSpy).toHaveBeenCalledWith('structured-log\n')
+      expect(JSON.stringify(mocks.createStructuredLog.mock.calls)).not.toContain(thrownSentinel)
+      expect(JSON.stringify(stderrSpy.mock.calls)).not.toContain(thrownSentinel)
+    } finally {
+      stderrSpy.mockRestore()
+    }
+  })
+
+  test('returns sanitized 503 and emits unavailable telemetry when pool creation throws and does not call pool.end', async () => {
+    const thrownSentinel = 'sensitive pool failure eak_valid'
+    const stderrSpy = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+
+    try {
+      mocks.createDatabasePool.mockImplementation(() => {
+        throw new Error(thrownSentinel)
+      })
+
+      const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer eak_valid',
+          'content-type': 'application/json',
+          'content-length': VALID_JSON_CONTENT_LENGTH,
+        },
+        body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
+      })
+
+      const response = await POST(request)
+      const body = await response.json()
+
+      expect(response.status).toBe(503)
+      expect(body).toEqual({ success: false, data: null, error: 'upstream_unavailable' })
+      expect(JSON.stringify(body)).not.toContain('eak_valid')
+      expect(mocks.poolEnd).not.toHaveBeenCalled()
+      expect(mocks.createStructuredLog).toHaveBeenCalledWith(
+        Object.freeze({
+          level: 'error',
+          event: 'api_v1_chat_completions_unavailable',
+          metadata: Object.freeze({ stage: 'request' }),
+        }),
+      )
+      expect(stderrSpy).toHaveBeenCalledWith('structured-log\n')
+      expect(JSON.stringify(mocks.createStructuredLog.mock.calls)).not.toContain(thrownSentinel)
+      expect(JSON.stringify(stderrSpy.mock.calls)).not.toContain(thrownSentinel)
+    } finally {
+      stderrSpy.mockRestore()
+    }
+  })
+
+  test('returns sanitized 503 and emits unavailable telemetry when withDatabaseClient throws and closes pool', async () => {
+    const thrownSentinel = 'sensitive db bootstrap failure eak_valid'
+    const stderrSpy = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+
+    try {
+      mocks.withDatabaseClient.mockImplementation(async () => {
+        throw new Error(thrownSentinel)
+      })
+
+      const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer eak_valid',
+          'content-type': 'application/json',
+          'content-length': VALID_JSON_CONTENT_LENGTH,
+        },
+        body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
+      })
+
+      const response = await POST(request)
+      const body = await response.json()
+
+      expect(response.status).toBe(503)
+      expect(body).toEqual({ success: false, data: null, error: 'upstream_unavailable' })
+      expect(JSON.stringify(body)).not.toContain('eak_valid')
+      expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+      expect(mocks.createStructuredLog).toHaveBeenCalledWith(
+        Object.freeze({
+          level: 'error',
+          event: 'api_v1_chat_completions_unavailable',
+          metadata: Object.freeze({ stage: 'request' }),
+        }),
+      )
+      expect(stderrSpy).toHaveBeenCalledWith('structured-log\n')
+      expect(JSON.stringify(mocks.createStructuredLog.mock.calls)).not.toContain(thrownSentinel)
+      expect(JSON.stringify(stderrSpy.mock.calls)).not.toContain(thrownSentinel)
+    } finally {
+      stderrSpy.mockRestore()
+    }
+  })
+
+  test('returns strict JSON 503 when unavailable telemetry createStructuredLog throws on request stage', async () => {
+    const thrownSentinel = 'unavailable-telemetry-create-structured-log-thrown'
+    mocks.createStructuredLog.mockImplementation(() => {
+      throw new Error(thrownSentinel)
+    })
     mocks.loadConfig.mockImplementation(() => {
       throw new Error('sensitive config failure eak_valid')
     })
@@ -2031,68 +2159,82 @@ describe('api v1 chat completions route', () => {
         'content-type': 'application/json',
         'content-length': VALID_JSON_CONTENT_LENGTH,
       },
-      body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
+      body: JSON.stringify({ model: 'gpt-4.1', stream: true, messages: [{ role: 'user', content: 'hi' }] }),
     })
 
     const response = await POST(request)
-    const body = await response.json()
+    const contentType = response.headers.get('content-type') ?? ''
+    const bodyText = await response.text()
+    const body = JSON.parse(bodyText) as unknown
 
     expect(response.status).toBe(503)
-    expect(body).toEqual({ success: false, data: null, error: 'upstream_unavailable' })
-    expect(JSON.stringify(body)).not.toContain('eak_valid')
+    expect(response.headers.get('www-authenticate')).toBeNull()
+    expect(contentType).toContain('application/json')
+    expect(contentType).not.toContain('text/event-stream')
+    expect(body).toStrictEqual({ success: false, data: null, error: 'upstream_unavailable' })
+    expect(bodyText).not.toContain('data: ')
+    expect(bodyText).not.toContain('[DONE]')
+    expect(bodyText).not.toContain('eak_valid')
+    expect(bodyText).not.toContain(thrownSentinel)
     expect(mocks.createDatabasePool).not.toHaveBeenCalled()
     expect(mocks.poolEnd).not.toHaveBeenCalled()
   })
 
-  test('returns sanitized 503 when pool creation throws and does not call pool.end', async () => {
-    mocks.createDatabasePool.mockImplementation(() => {
-      throw new Error('sensitive pool failure eak_valid')
+  test('returns strict JSON 503 when unavailable telemetry stderr write throws on request stage', async () => {
+    const thrownSentinel = 'unavailable-telemetry-stderr-write-thrown'
+    const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => {
+      throw new Error(thrownSentinel)
     })
 
-    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        authorization: 'Bearer eak_valid',
-        'content-type': 'application/json',
-        'content-length': VALID_JSON_CONTENT_LENGTH,
-      },
-      body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
-    })
+    try {
+      mocks.loadConfig.mockImplementation(() => {
+        throw new Error('sensitive config failure eak_valid')
+      })
 
-    const response = await POST(request)
-    const body = await response.json()
+      const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer eak_valid',
+          'content-type': 'application/json',
+          'content-length': VALID_JSON_CONTENT_LENGTH,
+        },
+        body: JSON.stringify({ model: 'gpt-4.1', stream: true, messages: [{ role: 'user', content: 'hi' }] }),
+      })
 
-    expect(response.status).toBe(503)
-    expect(body).toEqual({ success: false, data: null, error: 'upstream_unavailable' })
-    expect(JSON.stringify(body)).not.toContain('eak_valid')
-    expect(mocks.poolEnd).not.toHaveBeenCalled()
+      const response = await POST(request)
+      const contentType = response.headers.get('content-type') ?? ''
+      const bodyText = await response.text()
+      const body = JSON.parse(bodyText) as unknown
+
+      expect(response.status).toBe(503)
+      expect(response.headers.get('www-authenticate')).toBeNull()
+      expect(contentType).toContain('application/json')
+      expect(contentType).not.toContain('text/event-stream')
+      expect(body).toStrictEqual({ success: false, data: null, error: 'upstream_unavailable' })
+      expect(bodyText).not.toContain('data: ')
+      expect(bodyText).not.toContain('[DONE]')
+      expect(bodyText).not.toContain('eak_valid')
+      expect(bodyText).not.toContain(thrownSentinel)
+      expect(mocks.createStructuredLog).toHaveBeenCalledWith(
+        Object.freeze({
+          level: 'error',
+          event: 'api_v1_chat_completions_unavailable',
+          metadata: Object.freeze({ stage: 'request' }),
+        }),
+      )
+      expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+      expect(mocks.poolEnd).not.toHaveBeenCalled()
+    } finally {
+      stderrSpy.mockRestore()
+    }
   })
 
-  test('returns sanitized 503 when withDatabaseClient throws and closes pool', async () => {
-    mocks.withDatabaseClient.mockImplementation(async () => {
-      throw new Error('sensitive db bootstrap failure eak_valid')
+  test('keeps primary response when cleanup telemetry createStructuredLog throws after pool.end failure', async () => {
+    const thrownSentinel = 'cleanup-telemetry-create-structured-log-thrown'
+    mocks.createStructuredLog.mockImplementation(() => {
+      throw new Error(thrownSentinel)
     })
 
-    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        authorization: 'Bearer eak_valid',
-        'content-type': 'application/json',
-        'content-length': VALID_JSON_CONTENT_LENGTH,
-      },
-      body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
-    })
-
-    const response = await POST(request)
-    const body = await response.json()
-
-    expect(response.status).toBe(503)
-    expect(body).toEqual({ success: false, data: null, error: 'upstream_unavailable' })
-    expect(JSON.stringify(body)).not.toContain('eak_valid')
-    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
-  })
-
-  test('returns sanitized 503 when pool.end throws after DB-backed path', async () => {
     mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
       Object.freeze({
         authenticate: vi.fn(async () =>
@@ -2116,12 +2258,67 @@ describe('api v1 chat completions route', () => {
     })
 
     const response = await POST(request)
-    const body = await response.json()
+    const bodyText = await response.text()
+    const body = JSON.parse(bodyText) as unknown
 
-    expect(response.status).toBe(503)
-    expect(body).toEqual({ success: false, data: null, error: 'upstream_unavailable' })
-    expect(JSON.stringify(body)).not.toContain('eak_valid')
+    expect(response.status).toBe(401)
+    expect(response.headers.get('www-authenticate')).toBe('Bearer realm="everyones-api"')
+    expect(response.headers.get('content-type') ?? '').toContain('application/json')
+    expect(response.headers.get('content-type') ?? '').not.toContain('text/event-stream')
+    expect(body).toStrictEqual({ success: false, data: null, error: 'unauthorized' })
+    expect(bodyText).not.toContain('eak_valid')
+    expect(bodyText).not.toContain(thrownSentinel)
     expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+  })
+
+  test('keeps primary response and emits cleanup telemetry when pool.end throws after DB-backed path', async () => {
+    const thrownSentinel = 'sensitive pool close failure eak_valid'
+    const stderrSpy = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+
+    try {
+      mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+        Object.freeze({
+          authenticate: vi.fn(async () =>
+            Object.freeze({
+              ok: false,
+              errorCode: 'gateway_buyer_key_auth_rejected',
+            }),
+          ),
+        }),
+      )
+      mocks.poolEnd.mockRejectedValueOnce(new Error(thrownSentinel))
+
+      const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer eak_valid',
+          'content-type': 'application/json',
+          'content-length': VALID_JSON_CONTENT_LENGTH,
+        },
+        body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
+      })
+
+      const response = await POST(request)
+      const body = await response.json()
+
+      expect(response.status).toBe(401)
+      expect(response.headers.get('www-authenticate')).toBe('Bearer realm="everyones-api"')
+      expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
+      expect(JSON.stringify(body)).not.toContain('eak_valid')
+      expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+      expect(mocks.createStructuredLog).toHaveBeenCalledWith(
+        Object.freeze({
+          level: 'warn',
+          event: 'api_v1_chat_completions_pool_cleanup_failed',
+          metadata: Object.freeze({ stage: 'pool_end' }),
+        }),
+      )
+      expect(stderrSpy).toHaveBeenCalledWith('structured-log\n')
+      expect(JSON.stringify(mocks.createStructuredLog.mock.calls)).not.toContain(thrownSentinel)
+      expect(JSON.stringify(stderrSpy.mock.calls)).not.toContain(thrownSentinel)
+    } finally {
+      stderrSpy.mockRestore()
+    }
   })
 
   test('returns 503 for malformed supplier route result and does not call gateway handler', async () => {

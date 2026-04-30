@@ -27,6 +27,7 @@
 
 ## 最近完成切片
 
+- Public gateway chat unavailable telemetry best-effort guard — chat completions request/bootstrap unavailable 与 pool cleanup failure telemetry 写入失败不破坏 primary response，metadata 仅保留 bounded stage，pool cleanup 保留原 401/200 等响应。
 - Public gateway chat response_format request rejection — chat completions request boundary 显式拒绝当前不支持的 OpenAI `response_format`/structured-output fields，返回 strict JSON 400 且不进入 DB/auth/downstream。
 - Public gateway chat Content-Length request-boundary guard — chat completions 对 missing/malformed/unsafe/over-limit `Content-Length` 在 body parse/DB/auth/downstream 前 strict JSON 400 fail closed，并补齐 JSON-path 测试夹具的 valid length header。
 - Public gateway chat content-type request-boundary guard — chat completions 对 non-JSON Content-Type 在 body parse/DB/auth/downstream 前 strict JSON 400 fail closed，并接受 `application/json` charset/case variants。
@@ -89,7 +90,7 @@
 - Public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing。
 - 真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口。
 - Mocked-sidecar streaming adapter 已接入。
-- v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，并已具备 prefix-keyed coarse/pre-keyed route limiter，可在 rate-limited request 前 fail closed；chat limiter dependency failure 已具备 sanitized structured warning telemetry、best-effort logging 与 per-stage telemetry throttle，且保持 presented-bearer coarse limiter rotating-token churn 第 21 次在额外 DB/auth 前 fail closed。
+- v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，并已具备 prefix-keyed coarse/pre-keyed route limiter，可在 rate-limited request 前 fail closed；chat limiter dependency failure 已具备 sanitized structured warning telemetry、best-effort logging 与 per-stage telemetry throttle，且保持 presented-bearer coarse limiter rotating-token churn 第 21 次在额外 DB/auth 前 fail closed；chat request/bootstrap unavailable 与 pool cleanup failure telemetry 也已 best-effort，sink failure 不破坏 primary response 且 metadata 仅保留 bounded stage。
 - models route 已具备 test-only authenticated success observer seam，可验证 auth/rate-limit failure 不进入 models success path；并已具备 anonymous/token-present/per-token limiter partition 与 dependency failure fail-closed guard，valid-looking token churn 会在 DB/auth 前被 token-present coarse limiter 拦截；models limiter dependency failure 已具备 best-effort sanitized structured warning telemetry 与 per-stage telemetry throttle。
 - Public gateway models/chat 401 auth failures 已具备 `WWW-Authenticate: Bearer realm="everyones-api"` challenge header contract，非 401 不带该 header；chat/models Bearer auth scheme parsing 已统一为 case-insensitive，且接受 scheme 后多个 ASCII spaces、拒绝 malformed whitespace/token variants；route-level 共享 parser parity corpus 已断言 accepted headers 的 parsed token 精确传入 auth layer，rejected corpus strict 401 且不进入 DB/downstream；chat completions request boundary 已显式拒绝当前不支持的 OpenAI tools/functions request shapes、response_format/structured-output fields、multimodal/message-part content shapes、non-JSON Content-Type 与 missing/malformed/unsafe/over-limit Content-Length。
 - Deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract。
@@ -110,9 +111,9 @@
 
 ## Loop handoff
 
-当前真实最新完成 slice：Public gateway chat response_format request rejection。上一业务 slice：Public gateway chat Content-Length request-boundary guard。
+当前真实最新完成 slice：Public gateway chat unavailable telemetry best-effort guard。上一业务 slice：Public gateway chat response_format request rejection。
 
-下一步建议：继续收敛剩余 MVP E2E 验收缝隙，或补其他 auth/parser/rate-limit 一致性 hardening；public gateway models limiter dependency 与非 limiter telemetry 已具备 best-effort guard，chat completions request boundary 已显式拒绝当前不支持的 tools/functions、response_format/structured-output、multimodal/message-part content shapes、non-JSON Content-Type 与 missing/malformed/unsafe/over-limit Content-Length；分布式/shared limiter state 与 ingress/proxy byte-level request-size enforcement 属于后续独立架构/部署 hardening；避免 UI/docs 暴露真实秘密。
+下一步建议：继续收敛剩余 MVP E2E 验收缝隙，或补其他 auth/parser/rate-limit 一致性 hardening；public gateway models limiter dependency 与非 limiter telemetry 已具备 best-effort guard，chat completions limiter 与 non-limiter unavailable/pool cleanup telemetry 已具备 best-effort guard，chat completions request boundary 已显式拒绝当前不支持的 tools/functions、response_format/structured-output、multimodal/message-part content shapes、non-JSON Content-Type 与 missing/malformed/unsafe/over-limit Content-Length；分布式/shared limiter state 与 ingress/proxy byte-level request-size enforcement 属于后续独立架构/部署 hardening；避免 UI/docs 暴露真实秘密。
 
 每轮继续执行：先读取本文件和当天 `docs/progress/YYYY-MM-DD.md` 尾部、`git status --short`、必要 PRP Phase 2/3 小段；确认只剩排除项或当前 slice 文件；选择最小可测试可恢复 slice；分派 planner/code-architect 做计划和边界检查；分派 tdd-guide/dev agents RED→GREEN；主窗口验收 diff 并运行 targeted tests、`npm test`、`npm run typecheck`、`npm run lint`；并行 code/security/typescript review；修复所有 CRITICAL/HIGH/MEDIUM；把详细 checkpoint 写入当天进度文件；更新本 handoff；checks/review 通过后自动 commit。
 
