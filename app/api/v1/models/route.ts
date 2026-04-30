@@ -178,16 +178,24 @@ const shouldEmitLimiterFailureTelemetry = (telemetryStage: LimiterFailureTelemet
   return currentState.emittedCount < RATE_LIMITER_FAILURE_TELEMETRY_MAX_EMISSIONS_PER_WINDOW
 }
 
-const writeLimiterFailureTelemetry = (telemetryStage: LimiterFailureTelemetryStage): void => {
-  if (!shouldEmitLimiterFailureTelemetry(telemetryStage)) {
-    return
-  }
-
+const writeBestEffortModelsTelemetry = ({
+  level,
+  event,
+  stage,
+}: Readonly<{
+  level: 'warn' | 'error'
+  event:
+    | 'api_v1_models_rate_limiter_failed'
+    | 'api_v1_models_auth_probe_failed'
+    | 'api_v1_models_unavailable'
+    | 'api_v1_models_pool_cleanup_failed'
+  stage: 'rate_limit_anonymous' | 'rate_limit_token_present' | 'rate_limit_token' | 'auth_probe' | 'request' | 'pool_end'
+}>): void => {
   try {
     const structuredLogLine = createStructuredLog({
-      level: 'warn',
-      event: 'api_v1_models_rate_limiter_failed',
-      metadata: Object.freeze({ stage: telemetryStage }),
+      level,
+      event,
+      metadata: Object.freeze({ stage }),
     })
 
     try {
@@ -198,6 +206,18 @@ const writeLimiterFailureTelemetry = (telemetryStage: LimiterFailureTelemetrySta
   } catch {
     // Best-effort telemetry only.
   }
+}
+
+const writeLimiterFailureTelemetry = (telemetryStage: LimiterFailureTelemetryStage): void => {
+  if (!shouldEmitLimiterFailureTelemetry(telemetryStage)) {
+    return
+  }
+
+  writeBestEffortModelsTelemetry({
+    level: 'warn',
+    event: 'api_v1_models_rate_limiter_failed',
+    stage: telemetryStage,
+  })
 }
 
 const shouldAllowLimiterKey = (
@@ -287,13 +307,11 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
               authResult: await authService.authenticate({ presentedKey, model: candidateModel }),
             }
           } catch {
-            process.stderr.write(
-              `${createStructuredLog({
-                level: 'warn',
-                event: 'api_v1_models_auth_probe_failed',
-                metadata: Object.freeze({ stage: 'auth_probe' }),
-              })}\n`,
-            )
+            writeBestEffortModelsTelemetry({
+              level: 'warn',
+              event: 'api_v1_models_auth_probe_failed',
+              stage: 'auth_probe',
+            })
 
             return {
               candidateModel,
@@ -329,13 +347,11 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       return NextResponse.json(createOpenAiModelsListResponse(authenticatedModelList), { status: 200 })
     })
   } catch {
-    process.stderr.write(
-      `${createStructuredLog({
-        level: 'error',
-        event: 'api_v1_models_unavailable',
-        metadata: Object.freeze({ stage: 'request' }),
-      })}\n`,
-    )
+    writeBestEffortModelsTelemetry({
+      level: 'error',
+      event: 'api_v1_models_unavailable',
+      stage: 'request',
+    })
     response = createFailureResponse(503, 'upstream_unavailable')
   }
 
@@ -343,13 +359,11 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     try {
       await pool.end()
     } catch {
-      process.stderr.write(
-        `${createStructuredLog({
-          level: 'warn',
-          event: 'api_v1_models_pool_cleanup_failed',
-          metadata: Object.freeze({ stage: 'pool_end' }),
-        })}\n`,
-      )
+      writeBestEffortModelsTelemetry({
+        level: 'warn',
+        event: 'api_v1_models_pool_cleanup_failed',
+        stage: 'pool_end',
+      })
     }
   }
 

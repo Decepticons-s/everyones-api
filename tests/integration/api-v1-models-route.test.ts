@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => {
     withDatabaseClient: vi.fn(),
     createBuyerApiKeyRepository: vi.fn(),
     createGatewayBuyerKeyDbAuthService: vi.fn(),
-    createStructuredLog: vi.fn(() => 'structured-log'),
+    createStructuredLog: vi.fn<(input: { event: string }) => string>(() => 'structured-log'),
     poolEnd,
   }
 })
@@ -677,6 +677,105 @@ describe('api v1 models route', () => {
     }
   })
 
+  test('continues auth probing when auth-probe structured telemetry throws and still returns authenticated models', async () => {
+    const stderrWriteSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+
+    try {
+      mocks.createStructuredLog.mockImplementation(({ event }: { event: string }) => {
+        if (event === 'api_v1_models_auth_probe_failed') {
+          throw new Error('auth-probe-structured-log-failed')
+        }
+
+        return 'structured-log'
+      })
+
+      mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+        Object.freeze({
+          authenticate: vi.fn(async ({ model }: { model: string }) => {
+            if (model === 'gpt-5.5') {
+              throw new Error('probe failure')
+            }
+
+            if (model === 'gpt-5.4') {
+              return Object.freeze({
+                ok: true,
+                model: 'gpt-5.4',
+                buyerApiKeyId: 'buyer-key-id',
+                buyerUserId: 'buyer-user-id',
+              })
+            }
+
+            return Object.freeze({ ok: false, errorCode: 'gateway_buyer_key_auth_rejected' })
+          }),
+        }),
+      )
+
+      const request = new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+        headers: { authorization: 'Bearer eak_auth_probe_logger_throw' },
+      })
+
+      const response = await GET(request)
+      const body = await response.json()
+
+      expect(response.status).toBe(200)
+      expect(body).toEqual({
+        object: 'list',
+        data: [{ id: 'gpt-5.4', object: 'model', created: 0, owned_by: 'everyones-api' }],
+      })
+      expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+      expect(stderrWriteSpy).not.toHaveBeenCalled()
+    } finally {
+      stderrWriteSpy.mockRestore()
+    }
+  })
+
+  test('continues auth probing when auth-probe stderr telemetry write throws and still returns authenticated models', async () => {
+    const stderrWriteSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => {
+      throw new Error('auth-probe-stderr-write-failed')
+    })
+
+    try {
+      mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+        Object.freeze({
+          authenticate: vi.fn(async ({ model }: { model: string }) => {
+            if (model === 'gpt-5.5') {
+              throw new Error('probe failure')
+            }
+
+            if (model === 'gpt-5.4') {
+              return Object.freeze({
+                ok: true,
+                model: 'gpt-5.4',
+                buyerApiKeyId: 'buyer-key-id',
+                buyerUserId: 'buyer-user-id',
+              })
+            }
+
+            return Object.freeze({ ok: false, errorCode: 'gateway_buyer_key_auth_rejected' })
+          }),
+        }),
+      )
+
+      const request = new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+        headers: { authorization: 'Bearer eak_auth_probe_stderr_throw' },
+      })
+
+      const response = await GET(request)
+      const body = await response.json()
+
+      expect(response.status).toBe(200)
+      expect(body).toEqual({
+        object: 'list',
+        data: [{ id: 'gpt-5.4', object: 'model', created: 0, owned_by: 'everyones-api' }],
+      })
+      expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+    } finally {
+      stderrWriteSpy.mockRestore()
+    }
+  })
+
   test('rate limits repeated valid token requests', async () => {
     mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
       Object.freeze({
@@ -888,6 +987,61 @@ describe('api v1 models route', () => {
     expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
   })
 
+  test('returns strict 503 JSON when unavailable structured telemetry throws', async () => {
+    mocks.withDatabaseClient.mockRejectedValueOnce(new Error('db offline'))
+    const stderrWriteSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+
+    try {
+      mocks.createStructuredLog.mockImplementation(({ event }: { event: string }) => {
+        if (event === 'api_v1_models_unavailable') {
+          throw new Error('unavailable-structured-log-failed')
+        }
+
+        return 'structured-log'
+      })
+
+      const request = new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+        headers: { authorization: 'Bearer eak_unavailable_logger_throw' },
+      })
+
+      const response = await GET(request)
+      const body = await response.json()
+
+      expect(response.status).toBe(503)
+      expect(response.headers.get('content-type')).toContain('application/json')
+      expect(response.headers.get('content-type')).not.toContain('text/event-stream')
+      expect(body).toEqual({ success: false, data: null, error: 'upstream_unavailable' })
+      expect(stderrWriteSpy).not.toHaveBeenCalled()
+    } finally {
+      stderrWriteSpy.mockRestore()
+    }
+  })
+
+  test('returns strict 503 JSON when unavailable stderr telemetry write throws', async () => {
+    mocks.withDatabaseClient.mockRejectedValueOnce(new Error('db offline'))
+    const stderrWriteSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => {
+      throw new Error('unavailable-stderr-write-failed')
+    })
+
+    try {
+      const request = new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+        headers: { authorization: 'Bearer eak_unavailable_stderr_throw' },
+      })
+
+      const response = await GET(request)
+      const body = await response.json()
+
+      expect(response.status).toBe(503)
+      expect(response.headers.get('content-type')).toContain('application/json')
+      expect(response.headers.get('content-type')).not.toContain('text/event-stream')
+      expect(body).toEqual({ success: false, data: null, error: 'upstream_unavailable' })
+    } finally {
+      stderrWriteSpy.mockRestore()
+    }
+  })
+
   test('returns 503 when loadConfig throws and does not call pool.end', async () => {
     mocks.loadConfig.mockImplementationOnce(() => {
       throw new Error('bad config')
@@ -967,5 +1121,95 @@ describe('api v1 models route', () => {
       event: 'api_v1_models_pool_cleanup_failed',
       metadata: { stage: 'pool_end' },
     })
+  })
+
+  test('preserves primary response when pool cleanup structured telemetry throws', async () => {
+    mocks.poolEnd.mockRejectedValueOnce(new Error('close failed'))
+    mocks.createStructuredLog.mockImplementation(({ event }: { event: string }) => {
+      if (event === 'api_v1_models_pool_cleanup_failed') {
+        throw new Error('pool-cleanup-structured-log-failed')
+      }
+
+      return 'structured-log'
+    })
+
+    const authenticate = vi.fn(async ({ model }: { model: string }) =>
+      Object.freeze({
+        ok: true,
+        model,
+        buyerApiKeyId: 'buyer-key-id',
+        buyerUserId: 'buyer-user-id',
+      }),
+    )
+
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(Object.freeze({ authenticate }))
+
+    const stderrWriteSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+
+    try {
+      const request = new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+        headers: { authorization: 'Bearer eak_cleanup_logger_throw' },
+      })
+
+      const response = await GET(request)
+      const body = await response.json()
+
+      expect(response.status).toBe(200)
+      expect(body).toEqual({
+        object: 'list',
+        data: [
+          { id: 'gpt-5.5', object: 'model', created: 0, owned_by: 'everyones-api' },
+          { id: 'gpt-5.4', object: 'model', created: 0, owned_by: 'everyones-api' },
+          { id: 'gpt-5.3-codex', object: 'model', created: 0, owned_by: 'everyones-api' },
+          { id: 'gpt-5.3-codex-spark', object: 'model', created: 0, owned_by: 'everyones-api' },
+        ],
+      })
+      expect(stderrWriteSpy).not.toHaveBeenCalled()
+    } finally {
+      stderrWriteSpy.mockRestore()
+    }
+  })
+
+  test('preserves primary response when pool cleanup stderr telemetry write throws', async () => {
+    mocks.poolEnd.mockRejectedValueOnce(new Error('close failed'))
+
+    const authenticate = vi.fn(async ({ model }: { model: string }) =>
+      Object.freeze({
+        ok: true,
+        model,
+        buyerApiKeyId: 'buyer-key-id',
+        buyerUserId: 'buyer-user-id',
+      }),
+    )
+
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(Object.freeze({ authenticate }))
+
+    const stderrWriteSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => {
+      throw new Error('pool-cleanup-stderr-write-failed')
+    })
+
+    try {
+      const request = new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+        headers: { authorization: 'Bearer eak_cleanup_stderr_throw' },
+      })
+
+      const response = await GET(request)
+      const body = await response.json()
+
+      expect(response.status).toBe(200)
+      expect(body).toEqual({
+        object: 'list',
+        data: [
+          { id: 'gpt-5.5', object: 'model', created: 0, owned_by: 'everyones-api' },
+          { id: 'gpt-5.4', object: 'model', created: 0, owned_by: 'everyones-api' },
+          { id: 'gpt-5.3-codex', object: 'model', created: 0, owned_by: 'everyones-api' },
+          { id: 'gpt-5.3-codex-spark', object: 'model', created: 0, owned_by: 'everyones-api' },
+        ],
+      })
+    } finally {
+      stderrWriteSpy.mockRestore()
+    }
   })
 })
