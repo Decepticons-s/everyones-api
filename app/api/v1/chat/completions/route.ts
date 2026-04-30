@@ -20,6 +20,7 @@ import { createSupplierGatewayLifecycleService } from '@/modules/suppliers/suppl
 import { createSupplierRepository } from '@/modules/suppliers/supplier-repository'
 import { resolveDefaultSupplierRoute } from '@/modules/suppliers/default-supplier-route-resolver'
 import { createSupplierStreamingService } from '@/modules/suppliers/supplier-streaming-service'
+import { createStructuredLog } from '@/modules/observability/logger'
 
 type ApiFailure = Readonly<{ success: false; data: null; error: 'unauthorized' | 'invalid_request' | 'upstream_unavailable' | 'rate_limited' }>
 
@@ -82,7 +83,10 @@ const CHAT_COMPLETIONS_ROUTE_LIMIT_STALE_KEY_TTL_MS = 5 * CHAT_COMPLETIONS_ROUTE
 const CHAT_COMPLETIONS_ROUTE_LIMIT_MAX_ENTRIES = 2_000
 const CHAT_COMPLETIONS_ROUTE_UNAUTHENTICATED_KEY = 'route:unauthenticated'
 const CHAT_COMPLETIONS_ROUTE_PRESENTED_BEARER_KEY_PREFIX = 'route:presented-bearer:'
+const CHAT_COMPLETIONS_ROUTE_PRESENTED_BEARER_HASH_BUCKET_HEX_WIDTH = 4
 const CHAT_COMPLETIONS_ROUTE_LIMIT_KEY_PREFIX = 'route:auth:'
+const RATE_LIMITER_FAILURE_TELEMETRY_WINDOW_MS = 10_000
+const RATE_LIMITER_FAILURE_TELEMETRY_MAX_EMISSIONS_PER_WINDOW = 1
 
 type RateLimiterFailurePhase = 'none' | 'unauthenticated' | 'presented_bearer' | 'authenticated'
 
@@ -253,6 +257,17 @@ let supplierRouteResolverForTests: SupplierRouteResolver | null = null
 let gatewayHandlerForTests: GatewayHandler | null = null
 let rateLimiterFailurePhaseForTests: RateLimiterFailurePhase = 'none'
 
+type RateLimiterFailureTelemetryState = Readonly<{
+  windowStartedAtMs: number
+  emittedCount: number
+}>
+
+let rateLimiterFailureTelemetryStateByStage: Readonly<Record<Exclude<RateLimiterFailurePhase, 'none'>, RateLimiterFailureTelemetryState>> = Object.freeze({
+  unauthenticated: Object.freeze({ windowStartedAtMs: 0, emittedCount: 0 }),
+  presented_bearer: Object.freeze({ windowStartedAtMs: 0, emittedCount: 0 }),
+  authenticated: Object.freeze({ windowStartedAtMs: 0, emittedCount: 0 }),
+})
+
 function getActiveSupplierRouteResolver(): SupplierRouteResolver | null {
   return supplierRouteResolverForTests
 }
@@ -308,16 +323,82 @@ function createChatCompletionsRouteLimiterKeyFromPresentedKey(presentedKey: stri
 
 function createChatCompletionsCoarsePresentedBearerLimiterKey(presentedKey: string): string {
   const keyDigest = createHash('sha256').update(presentedKey).digest('hex')
-  const coarseBucketId = keyDigest.slice(0, 4)
+  const coarseBucketId = keyDigest.slice(0, CHAT_COMPLETIONS_ROUTE_PRESENTED_BEARER_HASH_BUCKET_HEX_WIDTH)
   return `${CHAT_COMPLETIONS_ROUTE_PRESENTED_BEARER_KEY_PREFIX}${coarseBucketId}`
 }
 
 type LimiterAllowResult = Readonly<{ ok: true; allowed: boolean }> | Readonly<{ ok: false }>
 
+function mapRateLimiterFailurePhaseForTelemetry(
+  failurePhase: Exclude<RateLimiterFailurePhase, 'none'>,
+): 'rate_limit_unauthenticated' | 'rate_limit_presented_bearer' | 'rate_limit_authenticated' {
+  if (failurePhase === 'unauthenticated') {
+    return 'rate_limit_unauthenticated'
+  }
+
+  if (failurePhase === 'presented_bearer') {
+    return 'rate_limit_presented_bearer'
+  }
+
+  return 'rate_limit_authenticated'
+}
+
+function shouldEmitRateLimiterFailureTelemetry(failurePhase: Exclude<RateLimiterFailurePhase, 'none'>): boolean {
+  const nowMs = Date.now()
+  const currentState = rateLimiterFailureTelemetryStateByStage[failurePhase]
+  const elapsedMs = nowMs - currentState.windowStartedAtMs
+  const isWindowExpired = elapsedMs >= RATE_LIMITER_FAILURE_TELEMETRY_WINDOW_MS
+
+  if (isWindowExpired) {
+    rateLimiterFailureTelemetryStateByStage = Object.freeze({
+      ...rateLimiterFailureTelemetryStateByStage,
+      [failurePhase]: Object.freeze({
+        windowStartedAtMs: nowMs,
+        emittedCount: 1,
+      }),
+    })
+
+    return true
+  }
+
+  const nextEmittedCount = currentState.emittedCount + 1
+  rateLimiterFailureTelemetryStateByStage = Object.freeze({
+    ...rateLimiterFailureTelemetryStateByStage,
+    [failurePhase]: Object.freeze({
+      windowStartedAtMs: currentState.windowStartedAtMs,
+      emittedCount: nextEmittedCount,
+    }),
+  })
+
+  return currentState.emittedCount < RATE_LIMITER_FAILURE_TELEMETRY_MAX_EMISSIONS_PER_WINDOW
+}
+
+function writeRateLimiterFailureTelemetry(failurePhase: Exclude<RateLimiterFailurePhase, 'none'>): void {
+  if (!shouldEmitRateLimiterFailureTelemetry(failurePhase)) {
+    return
+  }
+
+  try {
+    const structuredLogLine = createStructuredLog({
+      level: 'warn',
+      event: 'api_v1_chat_completions_rate_limiter_failed',
+      metadata: Object.freeze({ stage: mapRateLimiterFailurePhaseForTelemetry(failurePhase) }),
+    })
+
+    try {
+      process.stderr.write(`${structuredLogLine}\n`)
+    } catch {
+      // Best-effort telemetry only.
+    }
+  } catch {
+    // Best-effort telemetry only.
+  }
+}
+
 function shouldAllowWithLimiterGuard(
   limiter: Readonly<{ shouldAllowByKey: (key: string) => boolean }>,
   key: string,
-  failurePhase: RateLimiterFailurePhase,
+  failurePhase: Exclude<RateLimiterFailurePhase, 'none'>,
 ): LimiterAllowResult {
   try {
     if (rateLimiterFailurePhaseForTests === failurePhase) {
@@ -326,6 +407,7 @@ function shouldAllowWithLimiterGuard(
 
     return Object.freeze({ ok: true, allowed: limiter.shouldAllowByKey(key) })
   } catch {
+    writeRateLimiterFailureTelemetry(failurePhase)
     return Object.freeze({ ok: false })
   }
 }
@@ -535,6 +617,11 @@ export function resetV1ChatCompletionsRouteRateLimiterForTests(): void {
   chatCompletionsRouteGlobalRateLimiter.reset()
   chatCompletionsRoutePresentedBearerRateLimiter.reset()
   rateLimiterFailurePhaseForTests = 'none'
+  rateLimiterFailureTelemetryStateByStage = Object.freeze({
+    unauthenticated: Object.freeze({ windowStartedAtMs: 0, emittedCount: 0 }),
+    presented_bearer: Object.freeze({ windowStartedAtMs: 0, emittedCount: 0 }),
+    authenticated: Object.freeze({ windowStartedAtMs: 0, emittedCount: 0 }),
+  })
 }
 
 export function setV1ChatCompletionsRouteRateLimiterFailurePhaseForTests(phase: RateLimiterFailurePhase): void {

@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => {
     createSupplierRepository: vi.fn(),
     createMockSupplierConnector: vi.fn(),
     createCLIProxySidecarConnector: vi.fn(),
+    createStructuredLog: vi.fn(() => 'structured-log'),
     poolEnd,
   }
 })
@@ -58,6 +59,10 @@ vi.mock('@/modules/connector/mock-supplier-connector', () => ({
 
 vi.mock('@/modules/connector/cliproxy-sidecar-connector', () => ({
   createCLIProxySidecarConnector: mocks.createCLIProxySidecarConnector,
+}))
+
+vi.mock('@/modules/observability/logger', () => ({
+  createStructuredLog: mocks.createStructuredLog,
 }))
 
 import {
@@ -208,30 +213,7 @@ function toHashBucket(value: string, bucketHexLength: number): string {
   return createHash('sha256').update(value).digest('hex').slice(0, bucketHexLength)
 }
 
-const SPOOFED_FORWARDED_FOR_BUCKET = '1082'
-const SPOOFED_FORWARDED_FOR_PRESENTED_KEYS = Object.freeze([
-  'eak_invalid_sharedprefix_3287',
-  'eak_invalid_sharedprefix_30127',
-  'eak_invalid_sharedprefix_68931',
-  'eak_invalid_sharedprefix_94923',
-  'eak_invalid_sharedprefix_107716',
-  'eak_invalid_sharedprefix_119363',
-  'eak_invalid_sharedprefix_138208',
-  'eak_invalid_sharedprefix_147907',
-  'eak_invalid_sharedprefix_193610',
-  'eak_invalid_sharedprefix_198457',
-  'eak_invalid_sharedprefix_247758',
-  'eak_invalid_sharedprefix_250758',
-  'eak_invalid_sharedprefix_252195',
-  'eak_invalid_sharedprefix_254871',
-  'eak_invalid_sharedprefix_268500',
-  'eak_invalid_sharedprefix_283053',
-  'eak_invalid_sharedprefix_283179',
-  'eak_invalid_sharedprefix_319520',
-  'eak_invalid_sharedprefix_319965',
-  'eak_invalid_sharedprefix_352378',
-  'eak_invalid_sharedprefix_473144',
-] as const)
+const PRESENTED_BEARER_HASH_BUCKET_HEX_WIDTH = 4
 
 const DISPLAY_PREFIX_VALID_KEY = 'eak_validco_target_good'
 const DISPLAY_PREFIX_VALID_BUCKET = '479e'
@@ -268,6 +250,8 @@ describe('api v1 chat completions route', () => {
     mocks.createSupplierRepository.mockReset()
     mocks.createMockSupplierConnector.mockReset()
     mocks.createCLIProxySidecarConnector.mockReset()
+    mocks.createStructuredLog.mockReset()
+    mocks.createStructuredLog.mockReturnValue('structured-log')
     mocks.poolEnd.mockClear()
 
     resetV1ChatCompletionsRouteStateForTests()
@@ -468,7 +452,7 @@ describe('api v1 chat completions route', () => {
     expect(gatewayInvocationCount).toBe(20)
   })
 
-  test('coarse presented bearer limiter does not trust spoofable x-forwarded-for rotation and blocks 21st pre-auth request', async () => {
+  test('coarse presented bearer limiter blocks rotating pre-auth bearer token churn in the same hash bucket on the 21st request', async () => {
     const authenticate = vi.fn(async () => {
       return Object.freeze({ ok: false, errorCode: 'gateway_buyer_key_auth_rejected' })
     })
@@ -479,10 +463,33 @@ describe('api v1 chat completions route', () => {
       }),
     )
 
-    const invalidPresentedKeys = SPOOFED_FORWARDED_FOR_PRESENTED_KEYS
+    const rotatingInvalidPresentedKeys = Object.freeze([
+      'eak_churn_1ay5',
+      'eak_churn_6i03',
+      'eak_churn_6jtc',
+      'eak_churn_6nus',
+      'eak_churn_7ud3',
+      'eak_churn_a2xm',
+      'eak_churn_ak93',
+      'eak_churn_bma5',
+      'eak_churn_c16j',
+      'eak_churn_ddvy',
+      'eak_churn_fvx0',
+      'eak_churn_jaxc',
+      'eak_churn_l4gf',
+      'eak_churn_lfue',
+      'eak_churn_ltuv',
+      'eak_churn_m3py',
+      'eak_churn_oop6',
+      'eak_churn_oywh',
+      'eak_churn_q9jy',
+      'eak_churn_qauj',
+      'eak_churn_qnuq',
+    ] as const)
 
-    expect(invalidPresentedKeys).toHaveLength(21)
-    expect(invalidPresentedKeys.every((key) => toHashBucket(key, 4) === SPOOFED_FORWARDED_FOR_BUCKET)).toBe(true)
+    const referenceBucket = toHashBucket(rotatingInvalidPresentedKeys[0], PRESENTED_BEARER_HASH_BUCKET_HEX_WIDTH)
+    expect(referenceBucket).toHaveLength(PRESENTED_BEARER_HASH_BUCKET_HEX_WIDTH)
+    expect(rotatingInvalidPresentedKeys.every((key) => toHashBucket(key, PRESENTED_BEARER_HASH_BUCKET_HEX_WIDTH) === referenceBucket)).toBe(true)
 
     const createInvalidBearerRequestWithRotatingForwardedFor = (presentedKey: string, tokenSuffix: number): NextRequest => new NextRequest('http://localhost/api/v1/chat/completions', {
       method: 'POST',
@@ -501,14 +508,14 @@ describe('api v1 chat completions route', () => {
     })
 
     for (let attempt = 0; attempt < 20; attempt += 1) {
-      const response = await POST(createInvalidBearerRequestWithRotatingForwardedFor(invalidPresentedKeys[attempt], attempt))
+      const response = await POST(createInvalidBearerRequestWithRotatingForwardedFor(rotatingInvalidPresentedKeys[attempt], attempt))
       expect(response.status).toBe(401)
     }
 
     expect(mocks.createDatabasePool).toHaveBeenCalledTimes(20)
     expect(authenticate).toHaveBeenCalledTimes(20)
 
-    const rateLimitedResponse = await POST(createInvalidBearerRequestWithRotatingForwardedFor(invalidPresentedKeys[20], 20))
+    const rateLimitedResponse = await POST(createInvalidBearerRequestWithRotatingForwardedFor(rotatingInvalidPresentedKeys[20], 20))
     expect(rateLimitedResponse.status).toBe(429)
     expect(rateLimitedResponse.headers.get('www-authenticate')).toBeNull()
     expect(rateLimitedResponse.headers.get('content-type') ?? '').toContain('application/json')
@@ -614,7 +621,190 @@ describe('api v1 chat completions route', () => {
 
   test('fails closed with sanitized JSON 429 when unauthenticated limiter dependency throws', async () => {
     const thrownSentinel = 'limiter-thrown-sentinel-unauthenticated'
+    const stderrSpy = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+
+    try {
+      setV1ChatCompletionsRouteRateLimiterFailurePhaseForTests('unauthenticated')
+
+      const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+        method: 'POST',
+        headers: Object.freeze({
+          authorization: 'Token malformed',
+          'content-type': 'application/json',
+        }),
+        body: JSON.stringify(Object.freeze({ model: 'gpt-4.1', messages: Object.freeze([{ role: 'user', content: thrownSentinel }]) })),
+      })
+
+      const response = await POST(request)
+      const contentType = response.headers.get('content-type') ?? ''
+      const bodyText = await response.text()
+      const body = JSON.parse(bodyText) as unknown
+
+      expect(response.status).toBe(429)
+      expect(response.headers.get('www-authenticate')).toBeNull()
+      expect(contentType).toContain('application/json')
+      expect(contentType).not.toContain('text/event-stream')
+      expect(body).toStrictEqual({ success: false, data: null, error: 'rate_limited' })
+      expect(bodyText).not.toContain(thrownSentinel)
+      expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+      expect(mocks.createStructuredLog).toHaveBeenCalledWith(
+        Object.freeze({
+          level: 'warn',
+          event: 'api_v1_chat_completions_rate_limiter_failed',
+          metadata: Object.freeze({ stage: 'rate_limit_unauthenticated' }),
+        }),
+      )
+      expect(stderrSpy).toHaveBeenCalledWith('structured-log\n')
+      const structuredLogCallData = JSON.stringify(mocks.createStructuredLog.mock.calls)
+      const stderrCallData = JSON.stringify(stderrSpy.mock.calls)
+      expect(structuredLogCallData).not.toContain(thrownSentinel)
+      expect(stderrCallData).not.toContain(thrownSentinel)
+    } finally {
+      stderrSpy.mockRestore()
+    }
+  })
+
+  test('throttles repeated limiter dependency failure telemetry per stage while still failing closed with 429', async () => {
+    const stderrSpy = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+
+    try {
+      setV1ChatCompletionsRouteRateLimiterFailurePhaseForTests('unauthenticated')
+
+      const createRequest = (): NextRequest => new NextRequest('http://localhost/api/v1/chat/completions', {
+        method: 'POST',
+        headers: Object.freeze({
+          authorization: 'Token malformed',
+          'content-type': 'application/json',
+        }),
+        body: JSON.stringify(Object.freeze({ model: 'gpt-4.1', messages: Object.freeze([{ role: 'user', content: 'hi' }]) })),
+      })
+
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const response = await POST(createRequest())
+        const body = await response.json()
+        expect(response.status).toBe(429)
+        expect(body).toStrictEqual({ success: false, data: null, error: 'rate_limited' })
+      }
+
+      expect(mocks.createStructuredLog).toHaveBeenCalledTimes(1)
+      expect(stderrSpy).toHaveBeenCalledTimes(1)
+      expect(stderrSpy).toHaveBeenCalledWith('structured-log\n')
+      expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+    } finally {
+      stderrSpy.mockRestore()
+    }
+  })
+
+  test('fails closed with sanitized JSON 429 when presented bearer limiter dependency throws before body parse', async () => {
+    const thrownSentinel = 'limiter-thrown-sentinel-presented-bearer'
+    const presentedToken = 'eak_valid_presented_dependency_throw'
+    const authorizationHeader = `Bearer ${presentedToken}`
+    const stderrSpy = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+
+    try {
+      setV1ChatCompletionsRouteRateLimiterFailurePhaseForTests('presented_bearer')
+
+      const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+        method: 'POST',
+        headers: Object.freeze({
+          authorization: authorizationHeader,
+          'content-type': 'application/json',
+        }),
+        body: '{',
+      })
+
+      const response = await POST(request)
+      const bodyText = await response.text()
+      const body = JSON.parse(bodyText) as unknown
+
+      expect(response.status).toBe(429)
+      expect(response.headers.get('www-authenticate')).toBeNull()
+      expect(response.headers.get('content-type') ?? '').toContain('application/json')
+      expect(response.headers.get('content-type') ?? '').not.toContain('text/event-stream')
+      expect(body).toStrictEqual({ success: false, data: null, error: 'rate_limited' })
+      expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+      expect(bodyText).not.toContain(presentedToken)
+      expect(bodyText).not.toContain(authorizationHeader)
+      expect(bodyText).not.toContain(thrownSentinel)
+      expect(mocks.createStructuredLog).toHaveBeenCalledWith(
+        Object.freeze({
+          level: 'warn',
+          event: 'api_v1_chat_completions_rate_limiter_failed',
+          metadata: Object.freeze({ stage: 'rate_limit_presented_bearer' }),
+        }),
+      )
+      expect(stderrSpy).toHaveBeenCalledWith('structured-log\n')
+      const structuredLogCallData = JSON.stringify(mocks.createStructuredLog.mock.calls)
+      const stderrCallData = JSON.stringify(stderrSpy.mock.calls)
+      expect(structuredLogCallData).not.toContain(thrownSentinel)
+      expect(structuredLogCallData).not.toContain(presentedToken)
+      expect(structuredLogCallData).not.toContain(authorizationHeader)
+      expect(stderrCallData).not.toContain(thrownSentinel)
+      expect(stderrCallData).not.toContain(presentedToken)
+      expect(stderrCallData).not.toContain(authorizationHeader)
+    } finally {
+      stderrSpy.mockRestore()
+    }
+  })
+
+  test('fails closed with sanitized JSON 429 when authenticated limiter dependency throws before body parse', async () => {
+    const thrownSentinel = 'limiter-thrown-sentinel-authenticated'
+    const presentedToken = 'eak_valid_authenticated_dependency_throw'
+    const authorizationHeader = `Bearer ${presentedToken}`
+    const stderrSpy = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+
+    try {
+      setV1ChatCompletionsRouteRateLimiterFailurePhaseForTests('authenticated')
+
+      const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+        method: 'POST',
+        headers: Object.freeze({
+          authorization: authorizationHeader,
+          'content-type': 'application/json',
+        }),
+        body: '{',
+      })
+
+      const response = await POST(request)
+      const bodyText = await response.text()
+      const body = JSON.parse(bodyText) as unknown
+
+      expect(response.status).toBe(429)
+      expect(response.headers.get('www-authenticate')).toBeNull()
+      expect(response.headers.get('content-type') ?? '').toContain('application/json')
+      expect(response.headers.get('content-type') ?? '').not.toContain('text/event-stream')
+      expect(body).toStrictEqual({ success: false, data: null, error: 'rate_limited' })
+      expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+      expect(bodyText).not.toContain(presentedToken)
+      expect(bodyText).not.toContain(authorizationHeader)
+      expect(bodyText).not.toContain(thrownSentinel)
+      expect(mocks.createStructuredLog).toHaveBeenCalledWith(
+        Object.freeze({
+          level: 'warn',
+          event: 'api_v1_chat_completions_rate_limiter_failed',
+          metadata: Object.freeze({ stage: 'rate_limit_authenticated' }),
+        }),
+      )
+      expect(stderrSpy).toHaveBeenCalledWith('structured-log\n')
+      const structuredLogCallData = JSON.stringify(mocks.createStructuredLog.mock.calls)
+      const stderrCallData = JSON.stringify(stderrSpy.mock.calls)
+      expect(structuredLogCallData).not.toContain(thrownSentinel)
+      expect(structuredLogCallData).not.toContain(presentedToken)
+      expect(structuredLogCallData).not.toContain(authorizationHeader)
+      expect(stderrCallData).not.toContain(thrownSentinel)
+      expect(stderrCallData).not.toContain(presentedToken)
+      expect(stderrCallData).not.toContain(authorizationHeader)
+    } finally {
+      stderrSpy.mockRestore()
+    }
+  })
+
+  test('fails closed with sanitized JSON 429 when limiter telemetry logger throws', async () => {
+    const thrownSentinel = 'limiter-telemetry-thrown-sentinel'
     setV1ChatCompletionsRouteRateLimiterFailurePhaseForTests('unauthenticated')
+    mocks.createStructuredLog.mockImplementation(() => {
+      throw new Error(thrownSentinel)
+    })
 
     const request = new NextRequest('http://localhost/api/v1/chat/completions', {
       method: 'POST',
@@ -622,37 +812,7 @@ describe('api v1 chat completions route', () => {
         authorization: 'Token malformed',
         'content-type': 'application/json',
       }),
-      body: JSON.stringify(Object.freeze({ model: 'gpt-4.1', messages: Object.freeze([{ role: 'user', content: thrownSentinel }]) })),
-    })
-
-    const response = await POST(request)
-    const contentType = response.headers.get('content-type') ?? ''
-    const bodyText = await response.text()
-    const body = JSON.parse(bodyText) as unknown
-
-    expect(response.status).toBe(429)
-    expect(response.headers.get('www-authenticate')).toBeNull()
-    expect(contentType).toContain('application/json')
-    expect(contentType).not.toContain('text/event-stream')
-    expect(body).toStrictEqual({ success: false, data: null, error: 'rate_limited' })
-    expect(bodyText).not.toContain(thrownSentinel)
-    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
-  })
-
-  test('fails closed with sanitized JSON 429 when presented bearer limiter dependency throws before body parse', async () => {
-    const thrownSentinel = 'limiter-thrown-sentinel-presented-bearer'
-    const presentedToken = 'eak_valid_presented_dependency_throw'
-    const authorizationHeader = `Bearer ${presentedToken}`
-
-    setV1ChatCompletionsRouteRateLimiterFailurePhaseForTests('presented_bearer')
-
-    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
-      method: 'POST',
-      headers: Object.freeze({
-        authorization: authorizationHeader,
-        'content-type': 'application/json',
-      }),
-      body: '{',
+      body: JSON.stringify(Object.freeze({ model: 'gpt-4.1', messages: Object.freeze([{ role: 'user', content: 'hi' }]) })),
     })
 
     const response = await POST(request)
@@ -664,41 +824,8 @@ describe('api v1 chat completions route', () => {
     expect(response.headers.get('content-type') ?? '').toContain('application/json')
     expect(response.headers.get('content-type') ?? '').not.toContain('text/event-stream')
     expect(body).toStrictEqual({ success: false, data: null, error: 'rate_limited' })
-    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
-    expect(bodyText).not.toContain(presentedToken)
-    expect(bodyText).not.toContain(authorizationHeader)
     expect(bodyText).not.toContain(thrownSentinel)
-  })
-
-  test('fails closed with sanitized JSON 429 when authenticated limiter dependency throws before body parse', async () => {
-    const thrownSentinel = 'limiter-thrown-sentinel-authenticated'
-    const presentedToken = 'eak_valid_authenticated_dependency_throw'
-    const authorizationHeader = `Bearer ${presentedToken}`
-
-    setV1ChatCompletionsRouteRateLimiterFailurePhaseForTests('authenticated')
-
-    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
-      method: 'POST',
-      headers: Object.freeze({
-        authorization: authorizationHeader,
-        'content-type': 'application/json',
-      }),
-      body: '{',
-    })
-
-    const response = await POST(request)
-    const bodyText = await response.text()
-    const body = JSON.parse(bodyText) as unknown
-
-    expect(response.status).toBe(429)
-    expect(response.headers.get('www-authenticate')).toBeNull()
-    expect(response.headers.get('content-type') ?? '').toContain('application/json')
-    expect(response.headers.get('content-type') ?? '').not.toContain('text/event-stream')
-    expect(body).toStrictEqual({ success: false, data: null, error: 'rate_limited' })
     expect(mocks.createDatabasePool).not.toHaveBeenCalled()
-    expect(bodyText).not.toContain(presentedToken)
-    expect(bodyText).not.toContain(authorizationHeader)
-    expect(bodyText).not.toContain(thrownSentinel)
   })
 
   test('applies Authorization Bearer parser parity corpus for accepted and rejected headers', async () => {
