@@ -222,7 +222,7 @@ function isAcceptHeaderCompatible(acceptHeader: string | null, shouldStream: boo
   }
 
   if (!shouldStream) {
-    return mediaTypes.includes('application/json')
+    return mediaTypes.includes('application/json') || mediaTypes.includes('application/*')
   }
 
   return mediaTypes.includes('text/event-stream') || mediaTypes.includes('application/json')

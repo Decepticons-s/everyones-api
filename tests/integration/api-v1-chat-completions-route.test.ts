@@ -1262,7 +1262,16 @@ describe('api v1 chat completions route', () => {
     expect(injectedGatewayHandler).not.toHaveBeenCalled()
   })
 
-  test('returns strict JSON 400 for non-stream Accept when application/json has q=0 before DB/auth/downstream', async () => {
+  test.each([
+    Object.freeze({
+      accept: 'application/json;q=0, application/xml;q=1',
+      caseName: 'application/json has q=0',
+    }),
+    Object.freeze({
+      accept: 'application/*;q=0, application/xml;q=1',
+      caseName: 'application/* has q=0',
+    }),
+  ])('returns strict JSON 400 for non-stream Accept when $caseName before DB/auth/downstream', async ({ accept }) => {
     const injectedGatewayHandler = vi.fn<InjectedGatewayHandler>(async () => {
       return Object.freeze({
         success: true,
@@ -1279,7 +1288,7 @@ describe('api v1 chat completions route', () => {
         authorization: 'Bearer eak_valid',
         'content-type': 'application/json',
         'content-length': VALID_JSON_CONTENT_LENGTH,
-        accept: 'application/json;q=0, application/xml;q=1',
+        accept,
       },
       body: JSON.stringify({
         model: 'gpt-4.1',
@@ -1393,6 +1402,7 @@ describe('api v1 chat completions route', () => {
     Object.freeze({ stream: true, accept: '*/*' }),
     Object.freeze({ stream: true, accept: 'application/json' }),
     Object.freeze({ stream: false, accept: 'application/xml;q=0.2, application/json; charset=utf-8;q=0.9' }),
+    Object.freeze({ stream: false, accept: 'application/*;q=0.8;version=1' }),
     Object.freeze({ stream: true, accept: 'application/xml;q=0.2, text/event-stream; charset=utf-8; q=0.8' }),
   ])('accepts compatible Accept header variants (%p)', async ({ stream, accept }) => {
     mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
