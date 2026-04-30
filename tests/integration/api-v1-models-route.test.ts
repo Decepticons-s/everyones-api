@@ -129,6 +129,141 @@ describe('api v1 models route', () => {
     expect(observerCallCount).toBe(0)
   })
 
+  test('returns 400 invalid_request for explicitly incompatible Accept and does not allocate DB or invoke success observer', async () => {
+    const observer = vi.fn(async () => undefined)
+    setApiV1ModelsSuccessObserverForTests(observer)
+
+    const request = new NextRequest('http://localhost/api/v1/models', {
+      method: 'GET',
+      headers: {
+        authorization: 'Bearer eak_accept_incompatible',
+        accept: 'application/xml',
+      },
+    })
+
+    const response = await GET(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(400)
+    expect(response.headers.get('www-authenticate')).toBeNull()
+    expect(response.headers.get('content-type')).toContain('application/json')
+    expect(response.headers.get('content-type')).not.toContain('text/event-stream')
+    expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+    expect(observer).not.toHaveBeenCalled()
+  })
+
+  test('treats missing, wildcard, JSON, and application subtype wildcard Accept values as compatible', async () => {
+    const authenticate = vi.fn(async ({ presentedKey, model }: { presentedKey: string; model: string }) => {
+      if (presentedKey !== 'eak_accept_compatible' || model !== 'gpt-5.4') {
+        return Object.freeze({ ok: false, errorCode: 'gateway_buyer_key_auth_rejected' })
+      }
+
+      return Object.freeze({
+        ok: true,
+        model: 'gpt-5.4',
+        buyerApiKeyId: 'buyer-key-id',
+        buyerUserId: 'buyer-user-id',
+      })
+    })
+
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(Object.freeze({ authenticate }))
+
+    const requests = [
+      new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+        headers: { authorization: 'Bearer eak_accept_compatible' },
+      }),
+      new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+        headers: { authorization: 'Bearer eak_accept_compatible', accept: '*/*' },
+      }),
+      new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+        headers: { authorization: 'Bearer eak_accept_compatible', accept: 'application/json; charset=utf-8' },
+      }),
+      new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+        headers: { authorization: 'Bearer eak_accept_compatible', accept: 'application/json;q=0.5' },
+      }),
+      new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+        headers: { authorization: 'Bearer eak_accept_compatible', accept: 'application/*' },
+      }),
+      new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+        headers: { authorization: 'Bearer eak_accept_compatible', accept: 'application/*;q=0.7;version=1' },
+      }),
+    ]
+
+    for (const request of requests) {
+      const response = await GET(request)
+      const body = await response.json()
+      expect(response.status).toBe(200)
+      expect(body).toEqual({
+        object: 'list',
+        data: [{ id: 'gpt-5.4', object: 'model', created: 0, owned_by: 'everyones-api' }],
+      })
+    }
+  })
+
+  test('fails closed when Accept gives application wildcard q=0 and higher-priority incompatible type', async () => {
+    const observer = vi.fn(async () => undefined)
+    setApiV1ModelsSuccessObserverForTests(observer)
+
+    const request = new NextRequest('http://localhost/api/v1/models', {
+      method: 'GET',
+      headers: {
+        authorization: 'Bearer eak_accept_q_zero',
+        accept: 'application/*;q=0, application/xml;q=1',
+      },
+    })
+
+    const response = await GET(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(400)
+    expect(response.headers.get('www-authenticate')).toBeNull()
+    expect(response.headers.get('content-type')).toContain('application/json')
+    expect(response.headers.get('content-type')).not.toContain('text/event-stream')
+    expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+    expect(observer).not.toHaveBeenCalled()
+  })
+
+  test('treats malformed or invalid json q values as not compatible', async () => {
+    const observer = vi.fn(async () => undefined)
+    setApiV1ModelsSuccessObserverForTests(observer)
+
+    const incompatibleAcceptValues = [
+      'application/json;q=0.5abc',
+      'application/json;q=0.1234',
+      'application/json;q=1.0000',
+    ]
+
+    for (const acceptValue of incompatibleAcceptValues) {
+      const request = new NextRequest('http://localhost/api/v1/models', {
+        method: 'GET',
+        headers: {
+          authorization: 'Bearer eak_accept_bad_q',
+          accept: acceptValue,
+        },
+      })
+
+      const response = await GET(request)
+      const body = await response.json()
+
+      expect(response.status).toBe(400)
+      expect(response.headers.get('www-authenticate')).toBeNull()
+      expect(response.headers.get('content-type')).toContain('application/json')
+      expect(response.headers.get('content-type')).not.toContain('text/event-stream')
+      expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
+    }
+
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+    expect(observer).not.toHaveBeenCalled()
+  })
+
   test('returns 429 when anonymous limiter dependency throws without leaking sentinel or allocating DB', async () => {
     const thrownSecretSentinel = 'anonymous-limiter-throw-sentinel-1f9a2e'
     const presentedTokenSentinel = 'eak_anonymous_limiter_token_sentinel_21aa45'

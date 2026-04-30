@@ -15,7 +15,7 @@ import { createStructuredLog } from '@/modules/observability/logger'
 type ApiFailure = Readonly<{
   success: false
   data: null
-  error: 'unauthorized' | 'upstream_unavailable' | 'rate_limited'
+  error: 'unauthorized' | 'invalid_request' | 'upstream_unavailable' | 'rate_limited'
 }>
 
 type OpenAiModel = Readonly<{
@@ -116,6 +116,54 @@ const parseBearerToken = (authorizationHeader: string | null): string | null => 
 
   const token = match[1]
   return token && token.trim().length > 0 ? token : null
+}
+
+function parseAcceptHeaderMediaTypes(acceptHeader: string): readonly string[] {
+  return acceptHeader
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0)
+    .flatMap((entry) => {
+      const segments = entry.split(';').map((segment) => segment.trim()).filter((segment) => segment.length > 0)
+      if (segments.length === 0) {
+        return []
+      }
+
+      const mediaType = segments[0]?.toLowerCase()
+      if (!mediaType) {
+        return []
+      }
+
+      const qSegment = segments.find((segment) => /^q\s*=\s*/i.test(segment))
+      if (!qSegment) {
+        return [mediaType]
+      }
+
+      const qValueRaw = qSegment.split('=', 2)[1]?.trim()
+      if (!qValueRaw) {
+        return []
+      }
+
+      if (!/^(?:0(?:\.\d{1,3})?|1(?:\.0{1,3})?)$/.test(qValueRaw)) {
+        return []
+      }
+
+      const qValue = Number(qValueRaw)
+      if (!Number.isFinite(qValue) || qValue <= 0 || qValue > 1) {
+        return []
+      }
+
+      return [mediaType]
+    })
+}
+
+function isAcceptHeaderCompatible(acceptHeader: string | null): boolean {
+  if (acceptHeader === null) {
+    return true
+  }
+
+  const mediaTypes = parseAcceptHeaderMediaTypes(acceptHeader)
+  return mediaTypes.includes('*/*') || mediaTypes.includes('application/json') || mediaTypes.includes('application/*')
 }
 
 const hashTokenForRateLimitKey = (token: string): string => {
@@ -286,6 +334,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   if (!shouldAllowLimiterKey('token', modelsRouteRateLimiter.shouldAllowByKey.bind(modelsRouteRateLimiter), rateLimitKey)) {
     return createFailureResponse(429, 'rate_limited')
+  }
+
+  if (!isAcceptHeaderCompatible(request.headers.get('accept'))) {
+    return createFailureResponse(400, 'invalid_request')
   }
 
   let pool: ReturnType<typeof createDatabasePool> | null = null
