@@ -27,6 +27,7 @@
 
 ## 最近完成切片
 
+- Launch readiness quickstart/readiness gate — buyer quickstart endpoint copy 对齐实际 `/api/v1/*` routes；`/api/ready` 在 production sidecar required 但未 launch-ready 时 degraded/503 fail closed，且 diagnostics sanitized。
 - Public gateway chat non-stream Accept application wildcard parity — chat completions non-stream `Accept: application/*` 与 models JSON-compatible negotiation 对齐，valid q 通过，q=0 仍 strict JSON 400 且不进入 DB/auth/downstream。
 - Public gateway chat message-level unknown field request rejection — chat completions request boundary 显式拒绝当前不支持的 message-level OpenAI fields 与 symbol-keyed own properties，返回 strict JSON 400 且不进入 DB/auth/downstream。
 - Public gateway models Accept-header negotiation guard — models route 对显式不兼容的 `Accept` header 返回 strict JSON/non-SSE 400，且在 config/DB/auth/success observer 前 fail closed。
@@ -92,7 +93,7 @@
 
 ## 当前已具备能力
 
-- Public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /v1/models` model listing。
+- Public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /api/v1/models` model listing；buyer quickstart UI 已对齐实际 `/api/v1/chat/completions` 与 `/api/v1/models` routes。
 - 真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口。
 - Mocked-sidecar streaming adapter 已接入。
 - v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，并已具备 prefix-keyed coarse/pre-keyed route limiter，可在 rate-limited request 前 fail closed；chat limiter dependency failure 已具备 sanitized structured warning telemetry、best-effort logging 与 per-stage telemetry throttle，且保持 presented-bearer coarse limiter rotating-token churn 第 21 次在额外 DB/auth 前 fail closed；chat request/bootstrap unavailable 与 pool cleanup failure telemetry 也已 best-effort，sink failure 不破坏 primary response 且 metadata 仅保留 bounded stage。
@@ -105,20 +106,20 @@
 - Admin manual health refresh limiter dependency failure 已 fail closed 为 sanitized `rate_limited`，不会进入 DB/connector/service path。
 - Health refresh status-claim race 已 fail closed 为 `invalid_supplier_status_transition`/HTTP 409，且不会执行 connector refresh。
 - Health refresh final persistence race 已 fail closed 为 `invalid_supplier_status_transition`，且不会执行 failure cleanup 覆盖并发新状态。
-- `/api/ready` 已暴露 sanitized sidecar readiness diagnostic，且已纳入 operator readiness smoke/runbook evidence。
+- `/api/ready` 已暴露 sanitized sidecar readiness diagnostic，且已纳入 operator readiness smoke/runbook evidence；production sidecar required 但 missing/misconfigured 时会 degraded/503 fail closed，避免坏实例进入 ready rotation。
 - Dev bootstrap buyer key 已能在 sidecar fixture config 下驱动 public chat completions JSON/SSE。
 - Dev bootstrap 可显式 seed 真实 sidecar smoke 所需 connector account ref/model profile，且 bootstrap HTTP response 已投影为仅 `buyerApiKey`/`model`。
 - 已有显式 opt-in 真实 sidecar public gateway bootstrap-to-models、models lowercase-bearer、models uppercase-bearer、models multi-space-bearer、bootstrap-to-chat non-stream、chat lowercase-bearer non-stream/streaming、chat uppercase-bearer non-stream/streaming、chat multi-space-bearer non-stream/streaming、streaming、invalid-bearer models/chat negative、models missing/malformed-bearer negative、chat missing/invalid/malformed-bearer negative、chat streaming missing/invalid/malformed-bearer negative、chat valid-bearer invalid-request non-stream/streaming negative、models/chat rate-limit negative、chat streaming rate-limit parity 与 chat non-stream/streaming upstream-unavailable negative smoke；invalid/missing/malformed-bearer models tests 已显式断言 auth failure 不进入 authenticated models success path，models rate-limit smoke 已对齐 anonymous/token-present limiter partition：anonymous exhaustion 第 21 次 429 后 valid bearer 仍 200，rotating valid-looking Bearer 第 21 次在 success path 前 429；invalid/missing/malformed-bearer chat tests 已显式断言 auth failure 不进入 downstream gateway handler，chat valid-bearer invalid-request tests 已显式断言请求 contract failure 不进入 downstream gateway handler，chat streaming 429 已显式断言 JSON/non-SSE strict `rate_limited` 且不进入 downstream gateway handler，models invalid/missing/malformed-bearer 与 chat missing/malformed-bearer 已收紧 JSON/non-SSE、strict unauthorized envelope 与 no-success-path assertion。
-- 已完成最小 buyer-visible browser quickstart E2E，且 quickstart 已覆盖 `/v1/chat/completions` 与 `/v1/models` 可见性并保留 secret/internal term leak guard。
+- 已完成最小 buyer-visible browser quickstart E2E，且 quickstart 已覆盖 `/api/v1/chat/completions` 与 `/api/v1/models` 可见性并保留 secret/internal term leak guard。
 - 已新增 operator runbook 收敛 smoke gates 与 MVP E2E 验收命令。
 - 已补 supplier/operator 最小 system visibility E2E。
 - 已补 operator readiness `/api/ready` real smoke 与 runbook evidence 对齐。
 
 ## Loop handoff
 
-当前真实最新完成 slice：Public gateway chat non-stream Accept application wildcard parity。上一业务 slice：Public gateway chat message-level unknown field request rejection。
+当前真实最新完成 slice：Launch readiness quickstart/readiness gate。上一业务 slice：Public gateway chat non-stream Accept application wildcard parity。
 
-下一步建议：继续收敛剩余 MVP E2E 验收缝隙，或补其他 auth/parser/rate-limit 一致性 hardening；public gateway models limiter dependency、非 limiter telemetry 与 Accept negotiation guard 已具备 fail-closed/best-effort guard，chat completions limiter 与 non-limiter unavailable/pool cleanup telemetry 已具备 best-effort guard，chat completions request boundary 已显式拒绝当前不支持的 tools/functions、response_format/structured-output、unknown top-level OpenAI fields、message-level unknown fields（含 symbol-keyed own properties）、multimodal/message-part content shapes、non-JSON Content-Type、missing/malformed/unsafe/over-limit Content-Length 与显式不兼容的 Accept header；chat non-stream `Accept: application/*` 已与 models JSON-compatible negotiation 对齐；分布式/shared limiter state 与 ingress/proxy byte-level request-size enforcement 属于后续独立架构/部署 hardening；避免 UI/docs 暴露真实秘密。
+下一步建议：上线路径转为 final acceptance/deployment readiness：优先跑带真实 sidecar/env 的 operator smoke gates、确认 staging env/secrets/migrations/admin seed/ingress body limit/edge or shared rate-limit 配置；本地 quickstart E2E、supplier/operator E2E、targeted readiness、full test/typecheck/lint/build/coverage 已通过。代码层 public gateway hardening 已基本收敛；分布式/shared limiter state 与 ingress/proxy byte-level request-size enforcement 作为部署门禁或 post-MVP 架构 hardening，避免 UI/docs 暴露真实秘密。
 
 每轮继续执行：先读取本文件和当天 `docs/progress/YYYY-MM-DD.md` 尾部、`git status --short`、必要 PRP Phase 2/3 小段；确认只剩排除项或当前 slice 文件；选择最小可测试可恢复 slice；分派 planner/code-architect 做计划和边界检查；分派 tdd-guide/dev agents RED→GREEN；主窗口验收 diff 并运行 targeted tests、`npm test`、`npm run typecheck`、`npm run lint`；并行 code/security/typescript review；修复所有 CRITICAL/HIGH/MEDIUM；把详细 checkpoint 写入当天进度文件；更新本 handoff；checks/review 通过后自动 commit。
 

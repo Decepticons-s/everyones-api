@@ -13,8 +13,8 @@ test('buyer quickstart is visible and keeps secrets out of browser UI', async ({
   await expect(
     quickstartRegion.getByRole('heading', { name: 'OpenAI-compatible gateway' })
   ).toBeVisible()
-  await expect(quickstartRegion.getByText('/v1/chat/completions', { exact: true })).toBeVisible()
-  await expect(quickstartRegion.getByText('/v1/models', { exact: true })).toBeVisible()
+  await expect(quickstartRegion.getByText('/api/v1/chat/completions', { exact: true })).toBeVisible()
+  await expect(quickstartRegion.getByText('/api/v1/models', { exact: true })).toBeVisible()
   await expect(
     quickstartRegion.getByText('Authorization: Bearer YOUR_API_KEY', { exact: true })
   ).toBeVisible()

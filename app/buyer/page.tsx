@@ -9,10 +9,10 @@ export default function BuyerPage() {
         <section aria-label="OpenAI-compatible gateway quickstart">
           <h2>OpenAI-compatible gateway</h2>
           <p>
-            Endpoint: <code>/v1/chat/completions</code>
+            Endpoint: <code>/api/v1/chat/completions</code>
           </p>
           <p>
-            Endpoint: <code>/v1/models</code>
+            Endpoint: <code>/api/v1/models</code>
           </p>
           <p>
             Header: <code>Authorization: Bearer YOUR_API_KEY</code>
