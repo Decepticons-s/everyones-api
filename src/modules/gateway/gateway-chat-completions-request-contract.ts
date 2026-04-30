@@ -3,6 +3,7 @@ export const GATEWAY_CHAT_COMPLETIONS_MAX_MESSAGES = 100
 export const GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH = 8_000
 
 const GATEWAY_CHAT_COMPLETIONS_ROLES = ['system', 'user', 'assistant'] as const
+const GATEWAY_CHAT_COMPLETIONS_SUPPORTED_TOP_LEVEL_FIELDS = Object.freeze(['model', 'messages', 'stream'] as const)
 
 type GatewayChatCompletionsMessageRole = (typeof GATEWAY_CHAT_COMPLETIONS_ROLES)[number]
 
@@ -21,6 +22,7 @@ export const GATEWAY_CHAT_COMPLETIONS_PARSE_ERROR_CODES = Object.freeze([
   'gateway_chat_completions_body_not_object',
   'gateway_chat_completions_unsupported_openai_tools_or_functions',
   'gateway_chat_completions_unsupported_response_format',
+  'gateway_chat_completions_unsupported_top_level_field',
   'gateway_chat_completions_model_missing',
   'gateway_chat_completions_model_not_string',
   'gateway_chat_completions_model_blank',
@@ -55,6 +57,10 @@ export function normalizeGatewayChatCompletionsRequest(rawBody: unknown): Gatewa
 
   if (hasOwn(rawBody, 'response_format')) {
     return Object.freeze({ ok: false, errorCode: 'gateway_chat_completions_unsupported_response_format' as const })
+  }
+
+  if (hasUnsupportedTopLevelField(rawBody)) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_chat_completions_unsupported_top_level_field' as const })
   }
 
   if (!hasOwn(rawBody, 'model')) {
@@ -144,6 +150,14 @@ export function normalizeGatewayChatCompletionsRequest(rawBody: unknown): Gatewa
   })
 
   return Object.freeze({ ok: true, value: normalizedRequest })
+}
+
+function hasUnsupportedTopLevelField(rawBody: Record<string, unknown>): boolean {
+  return Object.keys(rawBody).some((key) => {
+    return !GATEWAY_CHAT_COMPLETIONS_SUPPORTED_TOP_LEVEL_FIELDS.includes(
+      key as (typeof GATEWAY_CHAT_COMPLETIONS_SUPPORTED_TOP_LEVEL_FIELDS)[number],
+    )
+  })
 }
 
 function isPlainJsonObject(value: unknown): value is Record<string, unknown> {

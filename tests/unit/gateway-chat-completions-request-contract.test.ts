@@ -16,6 +16,7 @@ describe('gateway chat completions request contract', () => {
       'gateway_chat_completions_body_not_object',
       'gateway_chat_completions_unsupported_openai_tools_or_functions',
       'gateway_chat_completions_unsupported_response_format',
+      'gateway_chat_completions_unsupported_top_level_field',
       'gateway_chat_completions_model_missing',
       'gateway_chat_completions_model_not_string',
       'gateway_chat_completions_model_blank',
@@ -290,6 +291,56 @@ describe('gateway chat completions request contract', () => {
     })
 
     expect(result).toEqual({
+      ok: false,
+      errorCode: 'gateway_chat_completions_unsupported_response_format',
+    })
+  })
+
+  test.each([
+    ['temperature', 0.7],
+    ['max_tokens', 128],
+    ['top_p', 0.9],
+    ['stop', Object.freeze(['\n'])],
+    ['n', 2],
+    ['user', 'user-123'],
+    ['metadata', Object.freeze({ trace_id: 'abc' })],
+    ['logprobs', true],
+    ['top_logprobs', 3],
+    ['logit_bias', Object.freeze({ '42': 100 })],
+    ['stream_options', Object.freeze({ include_usage: true })],
+  ])('rejects unsupported unknown top-level field: %s', (unsupportedKey, unsupportedValue) => {
+    const result = normalizeGatewayChatCompletionsRequest({
+      model: 'gpt-4o-mini',
+      messages: [{ role: 'user', content: 'hello' }],
+      [unsupportedKey]: unsupportedValue,
+    })
+
+    expect(result).toEqual({
+      ok: false,
+      errorCode: 'gateway_chat_completions_unsupported_top_level_field',
+    })
+  })
+
+  test('keeps specific parse-code precedence for tools and response_format over unknown-field rejection', () => {
+    const withTools = normalizeGatewayChatCompletionsRequest({
+      model: 'gpt-4o-mini',
+      messages: [{ role: 'user', content: 'hello' }],
+      temperature: 0.7,
+      tools: [{ type: 'function', function: { name: 'x' } }],
+    })
+
+    const withResponseFormat = normalizeGatewayChatCompletionsRequest({
+      model: 'gpt-4o-mini',
+      messages: [{ role: 'user', content: 'hello' }],
+      temperature: 0.7,
+      response_format: { type: 'json_object' },
+    })
+
+    expect(withTools).toEqual({
+      ok: false,
+      errorCode: 'gateway_chat_completions_unsupported_openai_tools_or_functions',
+    })
+    expect(withResponseFormat).toEqual({
       ok: false,
       errorCode: 'gateway_chat_completions_unsupported_response_format',
     })
