@@ -39,6 +39,9 @@ npm test -- tests/integration/cliproxy-sidecar-real-smoke.test.ts
 
 # Buyer-visible browser E2E
 npm run test:e2e -- tests/e2e/buyer-visible-flow.spec.ts
+
+# Supplier/operator visibility E2E
+npm run test:e2e -- tests/e2e/shell-routes.spec.ts
 ```
 
 ## Staging launch checklist
@@ -73,7 +76,8 @@ curl -sS -i https://<staging-host>/api/ready
 
 7. Run real sidecar smoke with the gate matrix below: `npm test -- tests/integration/cliproxy-sidecar-real-smoke.test.ts`.
 8. Run browser acceptance: `npm run test:e2e -- tests/e2e/buyer-visible-flow.spec.ts`.
-9. Attach ingress body-size and edge/shared rate-limit evidence packs before unrestricted public traffic.
+9. Run supplier/operator visibility acceptance: `npm run test:e2e -- tests/e2e/shell-routes.spec.ts`.
+10. Attach ingress body-size and edge/shared rate-limit evidence packs before unrestricted public traffic.
 
 ### Mutating command cautions
 
@@ -130,6 +134,7 @@ Note: `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1` runs both public-gateway models 
 
 Validation constraints:
 - `CLIPROXY_SIDECAR_BASE_URL` must be loopback-only and use `http` or `https`.
+- Run real sidecar smoke from the same host, pod, or network namespace where that loopback sidecar URL is reachable; do not run it from a remote workstation unless a secure tunnel/proxy terminates at loopback for the test runner.
 - Base URL must not include userinfo.
 - `CLIPROXY_SIDECAR_PROVIDER` is optional, but if set must equal `openai`.
 
@@ -156,20 +161,22 @@ export AUTH_SESSION_SECRET="<32-plus-char-secret>"
 npm test -- tests/integration/cliproxy-sidecar-real-smoke.test.ts
 ```
 
-## Buyer-visible browser E2E
+## Browser E2E acceptance
 
-Run buyer-visible acceptance independently from sidecar smoke gates:
+Run browser acceptance independently from sidecar smoke gates:
 
 ```bash
 npm run test:e2e -- tests/e2e/buyer-visible-flow.spec.ts
+npm run test:e2e -- tests/e2e/shell-routes.spec.ts
 ```
 
 Suggested operator flow:
-1. Run sidecar smoke command.
+1. Run sidecar smoke command from a runner with loopback reachability to the sidecar.
 2. Retain the smoke command and final test summary as operator readiness evidence; the sidecar smoke suite validates sanitized `/api/ready` sidecar readiness under the public gateway smoke gate.
 3. If you separately capture raw `/api/ready` output, redact it before sharing (no secrets, no raw tokens, no internal URLs).
 4. Run buyer-visible E2E command.
-5. Save terminal outputs for acceptance evidence.
+5. Run supplier/operator visibility E2E command.
+6. Save terminal outputs for acceptance evidence.
 
 ## Pass/fail evidence
 
@@ -182,7 +189,7 @@ Minimum evidence to attach to operator validation notes:
 
 Optional but useful:
 - Environment gate list used (without secret values).
-- Screenshot of buyer-visible E2E pass summary.
+- Screenshot of buyer-visible and supplier/operator E2E pass summaries.
 
 ## Security notes
 

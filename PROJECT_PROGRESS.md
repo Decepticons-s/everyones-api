@@ -117,9 +117,9 @@
 
 ## Loop handoff
 
-当前真实最新完成 slice：Staging launch checklist runbook gate（docs-only，现有 smoke runbook 已补 staging ordered gates、mutating command cautions、ingress/edge evidence packs 与 rollback evidence）。上一业务 slice：Launch deployment gate audit。
+当前真实最新完成 slice：Launch runbook operator E2E and loopback runner clarity（docs-only，operator visibility E2E 纳入 launch gate，真实 sidecar smoke runner 必须具备 loopback reachability）。上一业务 slice：Staging launch checklist runbook gate。
 
-下一步建议：上线路径继续 final acceptance/deployment readiness。按 runbook 注入/确认真实 staging env 与 sidecar opt-in gates，跑 `npm run db:check`；在 isolated staging DB、备份/rollback policy 与明确批准后再执行 `npm run db:migrate`、`npm run seed:admin`；部署当前 commit 后通过 HTTPS probe sanitized `/api/ready`，再跑 `npm test -- tests/integration/cliproxy-sidecar-real-smoke.test.ts` 与 buyer/operator E2E。Unrestricted public launch 仍需附上 ingress/proxy byte-level request-size enforcement evidence pack 与 edge/shared rate-limit evidence pack；缺证据时只建议 controlled MVP/allowlisted cohort，不建议公开放量。
+下一步建议：上线路径继续 final acceptance/deployment readiness。按 runbook 注入/确认真实 staging env 与 sidecar opt-in gates，跑 `npm run db:check`；在 isolated staging DB、备份/rollback policy 与明确批准后再执行 `npm run db:migrate`、`npm run seed:admin`；部署当前 commit 后通过 HTTPS probe sanitized `/api/ready`，再从具备 sidecar loopback reachability 的 runner 跑 `npm test -- tests/integration/cliproxy-sidecar-real-smoke.test.ts`、buyer-visible E2E 与 supplier/operator visibility E2E。Unrestricted public launch 仍需附上 ingress/proxy byte-level request-size enforcement evidence pack 与 edge/shared rate-limit evidence pack；缺证据时只建议 controlled MVP/allowlisted cohort，不建议公开放量。
 
 每轮继续执行：先读取本文件和当天 `docs/progress/YYYY-MM-DD.md` 尾部、`git status --short`、必要 PRP Phase 2/3 小段；确认只剩排除项或当前 slice 文件；选择最小可测试可恢复 slice；分派 planner/code-architect 做计划和边界检查；分派 tdd-guide/dev agents RED→GREEN；主窗口验收 diff 并运行 targeted tests、`npm test`、`npm run typecheck`、`npm run lint`；并行 code/security/typescript review；修复所有 CRITICAL/HIGH/MEDIUM；把详细 checkpoint 写入当天进度文件；更新本 handoff；checks/review 通过后自动 commit。
 
