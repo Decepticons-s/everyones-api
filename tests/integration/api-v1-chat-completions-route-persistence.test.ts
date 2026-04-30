@@ -38,6 +38,8 @@ type OpenAiChatCompletionSuccessBody = Readonly<{
   }
 }>
 
+const VALID_CONTENT_LENGTH = '1048576'
+
 function asDatabaseClient(database: PGlite): DatabaseClient {
   return database as DatabaseClient
 }
@@ -367,6 +369,7 @@ describe('api v1 chat completions route persistence harness', () => {
         headers: {
           authorization: `Bearer ${buyerKey.plaintextKey}`,
           'content-type': 'application/json',
+          'content-length': VALID_CONTENT_LENGTH,
         },
         body: JSON.stringify(
           Object.freeze({
@@ -458,6 +461,7 @@ ORDER BY created_at, id
         headers: {
           authorization: `Bearer ${buyerKey.plaintextKey}`,
           'content-type': 'application/json',
+          'content-length': VALID_CONTENT_LENGTH,
         },
         body: JSON.stringify(
           Object.freeze({
@@ -490,6 +494,7 @@ ORDER BY created_at, id
         headers: {
           authorization: `Bearer ${buyerKey.plaintextKey}`,
           'content-type': 'application/json',
+          'content-length': VALID_CONTENT_LENGTH,
         },
         body: JSON.stringify(
           Object.freeze({
@@ -562,6 +567,7 @@ ORDER BY created_at, id
         headers: {
           authorization: `Bearer ${buyerKey.plaintextKey}`,
           'content-type': 'application/json',
+          'content-length': VALID_CONTENT_LENGTH,
         },
         body: JSON.stringify(
           Object.freeze({
@@ -607,6 +613,7 @@ ORDER BY created_at, id
         headers: {
           authorization: `Bearer ${buyerKey.plaintextKey}`,
           'content-type': 'application/json',
+          'content-length': VALID_CONTENT_LENGTH,
         },
         body: JSON.stringify(
           Object.freeze({
@@ -629,6 +636,7 @@ ORDER BY created_at, id
         headers: {
           authorization: `Bearer ${buyerKey.plaintextKey}`,
           'content-type': 'application/json',
+          'content-length': VALID_CONTENT_LENGTH,
         },
         body: JSON.stringify(
           Object.freeze({
@@ -649,6 +657,7 @@ ORDER BY created_at, id
         headers: {
           authorization: `Bearer ${buyerKey.plaintextKey}`,
           'content-type': 'application/json',
+          'content-length': VALID_CONTENT_LENGTH,
         },
         body: JSON.stringify(
           Object.freeze({

@@ -87,6 +87,7 @@ const CHAT_COMPLETIONS_ROUTE_PRESENTED_BEARER_HASH_BUCKET_HEX_WIDTH = 4
 const CHAT_COMPLETIONS_ROUTE_LIMIT_KEY_PREFIX = 'route:auth:'
 const RATE_LIMITER_FAILURE_TELEMETRY_WINDOW_MS = 10_000
 const RATE_LIMITER_FAILURE_TELEMETRY_MAX_EMISSIONS_PER_WINDOW = 1
+const CHAT_COMPLETIONS_ROUTE_MAX_REQUEST_BODY_BYTES = 1_048_576
 
 type RateLimiterFailurePhase = 'none' | 'unauthenticated' | 'presented_bearer' | 'authenticated'
 
@@ -152,6 +153,23 @@ const isSupportedJsonRequestContentType = (contentTypeHeader: string | null): bo
 
   const [mediaType] = contentTypeHeader.split(';', 1)
   return mediaType?.trim().toLowerCase() === 'application/json'
+}
+
+function isValidContentLengthHeader(contentLengthHeader: string | null): boolean {
+  if (contentLengthHeader === null) {
+    return false
+  }
+
+  if (!/^[0-9]+$/.test(contentLengthHeader)) {
+    return false
+  }
+
+  const contentLength = Number.parseInt(contentLengthHeader, 10)
+  if (!Number.isSafeInteger(contentLength)) {
+    return false
+  }
+
+  return contentLength <= CHAT_COMPLETIONS_ROUTE_MAX_REQUEST_BODY_BYTES
 }
 
 function createDefaultSupplierRouteResolver(client: DatabaseClient): SupplierRouteResolver {
@@ -473,6 +491,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
 
   if (!isSupportedJsonRequestContentType(request.headers.get('content-type'))) {
+    return createFailureResponse(400, 'invalid_request')
+  }
+
+  if (!isValidContentLengthHeader(request.headers.get('content-length'))) {
     return createFailureResponse(400, 'invalid_request')
   }
 

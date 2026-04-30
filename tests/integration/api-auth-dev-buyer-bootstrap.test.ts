@@ -32,6 +32,7 @@ type BootstrapSuccessBody = Readonly<{
 
 const SEEDED_BUYER_USER_ID = '10000000-0000-0000-0000-000000000701'
 const SEEDED_SUPPLIER_ACCOUNT_ID = '20000000-0000-0000-0000-000000000702'
+const JSON_CHAT_CONTENT_LENGTH_HEADER_VALUE = '1048576'
 
 type SupplierAccountSeedRow = Readonly<{
   connector_account_ref: string
@@ -360,6 +361,7 @@ describe('api auth dev buyer bootstrap', () => {
         headers: {
           authorization: `Bearer ${bootstrapBody.buyerApiKey}`,
           'content-type': 'application/json',
+          'content-length': JSON_CHAT_CONTENT_LENGTH_HEADER_VALUE,
         },
         body: JSON.stringify(
           Object.freeze({
@@ -629,6 +631,7 @@ describe('api auth dev buyer bootstrap', () => {
         headers: {
           authorization: `Bearer ${bootstrapBody.buyerApiKey}`,
           'content-type': 'application/json',
+          'content-length': JSON_CHAT_CONTENT_LENGTH_HEADER_VALUE,
         },
         body: JSON.stringify(
           Object.freeze({
@@ -694,6 +697,7 @@ describe('api auth dev buyer bootstrap', () => {
         headers: {
           authorization: `Bearer ${bootstrapBody.buyerApiKey}`,
           'content-type': 'application/json',
+          'content-length': JSON_CHAT_CONTENT_LENGTH_HEADER_VALUE,
         },
         body: JSON.stringify(
           Object.freeze({

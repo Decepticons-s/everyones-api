@@ -7,6 +7,8 @@ import type { SupplierRepository } from '@/modules/suppliers/supplier-repository
 
 import { createSidecarFixtureServer, type SidecarFixtureServer } from './helpers/sidecar-fixture-server'
 
+const VALID_CONTENT_LENGTH_HEADER = '1048576'
+
 const mocks = vi.hoisted(() => {
   const poolEnd = vi.fn(async () => undefined)
 
@@ -217,6 +219,7 @@ describe('api v1 chat completions sidecar fixture integration', () => {
       headers: {
         authorization: 'Bearer eak_fixture',
         'content-type': 'application/json',
+        'content-length': VALID_CONTENT_LENGTH_HEADER,
       },
       body: JSON.stringify({ model: 'gpt-5.5', messages: [{ role: 'user', content: 'say hi' }] }),
     })
@@ -263,6 +266,7 @@ describe('api v1 chat completions sidecar fixture integration', () => {
       headers: {
         authorization: 'Bearer eak_fixture',
         'content-type': 'application/json',
+        'content-length': VALID_CONTENT_LENGTH_HEADER,
       },
       body: JSON.stringify({ model: 'gpt-5.5', stream: true, messages: [{ role: 'user', content: 'say hi' }] }),
     })
@@ -294,6 +298,7 @@ describe('api v1 chat completions sidecar fixture integration', () => {
       headers: {
         authorization: 'Bearer eak_fixture',
         'content-type': 'application/json',
+        'content-length': VALID_CONTENT_LENGTH_HEADER,
       },
       body: JSON.stringify({ model: 'gpt-5.5', messages: [{ role: 'user', content: 'say hi' }] }),
     })

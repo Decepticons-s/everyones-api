@@ -214,6 +214,7 @@ function toHashBucket(value: string, bucketHexLength: number): string {
 }
 
 const PRESENTED_BEARER_HASH_BUCKET_HEX_WIDTH = 4
+const VALID_JSON_CONTENT_LENGTH = '1048576'
 
 const DISPLAY_PREFIX_VALID_KEY = 'eak_validco_target_good'
 const DISPLAY_PREFIX_VALID_BUCKET = '479e'
@@ -354,6 +355,7 @@ describe('api v1 chat completions route', () => {
       headers: Object.freeze({
         authorization: 'Bearer eak_valid',
         'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
       }),
       body: JSON.stringify(
         Object.freeze({
@@ -418,6 +420,7 @@ describe('api v1 chat completions route', () => {
       headers: Object.freeze({
         authorization: 'Bearer eak_valid',
         'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
       }),
       body: JSON.stringify(
         Object.freeze({
@@ -496,6 +499,7 @@ describe('api v1 chat completions route', () => {
       headers: Object.freeze({
         authorization: `Bearer ${presentedKey}`,
         'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
         'x-forwarded-for': `203.0.113.${10 + tokenSuffix}`,
       }),
       body: JSON.stringify(
@@ -571,6 +575,7 @@ describe('api v1 chat completions route', () => {
       headers: Object.freeze({
         authorization: `Bearer ${presentedKey}`,
         'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
       }),
       body: JSON.stringify(
         Object.freeze({
@@ -869,6 +874,7 @@ describe('api v1 chat completions route', () => {
         headers: {
           authorization: materializeBearerAuthorizationHeader(acceptedAuthorizationHeader, acceptedToken),
           'content-type': 'application/json',
+          'content-length': VALID_JSON_CONTENT_LENGTH,
         },
         body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
       })
@@ -899,6 +905,7 @@ describe('api v1 chat completions route', () => {
           headers: {
             authorization: authorizationHeader,
             'content-type': 'application/json',
+            'content-length': VALID_JSON_CONTENT_LENGTH,
           },
           body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
         })
@@ -972,12 +979,100 @@ describe('api v1 chat completions route', () => {
     expect(injectedGatewayHandler).not.toHaveBeenCalled()
   })
 
-  test('accepts application/json charset content-type and reaches auth path', async () => {
+  test('returns strict 400 for over-limit content-length before DB/auth/downstream', async () => {
+    const injectedGatewayHandler = vi.fn<InjectedGatewayHandler>(async () => {
+      return Object.freeze({
+        success: true,
+        data: Object.freeze({
+          frames: Object.freeze([Object.freeze({ type: 'done' })]),
+        }),
+      })
+    })
+    setV1ChatCompletionsGatewayHandlerForTests(injectedGatewayHandler)
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer eak_valid',
+        'content-type': 'application/json',
+        'content-length': '1048577',
+      },
+      body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
+    })
+
+    const response = await POST(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(400)
+    expect(response.headers.get('www-authenticate')).toBeNull()
+    expect(response.headers.get('content-type') ?? '').toContain('application/json')
+    expect(response.headers.get('content-type') ?? '').not.toContain('text/event-stream')
+    expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+    expect(mocks.createGatewayBuyerKeyDbAuthService).not.toHaveBeenCalled()
+    expect(injectedGatewayHandler).not.toHaveBeenCalled()
+  })
+
+  test.each([
+    Object.freeze({ contentLength: 'abc', expectedStatus: 400 }),
+    Object.freeze({ contentLength: '-1', expectedStatus: 400 }),
+    Object.freeze({ contentLength: '+1', expectedStatus: 400 }),
+    Object.freeze({ contentLength: '', expectedStatus: 400 }),
+    Object.freeze({ contentLength: '9007199254740993', expectedStatus: 400 }),
+  ])('rejects enforceable malformed content-length %p before downstream', async ({ contentLength, expectedStatus }) => {
+    const injectedGatewayHandler = vi.fn<InjectedGatewayHandler>(async () => {
+      return Object.freeze({
+        success: true,
+        data: Object.freeze({
+          frames: Object.freeze([Object.freeze({ type: 'done' })]),
+        }),
+      })
+    })
+    setV1ChatCompletionsGatewayHandlerForTests(injectedGatewayHandler)
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer eak_valid',
+        'content-type': 'application/json',
+        'content-length': contentLength,
+      },
+      body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
+    })
+
+    const response = await POST(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(expectedStatus)
+
+    if (expectedStatus === 400) {
+      expect(response.headers.get('www-authenticate')).toBeNull()
+      expect(response.headers.get('content-type') ?? '').toContain('application/json')
+      expect(response.headers.get('content-type') ?? '').not.toContain('text/event-stream')
+      expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
+      expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+      expect(mocks.createGatewayBuyerKeyDbAuthService).not.toHaveBeenCalled()
+      expect(injectedGatewayHandler).not.toHaveBeenCalled()
+      return
+    }
+
+    expect(response.headers.get('www-authenticate')).toBe('Bearer realm="everyones-api"')
+    expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
+    expect(mocks.createDatabasePool).toHaveBeenCalledTimes(1)
+    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+  })
+
+  test.each([
+    Object.freeze({ rawHeaderValue: '1' }),
+    Object.freeze({ rawHeaderValue: ' 1' }),
+    Object.freeze({ rawHeaderValue: '1 ' }),
+  ])('content-length header value %p reaches the same auth path after Headers normalization', async ({ rawHeaderValue }) => {
     const request = new NextRequest('http://localhost/api/v1/chat/completions', {
       method: 'POST',
       headers: {
         authorization: 'Bearer eak_valid',
         'content-type': 'Application/JSON; Charset=UTF-8',
+        'content-length': rawHeaderValue,
       },
       body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
     })
@@ -992,12 +1087,67 @@ describe('api v1 chat completions route', () => {
     expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
   })
 
+  test('accepts at-limit content-length and reaches auth path', async () => {
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer eak_valid',
+        'content-type': 'Application/JSON; Charset=UTF-8',
+        'content-length': '1048576',
+      },
+      body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
+    })
+
+    const response = await POST(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(401)
+    expect(response.headers.get('www-authenticate')).toBe('Bearer realm="everyones-api"')
+    expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
+    expect(mocks.createDatabasePool).toHaveBeenCalledTimes(1)
+    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+  })
+
+  test('returns strict 400 for missing content-length before DB/auth/downstream', async () => {
+    const injectedGatewayHandler = vi.fn<InjectedGatewayHandler>(async () => {
+      return Object.freeze({
+        success: true,
+        data: Object.freeze({
+          frames: Object.freeze([Object.freeze({ type: 'done' })]),
+        }),
+      })
+    })
+    setV1ChatCompletionsGatewayHandlerForTests(injectedGatewayHandler)
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer eak_valid',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
+    })
+
+    const response = await POST(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(400)
+    expect(response.headers.get('www-authenticate')).toBeNull()
+    expect(response.headers.get('content-type') ?? '').toContain('application/json')
+    expect(response.headers.get('content-type') ?? '').not.toContain('text/event-stream')
+    expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+    expect(mocks.createGatewayBuyerKeyDbAuthService).not.toHaveBeenCalled()
+    expect(injectedGatewayHandler).not.toHaveBeenCalled()
+  })
+
   test('returns 400 for invalid JSON and does not allocate DB', async () => {
     const request = new NextRequest('http://localhost/api/v1/chat/completions', {
       method: 'POST',
       headers: {
         authorization: 'Bearer eak_valid',
         'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
       },
       body: '{',
     })
@@ -1017,6 +1167,7 @@ describe('api v1 chat completions route', () => {
       headers: {
         authorization: 'Bearer eak_valid',
         'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
       },
       body: JSON.stringify({ model: 'gpt-4.1' }),
     })
@@ -1045,6 +1196,7 @@ describe('api v1 chat completions route', () => {
       headers: {
         authorization: 'Bearer eak_valid',
         'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
       },
       body: JSON.stringify({
         model: 'gpt-4.1',
@@ -1090,6 +1242,7 @@ describe('api v1 chat completions route', () => {
       headers: {
         authorization: 'Bearer eak_valid',
         'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
       },
       body: JSON.stringify({
         model: 'gpt-4.1',
@@ -1115,6 +1268,7 @@ describe('api v1 chat completions route', () => {
       headers: {
         authorization: 'Bearer eak_valid',
         'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
       },
       body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
     })
@@ -1150,6 +1304,7 @@ describe('api v1 chat completions route', () => {
       headers: {
         authorization: 'Bearer eak_valid',
         'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
       },
       body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
     })
@@ -1189,6 +1344,7 @@ describe('api v1 chat completions route', () => {
       headers: {
         authorization: 'Bearer eak_valid',
         'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
       },
       body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
     })
@@ -1232,6 +1388,7 @@ describe('api v1 chat completions route', () => {
       headers: {
         authorization: 'Bearer eak_valid',
         'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
       },
       body: JSON.stringify({ model: 'gpt-5.5', messages: [{ role: 'user', content: 'hi' }] }),
     })
@@ -1289,6 +1446,7 @@ describe('api v1 chat completions route', () => {
       headers: {
         authorization: 'Bearer eak_valid',
         'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
       },
       body: JSON.stringify({ model: 'gpt-5.5', messages: [{ role: 'user', content: 'hi' }] }),
     })
@@ -1357,6 +1515,7 @@ describe('api v1 chat completions route', () => {
       headers: {
         authorization: 'Bearer eak_valid',
         'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
       },
       body: JSON.stringify({ model: 'gpt-5.5', messages: [{ role: 'user', content: 'hi' }] }),
     })
@@ -1400,6 +1559,7 @@ describe('api v1 chat completions route', () => {
       headers: {
         authorization: 'Bearer eak_valid',
         'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
       },
       body: JSON.stringify({ model: 'gpt-5.5', messages: [{ role: 'user', content: 'hi' }] }),
     })
@@ -1479,6 +1639,7 @@ describe('api v1 chat completions route', () => {
       headers: {
         authorization: 'Bearer eak_valid',
         'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
       },
       body: JSON.stringify({ model: 'gpt-4.1', stream: true, messages: [{ role: 'user', content: 'hi' }] }),
     })
@@ -1560,6 +1721,7 @@ describe('api v1 chat completions route', () => {
       headers: {
         authorization: 'Bearer eak_valid',
         'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
       },
       body: JSON.stringify(rawBody),
     })
@@ -1616,6 +1778,7 @@ describe('api v1 chat completions route', () => {
       headers: {
         authorization: 'Bearer eak_valid',
         'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
       },
       body: JSON.stringify({ model: 'gpt-4.1', stream: false, messages: [{ role: 'user', content: 'hi' }] }),
     })
@@ -1659,6 +1822,7 @@ describe('api v1 chat completions route', () => {
       headers: {
         authorization: 'Bearer eak_valid',
         'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
       },
       body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
     })
@@ -1738,6 +1902,7 @@ describe('api v1 chat completions route', () => {
       headers: {
         authorization: 'Bearer eak_valid',
         'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
       },
       body: JSON.stringify({ model: 'gpt-5.5', stream: false, messages: [{ role: 'user', content: 'hi' }] }),
     })
@@ -1790,6 +1955,7 @@ describe('api v1 chat completions route', () => {
       headers: {
         authorization: 'Bearer eak_valid',
         'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
       },
       body: JSON.stringify({ model: 'gpt-4.1', stream: false, messages: [{ role: 'user', content: 'hi' }] }),
     })
@@ -1813,6 +1979,7 @@ describe('api v1 chat completions route', () => {
       headers: {
         authorization: 'Bearer eak_valid',
         'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
       },
       body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
     })
@@ -1837,6 +2004,7 @@ describe('api v1 chat completions route', () => {
       headers: {
         authorization: 'Bearer eak_valid',
         'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
       },
       body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
     })
@@ -1860,6 +2028,7 @@ describe('api v1 chat completions route', () => {
       headers: {
         authorization: 'Bearer eak_valid',
         'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
       },
       body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
     })
@@ -1891,6 +2060,7 @@ describe('api v1 chat completions route', () => {
       headers: {
         authorization: 'Bearer eak_valid',
         'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
       },
       body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
     })
@@ -1933,6 +2103,7 @@ describe('api v1 chat completions route', () => {
       headers: {
         authorization: 'Bearer eak_valid',
         'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
       },
       body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
     })
@@ -1975,6 +2146,7 @@ describe('api v1 chat completions route', () => {
       headers: {
         authorization: 'Bearer eak_valid',
         'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
       },
       body: JSON.stringify({ model: 'gpt-5.5', messages: [{ role: 'user', content: 'hi' }] }),
     })
@@ -2025,6 +2197,7 @@ describe('api v1 chat completions route', () => {
         headers: {
           authorization: 'Bearer eak_valid',
           'content-type': 'application/json',
+          'content-length': VALID_JSON_CONTENT_LENGTH,
         },
         body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
       })
