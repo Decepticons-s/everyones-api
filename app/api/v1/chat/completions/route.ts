@@ -172,6 +172,62 @@ function isValidContentLengthHeader(contentLengthHeader: string | null): boolean
   return contentLength <= CHAT_COMPLETIONS_ROUTE_MAX_REQUEST_BODY_BYTES
 }
 
+function parseAcceptHeaderMediaTypes(acceptHeader: string): readonly string[] {
+  return acceptHeader
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0)
+    .flatMap((entry) => {
+      const segments = entry.split(';').map((segment) => segment.trim()).filter((segment) => segment.length > 0)
+      if (segments.length === 0) {
+        return []
+      }
+
+      const mediaType = segments[0]?.toLowerCase()
+      if (!mediaType) {
+        return []
+      }
+
+      const qSegment = segments.find((segment) => /^q\s*=\s*/i.test(segment))
+      if (!qSegment) {
+        return [mediaType]
+      }
+
+      const qValueRaw = qSegment.split('=', 2)[1]?.trim()
+      if (!qValueRaw) {
+        return []
+      }
+
+      if (!/^(?:0(?:\.\d{1,3})?|1(?:\.0{1,3})?)$/.test(qValueRaw)) {
+        return []
+      }
+
+      const qValue = Number(qValueRaw)
+      if (!Number.isFinite(qValue) || qValue <= 0 || qValue > 1) {
+        return []
+      }
+
+      return [mediaType]
+    })
+}
+
+function isAcceptHeaderCompatible(acceptHeader: string | null, shouldStream: boolean): boolean {
+  if (acceptHeader === null) {
+    return true
+  }
+
+  const mediaTypes = parseAcceptHeaderMediaTypes(acceptHeader)
+  if (mediaTypes.includes('*/*')) {
+    return true
+  }
+
+  if (!shouldStream) {
+    return mediaTypes.includes('application/json')
+  }
+
+  return mediaTypes.includes('text/event-stream') || mediaTypes.includes('application/json')
+}
+
 function createDefaultSupplierRouteResolver(client: DatabaseClient): SupplierRouteResolver {
   return async (input) => {
     return await resolveDefaultSupplierRoute(client, Object.freeze({ model: input.model }))
@@ -541,6 +597,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const normalizedRequest = normalizeGatewayChatCompletionsRequest(parsedBody)
 
   if (!normalizedRequest.ok) {
+    return createFailureResponse(400, 'invalid_request')
+  }
+
+  if (!isAcceptHeaderCompatible(request.headers.get('accept'), normalizedRequest.value.stream)) {
     return createFailureResponse(400, 'invalid_request')
   }
 

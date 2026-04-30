@@ -1180,6 +1180,283 @@ describe('api v1 chat completions route', () => {
     expect(mocks.createDatabasePool).not.toHaveBeenCalled()
   })
 
+  test('returns strict 400 for incompatible Accept header on non-stream before DB/auth/downstream', async () => {
+    const injectedGatewayHandler = vi.fn<InjectedGatewayHandler>(async () => {
+      return Object.freeze({
+        success: true,
+        data: Object.freeze({
+          frames: Object.freeze([Object.freeze({ type: 'done' })]),
+        }),
+      })
+    })
+    setV1ChatCompletionsGatewayHandlerForTests(injectedGatewayHandler)
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer eak_valid',
+        'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
+        accept: 'application/xml',
+      },
+      body: JSON.stringify({
+        model: 'gpt-4.1',
+        stream: false,
+        messages: [{ role: 'user', content: 'hi' }],
+      }),
+    })
+
+    const response = await POST(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(400)
+    expect(response.headers.get('www-authenticate')).toBeNull()
+    expect(response.headers.get('content-type') ?? '').toContain('application/json')
+    expect(response.headers.get('content-type') ?? '').not.toContain('text/event-stream')
+    expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+    expect(mocks.createGatewayBuyerKeyDbAuthService).not.toHaveBeenCalled()
+    expect(injectedGatewayHandler).not.toHaveBeenCalled()
+  })
+
+  test('returns strict JSON 400 for incompatible Accept header on stream=true before DB/auth/downstream', async () => {
+    const injectedGatewayHandler = vi.fn<InjectedGatewayHandler>(async () => {
+      return Object.freeze({
+        success: true,
+        data: Object.freeze({
+          frames: Object.freeze([Object.freeze({ type: 'done' })]),
+        }),
+      })
+    })
+    setV1ChatCompletionsGatewayHandlerForTests(injectedGatewayHandler)
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer eak_valid',
+        'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
+        accept: 'application/xml',
+      },
+      body: JSON.stringify({
+        model: 'gpt-4.1',
+        stream: true,
+        messages: [{ role: 'user', content: 'hi' }],
+      }),
+    })
+
+    const response = await POST(request)
+    const contentType = response.headers.get('content-type') ?? ''
+    const bodyText = await response.text()
+    const body = JSON.parse(bodyText) as unknown
+
+    expect(response.status).toBe(400)
+    expect(response.headers.get('www-authenticate')).toBeNull()
+    expect(contentType).toContain('application/json')
+    expect(contentType).not.toContain('text/event-stream')
+    expect(bodyText).not.toContain('data: ')
+    expect(bodyText).not.toContain('[DONE]')
+    expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+    expect(mocks.createGatewayBuyerKeyDbAuthService).not.toHaveBeenCalled()
+    expect(injectedGatewayHandler).not.toHaveBeenCalled()
+  })
+
+  test('returns strict JSON 400 for non-stream Accept when application/json has q=0 before DB/auth/downstream', async () => {
+    const injectedGatewayHandler = vi.fn<InjectedGatewayHandler>(async () => {
+      return Object.freeze({
+        success: true,
+        data: Object.freeze({
+          frames: Object.freeze([Object.freeze({ type: 'done' })]),
+        }),
+      })
+    })
+    setV1ChatCompletionsGatewayHandlerForTests(injectedGatewayHandler)
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer eak_valid',
+        'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
+        accept: 'application/json;q=0, application/xml;q=1',
+      },
+      body: JSON.stringify({
+        model: 'gpt-4.1',
+        stream: false,
+        messages: [{ role: 'user', content: 'hi' }],
+      }),
+    })
+
+    const response = await POST(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(400)
+    expect(response.headers.get('www-authenticate')).toBeNull()
+    expect(response.headers.get('content-type') ?? '').toContain('application/json')
+    expect(response.headers.get('content-type') ?? '').not.toContain('text/event-stream')
+    expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+    expect(mocks.createGatewayBuyerKeyDbAuthService).not.toHaveBeenCalled()
+    expect(injectedGatewayHandler).not.toHaveBeenCalled()
+  })
+
+  test('returns strict JSON 400 for stream=true Accept when text/event-stream has q=0 before DB/auth/downstream', async () => {
+    const injectedGatewayHandler = vi.fn<InjectedGatewayHandler>(async () => {
+      return Object.freeze({
+        success: true,
+        data: Object.freeze({
+          frames: Object.freeze([Object.freeze({ type: 'done' })]),
+        }),
+      })
+    })
+    setV1ChatCompletionsGatewayHandlerForTests(injectedGatewayHandler)
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer eak_valid',
+        'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
+        accept: 'text/event-stream;q=0, application/xml;q=1',
+      },
+      body: JSON.stringify({
+        model: 'gpt-4.1',
+        stream: true,
+        messages: [{ role: 'user', content: 'hi' }],
+      }),
+    })
+
+    const response = await POST(request)
+    const contentType = response.headers.get('content-type') ?? ''
+    const bodyText = await response.text()
+    const body = JSON.parse(bodyText) as unknown
+
+    expect(response.status).toBe(400)
+    expect(response.headers.get('www-authenticate')).toBeNull()
+    expect(contentType).toContain('application/json')
+    expect(contentType).not.toContain('text/event-stream')
+    expect(bodyText).not.toContain('data: ')
+    expect(bodyText).not.toContain('[DONE]')
+    expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+    expect(mocks.createGatewayBuyerKeyDbAuthService).not.toHaveBeenCalled()
+    expect(injectedGatewayHandler).not.toHaveBeenCalled()
+  })
+
+  test.each([
+    Object.freeze({ accept: 'application/json;q=0.5abc, application/xml;q=1' }),
+    Object.freeze({ accept: 'application/json;q=0.1234, application/xml;q=1' }),
+    Object.freeze({ accept: 'application/json;q=1.0000, application/xml;q=1' }),
+  ])('returns strict JSON 400 for malformed Accept q value on application/json before DB/auth/downstream (%p)', async ({ accept }) => {
+    const injectedGatewayHandler = vi.fn<InjectedGatewayHandler>(async () => {
+      return Object.freeze({
+        success: true,
+        data: Object.freeze({
+          frames: Object.freeze([Object.freeze({ type: 'done' })]),
+        }),
+      })
+    })
+    setV1ChatCompletionsGatewayHandlerForTests(injectedGatewayHandler)
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer eak_valid',
+        'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
+        accept,
+      },
+      body: JSON.stringify({
+        model: 'gpt-4.1',
+        stream: false,
+        messages: [{ role: 'user', content: 'hi' }],
+      }),
+    })
+
+    const response = await POST(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(400)
+    expect(response.headers.get('www-authenticate')).toBeNull()
+    expect(response.headers.get('content-type') ?? '').toContain('application/json')
+    expect(response.headers.get('content-type') ?? '').not.toContain('text/event-stream')
+    expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+    expect(mocks.createGatewayBuyerKeyDbAuthService).not.toHaveBeenCalled()
+    expect(injectedGatewayHandler).not.toHaveBeenCalled()
+  })
+
+  test.each([
+    Object.freeze({ stream: false, accept: null }),
+    Object.freeze({ stream: false, accept: '*/*' }),
+    Object.freeze({ stream: true, accept: '*/*' }),
+    Object.freeze({ stream: true, accept: 'application/json' }),
+    Object.freeze({ stream: false, accept: 'application/xml;q=0.2, application/json; charset=utf-8;q=0.9' }),
+    Object.freeze({ stream: true, accept: 'application/xml;q=0.2, text/event-stream; charset=utf-8; q=0.8' }),
+  ])('accepts compatible Accept header variants (%p)', async ({ stream, accept }) => {
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+      Object.freeze({
+        authenticate: vi.fn(async () =>
+          Object.freeze({
+            ok: true,
+            model: 'gpt-4.1',
+            buyerApiKeyId: 'buyer-key-id',
+            buyerUserId: 'buyer-user-id',
+          }),
+        ),
+      }),
+    )
+
+    setV1ChatCompletionsSupplierRouteResolverForTests(async () =>
+      Object.freeze({
+        supplierUserId: 'supplier-user-id',
+        supplierAccountId: 'supplier-account-id',
+      }),
+    )
+
+    const injectedGatewayHandler = vi.fn<InjectedGatewayHandler>(async () => {
+      return Object.freeze({
+        success: true,
+        data: Object.freeze({
+          frames: Object.freeze([Object.freeze({ type: 'done' })]),
+        }),
+      })
+    })
+    setV1ChatCompletionsGatewayHandlerForTests(injectedGatewayHandler)
+
+    const headers: Record<string, string> = {
+      authorization: 'Bearer eak_valid',
+      'content-type': 'application/json',
+      'content-length': VALID_JSON_CONTENT_LENGTH,
+    }
+
+    if (accept !== null) {
+      headers.accept = accept
+    }
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: 'gpt-4.1',
+        stream,
+        messages: [{ role: 'user', content: 'hi' }],
+      }),
+    })
+
+    const response = await POST(request)
+
+    expect(response.status).toBe(200)
+    if (stream) {
+      expect(response.headers.get('content-type') ?? '').toContain('text/event-stream')
+    } else {
+      expect(response.headers.get('content-type') ?? '').toContain('application/json')
+    }
+    expect(injectedGatewayHandler).toHaveBeenCalledTimes(1)
+    expect(mocks.createDatabasePool).toHaveBeenCalledTimes(1)
+  })
+
   test('returns strict 400 for unsupported OpenAI tool/function fields before DB/auth/downstream', async () => {
     const injectedGatewayHandler = vi.fn<InjectedGatewayHandler>(async () => {
       return Object.freeze({
