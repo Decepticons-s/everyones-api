@@ -145,6 +145,15 @@ const parseBearerToken = (authorizationHeader: string | null): string | null => 
   return token && token.trim().length > 0 ? token : null
 }
 
+const isSupportedJsonRequestContentType = (contentTypeHeader: string | null): boolean => {
+  if (contentTypeHeader === null) {
+    return false
+  }
+
+  const [mediaType] = contentTypeHeader.split(';', 1)
+  return mediaType?.trim().toLowerCase() === 'application/json'
+}
+
 function createDefaultSupplierRouteResolver(client: DatabaseClient): SupplierRouteResolver {
   return async (input) => {
     return await resolveDefaultSupplierRoute(client, Object.freeze({ model: input.model }))
@@ -461,6 +470,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   if (!authenticatedLimitResult.allowed) {
     return createFailureResponse(429, 'rate_limited')
+  }
+
+  if (!isSupportedJsonRequestContentType(request.headers.get('content-type'))) {
+    return createFailureResponse(400, 'invalid_request')
   }
 
   let parsedBody: unknown

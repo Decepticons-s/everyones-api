@@ -939,6 +939,59 @@ describe('api v1 chat completions route', () => {
     expect(downstreamHandler.mock.calls.length).toBe(baselineDownstreamHandlerCallCount)
   })
 
+  test('returns strict 400 for non-JSON content-type before DB/auth/downstream', async () => {
+    const injectedGatewayHandler = vi.fn<InjectedGatewayHandler>(async () => {
+      return Object.freeze({
+        success: true,
+        data: Object.freeze({
+          frames: Object.freeze([Object.freeze({ type: 'done' })]),
+        }),
+      })
+    })
+    setV1ChatCompletionsGatewayHandlerForTests(injectedGatewayHandler)
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer eak_valid',
+        'content-type': 'text/plain',
+      },
+      body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
+    })
+
+    const response = await POST(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(400)
+    expect(response.headers.get('www-authenticate')).toBeNull()
+    expect(response.headers.get('content-type') ?? '').toContain('application/json')
+    expect(response.headers.get('content-type') ?? '').not.toContain('text/event-stream')
+    expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+    expect(mocks.createGatewayBuyerKeyDbAuthService).not.toHaveBeenCalled()
+    expect(injectedGatewayHandler).not.toHaveBeenCalled()
+  })
+
+  test('accepts application/json charset content-type and reaches auth path', async () => {
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer eak_valid',
+        'content-type': 'Application/JSON; Charset=UTF-8',
+      },
+      body: JSON.stringify({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }),
+    })
+
+    const response = await POST(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(401)
+    expect(response.headers.get('www-authenticate')).toBe('Bearer realm="everyones-api"')
+    expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
+    expect(mocks.createDatabasePool).toHaveBeenCalledTimes(1)
+    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+  })
+
   test('returns 400 for invalid JSON and does not allocate DB', async () => {
     const request = new NextRequest('http://localhost/api/v1/chat/completions', {
       method: 'POST',
