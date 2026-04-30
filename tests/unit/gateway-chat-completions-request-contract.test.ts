@@ -15,6 +15,7 @@ describe('gateway chat completions request contract', () => {
     expect(GATEWAY_CHAT_COMPLETIONS_PARSE_ERROR_CODES).toEqual([
       'gateway_chat_completions_body_not_object',
       'gateway_chat_completions_unsupported_openai_tools_or_functions',
+      'gateway_chat_completions_unsupported_response_format',
       'gateway_chat_completions_model_missing',
       'gateway_chat_completions_model_not_string',
       'gateway_chat_completions_model_blank',
@@ -268,6 +269,29 @@ describe('gateway chat completions request contract', () => {
     expect(result).toEqual({
       ok: false,
       errorCode: 'gateway_chat_completions_unsupported_openai_tools_or_functions',
+    })
+  })
+
+  test.each([
+    Object.freeze({ response_format: Object.freeze({ type: 'json_object' }) }),
+    Object.freeze({
+      response_format: Object.freeze({
+        type: 'json_schema',
+        json_schema: Object.freeze({ name: 'x', schema: Object.freeze({}) }),
+      }),
+    }),
+    Object.freeze({ response_format: 'json_object' }),
+    Object.freeze({ response_format: null }),
+  ])('rejects unsupported top-level response_format shape: %p', ({ response_format }) => {
+    const result = normalizeGatewayChatCompletionsRequest({
+      model: 'gpt-4o-mini',
+      messages: [{ role: 'user', content: 'hello' }],
+      response_format,
+    })
+
+    expect(result).toEqual({
+      ok: false,
+      errorCode: 'gateway_chat_completions_unsupported_response_format',
     })
   })
 

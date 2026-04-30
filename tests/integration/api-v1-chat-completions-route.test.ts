@@ -1219,6 +1219,56 @@ describe('api v1 chat completions route', () => {
 
   test.each([
     Object.freeze({
+      responseFormat: Object.freeze({ type: 'json_object' }),
+      caseName: 'json_object response_format',
+    }),
+    Object.freeze({
+      responseFormat: Object.freeze({
+        type: 'json_schema',
+        json_schema: Object.freeze({ name: 'x', schema: Object.freeze({}) }),
+      }),
+      caseName: 'json_schema response_format',
+    }),
+  ])('returns strict 400 for unsupported $caseName before DB/auth/downstream', async ({ responseFormat }) => {
+    const injectedGatewayHandler = vi.fn<InjectedGatewayHandler>(async () => {
+      return Object.freeze({
+        success: true,
+        data: Object.freeze({
+          frames: Object.freeze([Object.freeze({ type: 'done' })]),
+        }),
+      })
+    })
+    setV1ChatCompletionsGatewayHandlerForTests(injectedGatewayHandler)
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer eak_valid',
+        'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
+      },
+      body: JSON.stringify({
+        model: 'gpt-4.1',
+        messages: [{ role: 'user', content: 'hi' }],
+        response_format: responseFormat,
+      }),
+    })
+
+    const response = await POST(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(400)
+    expect(response.headers.get('www-authenticate')).toBeNull()
+    expect(response.headers.get('content-type') ?? '').toContain('application/json')
+    expect(response.headers.get('content-type') ?? '').not.toContain('text/event-stream')
+    expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+    expect(mocks.createGatewayBuyerKeyDbAuthService).not.toHaveBeenCalled()
+    expect(injectedGatewayHandler).not.toHaveBeenCalled()
+  })
+
+  test.each([
+    Object.freeze({
       content: Object.freeze([{ type: 'text', text: 'hi' }]),
       caseName: 'array content parts',
     }),

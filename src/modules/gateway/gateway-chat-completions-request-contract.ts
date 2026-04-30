@@ -20,6 +20,7 @@ export type GatewayChatCompletionsRequest = Readonly<{
 export const GATEWAY_CHAT_COMPLETIONS_PARSE_ERROR_CODES = Object.freeze([
   'gateway_chat_completions_body_not_object',
   'gateway_chat_completions_unsupported_openai_tools_or_functions',
+  'gateway_chat_completions_unsupported_response_format',
   'gateway_chat_completions_model_missing',
   'gateway_chat_completions_model_not_string',
   'gateway_chat_completions_model_blank',
@@ -50,6 +51,10 @@ export function normalizeGatewayChatCompletionsRequest(rawBody: unknown): Gatewa
 
   if (hasOwn(rawBody, 'tools') || hasOwn(rawBody, 'tool_choice') || hasOwn(rawBody, 'functions') || hasOwn(rawBody, 'function_call')) {
     return Object.freeze({ ok: false, errorCode: 'gateway_chat_completions_unsupported_openai_tools_or_functions' as const })
+  }
+
+  if (hasOwn(rawBody, 'response_format')) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_chat_completions_unsupported_response_format' as const })
   }
 
   if (!hasOwn(rawBody, 'model')) {
