@@ -30,6 +30,7 @@ export const GATEWAY_CHAT_COMPLETIONS_PARSE_ERROR_CODES = Object.freeze([
   'gateway_chat_completions_messages_too_many',
   'gateway_chat_completions_message_not_object',
   'gateway_chat_completions_message_role_invalid',
+  'gateway_chat_completions_unsupported_multimodal_content',
   'gateway_chat_completions_message_content_not_string',
   'gateway_chat_completions_message_content_blank',
   'gateway_chat_completions_message_content_too_long',
@@ -97,6 +98,10 @@ export function normalizeGatewayChatCompletionsRequest(rawBody: unknown): Gatewa
 
     if (!hasOwn(message, 'role') || !isGatewayChatCompletionsMessageRole(message.role)) {
       return Object.freeze({ ok: false, errorCode: 'gateway_chat_completions_message_role_invalid' as const })
+    }
+
+    if (hasOwn(message, 'content') && (Array.isArray(message.content) || isPlainJsonObject(message.content))) {
+      return Object.freeze({ ok: false, errorCode: 'gateway_chat_completions_unsupported_multimodal_content' as const })
     }
 
     if (!hasOwn(message, 'content') || typeof message.content !== 'string') {

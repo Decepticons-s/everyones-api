@@ -27,6 +27,7 @@
 
 ## 最近完成切片
 
+- Public gateway chat multimodal content rejection — chat completions request boundary 显式拒绝当前不支持的 multimodal/message-part array 与 plain-object `content` shapes，返回 strict JSON 400 且不进入 DB/auth/downstream。
 - Public gateway chat tool/function request rejection — chat completions request boundary 显式拒绝当前不支持的 top-level/message-level OpenAI tools/functions fields，返回 strict JSON 400 且不进入 DB/auth/downstream。
 - Public gateway models limiter failure telemetry parity — models route limiter dependency failure 补齐 best-effort sanitized structured warning telemetry 与 per-stage telemetry throttle；保留 JSON/non-SSE 429 fail-closed、no DB/auth/success observer，并覆盖 same-window per-stage isolation 与 10 秒 window rollover。
 - Public gateway chat limiter failure telemetry parity — chat completions route limiter dependency failure 补齐 sanitized structured warning telemetry、best-effort logging 与 per-stage telemetry throttle；保留 JSON/non-SSE 429 fail-closed、no body/DB/downstream，并恢复 presented-bearer coarse limiter rotating-token churn 第 21 次在额外 DB/auth 前 429。
@@ -105,9 +106,9 @@
 
 ## Loop handoff
 
-当前真实最新完成 slice：Public gateway chat tool/function request rejection。上一业务 slice：Public gateway models limiter failure telemetry parity。
+当前真实最新完成 slice：Public gateway chat multimodal content rejection。上一业务 slice：Public gateway chat tool/function request rejection。
 
-下一步建议：继续收敛剩余 MVP E2E 验收缝隙，或补其他 auth/parser/rate-limit 一致性 hardening；public gateway models/chat limiter dependency failure telemetry 已完成 best-effort 与 per-stage throttle parity，chat completions request boundary 已显式拒绝当前不支持的 tools/functions request shapes；分布式/shared limiter state 属于后续独立架构 hardening；避免 UI/docs 暴露真实秘密。
+下一步建议：继续收敛剩余 MVP E2E 验收缝隙，或补其他 auth/parser/rate-limit 一致性 hardening；public gateway models/chat limiter dependency failure telemetry 已完成 best-effort 与 per-stage throttle parity，chat completions request boundary 已显式拒绝当前不支持的 tools/functions 与 multimodal/message-part content shapes；分布式/shared limiter state 属于后续独立架构 hardening；避免 UI/docs 暴露真实秘密。
 
 每轮继续执行：先读取本文件和当天 `docs/progress/YYYY-MM-DD.md` 尾部、`git status --short`、必要 PRP Phase 2/3 小段；确认只剩排除项或当前 slice 文件；选择最小可测试可恢复 slice；分派 planner/code-architect 做计划和边界检查；分派 tdd-guide/dev agents RED→GREEN；主窗口验收 diff 并运行 targeted tests、`npm test`、`npm run typecheck`、`npm run lint`；并行 code/security/typescript review；修复所有 CRITICAL/HIGH/MEDIUM；把详细 checkpoint 写入当天进度文件；更新本 handoff；checks/review 通过后自动 commit。
 

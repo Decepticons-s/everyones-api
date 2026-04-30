@@ -6,6 +6,7 @@ import {
   GATEWAY_CHAT_COMPLETIONS_MAX_MODEL_LENGTH,
   GATEWAY_CHAT_COMPLETIONS_PARSE_ERROR_CODES,
   normalizeGatewayChatCompletionsRequest,
+  type GatewayChatCompletionsParseErrorCode,
 } from '@/modules/gateway/gateway-chat-completions-request-contract'
 
 describe('gateway chat completions request contract', () => {
@@ -24,6 +25,7 @@ describe('gateway chat completions request contract', () => {
       'gateway_chat_completions_messages_too_many',
       'gateway_chat_completions_message_not_object',
       'gateway_chat_completions_message_role_invalid',
+      'gateway_chat_completions_unsupported_multimodal_content',
       'gateway_chat_completions_message_content_not_string',
       'gateway_chat_completions_message_content_blank',
       'gateway_chat_completions_message_content_too_long',
@@ -137,13 +139,21 @@ describe('gateway chat completions request contract', () => {
   test('rejects invalid message role and content variants', () => {
     const overlongContent = 'x'.repeat(GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH + 1)
 
-    const cases: Array<{ body: unknown; errorCode: string }> = [
+    const cases: Array<{ body: unknown; errorCode: GatewayChatCompletionsParseErrorCode }> = [
       {
         body: { model: 'gpt-4o-mini', messages: [{ role: 'tool', content: 'hello' }] },
         errorCode: 'gateway_chat_completions_message_role_invalid',
       },
       {
         body: { model: 'gpt-4o-mini', messages: [{ role: 'user', content: 7 }] },
+        errorCode: 'gateway_chat_completions_message_content_not_string',
+      },
+      {
+        body: { model: 'gpt-4o-mini', messages: [{ role: 'user', content: false }] },
+        errorCode: 'gateway_chat_completions_message_content_not_string',
+      },
+      {
+        body: { model: 'gpt-4o-mini', messages: [{ role: 'user', content: null }] },
         errorCode: 'gateway_chat_completions_message_content_not_string',
       },
       {
@@ -164,6 +174,35 @@ describe('gateway chat completions request contract', () => {
       const result = normalizeGatewayChatCompletionsRequest(entry.body)
       expect(result).toEqual({ ok: false, errorCode: entry.errorCode })
     }
+  })
+
+  test.each([
+    {
+      description: 'text-part array content',
+      content: Object.freeze([Object.freeze({ type: 'text', text: 'hello' })]),
+    },
+    {
+      description: 'image_url part array content',
+      content: Object.freeze([Object.freeze({ type: 'image_url', image_url: Object.freeze({ url: 'https://example.com/image.png' }) })]),
+    },
+    {
+      description: 'empty array content',
+      content: Object.freeze([]),
+    },
+    {
+      description: 'object content',
+      content: Object.freeze({ type: 'text', text: 'hello' }),
+    },
+  ])('rejects unsupported multimodal message content shape: $description', ({ content }) => {
+    const result = normalizeGatewayChatCompletionsRequest({
+      model: 'gpt-4o-mini',
+      messages: [{ role: 'user', content }],
+    })
+
+    expect(result).toEqual({
+      ok: false,
+      errorCode: 'gateway_chat_completions_unsupported_multimodal_content',
+    })
   })
 
   test('accepts exact max boundaries for model length, content length, and messages count', () => {
