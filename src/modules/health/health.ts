@@ -17,39 +17,13 @@ export type CombinedHealth = Readonly<{
   }>
 }>
 
-const PUBLIC_DEPENDENCY_MESSAGE_CODES = Object.freeze(['database_unavailable', 'redis_unavailable'])
-const GENERIC_PUBLIC_DEPENDENCY_MESSAGE_CODE = 'dependency_unavailable'
+export type PublicCombinedHealth = Readonly<{
+  status: ReadinessStatus
+}>
 
-function sanitizeDependencyMessage(message: string | undefined): string | undefined {
-  if (message === undefined) {
-    return undefined
-  }
-
-  if (PUBLIC_DEPENDENCY_MESSAGE_CODES.includes(message)) {
-    return message
-  }
-
-  return GENERIC_PUBLIC_DEPENDENCY_MESSAGE_CODE
-}
-
-export function toPublicCombinedHealth(health: CombinedHealth): CombinedHealth {
+export function toPublicCombinedHealth(health: CombinedHealth): PublicCombinedHealth {
   return Object.freeze({
     status: health.status,
-    dependencies: health.dependencies.map((dependency) => {
-      const publicMessage = sanitizeDependencyMessage(dependency.message)
-
-      return Object.freeze({
-        ...dependency,
-        ...(publicMessage === undefined ? {} : { message: publicMessage }),
-      })
-    }),
-    ...(health.supplierConnector === undefined
-      ? {}
-      : {
-          supplierConnector: Object.freeze({
-            sidecarReadiness: health.supplierConnector.sidecarReadiness,
-          }),
-        }),
   })
 }
 

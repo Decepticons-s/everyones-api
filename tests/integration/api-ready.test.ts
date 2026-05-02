@@ -11,7 +11,7 @@ vi.mock('@/modules/health/readiness', () => ({
 import { GET } from '../../app/api/ready/route'
 
 describe('ready API', () => {
-  test('returns readiness status and degraded HTTP code when a dependency is down', async () => {
+  test('returns high-level degraded status without dependency or connector internals', async () => {
     getReadinessMock.mockResolvedValueOnce({
       status: 'degraded',
       dependencies: [{ name: 'redis', status: 'down', message: 'connection refused' }],
@@ -22,11 +22,9 @@ describe('ready API', () => {
     const body = await response.json()
 
     expect(response.status).toBe(503)
-    expect(body).toEqual({
-      status: 'degraded',
-      dependencies: [{ name: 'redis', status: 'down', message: 'dependency_unavailable' }],
-      supplierConnector: { sidecarReadiness: 'mock_fallback_allowed' },
-    })
+    expect(body).toEqual({ status: 'degraded' })
+    expect(body).not.toHaveProperty('dependencies')
+    expect(body).not.toHaveProperty('supplierConnector')
   })
 
   test('returns degraded HTTP code when sidecar is required but misconfigured', async () => {
@@ -43,13 +41,8 @@ describe('ready API', () => {
     const body = await response.json()
 
     expect(response.status).toBe(503)
-    expect(body).toEqual({
-      status: 'degraded',
-      dependencies: [
-        { name: 'database', status: 'up' },
-        { name: 'redis', status: 'up' },
-      ],
-      supplierConnector: { sidecarReadiness: 'sidecar_config_missing_fail_closed' },
-    })
+    expect(body).toEqual({ status: 'degraded' })
+    expect(body).not.toHaveProperty('dependencies')
+    expect(body).not.toHaveProperty('supplierConnector')
   })
 })

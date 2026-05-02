@@ -38,7 +38,7 @@ describe('health checks', () => {
     })
   })
 
-  test('toPublicCombinedHealth sanitizes dependency messages and preserves supplier connector', () => {
+  test('toPublicCombinedHealth returns high-level status without dependency or connector internals', () => {
     const health: CombinedHealth = {
       status: 'degraded',
       dependencies: [
@@ -50,11 +50,6 @@ describe('health checks', () => {
 
     expect(toPublicCombinedHealth(health)).toEqual({
       status: 'degraded',
-      dependencies: [
-        { name: 'database', status: 'down', message: 'database_unavailable' },
-        { name: 'redis', status: 'down', message: 'dependency_unavailable' },
-      ],
-      supplierConnector: { sidecarReadiness: 'mock_fallback_allowed' },
     })
   })
 })

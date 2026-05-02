@@ -1,6 +1,6 @@
 # 项目进度
 
-最后更新：2026-04-30
+最后更新：2026-05-02
 
 ## 文件组织
 
@@ -24,6 +24,7 @@
 - 2026-04-28 及以前归档：`docs/progress/legacy-through-2026-04-28.md`
 - 2026-04-29：`docs/progress/2026-04-29.md`
 - 2026-04-30：`docs/progress/2026-04-30.md`
+- 2026-05-02：`docs/progress/2026-05-02.md`
 
 ## 最近完成切片
 
@@ -117,7 +118,7 @@
 
 ## Loop handoff
 
-当前真实最新完成 slice：Launch runbook operator E2E and loopback runner clarity（docs-only，operator visibility E2E 纳入 launch gate，真实 sidecar smoke runner 必须具备 loopback reachability）。上一业务 slice：Staging launch checklist runbook gate。
+当前真实最新完成 slice：Frontend capability loop FE-001 through FE-007 + final buyer error-detail hardening + targeted E2E validation fixes（buyer console/model discovery/dev key onboarding/live status probes 已可用；admin/supplier/usage/quota/billing 缺失 browser-safe read APIs 时只记录 contracts 不渲染假数据；buyer-visible error paths 不再渲染 raw response JSON；typecheck/lint/targeted health tests passed；targeted Playwright buyer-visible-flow + shell-routes 14/14 passed；final post-E2E review approved，无 CRITICAL/HIGH/MEDIUM）。
 
 下一步建议：上线路径继续 final acceptance/deployment readiness。按 runbook 注入/确认真实 staging env 与 sidecar opt-in gates，跑 `npm run db:check`；在 isolated staging DB、备份/rollback policy 与明确批准后再执行 `npm run db:migrate`、`npm run seed:admin`；部署当前 commit 后通过 HTTPS probe sanitized `/api/ready`，再从具备 sidecar loopback reachability 的 runner 跑 `npm test -- tests/integration/cliproxy-sidecar-real-smoke.test.ts`、buyer-visible E2E 与 supplier/operator visibility E2E。Unrestricted public launch 仍需附上 ingress/proxy byte-level request-size enforcement evidence pack 与 edge/shared rate-limit evidence pack；缺证据时只建议 controlled MVP/allowlisted cohort，不建议公开放量。
 

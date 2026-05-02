@@ -683,7 +683,7 @@ describe.sequential('CLIProxy sidecar real smoke', () => {
     }
   })
 
-  test('operator readiness real smoke is skipped by default and validates sanitized /api/ready sidecar readiness when enabled', async () => {
+  test('operator readiness real smoke is skipped by default and validates high-level /api/ready response when enabled', async () => {
     const env = readSmokeEnv()
 
     if (!shouldRunPublicGatewaySmoke(env)) {
@@ -710,17 +710,8 @@ describe.sequential('CLIProxy sidecar real smoke', () => {
         throw new Error('Expected object readiness response in operator readiness smoke test')
       }
 
-      expect(isPlainObject(body.supplierConnector)).toBe(true)
-      if (!isPlainObject(body.supplierConnector)) {
-        throw new Error('Expected supplierConnector object in operator readiness smoke test')
-      }
-
-      const sidecarReadiness = body.supplierConnector.sidecarReadiness
-      expect(typeof sidecarReadiness).toBe('string')
-      if (typeof sidecarReadiness !== 'string') {
-        throw new Error('Expected supplierConnector.sidecarReadiness string in operator readiness smoke test')
-      }
-      expect(sidecarReadiness.trim().length).toBeGreaterThan(0)
+      expect(body).toEqual({ status: expect.stringMatching(/^(ready|degraded)$/) })
+      expect(serialized).not.toMatch(/supplierConnector|sidecar|dependencies|database|redis|diagnostics|requestId/i)
     } catch (error: unknown) {
       const sanitizedError = sanitizeUnknownError(error, [env.connectorAccountRef, env.bearerToken, env.baseUrl])
       assertSanitizedErrorHasNoSensitivePatterns(sanitizedError)
