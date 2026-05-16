@@ -188,4 +188,211 @@ DROP TABLE IF EXISTS supplier_accounts;
 DROP TABLE IF EXISTS supplier_connector_sessions;
 `,
   },
+  {
+    id: '0003_supplier_completion_unknown',
+    up: `
+ALTER TABLE supplier_connector_sessions
+DROP CONSTRAINT supplier_connector_sessions_status_check;
+
+ALTER TABLE supplier_connector_sessions
+ADD CONSTRAINT supplier_connector_sessions_status_check
+CHECK (status IN ('pending', 'completing', 'completion_unknown', 'completed', 'expired', 'failed'));
+`,
+    down: `
+UPDATE supplier_connector_sessions
+SET status = 'failed', updated_at = NOW()
+WHERE status = 'completion_unknown';
+
+ALTER TABLE supplier_connector_sessions
+DROP CONSTRAINT supplier_connector_sessions_status_check;
+
+ALTER TABLE supplier_connector_sessions
+ADD CONSTRAINT supplier_connector_sessions_status_check
+CHECK (status IN ('pending', 'completing', 'completed', 'expired', 'failed'));
+`,
+  },
+  {
+    id: '0004_gateway_lifecycle_skeleton',
+    up: `
+CREATE UNIQUE INDEX IF NOT EXISTS idx_supplier_accounts_id_user_provider ON supplier_accounts (id, supplier_user_id, provider);
+
+CREATE TABLE IF NOT EXISTS gateway_requests (
+  id UUID PRIMARY KEY,
+  supplier_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  supplier_account_id UUID NOT NULL,
+  provider TEXT NOT NULL CHECK (provider IN ('openai')),
+  model TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('started', 'completed', 'upstream_failed')),
+  started_at TIMESTAMPTZ NOT NULL,
+  completed_at TIMESTAMPTZ,
+  failed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  FOREIGN KEY (supplier_account_id, supplier_user_id, provider) REFERENCES supplier_accounts(id, supplier_user_id, provider) ON DELETE CASCADE,
+  CHECK ((status = 'completed' AND completed_at IS NOT NULL AND failed_at IS NULL) OR (status <> 'completed')),
+  CHECK ((status = 'upstream_failed' AND failed_at IS NOT NULL AND completed_at IS NULL) OR (status <> 'upstream_failed'))
+);
+
+CREATE TABLE IF NOT EXISTS route_attempts (
+  id UUID PRIMARY KEY,
+  gateway_request_id UUID NOT NULL REFERENCES gateway_requests(id) ON DELETE CASCADE,
+  connector_type TEXT NOT NULL CHECK (connector_type IN ('cliproxy_sidecar', 'mock')),
+  status TEXT NOT NULL CHECK (status IN ('routed', 'completed', 'upstream_failed')),
+  routed_at TIMESTAMPTZ NOT NULL,
+  completed_at TIMESTAMPTZ,
+  failed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CHECK ((status = 'completed' AND completed_at IS NOT NULL AND failed_at IS NULL) OR (status <> 'completed')),
+  CHECK ((status = 'upstream_failed' AND failed_at IS NOT NULL AND completed_at IS NULL) OR (status <> 'upstream_failed'))
+);
+
+CREATE TABLE IF NOT EXISTS usage_events (
+  id UUID PRIMARY KEY,
+  gateway_request_id UUID NOT NULL REFERENCES gateway_requests(id) ON DELETE CASCADE,
+  route_attempt_id UUID NOT NULL REFERENCES route_attempts(id) ON DELETE CASCADE,
+  event_type TEXT NOT NULL CHECK (event_type IN ('request_started', 'routed', 'first_token', 'usage_received', 'completed', 'upstream_failed')),
+  occurred_at TIMESTAMPTZ NOT NULL,
+  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_gateway_requests_supplier_user_created ON gateway_requests (supplier_user_id, created_at, id);
+CREATE INDEX IF NOT EXISTS idx_route_attempts_gateway_request_created ON route_attempts (gateway_request_id, created_at, id);
+CREATE INDEX IF NOT EXISTS idx_usage_events_gateway_request_created ON usage_events (gateway_request_id, created_at, id);
+`,
+    down: `
+DROP TABLE IF EXISTS usage_events;
+DROP TABLE IF EXISTS route_attempts;
+DROP TABLE IF EXISTS gateway_requests;
+DROP INDEX IF EXISTS idx_supplier_accounts_id_user_provider;
+`,
+  },
+  {
+    id: '0005_gateway_lifecycle_client_aborted',
+    up: `
+ALTER TABLE gateway_requests
+DROP CONSTRAINT IF EXISTS gateway_requests_status_check;
+ALTER TABLE gateway_requests
+DROP CONSTRAINT IF EXISTS gateway_requests_check;
+ALTER TABLE gateway_requests
+DROP CONSTRAINT IF EXISTS gateway_requests_check1;
+ALTER TABLE gateway_requests
+DROP CONSTRAINT IF EXISTS gateway_requests_completed_status_check;
+ALTER TABLE gateway_requests
+DROP CONSTRAINT IF EXISTS gateway_requests_failed_status_check;
+ALTER TABLE gateway_requests
+ADD CONSTRAINT gateway_requests_status_check
+CHECK (status IN ('started', 'completed', 'upstream_failed', 'client_aborted'));
+ALTER TABLE gateway_requests
+ADD CONSTRAINT gateway_requests_completed_status_check
+CHECK ((status = 'completed' AND completed_at IS NOT NULL AND failed_at IS NULL) OR (status <> 'completed'));
+ALTER TABLE gateway_requests
+ADD CONSTRAINT gateway_requests_failed_status_check
+CHECK (((status = 'upstream_failed' OR status = 'client_aborted') AND failed_at IS NOT NULL AND completed_at IS NULL) OR (status <> 'upstream_failed' AND status <> 'client_aborted'));
+
+ALTER TABLE route_attempts
+DROP CONSTRAINT IF EXISTS route_attempts_status_check;
+ALTER TABLE route_attempts
+DROP CONSTRAINT IF EXISTS route_attempts_check;
+ALTER TABLE route_attempts
+DROP CONSTRAINT IF EXISTS route_attempts_check1;
+ALTER TABLE route_attempts
+DROP CONSTRAINT IF EXISTS route_attempts_completed_status_check;
+ALTER TABLE route_attempts
+DROP CONSTRAINT IF EXISTS route_attempts_failed_status_check;
+ALTER TABLE route_attempts
+ADD CONSTRAINT route_attempts_status_check
+CHECK (status IN ('routed', 'completed', 'upstream_failed', 'client_aborted'));
+ALTER TABLE route_attempts
+ADD CONSTRAINT route_attempts_completed_status_check
+CHECK ((status = 'completed' AND completed_at IS NOT NULL AND failed_at IS NULL) OR (status <> 'completed'));
+ALTER TABLE route_attempts
+ADD CONSTRAINT route_attempts_failed_status_check
+CHECK (((status = 'upstream_failed' OR status = 'client_aborted') AND failed_at IS NOT NULL AND completed_at IS NULL) OR (status <> 'upstream_failed' AND status <> 'client_aborted'));
+
+ALTER TABLE usage_events
+DROP CONSTRAINT IF EXISTS usage_events_event_type_check;
+ALTER TABLE usage_events
+ADD CONSTRAINT usage_events_event_type_check
+CHECK (event_type IN ('request_started', 'routed', 'first_token', 'usage_received', 'completed', 'upstream_failed', 'client_aborted'));
+`,
+    down: `
+UPDATE route_attempts
+SET status = 'upstream_failed', updated_at = NOW()
+WHERE status = 'client_aborted';
+
+UPDATE gateway_requests
+SET status = 'upstream_failed', updated_at = NOW()
+WHERE status = 'client_aborted';
+
+UPDATE usage_events
+SET event_type = 'upstream_failed',
+    payload = payload || '{"legacyEventType":"clientAborted"}'::jsonb
+WHERE event_type = 'client_aborted';
+
+ALTER TABLE usage_events
+DROP CONSTRAINT IF EXISTS usage_events_event_type_check;
+ALTER TABLE usage_events
+ADD CONSTRAINT usage_events_event_type_check
+CHECK (event_type IN ('request_started', 'routed', 'first_token', 'usage_received', 'completed', 'upstream_failed'));
+
+ALTER TABLE route_attempts
+DROP CONSTRAINT IF EXISTS route_attempts_status_check;
+ALTER TABLE route_attempts
+ADD CONSTRAINT route_attempts_status_check
+CHECK (status IN ('routed', 'completed', 'upstream_failed'));
+
+ALTER TABLE route_attempts
+DROP CONSTRAINT IF EXISTS route_attempts_check1;
+ALTER TABLE route_attempts
+DROP CONSTRAINT IF EXISTS route_attempts_failed_status_check;
+ALTER TABLE route_attempts
+ADD CONSTRAINT route_attempts_failed_status_check
+CHECK ((status = 'upstream_failed' AND failed_at IS NOT NULL AND completed_at IS NULL) OR (status <> 'upstream_failed'));
+
+ALTER TABLE gateway_requests
+DROP CONSTRAINT IF EXISTS gateway_requests_status_check;
+ALTER TABLE gateway_requests
+ADD CONSTRAINT gateway_requests_status_check
+CHECK (status IN ('started', 'completed', 'upstream_failed'));
+
+ALTER TABLE gateway_requests
+DROP CONSTRAINT IF EXISTS gateway_requests_check1;
+ALTER TABLE gateway_requests
+DROP CONSTRAINT IF EXISTS gateway_requests_failed_status_check;
+ALTER TABLE gateway_requests
+ADD CONSTRAINT gateway_requests_failed_status_check
+CHECK ((status = 'upstream_failed' AND failed_at IS NOT NULL AND completed_at IS NULL) OR (status <> 'upstream_failed'));
+`,
+  },
+  {
+    id: '0006_buyer_api_keys',
+    up: `
+CREATE TABLE IF NOT EXISTS buyer_api_keys (
+  id UUID PRIMARY KEY,
+  buyer_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  buyer_role_id UUID NOT NULL DEFAULT '00000000-0000-0000-0000-000000000001' CHECK (buyer_role_id = '00000000-0000-0000-0000-000000000001'),
+  key_prefix TEXT NOT NULL,
+  key_hash TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL CHECK (status IN ('active', 'revoked', 'disabled')),
+  name TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_used_at TIMESTAMPTZ,
+  revoked_at TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  FOREIGN KEY (buyer_user_id, buyer_role_id) REFERENCES user_roles(user_id, role_id) ON DELETE RESTRICT,
+  CHECK ((status = 'revoked' AND revoked_at IS NOT NULL) OR (status <> 'revoked' AND revoked_at IS NULL)),
+  CHECK (key_prefix ~ '^eak_[A-Za-z0-9_-]{8}$'),
+  CHECK (key_hash LIKE 'scrypt$v1$%' AND char_length(key_hash) >= 80)
+);
+
+CREATE INDEX IF NOT EXISTS idx_buyer_api_keys_prefix_status ON buyer_api_keys (key_prefix, status);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_buyer_api_keys_active_prefix_unique ON buyer_api_keys (key_prefix) WHERE status = 'active';
+CREATE INDEX IF NOT EXISTS idx_buyer_api_keys_user_created ON buyer_api_keys (buyer_user_id, created_at, id);
+`,
+    down: `
+DROP TABLE IF EXISTS buyer_api_keys;
+`,
+  },
 ])

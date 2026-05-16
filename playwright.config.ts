@@ -1,7 +1,15 @@
 import { defineConfig, devices } from '@playwright/test'
 
 const e2ePort = 3107
-const baseURL = `http://127.0.0.1:${e2ePort}`
+const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? `http://localhost:${e2ePort}`
+const webServer = process.env.PLAYWRIGHT_BASE_URL
+  ? undefined
+  : {
+      command: `DATABASE_URL=postgres://postgres:postgres@127.0.0.1:65432/everyones_api REDIS_URL=redis://127.0.0.1:6380 AUTH_SESSION_SECRET=${'a'.repeat(32)} npm run dev -- --hostname localhost --port ${e2ePort}`,
+      url: baseURL,
+      reuseExistingServer: true,
+      timeout: 120_000,
+    }
 
 export default defineConfig({
   testDir: './tests/e2e',
@@ -11,12 +19,7 @@ export default defineConfig({
     baseURL,
     trace: 'on-first-retry',
   },
-  webServer: {
-    command: `AUTH_SESSION_SECRET=${'a'.repeat(32)} npm run dev -- --hostname 127.0.0.1 --port ${e2ePort}`,
-    url: baseURL,
-    reuseExistingServer: false,
-    timeout: 120_000,
-  },
+  webServer,
   projects: [
     {
       name: 'chromium',

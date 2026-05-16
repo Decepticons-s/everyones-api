@@ -2,6 +2,8 @@ import type { DatabaseClient } from '@/modules/database/postgres'
 
 import type { SupplierAccountRecord, SupplierAccountStatus, SupplierConnectorSessionRecord } from './supplier-types'
 
+export const SUPPLIER_REPOSITORY_EXPECTED_ROW_ERROR = 'supplier_repository_expected_row'
+
 type SupplierAccountRow = Readonly<{
   id: string
   connector_session_id: string
@@ -30,13 +32,33 @@ type SupplierConnectorSessionRow = Readonly<{
   connector_type: 'cliproxy_sidecar' | 'mock'
   connector_session_ref: string
   authorization_url: string
-  status: 'pending' | 'completing' | 'completed' | 'expired' | 'failed'
+  status: 'pending' | 'completing' | 'completion_unknown' | 'completed' | 'expired' | 'failed'
   expires_at: Date | string
   completion_reservation_token: string | null
   completion_reserved_until: Date | string | null
   created_at: Date | string
   updated_at: Date | string
   completed_at: Date | string | null
+}>
+
+type SupplierRouteAttemptTelemetryRow = Readonly<{
+  id: string
+  gateway_request_id: string
+  connector_type: 'cliproxy_sidecar' | 'mock'
+  status: SupplierRouteAttemptEventType
+  routed_at: Date | string
+  completed_at: Date | string | null
+  failed_at: Date | string | null
+  created_at: Date | string
+}>
+
+type SupplierUsageEventTelemetryRow = Readonly<{
+  id: string
+  gateway_request_id: string
+  route_attempt_id: string
+  event_type: SupplierUsageEventType
+  occurred_at: Date | string
+  created_at: Date | string
 }>
 
 export type CreateConnectorSessionInput = Readonly<{
@@ -76,16 +98,86 @@ export type FinalizeConnectionInput = Readonly<{
   account: CreateSupplierAccountInput
 }>
 
+export type SupplierRouteAttemptEventType = 'routed' | 'completed' | 'upstream_failed' | 'client_aborted'
+
+export type SupplierUsageEventType =
+  | 'request_started'
+  | 'routed'
+  | 'first_token'
+  | 'usage_received'
+  | 'completed'
+  | 'upstream_failed'
+  | 'client_aborted'
+
+export type SupplierRouteAttemptTelemetryRecord = Readonly<{
+  id: string
+  gatewayRequestId: string
+  connectorType: 'cliproxy_sidecar' | 'mock'
+  status: SupplierRouteAttemptEventType
+  routedAt: string
+  completedAt: string | null
+  failedAt: string | null
+  createdAt: string
+}>
+
+export type SupplierUsageEventTelemetryRecord = Readonly<{
+  id: string
+  gatewayRequestId: string
+  routeAttemptId: string
+  eventType: SupplierUsageEventType
+  occurredAt: string
+  createdAt: string
+}>
+
+export type RoutableSupplierAccount = Readonly<{
+  supplierUserId: string
+  supplierAccountId: string
+}>
+
 export type SupplierRepository = Readonly<{
   assertSupplierUserCanConnect: (supplierUserId: string) => Promise<void>
   createConnectorSession: (input: CreateConnectorSessionInput) => Promise<SupplierConnectorSessionRecord>
   reserveConnectorSession: (connectorSessionRef: string, supplierUserId: string, provider: 'openai') => Promise<SupplierConnectorSessionRecord>
+  reserveUnknownConnectorSession: (connectorSessionRef: string, supplierUserId: string, provider: 'openai') => Promise<SupplierConnectorSessionRecord>
+  reserveUnknownConnectorSessionById: (connectorSessionId: string) => Promise<SupplierConnectorSessionRecord>
+  markConnectorSessionCompletionUnknown: (connectorSessionId: string, completionReservationToken: string) => Promise<void>
   failConnectorSession: (connectorSessionId: string, completionReservationToken: string) => Promise<void>
   finalizeConnection: (input: FinalizeConnectionInput) => Promise<SupplierAccountRecord>
   findSupplierAccountById: (id: string) => Promise<SupplierAccountRecord | null>
   listSupplierAccountsByUserId: (supplierUserId: string) => Promise<readonly SupplierAccountRecord[]>
   markSupplierHealthChecking: (id: string, expectedStatus: SupplierAccountStatus) => Promise<SupplierAccountRecord>
   updateSupplierHealth: (input: UpdateSupplierHealthInput) => Promise<SupplierAccountRecord>
+  createGatewayRequest: (input: {
+    id: string
+    supplierUserId: string
+    supplierAccountId: string
+    provider: 'openai'
+    model: string
+    startedAt: string
+  }) => Promise<void>
+  completeGatewayRequest: (gatewayRequestId: string, completedAt: string) => Promise<void>
+  failGatewayRequest: (gatewayRequestId: string, failedAt: string) => Promise<void>
+  abortGatewayRequest: (gatewayRequestId: string, abortedAt: string) => Promise<void>
+  createRouteAttempt: (input: {
+    id: string
+    gatewayRequestId: string
+    connectorType: 'cliproxy_sidecar' | 'mock'
+    routedAt: string
+  }) => Promise<void>
+  completeRouteAttempt: (routeAttemptId: string, completedAt: string) => Promise<void>
+  failRouteAttempt: (routeAttemptId: string, failedAt: string) => Promise<void>
+  abortRouteAttempt: (routeAttemptId: string, abortedAt: string) => Promise<void>
+  appendUsageEvent: (input: {
+    id: string
+    gatewayRequestId: string
+    routeAttemptId: string
+    eventType: 'request_started' | 'routed' | 'first_token' | 'usage_received' | 'completed' | 'upstream_failed' | 'client_aborted'
+    occurredAt: string
+    payload: Readonly<Record<string, unknown>>
+  }) => Promise<void>
+  listRouteAttemptsByGatewayRequestId: (gatewayRequestId: string) => Promise<readonly SupplierRouteAttemptTelemetryRecord[]>
+  listUsageEventsByGatewayRequestId: (gatewayRequestId: string) => Promise<readonly SupplierUsageEventTelemetryRecord[]>
+  findOneRoutableSupplierAccountForModel: (provider: 'openai', model: string) => Promise<RoutableSupplierAccount | null>
 }>
 
 export function createSupplierRepository(client: DatabaseClient): SupplierRepository {
@@ -164,6 +256,90 @@ RETURNING *
       }
 
       return mapConnectorSessionRow(row)
+    },
+    reserveUnknownConnectorSession: async (connectorSessionRef, supplierUserId, provider) => {
+      const completionReservationToken = crypto.randomUUID()
+      const result = await client.query<SupplierConnectorSessionRow>(
+        `
+UPDATE supplier_connector_sessions
+SET
+  status = 'completing',
+  completion_reservation_token = $4,
+  completion_reserved_until = NOW() + INTERVAL '5 minutes',
+  updated_at = NOW()
+WHERE id = (
+  SELECT id
+  FROM supplier_connector_sessions
+  WHERE connector_session_ref = $1
+    AND supplier_user_id = $2
+    AND provider = $3
+    AND status = 'completion_unknown'
+    AND expires_at > NOW()
+  FOR UPDATE
+)
+RETURNING *
+`,
+        [connectorSessionRef, supplierUserId, provider, completionReservationToken],
+      )
+      const row = result.rows[0]
+
+      if (!row) {
+        throw new Error('supplier_connector_session_not_found')
+      }
+
+      return mapConnectorSessionRow(row)
+    },
+    reserveUnknownConnectorSessionById: async (connectorSessionId) => {
+      const completionReservationToken = crypto.randomUUID()
+      const result = await client.query<SupplierConnectorSessionRow>(
+        `
+UPDATE supplier_connector_sessions
+SET
+  status = 'completing',
+  completion_reservation_token = $2,
+  completion_reserved_until = NOW() + INTERVAL '5 minutes',
+  updated_at = NOW()
+WHERE id = (
+  SELECT id
+  FROM supplier_connector_sessions
+  WHERE id = $1
+    AND status = 'completion_unknown'
+    AND expires_at > NOW()
+  FOR UPDATE
+)
+RETURNING *
+`,
+        [connectorSessionId, completionReservationToken],
+      )
+      const row = result.rows[0]
+
+      if (!row) {
+        throw new Error('supplier_connector_session_not_found')
+      }
+
+      return mapConnectorSessionRow(row)
+    },
+    markConnectorSessionCompletionUnknown: async (connectorSessionId, completionReservationToken) => {
+      const result = await client.query<{ id: string }>(
+        `
+UPDATE supplier_connector_sessions
+SET
+  status = 'completion_unknown',
+  completion_reservation_token = NULL,
+  completion_reserved_until = NULL,
+  updated_at = NOW()
+WHERE id = $1
+  AND completion_reservation_token = $2
+  AND status = 'completing'
+  AND completion_reserved_until >= NOW()
+RETURNING id
+`,
+        [connectorSessionId, completionReservationToken],
+      )
+
+      if (result.rows.length === 0) {
+        throw new Error('supplier_connector_session_not_found')
+      }
     },
     failConnectorSession: async (connectorSessionId, completionReservationToken) => {
       const result = await client.query<{ id: string }>(
@@ -278,6 +454,260 @@ RETURNING *
 
       return mapSupplierAccountRow(requireSingleRow(result.rows))
     },
+    createGatewayRequest: async (input) => {
+      await client.query(
+        `
+INSERT INTO gateway_requests (
+  id,
+  supplier_user_id,
+  supplier_account_id,
+  provider,
+  model,
+  status,
+  started_at
+)
+VALUES ($1, $2, $3, $4, $5, 'started', $6)
+`,
+        [input.id, input.supplierUserId, input.supplierAccountId, input.provider, input.model, input.startedAt],
+      )
+    },
+    completeGatewayRequest: async (gatewayRequestId, completedAt) => {
+      const result = await client.query<{ id: string }>(
+        `
+UPDATE gateway_requests
+SET status = 'completed', completed_at = $2, updated_at = NOW()
+WHERE id = $1
+RETURNING id
+`,
+        [gatewayRequestId, completedAt],
+      )
+
+      if (result.rows.length === 0) {
+        throw new Error(SUPPLIER_REPOSITORY_EXPECTED_ROW_ERROR)
+      }
+    },
+    failGatewayRequest: async (gatewayRequestId, failedAt) => {
+      const result = await client.query<{ id: string }>(
+        `
+UPDATE gateway_requests
+SET status = 'upstream_failed', failed_at = $2, updated_at = NOW()
+WHERE id = $1
+RETURNING id
+`,
+        [gatewayRequestId, failedAt],
+      )
+
+      if (result.rows.length === 0) {
+        throw new Error(SUPPLIER_REPOSITORY_EXPECTED_ROW_ERROR)
+      }
+    },
+    abortGatewayRequest: async (gatewayRequestId, abortedAt) => {
+      const result = await client.query<{ id: string }>(
+        `
+UPDATE gateway_requests
+SET status = 'client_aborted', failed_at = $2, updated_at = NOW()
+WHERE id = $1
+RETURNING id
+`,
+        [gatewayRequestId, abortedAt],
+      )
+
+      if (result.rows.length === 0) {
+        throw new Error(SUPPLIER_REPOSITORY_EXPECTED_ROW_ERROR)
+      }
+    },
+    createRouteAttempt: async (input) => {
+      await client.query(
+        `
+INSERT INTO route_attempts (
+  id,
+  gateway_request_id,
+  connector_type,
+  status,
+  routed_at
+)
+VALUES ($1, $2, $3, 'routed', $4)
+`,
+        [input.id, input.gatewayRequestId, input.connectorType, input.routedAt],
+      )
+    },
+    completeRouteAttempt: async (routeAttemptId, completedAt) => {
+      const result = await client.query<{ id: string }>(
+        `
+UPDATE route_attempts
+SET status = 'completed', completed_at = $2, updated_at = NOW()
+WHERE id = $1
+RETURNING id
+`,
+        [routeAttemptId, completedAt],
+      )
+
+      if (result.rows.length === 0) {
+        throw new Error(SUPPLIER_REPOSITORY_EXPECTED_ROW_ERROR)
+      }
+    },
+    failRouteAttempt: async (routeAttemptId, failedAt) => {
+      const result = await client.query<{ id: string }>(
+        `
+UPDATE route_attempts
+SET status = 'upstream_failed', failed_at = $2, updated_at = NOW()
+WHERE id = $1
+RETURNING id
+`,
+        [routeAttemptId, failedAt],
+      )
+
+      if (result.rows.length === 0) {
+        throw new Error(SUPPLIER_REPOSITORY_EXPECTED_ROW_ERROR)
+      }
+    },
+    abortRouteAttempt: async (routeAttemptId, abortedAt) => {
+      const result = await client.query<{ id: string }>(
+        `
+UPDATE route_attempts
+SET status = 'client_aborted', failed_at = $2, updated_at = NOW()
+WHERE id = $1
+RETURNING id
+`,
+        [routeAttemptId, abortedAt],
+      )
+
+      if (result.rows.length === 0) {
+        throw new Error(SUPPLIER_REPOSITORY_EXPECTED_ROW_ERROR)
+      }
+    },
+    appendUsageEvent: async (input) => {
+      await client.query(
+        `
+INSERT INTO usage_events (
+  id,
+  gateway_request_id,
+  route_attempt_id,
+  event_type,
+  occurred_at,
+  payload
+)
+VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+`,
+        [input.id, input.gatewayRequestId, input.routeAttemptId, input.eventType, input.occurredAt, JSON.stringify(input.payload)],
+      )
+    },
+    listRouteAttemptsByGatewayRequestId: async (gatewayRequestId) => {
+      assertGatewayRequestId(gatewayRequestId)
+
+      const result = await client.query<SupplierRouteAttemptTelemetryRow>(
+        `
+SELECT
+  id,
+  gateway_request_id,
+  connector_type,
+  status,
+  routed_at,
+  completed_at,
+  failed_at,
+  created_at
+FROM route_attempts
+WHERE gateway_request_id = $1
+ORDER BY created_at, id
+`,
+        [gatewayRequestId],
+      )
+
+      return Object.freeze(result.rows.map((row) => mapRouteAttemptTelemetryRow(row)))
+    },
+    listUsageEventsByGatewayRequestId: async (gatewayRequestId) => {
+      assertGatewayRequestId(gatewayRequestId)
+
+      const result = await client.query<SupplierUsageEventTelemetryRow>(
+        `
+SELECT
+  id,
+  gateway_request_id,
+  route_attempt_id,
+  event_type,
+  occurred_at,
+  created_at
+FROM usage_events
+WHERE gateway_request_id = $1
+ORDER BY
+  created_at,
+  CASE event_type
+    WHEN 'request_started' THEN 1
+    WHEN 'routed' THEN 2
+    WHEN 'first_token' THEN 3
+    WHEN 'usage_received' THEN 4
+    WHEN 'completed' THEN 5
+    WHEN 'upstream_failed' THEN 6
+    WHEN 'client_aborted' THEN 7
+    ELSE 999
+  END,
+  id
+`,
+        [gatewayRequestId],
+      )
+
+      return Object.freeze(result.rows.map((row) => mapUsageEventTelemetryRow(row)))
+    },
+    findOneRoutableSupplierAccountForModel: async (provider, model) => {
+      const result = await client.query<Readonly<{ supplier_user_id: string; supplier_account_id: string }>>(
+        `
+SELECT
+  supplier_accounts.supplier_user_id,
+  supplier_accounts.id AS supplier_account_id
+FROM supplier_accounts
+WHERE supplier_accounts.provider = $1
+  AND supplier_accounts.status = 'active'
+  AND supplier_accounts.health_state IN ('healthy', 'degraded')
+  AND EXISTS (
+    SELECT 1
+    FROM users
+    WHERE users.id = supplier_accounts.supplier_user_id
+      AND users.status = 'active'
+  )
+  AND EXISTS (
+    SELECT 1
+    FROM user_roles
+    WHERE user_roles.user_id = supplier_accounts.supplier_user_id
+      AND user_roles.role_id = '00000000-0000-0000-0000-000000000002'
+  )
+  AND EXISTS (
+    SELECT 1
+    FROM model_catalog
+    WHERE model_catalog.provider = supplier_accounts.provider
+      AND model_catalog.model_name = $2
+      AND model_catalog.status = 'active'
+  )
+  AND EXISTS (
+    SELECT 1
+    FROM supplier_quota_policies
+    WHERE supplier_quota_policies.supplier_account_id = supplier_accounts.id
+      AND supplier_quota_policies.status = 'active'
+      AND supplier_quota_policies.sellable_percentage > 0
+      AND supplier_quota_policies.model_allowlist @> to_jsonb(ARRAY[$2]::text[])
+  )
+ORDER BY
+  CASE supplier_accounts.health_state
+    WHEN 'healthy' THEN 0
+    WHEN 'degraded' THEN 1
+    ELSE 999
+  END,
+  supplier_accounts.created_at,
+  supplier_accounts.id
+LIMIT 1
+`,
+        [provider, model],
+      )
+      const row = result.rows[0]
+
+      if (!row) {
+        return null
+      }
+
+      return Object.freeze({
+        supplierUserId: row.supplier_user_id,
+        supplierAccountId: row.supplier_account_id,
+      })
+    },
   })
 }
 
@@ -358,7 +788,7 @@ function requireSingleRow<Row>(rows: readonly Row[]): Row {
   const row = rows[0]
 
   if (!row) {
-    throw new Error('supplier_repository_expected_row')
+    throw new Error(SUPPLIER_REPOSITORY_EXPECTED_ROW_ERROR)
   }
 
   return row
@@ -403,6 +833,38 @@ function mapSupplierAccountRow(row: SupplierAccountRow): SupplierAccountRecord {
     updatedAt: toIsoString(row.updated_at),
     disabledAt: row.disabled_at ? toIsoString(row.disabled_at) : null,
   })
+}
+
+function mapRouteAttemptTelemetryRow(row: SupplierRouteAttemptTelemetryRow): SupplierRouteAttemptTelemetryRecord {
+  return Object.freeze({
+    id: row.id,
+    gatewayRequestId: row.gateway_request_id,
+    connectorType: row.connector_type,
+    status: row.status,
+    routedAt: toIsoString(row.routed_at),
+    completedAt: row.completed_at ? toIsoString(row.completed_at) : null,
+    failedAt: row.failed_at ? toIsoString(row.failed_at) : null,
+    createdAt: toIsoString(row.created_at),
+  })
+}
+
+function mapUsageEventTelemetryRow(row: SupplierUsageEventTelemetryRow): SupplierUsageEventTelemetryRecord {
+  return Object.freeze({
+    id: row.id,
+    gatewayRequestId: row.gateway_request_id,
+    routeAttemptId: row.route_attempt_id,
+    eventType: row.event_type,
+    occurredAt: toIsoString(row.occurred_at),
+    createdAt: toIsoString(row.created_at),
+  })
+}
+
+const PROJECT_UUID_LIKE_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function assertGatewayRequestId(gatewayRequestId: string): void {
+  if (!PROJECT_UUID_LIKE_PATTERN.test(gatewayRequestId)) {
+    throw new Error('supplier_repository_invalid_gateway_request_id')
+  }
 }
 
 function toIsoString(value: Date | string): string {

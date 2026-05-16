@@ -13,6 +13,8 @@
     "test:integration": "vitest run tests/integration",
     "test:e2e": "playwright test",
     "test:coverage": "vitest run --coverage",
+    "autopilot:once": "scripts/claude-autopilot-once.sh",
+    "autopilot:loop": "scripts/claude-autopilot-loop.sh",
     "db:migrate": "tsx scripts/migrate.ts up",
     "db:rollback": "tsx scripts/migrate.ts down",
     "db:check": "tsx scripts/migrate.ts check",

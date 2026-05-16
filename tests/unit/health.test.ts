@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 
-import { combineHealthChecks, type DependencyHealth } from '@/modules/health/health'
+import { combineHealthChecks, toPublicCombinedHealth, type CombinedHealth, type DependencyHealth } from '@/modules/health/health'
 
 describe('health checks', () => {
   test('reports ready when all dependencies are up', () => {
@@ -15,9 +15,41 @@ describe('health checks', () => {
   test('reports degraded when Redis is unavailable', () => {
     const dependencies: DependencyHealth[] = [
       { name: 'database', status: 'up' },
-      { name: 'redis', status: 'down', message: 'connection refused' },
+      { name: 'redis', status: 'down', message: 'database_unavailable' },
     ]
 
     expect(combineHealthChecks(dependencies)).toEqual({ status: 'degraded', dependencies })
+  })
+
+  test('preserves internal dependency messages while preserving status semantics', () => {
+    const dependencies: DependencyHealth[] = [
+      { name: 'database', status: 'down', message: 'database_unavailable' },
+      { name: 'redis', status: 'down', message: 'connection refused: redis://secret@localhost' },
+      { name: 'redis', status: 'up' },
+    ]
+
+    expect(combineHealthChecks(dependencies)).toEqual({
+      status: 'degraded',
+      dependencies: [
+        { name: 'database', status: 'down', message: 'database_unavailable' },
+        { name: 'redis', status: 'down', message: 'connection refused: redis://secret@localhost' },
+        { name: 'redis', status: 'up' },
+      ],
+    })
+  })
+
+  test('toPublicCombinedHealth returns high-level status without dependency or connector internals', () => {
+    const health: CombinedHealth = {
+      status: 'degraded',
+      dependencies: [
+        { name: 'database', status: 'down', message: 'database_unavailable' },
+        { name: 'redis', status: 'down', message: 'ECONNREFUSED redis://token@127.0.0.1:6379' },
+      ],
+      supplierConnector: { sidecarReadiness: 'mock_fallback_allowed' },
+    }
+
+    expect(toPublicCombinedHealth(health)).toEqual({
+      status: 'degraded',
+    })
   })
 })

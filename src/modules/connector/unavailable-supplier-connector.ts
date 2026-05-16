@@ -6,10 +6,12 @@ import type {
   SupplierConnector,
 } from './supplier-connector'
 
-const unavailableResult = Object.freeze({
-  status: 'unavailable' as const,
-  reason: 'supplier_connector_not_configured' as const,
-})
+function createUnavailableResult() {
+  return Object.freeze({
+    status: 'unavailable' as const,
+    reason: 'supplier_connector_not_configured' as const,
+  })
+}
 
 async function* emptyStream(): AsyncIterable<ConnectorStreamEvent> {
   yield* []
@@ -17,9 +19,9 @@ async function* emptyStream(): AsyncIterable<ConnectorStreamEvent> {
 
 export function createUnavailableSupplierConnector(): SupplierConnector {
   return Object.freeze({
-    startConnection: async (): Promise<StartConnectionResult> => unavailableResult,
-    completeConnection: async (): Promise<CompleteConnectionResult> => unavailableResult,
-    refreshHealth: async (): Promise<RefreshHealthResult> => unavailableResult,
+    startConnection: async (): Promise<StartConnectionResult> => createUnavailableResult(),
+    completeConnection: async (): Promise<CompleteConnectionResult> => createUnavailableResult(),
+    refreshHealth: async (): Promise<RefreshHealthResult> => createUnavailableResult(),
     executeStreamingRequest: () => emptyStream(),
   })
 }

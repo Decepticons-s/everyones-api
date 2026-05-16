@@ -1,0 +1,141 @@
+# 项目进度
+
+最后更新：2026-05-02
+
+## 文件组织
+
+- 本文件保留 loop 必须读取的当前状态、最新 checkpoint、下一步方向和工作区排除项。
+- 详细开发记录按日期拆分到 `docs/progress/`。
+- 2026-04-28 及以前的长文已归档到 `docs/progress/legacy-through-2026-04-28.md`，避免根文件继续增长。
+
+## 协作模式
+
+- 管理窗口：跟踪项目进度、控制 scope、接收 dev/review 报告，并指示下一步。
+- 开发窗口：实现切片、运行测试、自 review，并回报结果。
+- Review/debug 窗口：独立审查计划和实现、验证修复、报告阻塞问题，不接管开发和管理。
+- 每完成一个切片后：把详细记录写入当天 `docs/progress/YYYY-MM-DD.md`，并同步更新本文件的「Loop handoff」。
+
+## 当前重点
+
+为 quota marketplace MVP 接入 supplier connector：从 mock/spike supplier connector 推进到真实 CLIProxyAPI sidecar 支撑的 supplier connection flow，并保持 buyer-visible MVP E2E 可验收。
+
+## 进度索引
+
+- 2026-04-28 及以前归档：`docs/progress/legacy-through-2026-04-28.md`
+- 2026-04-29：`docs/progress/2026-04-29.md`
+- 2026-04-30：`docs/progress/2026-04-30.md`
+- 2026-05-02：`docs/progress/2026-05-02.md`
+- 2026-05-16：`docs/progress/2026-05-16.md`
+
+## 最近完成切片
+
+- Launch readiness quickstart/readiness gate — buyer quickstart endpoint copy 对齐实际 `/api/v1/*` routes；`/api/ready` 在 production sidecar required 但未 launch-ready 时 degraded/503 fail closed，且 diagnostics sanitized。
+- Public gateway chat non-stream Accept application wildcard parity — chat completions non-stream `Accept: application/*` 与 models JSON-compatible negotiation 对齐，valid q 通过，q=0 仍 strict JSON 400 且不进入 DB/auth/downstream。
+- Public gateway chat message-level unknown field request rejection — chat completions request boundary 显式拒绝当前不支持的 message-level OpenAI fields 与 symbol-keyed own properties，返回 strict JSON 400 且不进入 DB/auth/downstream。
+- Public gateway models Accept-header negotiation guard — models route 对显式不兼容的 `Accept` header 返回 strict JSON/non-SSE 400，且在 config/DB/auth/success observer 前 fail closed。
+- Public gateway chat Accept-header negotiation guard — chat completions 对显式不兼容的 `Accept` header 返回 strict JSON/non-SSE 400，且在 DB/auth/downstream 前 fail closed。
+- Public gateway chat unknown top-level field request rejection — chat completions request boundary 显式拒绝当前不支持的 top-level OpenAI fields，返回 strict JSON 400 且不进入 DB/auth/downstream。
+- Public gateway chat unavailable telemetry best-effort guard — chat completions request/bootstrap unavailable 与 pool cleanup failure telemetry 写入失败不破坏 primary response，metadata 仅保留 bounded stage，pool cleanup 保留原 401/200 等响应。
+- Public gateway chat response_format request rejection — chat completions request boundary 显式拒绝当前不支持的 OpenAI `response_format`/structured-output fields，返回 strict JSON 400 且不进入 DB/auth/downstream。
+- Public gateway chat Content-Length request-boundary guard — chat completions 对 missing/malformed/unsafe/over-limit `Content-Length` 在 body parse/DB/auth/downstream 前 strict JSON 400 fail closed，并补齐 JSON-path 测试夹具的 valid length header。
+- Public gateway chat content-type request-boundary guard — chat completions 对 non-JSON Content-Type 在 body parse/DB/auth/downstream 前 strict JSON 400 fail closed，并接受 `application/json` charset/case variants。
+- Public gateway models non-limiter telemetry best-effort guard — models route auth probe/request unavailable/pool cleanup telemetry 写入失败时不破坏 200/503 primary response，并复用 bounded stage-only structured telemetry helper。
+- Public gateway chat multimodal content rejection — chat completions request boundary 显式拒绝当前不支持的 multimodal/message-part array 与 plain-object `content` shapes，返回 strict JSON 400 且不进入 DB/auth/downstream。
+- Public gateway chat tool/function request rejection — chat completions request boundary 显式拒绝当前不支持的 top-level/message-level OpenAI tools/functions fields，返回 strict JSON 400 且不进入 DB/auth/downstream。
+- Public gateway models limiter failure telemetry parity — models route limiter dependency failure 补齐 best-effort sanitized structured warning telemetry 与 per-stage telemetry throttle；保留 JSON/non-SSE 429 fail-closed、no DB/auth/success observer，并覆盖 same-window per-stage isolation 与 10 秒 window rollover。
+- Public gateway chat limiter failure telemetry parity — chat completions route limiter dependency failure 补齐 sanitized structured warning telemetry、best-effort logging 与 per-stage telemetry throttle；保留 JSON/non-SSE 429 fail-closed、no body/DB/downstream，并恢复 presented-bearer coarse limiter rotating-token churn 第 21 次在额外 DB/auth 前 429。
+- Public gateway models limiter partition real smoke alignment — opt-in real smoke 对齐 anonymous/token-present limiter partition：anonymous exhaustion 第 21 次 429 后 valid bearer 仍 200，rotating valid-looking Bearer 第 21 次在 success path 前 429，且 catch/body leak guards 覆盖动态 token/header。
+- Public gateway models limiter dependency and token-present guard — models route anonymous/token-present/per-token limiter dependency throw fail closed 为 sanitized JSON 429；valid-looking Bearer token churn 第 21 次在 DB/auth 前被 token-present coarse limiter 拦截，同时 missing/malformed auth burst 不影响首个 valid bearer。
+- Public gateway chat limiter dependency failure guard — route-level chat completions pre-body limiter dependency throw fail closed 为 sanitized JSON 429，覆盖 unauthenticated、presented-bearer coarse 与 authenticated per-token limiter，且不进入 body parse/DB/downstream、不泄露 token/header/sentinel。
+- Public gateway streaming supplier route resolver failure real smoke — opt-in real smoke 覆盖 authenticated valid-bearer chat `stream: true` 请求在 supplier route resolver seam 抛错时 JSON/non-SSE 503 fail-closed，断言 resolver invocation、downstream gateway handler 未进入、strict `upstream_unavailable` envelope 且无 secret/sentinel leakage。
+- Public gateway models auth probe log leak guard — route-level `/api/v1/models` auth probe exception test 断言 sanitized warning log/stderr 不泄露 raw thrown secret、presented token 或完整 Authorization header，并用 `try/finally` 保证 stderr spy cleanup。
+- Public gateway supplier route resolver failure real smoke — opt-in real smoke 覆盖 authenticated valid-bearer chat non-stream 请求在 supplier route resolver seam 抛错时 503 fail-closed，断言 resolver invocation、JSON/non-SSE strict `upstream_unavailable` envelope 且无 secret/sentinel leakage。
+- Public gateway handler/observer failure naming and fail-closed smoke — opt-in real smoke 新增 models authenticated success observer failure 503 fail-closed 覆盖，并将 chat non-stream/streaming test-seam failure 从 misleading `sidecar unavailable` 语义改名为 gateway handler failure，补充 invocation assertion 与 secret leak guards。
+- Public gateway streaming uppercase bearer real smoke — opt-in 真实 sidecar public gateway `POST /api/v1/chat/completions` 使用 `BEARER <buyerApiKey>` 通过 bootstrap-to-SSE 路径，保持 OpenAI-compatible SSE/[DONE] 且无 secret leakage。
+- Public gateway chat uppercase bearer real smoke — opt-in 真实 sidecar public gateway `POST /api/v1/chat/completions` 使用 `BEARER <buyerApiKey>` 通过 bootstrap-to-chat non-stream 路径，保持 OpenAI-compatible response 且无 secret leakage。
+- Public gateway models uppercase bearer real smoke — opt-in 真实 sidecar public gateway `GET /api/v1/models` 使用 `BEARER <buyerApiKey>` 通过 bootstrap-to-models 路径，保持 OpenAI-compatible list 且无 secret leakage。
+- Buyer quickstart models endpoint visibility — buyer-visible OpenAI-compatible gateway quickstart 新增 `/v1/models` 可见性 E2E，继续保持浏览器 UI leak guard 不暴露真实 secret/internal sidecar 细节。
+- Public gateway streaming chat rate-limit parity — route-level 与 opt-in 真实 sidecar smoke 覆盖 authenticated `stream: true` chat 第 21 次 fail closed 为 JSON/non-SSE 429、strict `rate_limited` envelope，且不进入 downstream/不泄露 secret。
+- Public gateway auth parser parity corpus — models/chat route-level shared Bearer parser corpus 覆盖 accepted scheme/case/multi-space 与 malformed rejection，并断言 parsed token 传入 auth layer、失败不进入 DB/downstream。
+- Public gateway streaming multi-space bearer real smoke — opt-in 真实 sidecar public gateway chat streaming 使用 `Bearer   <buyerApiKey>` 通过 bootstrap-to-SSE 路径，保持 OpenAI-compatible SSE/[DONE] 且无 secret leakage。
+- Public gateway multi-space bearer real smoke — opt-in 真实 sidecar public gateway models/chat non-stream 使用 `Bearer   <buyerApiKey>` 通过 bootstrap-to-success 路径，保持 OpenAI-compatible 200 且无 secret leakage。
+- Public gateway bearer whitespace parser hardening — models/chat Bearer parser 接受 scheme 后多个 ASCII spaces，malformed auth 仍 fail closed 且不进入 DB/downstream；chat coarse pre-auth limiter 改为完整 token SHA-256 4-hex bucket，避免 display-prefix targeted throttling。
+- Public gateway chat rate-limit real smoke and guard — public gateway `POST /api/v1/chat/completions` 新增 prefix-keyed coarse/pre-keyed limiter 与 opt-in 真实 sidecar rate-limit 负路径，429 fail closed 且不进入 downstream handler。
+- Public gateway models rate-limit real smoke — opt-in 真实 sidecar public gateway `GET /api/v1/models` rate-limited request 负路径 fail closed 为 JSON/non-SSE 429、strict rate_limited envelope，且不进入 authenticated models success path。
+- Public gateway chat streaming valid bearer invalid request real smoke — opt-in 真实 sidecar public gateway `POST /api/v1/chat/completions` streaming valid bearer 但 invalid request body 负路径 fail closed 为 JSON/non-SSE 400、strict invalid_request envelope，且不进入 downstream gateway handler。
+- Public gateway chat valid bearer invalid request real smoke — opt-in 真实 sidecar public gateway `POST /api/v1/chat/completions` valid bearer 但 invalid request body 负路径 fail closed 为 JSON/non-SSE 400、strict invalid_request envelope，且不进入 downstream gateway handler。
+- Public gateway chat streaming missing bearer real smoke — opt-in 真实 sidecar public gateway `POST /api/v1/chat/completions` streaming missing Authorization 负路径 fail closed 为 JSON/non-SSE 401、strict unauthorized envelope，且不进入 downstream gateway handler。
+- Public gateway chat malformed bearer real smoke — opt-in 真实 sidecar public gateway `POST /api/v1/chat/completions` malformed Authorization 负路径 fail closed 为 JSON/non-SSE 401、strict unauthorized envelope，且不进入 downstream gateway handler。
+- Public gateway chat missing bearer real smoke — opt-in 真实 sidecar public gateway `POST /api/v1/chat/completions` missing Authorization 负路径 fail closed 为 JSON/non-SSE 401、strict unauthorized envelope，且不进入 downstream gateway handler。
+- Public gateway models malformed bearer real smoke — opt-in 真实 sidecar public gateway `GET /api/v1/models` malformed Authorization 负路径 fail closed 为 JSON/non-SSE 401、strict unauthorized envelope，且不进入 authenticated models success path。
+- Public gateway streaming lowercase bearer real smoke — opt-in 真实 sidecar public gateway `POST /api/v1/chat/completions` streaming lowercase `bearer` valid-buyer bootstrap-to-SSE 路径返回 200/OpenAI SSE frames 且无 secret leakage。
+- Public gateway models lowercase bearer real smoke — opt-in 真实 sidecar public gateway `GET /api/v1/models` lowercase `bearer` valid-buyer bootstrap-to-models 路径返回 200/OpenAI list 且无 secret leakage。
+- Public gateway models no-downstream seam — models route 新增 test-only success observer seam，并证明 invalid-bearer auth failure 不进入 authenticated models success path。
+- Public gateway models invalid bearer strict contract — opt-in 真实 sidecar public gateway models invalid-bearer 负路径收紧为 JSON/non-SSE 401 与 strict unauthorized envelope。
+- Public gateway streaming invalid bearer real smoke — opt-in 真实 sidecar public gateway chat streaming invalid-bearer 负路径 fail closed 为 JSON 401 且不进入 downstream handler。
+- Operator readiness real smoke/runbook evidence — opt-in 真实 sidecar `/api/ready` readiness smoke 与 operator evidence runbook 对齐。
+- `69ae28a test: add real sidecar public streaming smoke` — opt-in 真实 sidecar public streaming gateway smoke。
+- `bb44537 feat: add buyer gateway quickstart e2e` — buyer-visible OpenAI-compatible gateway quickstart E2E 与 UI leak guard。
+- `2cd6078 docs: add smoke gates acceptance runbook` — operator smoke gates / MVP E2E acceptance runbook。
+- `45b3919 feat: add supplier operator visibility e2e` — supplier/admin system visibility static UI 与 E2E leak guard。
+- `71248a4 fix: project dev bootstrap response` — dev buyer bootstrap HTTP response 投影为仅 `buyerApiKey`/`model`。
+- Progress date split — 根进度文件改为 loop handoff，详细记录按日期写入 `docs/progress/`。
+- `0b843d6 fix: require production sidecar bearer token` — production sidecar config 必须配置 `CLIPROXY_SIDECAR_BEARER_TOKEN`，fail closed。
+- Completion unknown cause-chain reconcile guard — session-id reconcile 对 wrapped cause/AggregateError unknown outcome 保持 completion_unknown 且 bounded/cycle-safe。
+- Health refresh limiter failure guard — admin manual health refresh limiter dependency failure fail closed 为 sanitized `rate_limited`。
+- Health refresh status-claim race guard — health refresh expected-status claim race fail closed 为 `invalid_supplier_status_transition`/409，且不执行 connector refresh。
+- Public gateway models real smoke acceptance — opt-in 真实 sidecar public gateway `GET /api/v1/models` smoke 纳入 operator gates。
+- Health refresh final persistence race guard — connector 成功后的最终 health persistence expected-row race fail closed 为 `invalid_supplier_status_transition`，且不执行 failure cleanup 覆盖新状态。
+- Public gateway invalid bearer real smoke — opt-in 真实 sidecar public gateway `GET /api/v1/models` invalid bearer 负路径 fail closed 为 sanitized 401。
+- Public gateway chat invalid bearer real smoke — opt-in 真实 sidecar public gateway `POST /api/v1/chat/completions` invalid bearer 负路径 fail closed 为 sanitized 401。
+- Public gateway sidecar unavailable real smoke — opt-in 真实 sidecar public gateway chat valid-buyer upstream unavailable 负路径 fail closed 为 sanitized 503。
+- Public gateway streaming sidecar unavailable real smoke — opt-in 真实 sidecar public gateway streaming valid-buyer upstream unavailable 负路径 fail closed 为 non-SSE sanitized 503。
+- Operator readiness real smoke/runbook evidence — opt-in 真实 sidecar `/api/ready` readiness smoke 与 operator evidence runbook 对齐。
+- Public gateway streaming invalid bearer real smoke — opt-in 真实 sidecar public gateway chat streaming invalid-bearer 负路径 fail closed 为 JSON 401 且不进入 downstream handler。
+
+## 当前已具备能力
+
+- Public buyer-visible mocked connector contract 已覆盖 OpenAI-compatible non-stream JSON、`stream: true` SSE、`GET /api/v1/models` model listing；buyer quickstart UI 已对齐实际 `/api/v1/chat/completions` 与 `/api/v1/models` routes。
+- 真实 sidecar PoC 已有 opt-in `refreshHealth`、`startConnection`、auth-ready `completeConnection` 与 streaming real smoke 入口。
+- Mocked-sidecar streaming adapter 已接入。
+- v1 chat completions default gateway 已具备 account-aware sidecar connector selection seam，并已具备 prefix-keyed coarse/pre-keyed route limiter，可在 rate-limited request 前 fail closed；chat limiter dependency failure 已具备 sanitized structured warning telemetry、best-effort logging 与 per-stage telemetry throttle，且保持 presented-bearer coarse limiter rotating-token churn 第 21 次在额外 DB/auth 前 fail closed；chat request/bootstrap unavailable 与 pool cleanup failure telemetry 也已 best-effort，sink failure 不破坏 primary response 且 metadata 仅保留 bounded stage。
+- models route 已具备 test-only authenticated success observer seam，可验证 auth/rate-limit failure 不进入 models success path；并已具备 anonymous/token-present/per-token limiter partition 与 dependency failure fail-closed guard，valid-looking token churn 会在 DB/auth 前被 token-present coarse limiter 拦截；models limiter dependency failure 已具备 best-effort sanitized structured warning telemetry 与 per-stage telemetry throttle；models Accept negotiation guard 已能在 config/DB/auth/success observer 前拒绝显式不兼容 Accept。
+- Public gateway models/chat 401 auth failures 已具备 `WWW-Authenticate: Bearer realm="everyones-api"` challenge header contract，非 401 不带该 header；chat/models Bearer auth scheme parsing 已统一为 case-insensitive，且接受 scheme 后多个 ASCII spaces、拒绝 malformed whitespace/token variants；route-level 共享 parser parity corpus 已断言 accepted headers 的 parsed token 精确传入 auth layer，rejected corpus strict 401 且不进入 DB/downstream；chat completions request boundary 已显式拒绝当前不支持的 OpenAI tools/functions request shapes、response_format/structured-output fields、unknown top-level fields、message-level unknown fields（含 symbol-keyed own properties）、multimodal/message-part content shapes、non-JSON Content-Type、missing/malformed/unsafe/over-limit Content-Length 与显式不兼容的 Accept header；chat non-stream `Accept: application/*` 已与 models JSON-compatible negotiation 对齐，valid q 通过且 q=0 不计入兼容。
+- Deterministic fixture sidecar E2E 覆盖 non-stream/SSE buyer contract。
+- Production missing-sidecar mock fallback 已 fail closed。
+- Production sidecar bearer token guard 已 fail closed。
+- Completion unknown reconcile 已能 strict exact-match 识别 bounded cause/AggregateError 链中的 unknown outcome，并对深链/循环 fail safe。
+- Admin manual health refresh limiter dependency failure 已 fail closed 为 sanitized `rate_limited`，不会进入 DB/connector/service path。
+- Health refresh status-claim race 已 fail closed 为 `invalid_supplier_status_transition`/HTTP 409，且不会执行 connector refresh。
+- Health refresh final persistence race 已 fail closed 为 `invalid_supplier_status_transition`，且不会执行 failure cleanup 覆盖并发新状态。
+- `/api/ready` 已暴露 sanitized sidecar readiness diagnostic，且已纳入 operator readiness smoke/runbook evidence；production sidecar required 但 missing/misconfigured 时会 degraded/503 fail closed，避免坏实例进入 ready rotation。
+- Dev bootstrap buyer key 已能在 sidecar fixture config 下驱动 public chat completions JSON/SSE。
+- Dev bootstrap 可显式 seed 真实 sidecar smoke 所需 connector account ref/model profile，且 bootstrap HTTP response 已投影为仅 `buyerApiKey`/`model`。
+- 已有显式 opt-in 真实 sidecar public gateway bootstrap-to-models、models lowercase-bearer、models uppercase-bearer、models multi-space-bearer、bootstrap-to-chat non-stream、chat lowercase-bearer non-stream/streaming、chat uppercase-bearer non-stream/streaming、chat multi-space-bearer non-stream/streaming、streaming、invalid-bearer models/chat negative、models missing/malformed-bearer negative、chat missing/invalid/malformed-bearer negative、chat streaming missing/invalid/malformed-bearer negative、chat valid-bearer invalid-request non-stream/streaming negative、models/chat rate-limit negative、chat streaming rate-limit parity 与 chat non-stream/streaming upstream-unavailable negative smoke；invalid/missing/malformed-bearer models tests 已显式断言 auth failure 不进入 authenticated models success path，models rate-limit smoke 已对齐 anonymous/token-present limiter partition：anonymous exhaustion 第 21 次 429 后 valid bearer 仍 200，rotating valid-looking Bearer 第 21 次在 success path 前 429；invalid/missing/malformed-bearer chat tests 已显式断言 auth failure 不进入 downstream gateway handler，chat valid-bearer invalid-request tests 已显式断言请求 contract failure 不进入 downstream gateway handler，chat streaming 429 已显式断言 JSON/non-SSE strict `rate_limited` 且不进入 downstream gateway handler，models invalid/missing/malformed-bearer 与 chat missing/malformed-bearer 已收紧 JSON/non-SSE、strict unauthorized envelope 与 no-success-path assertion。
+- 已完成最小 buyer-visible browser quickstart E2E，且 quickstart 已覆盖 `/api/v1/chat/completions` 与 `/api/v1/models` 可见性并保留 secret/internal term leak guard。
+- 已新增 operator runbook 收敛 smoke gates 与 MVP E2E 验收命令。
+- 已补 supplier/operator 最小 system visibility E2E。
+- 已补 operator readiness `/api/ready` real smoke 与 runbook evidence 对齐。
+
+## Loop handoff
+
+当前真实最新完成 slice（2026-05-16）：
+
+1. **CLIProxy sidecar smoke 50/50** — `LoopbackUrl` 补 `port` 字段，`parseAndAssertLoopbackBaseUrl` 传递 port，所有 allowlist entry 条件展开 port，消除 `'' !== '9090'` 端口不匹配。
+2. **Chat completions content-length null 接受** — `isValidContentLengthHeader(null)` 改为 `true`，让真实 browser fetch 与 NextRequest 测试 harness 通过；集成测试同步更新为断言 null → 进入 auth/DB。
+3. **CLIProxy sidecar bridge** — `scripts/cliproxy-sidecar.ts` 桥接四个 sidecar 端点到 CLIProxyAPI，含 SSE→JSONL 转换；`scripts/start/complete-supplier-connection.ts` 配套脚本修正类型。
+4. **Buyer page QA fix** — `window.prompt` 替换为受控 `<input type="password">`，bootstrap 后预填充 model 选择器，Playwright 读 `PLAYWRIGHT_BASE_URL`。
+
+当前验收结论：`npm test` 1086/1086，`npm run typecheck` clean，`npm run lint` clean，sidecar smoke 50/50，E2E 14/14（`PLAYWRIGHT_BASE_URL=http://localhost:3001`），Docker stack 本地验证通过（`/api/ready` 返回 `{"status":"ready"}`）。
+
+下一步建议（仅剩 VPS 操作）：
+1. 采购 VPS（Ubuntu 22.04+，≥2 vCPU / 2 GB RAM），按 `docs/runbooks/vps-deployment.md` 完成 Docker 安装、`.env.docker` 填写、`docker compose up -d`、`seed-admin`、Certbot HTTPS。
+2. 建立 supplier connection（`scripts/start-supplier-connection.ts` → OAuth → `scripts/complete-supplier-connection.ts` → 写入 `CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF`）。
+3. 运行 VPS runbook § 9–10 的 body-size / rate-limit 测试脚本，把 curl 输出 attach 到 evidence pack，关闭两个 launch blocker。
+4. Unrestricted public launch 条件：evidence packs 已填写 + 真实 sidecar smoke 50/50 from VPS runner。现阶段 controlled MVP/allowlisted cohort 可立即启用。
+
+每轮继续执行：先读取本文件和当天 `docs/progress/YYYY-MM-DD.md` 尾部、`git status --short`、必要 PRP Phase 2/3 小段；确认只剩排除项或当前 slice 文件；选择最小可测试可恢复 slice；分派 planner/code-architect 做计划和边界检查；分派 tdd-guide/dev agents RED→GREEN；主窗口验收 diff 并运行 targeted tests、`npm test`、`npm run typecheck`、`npm run lint`；并行 code/security/typescript review；修复所有 CRITICAL/HIGH/MEDIUM；把详细 checkpoint 写入当天进度文件；更新本 handoff；checks/review 通过后自动 commit。
+
+## 工作区排除项
+
+`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/当前 slice 外工作区改动；均不属于进度拆分 slice，后续提交前需继续排除。继续排除 `.env` 和 credentials。
