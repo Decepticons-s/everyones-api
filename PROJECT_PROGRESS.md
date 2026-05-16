@@ -1,6 +1,6 @@
 # 项目进度
 
-最后更新：2026-05-02
+最后更新：2026-05-16
 
 ## 文件组织
 
@@ -17,7 +17,27 @@
 
 ## 当前重点
 
-为 quota marketplace MVP 接入 supplier connector：从 mock/spike supplier connector 推进到真实 CLIProxyAPI sidecar 支撑的 supplier connection flow，并保持 buyer-visible MVP E2E 可验收。
+构建共享 AI 订阅中转平台的核心业务闭环（用户注册/登录 → 钱包/充值 → Supplier OAuth 入驻 → 用量计费 → 收益分配 → 账号池调度 → Marketplace UI）。
+
+## 业务功能开发计划
+
+每个 session 做一步，做完后浏览器点击验收，再提交。
+
+| # | 功能 | 状态 | 说明 |
+|---|------|------|------|
+| 1 | 用户账号体系 | ✅ 完成 | 邮箱+密码注册登录，单账号 buyer+supplier 双角色，session cookie |
+| 2 | Buyer 钱包 + 预付款 | 🔜 下一步 | 余额查询 API、管理员手动充值、Buyer 钱包页面展示余额 |
+| 3 | Supplier 自助 OAuth 入驻 | 待开始 | Supplier 在 UI 发起 OAuth 连接订阅账号，写入 supplier_accounts |
+| 4 | 用量计费 → 扣款 → supplier 收益分配 | 待开始 | 每次 API 调用后按 token 扣 buyer 余额，分配到 supplier_payable |
+| 5 | 账号池调度 | 待开始 | 多 supplier 账号负载均衡与轮换选路 |
+| 6 | Marketplace UI 收尾 | 待开始 | 供需撮合界面，buyer 看可用额度/价格，supplier 看收益 |
+
+## 新 session 启动指引
+
+每次新 session 开始时：
+1. 读本文件确认当前步骤（看上表「下一步」那行）
+2. 读 `docs/progress/2026-05-16.md` 了解最近实现细节
+3. 实现当前步骤 → 代码测试通过 → 浏览器逐一点击验收 → commit → 更新本表状态
 
 ## 进度索引
 
