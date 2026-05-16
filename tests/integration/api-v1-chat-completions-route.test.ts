@@ -1108,7 +1108,7 @@ describe('api v1 chat completions route', () => {
     expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
   })
 
-  test('returns strict 400 for missing content-length before DB/auth/downstream', async () => {
+  test('accepts missing content-length and proceeds to auth/DB (real browser clients omit it)', async () => {
     const injectedGatewayHandler = vi.fn<InjectedGatewayHandler>(async () => {
       return Object.freeze({
         success: true,
@@ -1129,16 +1129,11 @@ describe('api v1 chat completions route', () => {
     })
 
     const response = await POST(request)
-    const body = await response.json()
 
-    expect(response.status).toBe(400)
-    expect(response.headers.get('www-authenticate')).toBeNull()
-    expect(response.headers.get('content-type') ?? '').toContain('application/json')
-    expect(response.headers.get('content-type') ?? '').not.toContain('text/event-stream')
-    expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
-    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
-    expect(mocks.createGatewayBuyerKeyDbAuthService).not.toHaveBeenCalled()
-    expect(injectedGatewayHandler).not.toHaveBeenCalled()
+    // Missing content-length is now accepted (real fetch/browser clients don't set it).
+    // The request proceeds past the content-length check and hits auth/DB.
+    expect(response.status).not.toBe(400)
+    expect(mocks.createDatabasePool).toHaveBeenCalled()
   })
 
   test('returns 400 for invalid JSON and does not allocate DB', async () => {

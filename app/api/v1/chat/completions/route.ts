@@ -157,7 +157,7 @@ const isSupportedJsonRequestContentType = (contentTypeHeader: string | null): bo
 
 function isValidContentLengthHeader(contentLengthHeader: string | null): boolean {
   if (contentLengthHeader === null) {
-    return false
+    return true
   }
 
   if (!/^[0-9]+$/.test(contentLengthHeader)) {
