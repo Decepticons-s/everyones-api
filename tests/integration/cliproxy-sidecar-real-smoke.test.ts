@@ -39,6 +39,7 @@ type SmokeEnv = Readonly<{
 type LoopbackUrl = Readonly<{
   protocol: 'http:' | 'https:'
   hostname: string
+  port?: string
 }>
 
 type DevBuyerBootstrapSuccessBody = Readonly<{
@@ -210,6 +211,7 @@ function parseAndAssertLoopbackBaseUrl(baseUrl: string): LoopbackUrl {
   return Object.freeze({
     protocol,
     hostname: url.hostname,
+    ...(url.port ? { port: url.port } : {}),
   })
 }
 
@@ -734,7 +736,7 @@ describe.sequential('CLIProxy sidecar real smoke', () => {
         baseUrl: env.baseUrl,
         timeoutMs: 5000,
         authorizationUrlAllowlist: Object.freeze([
-          Object.freeze({ protocol: loopback.protocol, hostname: loopback.hostname, pathPrefix: '/' }),
+          Object.freeze({ protocol: loopback.protocol, hostname: loopback.hostname, ...(loopback.port ? { port: loopback.port } : {}), pathPrefix: '/' }),
         ]),
         ...(env.bearerToken ? { bearerToken: env.bearerToken } : {}),
       }),
@@ -788,7 +790,7 @@ describe.sequential('CLIProxy sidecar real smoke', () => {
         baseUrl: env.baseUrl,
         timeoutMs: 5000,
         authorizationUrlAllowlist: Object.freeze([
-          Object.freeze({ protocol: loopback.protocol, hostname: loopback.hostname, pathPrefix: '/' }),
+          Object.freeze({ protocol: loopback.protocol, hostname: loopback.hostname, ...(loopback.port ? { port: loopback.port } : {}), pathPrefix: '/' }),
         ]),
         ...(env.bearerToken ? { bearerToken: env.bearerToken } : {}),
       }),
@@ -853,7 +855,7 @@ describe.sequential('CLIProxy sidecar real smoke', () => {
         baseUrl: env.baseUrl,
         timeoutMs: 5000,
         authorizationUrlAllowlist: Object.freeze([
-          Object.freeze({ protocol: loopback.protocol, hostname: loopback.hostname, pathPrefix: '/' }),
+          Object.freeze({ protocol: loopback.protocol, hostname: loopback.hostname, ...(loopback.port ? { port: loopback.port } : {}), pathPrefix: '/' }),
         ]),
         ...(env.bearerToken ? { bearerToken: env.bearerToken } : {}),
       }),
@@ -977,7 +979,7 @@ describe.sequential('CLIProxy sidecar real smoke', () => {
         baseUrl: env.baseUrl,
         timeoutMs: 5000,
         authorizationUrlAllowlist: Object.freeze([
-          Object.freeze({ protocol: loopback.protocol, hostname: loopback.hostname, pathPrefix: '/' }),
+          Object.freeze({ protocol: loopback.protocol, hostname: loopback.hostname, ...(loopback.port ? { port: loopback.port } : {}), pathPrefix: '/' }),
         ]),
         ...(env.bearerToken ? { bearerToken: env.bearerToken } : {}),
       }),
