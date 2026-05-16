@@ -1,10 +1,76 @@
 'use client'
 
 import Link from 'next/link'
-import type { CSSProperties } from 'react'
 
 import { useLanguage } from '../contexts/LanguageContext'
 import { LanguagePicker } from './LanguagePicker'
+
+const BAR_HEIGHTS = [0.30, 0.50, 0.40, 0.70, 0.55, 0.85, 1.00] as const
+const BAR_DAYS    = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'] as const
+
+const PROVIDER_DOTS: Record<string, string> = {
+  'Claude Pro':  'var(--void-300)',
+  'GPT Plus':    'var(--sage-500)',
+  'Gemini':      'var(--tide-500)',
+  'Perplexity':  'var(--ember-300)',
+}
+
+function HeroIllustration() {
+  return (
+    <div className="lp-hero-illus" aria-hidden>
+      {/* Crescent watermark — bottom-right, behind content */}
+      <div className="lp-hero-illus-crescent">
+        <svg width="280" height="280" viewBox="0 0 400 400" fill="none">
+          <circle cx="180" cy="200" r="160" fill="currentColor" />
+          <circle cx="250" cy="160" r="150" fill="var(--surface-base-dark)" />
+        </svg>
+      </div>
+
+      <div className="lp-hero-illus-content">
+        {/* Window chrome dots */}
+        <div className="lp-illus-window-dots">
+          <div className="lp-illus-dot" />
+          <div className="lp-illus-dot" />
+          <div className="lp-illus-dot" />
+        </div>
+
+        {/* Earnings KPI */}
+        <div className="lp-illus-label">This week · earned</div>
+        <div className="lp-illus-value">
+          <span>¥ 84.20</span>
+          <span className="lp-illus-delta">+ 12.4%</span>
+        </div>
+
+        {/* Mini bar chart */}
+        <div className="lp-illus-bars">
+          {BAR_HEIGHTS.map((h, i) => (
+            <div
+              key={i}
+              className={`lp-illus-bar${i === BAR_HEIGHTS.length - 1 ? ' lp-illus-bar-active' : ''}`}
+              style={{ height: `${h * 100}%` }}
+            />
+          ))}
+        </div>
+        <div className="lp-illus-bar-labels">
+          {BAR_DAYS.map((d) => <span key={d}>{d}</span>)}
+        </div>
+
+        {/* Connected account row */}
+        <div className="lp-illus-account">
+          <div className="lp-illus-account-avatar" />
+          <div>
+            <div className="lp-illus-account-name">Claude Pro</div>
+            <div className="lp-illus-account-id">claude-pro-a8f1</div>
+          </div>
+          <div className="lp-illus-account-pill">
+            <div className="lp-illus-pill-dot" />
+            active
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
 
 export function LandingPage() {
   const { t, lang, setLang } = useLanguage()
@@ -13,213 +79,305 @@ export function LandingPage() {
     <>
       <LanguagePicker />
 
-      <main className="lp-main">
-        {/* ── Nav ──────────────────────────────────────── */}
+      <div className="lp-main">
+        {/* ── Navigation ──────────────────────────────────── */}
         <nav className="lp-nav">
-          <span className="lp-nav-brand">Everyone&apos;s <em>API</em></span>
-          <div className="lp-nav-actions">
-            <button
-              className="lp-lang-toggle"
-              onClick={() => setLang(lang === 'en' ? 'zh' : 'en')}
-              aria-label="Switch language"
-            >
-              {t.nav.langSwitch}
-            </button>
-            <Link href="/login" className="lp-nav-login">{t.nav.login}</Link>
-            <Link href="/register" className="lp-nav-cta">{t.nav.signup}</Link>
+          <div className="lp-nav-inner">
+            <Link href="/" className="lp-nav-brand">
+              <div className="lp-nav-brand-mark">M</div>
+              <span className="lp-nav-brand-name">MoonDock</span>
+            </Link>
+
+            <div className="lp-nav-spacer" />
+
+            <div className="lp-nav-actions">
+              <button
+                className="lp-lang-toggle"
+                onClick={() => setLang(lang === 'en' ? 'zh' : 'en')}
+                aria-label="Switch language"
+              >
+                {t.nav.langSwitch}
+              </button>
+              <Link href="/login" className="lp-nav-login">{t.nav.login}</Link>
+              <Link href="/register" className="lp-nav-cta">{t.nav.signup}</Link>
+            </div>
           </div>
         </nav>
 
-        {/* ── Hero ─────────────────────────────────────── */}
+        {/* ── Hero ────────────────────────────────────────── */}
         <section className="lp-hero">
-          <span className="lp-hero-watermark" aria-hidden>QUOTA</span>
-          <div className="lp-hero-inner">
-            <p className="lp-eyebrow">{t.hero.eyebrow}</p>
-            <h1 className="lp-headline">
-              {t.hero.headline1}<br />
-              <span className="lp-headline-em">{t.hero.headline2}</span>
-            </h1>
-            <p className="lp-hero-sub">{t.hero.sub}</p>
-            <div className="lp-hero-actions">
-              <Link href="/register" className="lp-btn-primary">{t.hero.ctaBuyer}</Link>
-              <Link href="/register" className="lp-btn-ghost">{t.hero.ctaSupplier}</Link>
+          <div className="lp-hero-bg" />
+          <div className="lp-hero-starfield" />
+
+          <div className="lp-shell-wide" style={{ position: 'relative' }}>
+            <div className="lp-hero-grid">
+              {/* Left: copy */}
+              <div>
+                <div className="lp-eyebrow">{t.hero.eyebrow}</div>
+                <h1 className="lp-headline">
+                  {t.hero.headline1}<br />
+                  <span className="lp-headline-em">{t.hero.headline2}</span>
+                </h1>
+                <p className="lp-hero-sub">{t.hero.sub}</p>
+
+                <div className="lp-hero-actions">
+                  <Link href="/register" className="lp-btn lp-btn-primary lp-btn-lg">
+                    {t.hero.ctaBuyer}
+                  </Link>
+                  <Link href="/register" className="lp-btn lp-btn-ghost lp-btn-lg">
+                    {t.hero.ctaSupplier}
+                  </Link>
+                </div>
+
+                <div className="lp-hero-trust">
+                  <div className="lp-hero-trust-dot" />
+                  {t.hero.trustLine}
+                </div>
+              </div>
+
+              {/* Right: illustration card */}
+              <HeroIllustration />
             </div>
-            <div className="lp-hero-code" aria-label="API code preview">
-              <span className="lp-code-comment">{t.hero.codeComment}</span>
-              <span className="lp-code-line">
-                <span className="lp-code-key">base_url</span>
-                <span className="lp-code-op"> = </span>
-                <span className="lp-code-str">&quot;https://api.everyones.ai/v1&quot;</span>
-              </span>
-              <span className="lp-code-line">
-                <span className="lp-code-key">client</span>
-                <span className="lp-code-op"> = </span>
-                <span className="lp-code-fn">OpenAI</span>
-                <span className="lp-code-punc">(base_url=base_url, api_key=</span>
-                <span className="lp-code-str">YOUR_KEY</span>
-                <span className="lp-code-punc">)</span>
-              </span>
+
+            {/* Stat strip */}
+            <div className="lp-stats" role="list" aria-label="Platform highlights">
+              {t.stats.map(({ value, label }) => (
+                <div key={label} className="lp-stat" role="listitem">
+                  <div className="lp-stat-value">{value}</div>
+                  <div className="lp-stat-label">{label}</div>
+                </div>
+              ))}
             </div>
           </div>
         </section>
 
-        {/* ── Stats ────────────────────────────────────── */}
-        <div className="lp-stats" role="list" aria-label="Platform highlights">
-          {t.stats.map(({ value, label }) => (
-            <div key={label} className="lp-stat" role="listitem">
-              <span className="lp-stat-value">{value}</span>
-              <span className="lp-stat-label">{label}</span>
+        {/* ── Dual Path ───────────────────────────────────── */}
+        <section className="lp-section">
+          <div className="lp-shell">
+            <div className="lp-section-header" style={{ textAlign: 'center' }}>
+              <div className="lp-eyebrow" style={{ justifyContent: 'center' }}>
+                {t.dualPath.eyebrow}
+              </div>
+              <h2 className="lp-section-title">{t.dualPath.title}</h2>
+              <p className="lp-section-lead" style={{ margin: '16px auto 0' }}>
+                {t.dualPath.lead}
+              </p>
             </div>
-          ))}
-        </div>
 
-        {/* ── How It Works ─────────────────────────────── */}
+            <div className="lp-dual-grid">
+              {/* Seller card — light */}
+              <div className="lp-path-card">
+                <div className="lp-role-tag lp-role-tag-seller">{t.dualPath.seller.tag}</div>
+                <h3>{t.dualPath.seller.headline}</h3>
+                <p className="lp-path-card-desc">{t.dualPath.seller.desc}</p>
+                <ul className="lp-path-card-list">
+                  {t.dualPath.seller.items.map((item) => (
+                    <li key={item}>
+                      <div className="lp-path-check" aria-hidden />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+                <Link href="/register" className="lp-btn lp-btn-dark">
+                  {t.dualPath.seller.cta}
+                </Link>
+
+                <div className="lp-earnings-box">
+                  <div className="lp-earnings-label">{t.dualPath.seller.earningsLabel}</div>
+                  <div className="lp-earnings-value">
+                    {t.dualPath.seller.earningsValue}
+                    <span className="lp-earnings-per">{t.dualPath.seller.earningsPer}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Buyer card — dark */}
+              <div className="lp-path-card lp-path-card-dark">
+                <div className="lp-path-card-crescent" aria-hidden>
+                  <svg width="200" height="200" viewBox="0 0 400 400" fill="none">
+                    <circle cx="180" cy="200" r="160" fill="currentColor" />
+                    <circle cx="250" cy="160" r="150" fill="var(--surface-base-dark)" />
+                  </svg>
+                </div>
+                <div className="lp-path-card-inner">
+                  <div className="lp-role-tag lp-role-tag-buyer">{t.dualPath.buyer.tag}</div>
+                  <h3>{t.dualPath.buyer.headline}</h3>
+                  <p className="lp-path-card-desc">{t.dualPath.buyer.desc}</p>
+                  <ul className="lp-path-card-list">
+                    {t.dualPath.buyer.items.map((item) => (
+                      <li key={item}>
+                        <div className="lp-path-check" aria-hidden />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <Link href="/register" className="lp-btn lp-btn-primary">
+                    {t.dualPath.buyer.cta}
+                  </Link>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* ── How It Works ────────────────────────────────── */}
         <section className="lp-how">
-          <div className="lp-section-inner">
-            <div className="lp-section-header">
-              <p className="lp-eyebrow">{t.how.eyebrow}</p>
-              <h2 className="lp-section-title">{t.how.title}</h2>
+          <div className="lp-shell">
+            <div className="lp-how-lead-row">
+              <div>
+                <div className="lp-eyebrow">{t.howItWorks.eyebrow}</div>
+                <h2 className="lp-section-title">{t.howItWorks.title}</h2>
+              </div>
+              <p className="lp-how-note">{t.howItWorks.note}</p>
             </div>
-            <div className="lp-how-grid">
-              <div className="lp-how-col">
-                <div className="lp-how-col-header" style={{ '--col-accent': '#3a7abf' } as CSSProperties}>
-                  <span className="lp-how-role-badge">{t.how.buyer.badge}</span>
-                  <p className="lp-how-col-tagline">{t.how.buyer.tagline}</p>
+
+            <div className="lp-steps-grid">
+              {/* Step 1 */}
+              <div className="lp-step">
+                <div className="lp-step-num">01 · {t.howItWorks.s1.tag}</div>
+                <h4>{t.howItWorks.s1.title}</h4>
+                <p className="lp-step-body">{t.howItWorks.s1.body}</p>
+                <div className="lp-step-callout" aria-label="CLI example">
+                  <span style={{ color: 'var(--fg-3)' }}>$ </span>
+                  moondock connect --provider claude-pro<br />
+                  <span style={{ color: 'var(--sage-500)' }}>✓</span>
+                  {' '}account <strong>claude-pro-a8f1</strong> active
                 </div>
-                <ol className="lp-steps" aria-label="Buyer steps">
-                  {t.stepsBuyer.map((s) => (
-                    <li key={s.n} className="lp-step">
-                      <span className="lp-step-n" style={{ '--col-accent': '#3a7abf' } as CSSProperties}>{s.n}</span>
-                      <div>
-                        <p className="lp-step-title">{s.title}</p>
-                        <p className="lp-step-body">{s.body}</p>
-                      </div>
-                    </li>
-                  ))}
-                </ol>
-                <Link href="/register" className="lp-btn-primary lp-btn-block">{t.how.buyer.cta}</Link>
               </div>
 
-              <div className="lp-how-divider" aria-hidden>
-                <span className="lp-how-divider-symbol">⇄</span>
+              {/* Step 2 */}
+              <div className="lp-step">
+                <div className="lp-step-num">02 · {t.howItWorks.s2.tag}</div>
+                <h4>{t.howItWorks.s2.title}</h4>
+                <p className="lp-step-body">{t.howItWorks.s2.body}</p>
+                <div className="lp-step-providers" aria-label="Supported providers">
+                  {Object.entries(PROVIDER_DOTS).map(([name, color]) => (
+                    <span key={name} className="lp-provider-chip">
+                      <span className="lp-provider-dot" style={{ background: color }} />
+                      {name}
+                    </span>
+                  ))}
+                </div>
               </div>
 
-              <div className="lp-how-col">
-                <div className="lp-how-col-header" style={{ '--col-accent': '#c8a96e' } as CSSProperties}>
-                  <span className="lp-how-role-badge">{t.how.supplier.badge}</span>
-                  <p className="lp-how-col-tagline">{t.how.supplier.tagline}</p>
+              {/* Step 3 */}
+              <div className="lp-step">
+                <div className="lp-step-num">03 · {t.howItWorks.s3.tag}</div>
+                <h4>{t.howItWorks.s3.title}</h4>
+                <p className="lp-step-body">{t.howItWorks.s3.body}</p>
+                <div className="lp-step-receipt" aria-label="Sample receipt">
+                  <div className="lp-step-receipt-row">
+                    <span className="lp-step-receipt-label">{t.howItWorks.receipt.tokens}</span>
+                    <span className="lp-step-receipt-val">12,480</span>
+                  </div>
+                  <div className="lp-step-receipt-row">
+                    <span className="lp-step-receipt-label">{t.howItWorks.receipt.buyerPaid}</span>
+                    <span className="lp-step-receipt-val">¥ 6.93</span>
+                  </div>
+                  <div className="lp-step-receipt-row">
+                    <span className="lp-step-receipt-label">{t.howItWorks.receipt.fee}</span>
+                    <span className="lp-step-receipt-val-dim">− ¥ 0.69</span>
+                  </div>
+                  <hr className="lp-step-receipt-hr" />
+                  <div className="lp-step-receipt-row">
+                    <span style={{ fontWeight: 600, color: 'var(--fg-1)' }}>
+                      {t.howItWorks.receipt.youEarn}
+                    </span>
+                    <span className="lp-step-receipt-val-pos">+ ¥ 6.24</span>
+                  </div>
                 </div>
-                <ol className="lp-steps" aria-label="Supplier steps">
-                  {t.stepsSupplier.map((s) => (
-                    <li key={s.n} className="lp-step">
-                      <span className="lp-step-n" style={{ '--col-accent': '#c8a96e' } as CSSProperties}>{s.n}</span>
-                      <div>
-                        <p className="lp-step-title">{s.title}</p>
-                        <p className="lp-step-body">{s.body}</p>
-                      </div>
-                    </li>
-                  ))}
-                </ol>
-                <Link href="/register" className="lp-btn-gold lp-btn-block">{t.how.supplier.cta}</Link>
               </div>
             </div>
           </div>
         </section>
 
-        {/* ── Features ─────────────────────────────────── */}
+        {/* ── Features ────────────────────────────────────── */}
         <section className="lp-features">
-          <div className="lp-section-inner">
+          <div className="lp-shell">
             <div className="lp-section-header">
-              <p className="lp-eyebrow">{t.features.eyebrow}</p>
+              <div className="lp-eyebrow">{t.features.eyebrow}</div>
               <h2 className="lp-section-title">{t.features.title}</h2>
             </div>
             <div className="lp-features-grid">
-              {t.features.items.map((f) => (
-                <div
-                  key={f.title}
-                  className="lp-feature-card"
-                  style={{ '--feat-accent': f.accent } as CSSProperties}
-                >
-                  <span className="lp-feature-icon" aria-hidden>{f.icon}</span>
-                  <h3 className="lp-feature-title">{f.title}</h3>
-                  <p className="lp-feature-body">{f.body}</p>
+              {t.features.items.map(({ icon, title, body }) => (
+                <div key={title} className="lp-feature-card">
+                  <div className="lp-feature-icon" aria-hidden>{icon}</div>
+                  <h3 className="lp-feature-title">{title}</h3>
+                  <p className="lp-feature-body">{body}</p>
                 </div>
               ))}
             </div>
           </div>
         </section>
 
-        {/* ── Value Proposition ────────────────────────── */}
-        <section className="lp-value">
-          <div className="lp-section-inner">
-            <div className="lp-value-grid">
-              {([t.value.buyer, t.value.supplier] as const).map((col) => (
-                <div key={col.eyebrow} className="lp-value-col">
-                  <p className="lp-eyebrow">{col.eyebrow}</p>
-                  <h2 className="lp-value-headline">{col.headline}</h2>
-                  <p className="lp-value-body">{col.body}</p>
-                  <ul className="lp-value-list">
-                    {col.list.map((item) => (
-                      <li key={item}>{item}</li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* ── Role Workspaces ──────────────────────────── */}
-        <section className="lp-workspaces">
-          <div className="lp-section-inner">
-            <div className="lp-section-header">
-              <p className="lp-eyebrow">{t.workspaces.eyebrow}</p>
-              <h2 className="lp-section-title">{t.workspaces.title}</h2>
-            </div>
-            <nav className="lp-roles-grid" aria-label="Role workspaces">
-              {t.workspaces.roles.map((role) => (
-                <Link
-                  key={role.id}
-                  href={role.href}
-                  className="lp-role-card"
-                  data-role-char={role.char}
-                  style={{ '--role-accent': role.accent } as CSSProperties}
-                >
-                  <div className="lp-role-mark" aria-hidden>{role.icon}</div>
-                  <div className="lp-role-body">
-                    <p className="lp-role-tagline">{role.tagline}</p>
-                    <h3 className="lp-role-name">{role.label}</h3>
-                    <p className="lp-role-desc">{role.description}</p>
-                  </div>
-                  <span className="lp-role-cta" aria-hidden>{t.workspaces.cta}</span>
-                </Link>
-              ))}
-            </nav>
-          </div>
-        </section>
-
-        {/* ── Final CTA ────────────────────────────────── */}
+        {/* ── CTA Band ────────────────────────────────────── */}
         <section className="lp-cta-band">
-          <div className="lp-cta-inner">
+          <div className="lp-shell lp-cta-inner">
+            <div className="lp-cta-eyebrow">{t.ctaBand.eyebrow}</div>
             <h2 className="lp-cta-headline">{t.ctaBand.headline}</h2>
             <p className="lp-cta-sub">{t.ctaBand.sub}</p>
             <div className="lp-cta-actions">
-              <Link href="/register" className="lp-btn-primary lp-btn-lg">{t.ctaBand.primary}</Link>
-              <Link href="/login" className="lp-btn-ghost lp-btn-lg">{t.ctaBand.ghost}</Link>
+              <Link href="/register" className="lp-btn lp-btn-primary lp-btn-lg">
+                {t.ctaBand.primary}
+              </Link>
+              <Link href="/login" className="lp-btn-outline-light">
+                {t.ctaBand.ghost}
+              </Link>
             </div>
           </div>
         </section>
 
-        {/* ── Footer ───────────────────────────────────── */}
+        {/* ── Footer ──────────────────────────────────────── */}
         <footer className="lp-footer">
-          <span className="lp-footer-brand">Everyone&apos;s <em>API</em></span>
-          <span className="lp-footer-copy">{t.footer.copy}</span>
-          <div className="lp-footer-links">
-            <Link href="/login">{t.footer.login}</Link>
-            <Link href="/register">{t.footer.signup}</Link>
+          <div className="lp-shell">
+            <div className="lp-footer-inner">
+              {/* Brand col */}
+              <div>
+                <div className="lp-footer-brand-name">
+                  <div className="lp-footer-brand-mark">M</div>
+                  MoonDock
+                </div>
+                <p className="lp-footer-tagline">{t.footer.tagline}</p>
+              </div>
+
+              {/* Product col */}
+              <div>
+                <div className="lp-footer-col-title">{t.footer.cols.product.title}</div>
+                {t.footer.cols.product.links.map((link) => (
+                  <Link key={link.label} href={link.href} className="lp-footer-link">
+                    {link.label}
+                  </Link>
+                ))}
+              </div>
+
+              {/* Develop col */}
+              <div>
+                <div className="lp-footer-col-title">{t.footer.cols.develop.title}</div>
+                {t.footer.cols.develop.links.map((link) => (
+                  <Link key={link.label} href={link.href} className="lp-footer-link">
+                    {link.label}
+                  </Link>
+                ))}
+              </div>
+
+              {/* Company col */}
+              <div>
+                <div className="lp-footer-col-title">{t.footer.cols.company.title}</div>
+                {t.footer.cols.company.links.map((link) => (
+                  <Link key={link.label} href={link.href} className="lp-footer-link">
+                    {link.label}
+                  </Link>
+                ))}
+              </div>
+            </div>
+
+            <div className="lp-footer-bottom">
+              <span>{t.footer.copy}</span>
+              <span>{t.footer.built}</span>
+            </div>
           </div>
         </footer>
-      </main>
+      </div>
     </>
   )
 }

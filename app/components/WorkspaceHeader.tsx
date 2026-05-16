@@ -10,9 +10,9 @@ interface WorkspaceHeaderProps {
 }
 
 const ROLE_TABS = [
-  { role: 'buyer',    href: '/buyer',    label: 'Buyer',    accent: '#3a7abf' },
-  { role: 'supplier', href: '/supplier', label: 'Supplier', accent: '#c8a96e' },
-  { role: 'admin',    href: '/admin',    label: 'Admin',    accent: '#231f20' },
+  { role: 'buyer',    href: '/buyer',    label: 'Buyer',    accent: 'var(--tide-500)' },
+  { role: 'supplier', href: '/supplier', label: 'Supplier', accent: 'var(--moonlight-500)' },
+  { role: 'admin',    href: '/admin',    label: 'Admin',    accent: 'var(--void-300)' },
 ] as const
 
 type Role = (typeof ROLE_TABS)[number]['role']
@@ -29,9 +29,9 @@ async function logout(): Promise<void> {
 }
 
 export function WorkspaceHeader({ name, caption }: WorkspaceHeaderProps) {
-  const pathname = usePathname()
-  const currentRole = currentRoleFromPath(pathname)
-  const currentAccent = ROLE_TABS.find((t) => t.role === currentRole)?.accent ?? '#3a7abf'
+  const pathname      = usePathname()
+  const currentRole   = currentRoleFromPath(pathname)
+  const currentAccent = ROLE_TABS.find((t) => t.role === currentRole)?.accent ?? 'var(--moonlight-500)'
 
   const [isLoggingOut, setIsLoggingOut] = useState(false)
 
@@ -42,6 +42,38 @@ export function WorkspaceHeader({ name, caption }: WorkspaceHeaderProps) {
 
   return (
     <header className="ws-header">
+      {/* Brand mark */}
+      <Link
+        href="/"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          textDecoration: 'none',
+          flexShrink: 0,
+          marginRight: 4,
+        }}
+      >
+        <div
+          style={{
+            width: 24,
+            height: 24,
+            background: 'var(--void-300)',
+            borderRadius: 'var(--radius-sm)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            color: 'var(--moonlight-300)',
+            fontFamily: 'var(--font-display)',
+            fontWeight: 700,
+            fontSize: 12,
+            flexShrink: 0,
+          }}
+        >
+          M
+        </div>
+      </Link>
+
       {/* Role tabs */}
       <nav className="ws-role-tabs" aria-label="Switch workspace">
         {ROLE_TABS.map((tab) => (
@@ -59,8 +91,11 @@ export function WorkspaceHeader({ name, caption }: WorkspaceHeaderProps) {
 
       <span className="ws-header-sep" aria-hidden />
 
-      {/* Current page info */}
-      <span className="ws-role-tag" style={{ background: currentAccent }}>
+      {/* Current page */}
+      <span
+        className="ws-role-tag"
+        style={{ '--ws-accent': currentAccent } as CSSProperties}
+      >
         {currentRole}
       </span>
       <span className="ws-header-name">{name}</span>

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" fill="none">
+  
+  <circle cx="180" cy="200" r="160" fill="currentColor"></circle>
+  <circle cx="240" cy="170" r="140" fill="var(--bg, transparent)"></circle>
+</svg>

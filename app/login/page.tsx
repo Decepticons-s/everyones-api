@@ -77,13 +77,13 @@ export default function LoginPage() {
   }
 
   return (
-    <main style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px' }}>
+    <main style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px', background: 'var(--surface-base)' }}>
       <div style={{ width: '100%', maxWidth: '400px' }}>
         <div style={{ marginBottom: '32px', textAlign: 'center' }}>
-          <p style={{ margin: '0 0 8px', fontSize: '0.7rem', fontWeight: 700, letterSpacing: '0.2em', textTransform: 'uppercase', color: '#8a6f4d' }}>
+          <p style={{ margin: '0 0 8px', fontFamily: 'var(--font-mono)', fontSize: '11px', fontWeight: 500, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--fg-3)' }}>
             欢迎回来
           </p>
-          <h1 style={{ margin: 0, fontFamily: 'Georgia, serif', fontSize: '36px', fontWeight: 400, color: '#231f20', lineHeight: 1.1 }}>
+          <h1 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: '36px', fontWeight: 600, color: 'var(--fg-1)', lineHeight: 1.05, letterSpacing: '-0.02em' }}>
             登录账号
           </h1>
         </div>
