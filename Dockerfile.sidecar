@@ -1,0 +1,19 @@
+# Bundle the CLIProxy sidecar bridge into a single self-contained JS file.
+# The script only uses Node.js built-ins (node:crypto, node:http, global fetch)
+# so the bundle has zero npm runtime dependencies.
+
+FROM node:22-alpine AS builder
+WORKDIR /app
+COPY scripts/cliproxy-sidecar.ts .
+# esbuild handles TypeScript stripping and produces a standalone CJS bundle
+RUN npx --yes esbuild cliproxy-sidecar.ts \
+      --bundle \
+      --platform=node \
+      --target=node22 \
+      --outfile=sidecar.js
+
+FROM node:22-alpine AS runner
+WORKDIR /app
+COPY --from=builder /app/sidecar.js .
+EXPOSE 9090
+CMD ["node", "sidecar.js"]
