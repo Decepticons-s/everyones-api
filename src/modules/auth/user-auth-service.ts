@@ -4,6 +4,7 @@ import { createUserRepository } from '@/modules/users/user-repository'
 import { hashPassword, verifyPassword } from './password'
 
 const BUYER_ROLE_ID = '00000000-0000-0000-0000-000000000001'
+const SUPPLIER_ROLE_ID = '00000000-0000-0000-0000-000000000002'
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const MIN_PASSWORD_LENGTH = 8
@@ -33,16 +34,17 @@ export function createUserAuthService(client: DatabaseClient): UserAuthService {
         await userRepository.createUser({ id: userId, email, passwordHash, displayName })
 
         await client.query(
-          'INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2)',
-          [userId, BUYER_ROLE_ID],
+          'INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2), ($1, $3)',
+          [userId, BUYER_ROLE_ID, SUPPLIER_ROLE_ID],
         )
 
         await client.query(
           `
 INSERT INTO wallets (id, user_id, wallet_type, currency, status)
-VALUES ($1, $2, 'buyer_cash', 'USD', 'active')
+VALUES ($1, $2, 'buyer_cash', 'USD', 'active'),
+       ($3, $2, 'supplier_payable', 'USD', 'active')
 `,
-          [crypto.randomUUID(), userId],
+          [crypto.randomUUID(), userId, crypto.randomUUID()],
         )
 
         await client.query('COMMIT')
