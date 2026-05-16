@@ -118,10 +118,7 @@ test('buyer console shows guidance when dev bootstrap has no token', async ({ pa
   await page.goto('/api/auth/dev-session?roles=buyer')
   await page.goto('/buyer')
 
-  page.once('dialog', async (dialog) => {
-    await dialog.dismiss()
-  })
-
+  await expect(page.getByLabel('Dev bootstrap token')).toBeVisible()
   await page.getByRole('button', { name: 'Bootstrap dev test key' }).click()
 
   await expect(page.locator('.error-box[role="alert"]')).toContainText('Dev key bootstrap needs the local DEV_BUYER_BOOTSTRAP_TOKEN')
@@ -139,10 +136,7 @@ test('buyer console shows guidance when dev bootstrap is disabled', async ({ pag
   await page.goto('/api/auth/dev-session?roles=buyer')
   await page.goto('/buyer')
 
-  page.once('dialog', async (dialog) => {
-    await dialog.accept('local-dev-token')
-  })
-
+  await page.getByLabel('Dev bootstrap token').fill('local-dev-token')
   await page.getByRole('button', { name: 'Bootstrap dev test key' }).click()
 
   await expect(page.locator('.error-box[role="alert"]')).toContainText('Dev key bootstrap is not enabled for this environment')
@@ -201,14 +195,12 @@ test('buyer console can bootstrap a dev key into page state', async ({ page }) =
   await page.goto('/api/auth/dev-session?roles=buyer')
   await page.goto('/buyer')
 
-  page.once('dialog', async (dialog) => {
-    await dialog.accept('local-dev-token')
-  })
-
+  await page.getByLabel('Dev bootstrap token').fill('local-dev-token')
   await page.getByRole('button', { name: 'Bootstrap dev test key' }).click()
 
   await expect(page.getByRole('status')).toContainText('Dev/MVP test key loaded into this page only')
   await expect(page.getByLabel('Buyer API key')).toHaveValue('dev-browser-session-key')
+  await expect(page.getByLabel('Model', { exact: true })).toHaveValue('test-model')
 })
 
 test('buyer console can load models and render chat responses', async ({ page }) => {

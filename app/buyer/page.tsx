@@ -193,6 +193,7 @@ export default function BuyerPage() {
   const [models, setModels] = useState<readonly ModelOption[]>([])
   const [selectedModel, setSelectedModel] = useState('')
   const [prompt, setPrompt] = useState('')
+  const [devBootstrapToken, setDevBootstrapToken] = useState('')
   const [isLoadingModels, setIsLoadingModels] = useState(false)
   const [isBootstrappingKey, setIsBootstrappingKey] = useState(false)
   const [isSubmittingPrompt, setIsSubmittingPrompt] = useState(false)
@@ -203,8 +204,8 @@ export default function BuyerPage() {
   const [chatResult, setChatResult] = useState<ChatResult | null>(null)
 
   async function handleBootstrapDevBuyerKey(): Promise<void> {
-    const bootstrapToken = window.prompt('Enter the dev bootstrap token from your local environment.')?.trim() ?? ''
-    if (!bootstrapToken) {
+    const trimmedDevBootstrapToken = devBootstrapToken.trim()
+    if (!trimmedDevBootstrapToken) {
       setBootstrapError(createMissingBootstrapTokenError())
       setBootstrapMessage('')
       return
@@ -220,7 +221,7 @@ export default function BuyerPage() {
         method: 'POST',
         headers: Object.freeze({
           Accept: 'application/json',
-          'x-dev-buyer-bootstrap-token': bootstrapToken,
+          'x-dev-buyer-bootstrap-token': trimmedDevBootstrapToken,
         }),
       })
       const body = await readJsonResponse(response)
@@ -242,6 +243,7 @@ export default function BuyerPage() {
       }
 
       setApiKey(result.buyerApiKey)
+      setModels(Object.freeze([Object.freeze({ id: result.model })]))
       setSelectedModel(result.model)
       setBootstrapMessage('Dev/MVP test key loaded into this page only. Use Load models to verify available models.')
     } catch (error: unknown) {
@@ -422,9 +424,23 @@ export default function BuyerPage() {
               bootstrap endpoint. This is not production key management and this page still keeps the key only in component
               state.
             </p>
-            <button type="button" onClick={handleBootstrapDevBuyerKey} disabled={isBootstrappingKey}>
-              {isBootstrappingKey ? 'Bootstrapping…' : 'Bootstrap dev test key'}
-            </button>
+            <label className="field-label" htmlFor="dev-bootstrap-token">
+              Dev bootstrap token
+            </label>
+            <div className="inline-controls">
+              <input
+                id="dev-bootstrap-token"
+                name="devBootstrapToken"
+                type="password"
+                autoComplete="off"
+                value={devBootstrapToken}
+                onChange={(event) => setDevBootstrapToken(event.target.value)}
+                placeholder="Paste local dev bootstrap token"
+              />
+              <button type="button" onClick={handleBootstrapDevBuyerKey} disabled={isBootstrappingKey}>
+                {isBootstrappingKey ? 'Bootstrapping…' : 'Bootstrap dev test key'}
+              </button>
+            </div>
             <p>
               If bootstrap is disabled or token-gated, paste an existing buyer key below or ask the environment owner to
               enable the local dev bootstrap settings.
