@@ -25,6 +25,7 @@
 - 2026-04-29：`docs/progress/2026-04-29.md`
 - 2026-04-30：`docs/progress/2026-04-30.md`
 - 2026-05-02：`docs/progress/2026-05-02.md`
+- 2026-05-16：`docs/progress/2026-05-16.md`
 
 ## 最近完成切片
 
@@ -118,9 +119,16 @@
 
 ## Loop handoff
 
-当前真实最新完成 slice：Frontend capability loop FE-001 through FE-007 + final buyer error-detail hardening + targeted E2E validation fixes（buyer console/model discovery/dev key onboarding/live status probes 已可用；admin/supplier/usage/quota/billing 缺失 browser-safe read APIs 时只记录 contracts 不渲染假数据；buyer-visible error paths 不再渲染 raw response JSON；typecheck/lint/targeted health tests passed；targeted Playwright buyer-visible-flow + shell-routes 14/14 passed；final post-E2E review approved，无 CRITICAL/HIGH/MEDIUM）。
+当前真实最新完成 slice（2026-05-16）：
 
-下一步建议：上线路径继续 final acceptance/deployment readiness。按 runbook 注入/确认真实 staging env 与 sidecar opt-in gates，跑 `npm run db:check`；在 isolated staging DB、备份/rollback policy 与明确批准后再执行 `npm run db:migrate`、`npm run seed:admin`；部署当前 commit 后通过 HTTPS probe sanitized `/api/ready`，再从具备 sidecar loopback reachability 的 runner 跑 `npm test -- tests/integration/cliproxy-sidecar-real-smoke.test.ts`、buyer-visible E2E 与 supplier/operator visibility E2E。Unrestricted public launch 仍需附上 ingress/proxy byte-level request-size enforcement evidence pack 与 edge/shared rate-limit evidence pack；缺证据时只建议 controlled MVP/allowlisted cohort，不建议公开放量。
+1. **CLIProxy sidecar smoke 50/50** — `LoopbackUrl` 补 `port` 字段，`parseAndAssertLoopbackBaseUrl` 传递 port，所有 allowlist entry 条件展开 port，消除 `'' !== '9090'` 端口不匹配。
+2. **Chat completions content-length null 接受** — `isValidContentLengthHeader(null)` 改为 `true`，让真实 browser fetch 与 NextRequest 测试 harness 通过；集成测试同步更新为断言 null → 进入 auth/DB。
+3. **CLIProxy sidecar bridge** — `scripts/cliproxy-sidecar.ts` 桥接四个 sidecar 端点到 CLIProxyAPI，含 SSE→JSONL 转换；`scripts/start/complete-supplier-connection.ts` 配套脚本修正类型。
+4. **Buyer page QA fix** — `window.prompt` 替换为受控 `<input type="password">`，bootstrap 后预填充 model 选择器，Playwright 读 `PLAYWRIGHT_BASE_URL`。
+
+当前验收结论：`npm test` 1086/1086，`npm run typecheck` clean，`npm run lint` clean，sidecar smoke 50/50，E2E 14/14（`PLAYWRIGHT_BASE_URL=http://localhost:3001`）。
+
+下一步建议：上线路径继续 final acceptance/deployment readiness。按 runbook 注入/确认真实 staging env 与 sidecar opt-in gates，跑 `npm run db:check`；在 isolated staging DB、备份/rollback policy 与明确批准后再执行 `npm run db:migrate`、`npm run seed:admin`；部署当前 commit 后通过 HTTPS probe sanitized `/api/ready`，再从具备 sidecar loopback reachability 的 runner 跑 `CLIPROXY_SIDECAR_SMOKE=1 npm test -- tests/integration/cliproxy-sidecar-real-smoke.test.ts`、buyer-visible E2E 与 supplier/operator visibility E2E。Unrestricted public launch 仍需附上 ingress/proxy byte-level request-size enforcement evidence pack 与 edge/shared rate-limit evidence pack；缺证据时只建议 controlled MVP/allowlisted cohort，不建议公开放量。
 
 每轮继续执行：先读取本文件和当天 `docs/progress/YYYY-MM-DD.md` 尾部、`git status --short`、必要 PRP Phase 2/3 小段；确认只剩排除项或当前 slice 文件；选择最小可测试可恢复 slice；分派 planner/code-architect 做计划和边界检查；分派 tdd-guide/dev agents RED→GREEN；主窗口验收 diff 并运行 targeted tests、`npm test`、`npm run typecheck`、`npm run lint`；并行 code/security/typescript review；修复所有 CRITICAL/HIGH/MEDIUM；把详细 checkpoint 写入当天进度文件；更新本 handoff；checks/review 通过后自动 commit。
 
