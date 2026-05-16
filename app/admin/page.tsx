@@ -1,40 +1,72 @@
+import Link from 'next/link'
+import type { CSSProperties } from 'react'
+
 import StatusProbes from '../status-probes'
+import '../workspace.css'
+
+const FEATURES = [
+  {
+    icon: '🔗',
+    title: 'Connectors',
+    desc: 'Provider connection status, sync state, and last health refresh timestamp',
+  },
+  {
+    icon: '⚙️',
+    title: 'Recent Jobs',
+    desc: 'Completion reconciliation runs, job outcomes, and operator-triggered actions',
+  },
+  {
+    icon: '🧠',
+    title: 'Model Readiness',
+    desc: 'Available models per provider, readiness flags, and version tracking',
+  },
+  {
+    icon: '📈',
+    title: 'Usage Analytics',
+    desc: 'Platform-wide request volume, token throughput, and quota burn rates',
+  },
+  {
+    icon: '💼',
+    title: 'Billing & Wallets',
+    desc: 'Buyer balances, supplier payables, ledger entries, and top-up history',
+  },
+  {
+    icon: '🔍',
+    title: 'Audit Log',
+    desc: 'Immutable log of account changes, role assignments, and operator actions',
+  },
+] as const
 
 export default function AdminPage() {
   return (
-    <main>
-      <section className="shell workspace-shell">
-        <p className="eyebrow">Admin</p>
-        <h1>Admin workspace</h1>
-        <p>Phase 1 shell for users, roles, models, audits, and operational readiness.</p>
+    <main className="ws-main" style={{ '--ws-accent': '#231f20' } as CSSProperties}>
+      <header className="ws-header">
+        <Link href="/" className="ws-back">← Home</Link>
+        <span className="ws-header-sep" aria-hidden="true" />
+        <span className="ws-role-tag">Admin</span>
+        <span className="ws-header-name">Control Plane</span>
+        <span className="ws-header-caption">Platform governance</span>
+      </header>
 
-        <section aria-labelledby="admin-operational-overview-heading" className="console-panel">
-          <h2 id="admin-operational-overview-heading">Operational overview</h2>
-          <p>
-            Live health and readiness are available below. Connector, job, model readiness, usage, quota, billing, and audit
-            summaries need browser-safe admin read APIs before this page can show real operational data.
-          </p>
-          <dl>
-            <dt>Safe status endpoints</dt>
-            <dd>/api/health and /api/ready expose high-level status only.</dd>
-
-            <dt>Manual admin actions</dt>
-            <dd>Health refresh and completion reconcile endpoints exist for operator-triggered POST actions, not overview reads.</dd>
-
-            <dt>Missing overview APIs</dt>
-            <dd>
-              Read-only admin summaries for connectors, recent jobs, model readiness, usage, quota, billing, wallets, ledger
-              entries, top-ups, and audits are not wired yet.
-            </dd>
-
-            <dt>Next action</dt>
-            <dd>Define browser-safe admin read contracts before rendering operational tables.</dd>
-          </dl>
-          <p>No secrets are shown in this browser view.</p>
-        </section>
-
+      <div className="ws-body">
         <StatusProbes />
-      </section>
+
+        <div>
+          <div className="ws-section-header">
+            <h2 className="ws-section-title">Admin workspace</h2>
+            <span className="ws-badge-soon">APIs pending</span>
+          </div>
+          <div className="ws-placeholder-grid">
+            {FEATURES.map(({ icon, title, desc }) => (
+              <div key={title} className="ws-placeholder-card">
+                <span className="ws-placeholder-icon" aria-hidden="true">{icon}</span>
+                <h3 className="ws-placeholder-title">{title}</h3>
+                <p className="ws-placeholder-desc">{desc}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
     </main>
   )
 }

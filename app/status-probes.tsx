@@ -27,9 +27,9 @@ const INITIAL_PROBE_RESULTS: ReadonlyArray<ProbeResult> = Object.freeze(
   STATUS_PROBES.map((probe) =>
     Object.freeze({
       ...probe,
-      state: 'checking',
+      state: 'checking' as ProbeState,
       httpStatus: 'Pending',
-      checkedAt: 'Not checked yet',
+      checkedAt: '—',
       message: 'Checking service status…',
     }),
   ),
@@ -41,40 +41,43 @@ function formatCheckedAt(date: Readonly<Date>): string {
 
 function createResult(probe: StatusProbe, response: Response, checkedAt: string): ProbeResult {
   const isOk = response.ok
-
   return Object.freeze({
     ...probe,
-    state: isOk ? 'ok' : 'error',
+    state: (isOk ? 'ok' : 'error') as ProbeState,
     httpStatus: `HTTP ${response.status}`,
     checkedAt,
-    message: isOk ? 'Service probe passed.' : 'Service probe did not return an OK response.',
+    message: isOk ? 'Service probe passed.' : 'Probe did not return an OK response.',
   })
 }
 
 function createProbeErrorResult(probe: StatusProbe, checkedAt: string): ProbeResult {
   return Object.freeze({
     ...probe,
-    state: 'error',
+    state: 'error' as ProbeState,
     httpStatus: 'Unavailable',
     checkedAt,
-    message: 'Service probe failed. Try again or ask an operator to check the environment.',
+    message: 'Service probe failed. Ask an operator to check the environment.',
   })
 }
 
 async function checkProbe(probe: StatusProbe): Promise<ProbeResult> {
   const checkedAt = formatCheckedAt(new Date())
-
   try {
     const response = await fetch(probe.path, {
       method: 'GET',
       headers: Object.freeze({ Accept: 'application/json' }),
       cache: 'no-store',
     })
-
     return createResult(probe, response, checkedAt)
   } catch {
     return createProbeErrorResult(probe, checkedAt)
   }
+}
+
+const BADGE_LABEL: Record<ProbeState, string> = {
+  ok: 'OK',
+  checking: 'Checking',
+  error: 'Error',
 }
 
 export default function StatusProbes() {
@@ -85,41 +88,47 @@ export default function StatusProbes() {
 
     async function refreshStatus(): Promise<void> {
       const nextResults = await Promise.all(STATUS_PROBES.map(checkProbe))
-      if (isActive) {
-        setResults(Object.freeze(nextResults))
-      }
+      if (isActive) setResults(Object.freeze(nextResults))
     }
 
     void refreshStatus()
-
-    return () => {
-      isActive = false
-    }
+    return () => { isActive = false }
   }, [])
 
   return (
-    <section aria-labelledby="live-service-status-heading" className="console-panel">
-      <h2 id="live-service-status-heading">Live service status</h2>
-      <div className="status-grid">
+    <div>
+      <div className="ws-section-header">
+        <h2 className="ws-section-title">Live service status</h2>
+      </div>
+      <div className="ws-probes-grid">
         {results.map((result) => (
-          <article className="status-card" key={result.path}>
-            <div className="status-card-header">
-              <h3>{result.label}</h3>
-              <span className={`status-badge status-badge-${result.state}`}>{result.state === 'ok' ? 'OK' : result.state === 'checking' ? 'Checking' : 'Needs attention'}</span>
+          <article className="ws-probe-card" key={result.path}>
+            <div className="ws-probe-header">
+              <h3 className="ws-probe-name">{result.label}</h3>
+              <span className={`ws-probe-badge ws-probe-badge-${result.state}`}>
+                {BADGE_LABEL[result.state]}
+              </span>
             </div>
-            <dl>
-              <dt>Endpoint</dt>
-              <dd>{result.path}</dd>
-              <dt>HTTP status</dt>
-              <dd>{result.httpStatus}</dd>
-              <dt>Latest checked</dt>
-              <dd>{result.checkedAt}</dd>
-            </dl>
-            <p role={result.state === 'error' ? 'alert' : 'status'}>{result.message}</p>
+            <div className="ws-probe-meta">
+              <div className="ws-probe-meta-row">
+                <span className="ws-probe-meta-key">Endpoint</span>
+                <span className="ws-probe-meta-value">{result.path}</span>
+              </div>
+              <div className="ws-probe-meta-row">
+                <span className="ws-probe-meta-key">HTTP</span>
+                <span className="ws-probe-meta-value">{result.httpStatus}</span>
+              </div>
+              <div className="ws-probe-meta-row">
+                <span className="ws-probe-meta-key">Checked</span>
+                <span className="ws-probe-meta-value">{result.checkedAt}</span>
+              </div>
+            </div>
+            <p className="ws-probe-message" role={result.state === 'error' ? 'alert' : 'status'}>
+              {result.message}
+            </p>
           </article>
         ))}
       </div>
-      <p>Readiness details are intentionally summarized to keep internal checks private.</p>
-    </section>
+    </div>
   )
 }
