@@ -1,6 +1,6 @@
-import Link from 'next/link'
 import type { CSSProperties } from 'react'
 
+import { WorkspaceHeader } from '../components/WorkspaceHeader'
 import StatusProbes from '../status-probes'
 import '../workspace.css'
 
@@ -30,13 +30,7 @@ const FEATURES = [
 export default function SupplierPage() {
   return (
     <main className="ws-main" style={{ '--ws-accent': '#c8a96e' } as CSSProperties}>
-      <header className="ws-header">
-        <Link href="/" className="ws-back">← Home</Link>
-        <span className="ws-header-sep" aria-hidden="true" />
-        <span className="ws-role-tag">Supplier</span>
-        <span className="ws-header-name">Operational Overview</span>
-        <span className="ws-header-caption">Account · Quota · Earnings</span>
-      </header>
+      <WorkspaceHeader name="Operational Overview" caption="Account · Quota · Earnings" />
 
       <div className="ws-body">
         <StatusProbes />

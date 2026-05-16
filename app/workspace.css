@@ -41,6 +41,71 @@
 
 .ws-back:hover { color: #231f20; }
 
+/* ── Role tabs ───────────────────────────────────────────────── */
+
+.ws-role-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.ws-role-tab {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 13px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  text-decoration: none;
+  color: #8a6f4d;
+  transition: color 0.15s, background 0.15s;
+  white-space: nowrap;
+}
+
+.ws-role-tab:hover {
+  color: var(--tab-accent);
+  background: rgba(0, 0, 0, 0.04);
+}
+
+.ws-role-tab-active {
+  color: var(--tab-accent);
+  background: color-mix(in srgb, var(--tab-accent) 10%, transparent);
+}
+
+/* ── Logout button ───────────────────────────────────────────── */
+
+.ws-logout-btn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 13px;
+  background: transparent;
+  border: 1.5px solid #d1c6b8;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #8a6f4d;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ws-logout-btn:hover:not(:disabled) {
+  border-color: #c85042;
+  color: #c85042;
+}
+
+.ws-logout-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .ws-header-sep {
   width: 1px;
   height: 18px;

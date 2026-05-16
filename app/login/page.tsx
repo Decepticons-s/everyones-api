@@ -22,6 +22,21 @@ function resolveErrorMessage(status: number): string {
   return ERROR_FALLBACK
 }
 
+async function resolvePostLoginRedirect(): Promise<string> {
+  try {
+    const res = await fetch('/api/auth/me')
+    if (!res.ok) return '/buyer'
+    const data = (await res.json()) as { roles?: string[] }
+    const roles = data.roles ?? []
+    if (roles.includes('admin')) return '/admin'
+    if (roles.includes('buyer')) return '/buyer'
+    if (roles.includes('supplier')) return '/supplier'
+  } catch {
+    // fall through to default
+  }
+  return '/buyer'
+}
+
 async function submitLogin(payload: LoginPayload): Promise<{ ok: boolean; errorMessage: string | null }> {
   try {
     const response = await fetch(LOGIN_ENDPOINT, {
@@ -54,7 +69,7 @@ export default function LoginPage() {
     setErrorMessage(null)
     const result = await submitLogin({ email: trimmedEmail, password: trimmedPassword })
     if (result.ok) {
-      window.location.href = '/'
+      window.location.href = await resolvePostLoginRedirect()
       return
     }
     setErrorMessage(result.errorMessage)

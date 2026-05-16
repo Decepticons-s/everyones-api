@@ -1,8 +1,8 @@
 'use client'
 
-import Link from 'next/link'
 import { type CSSProperties, type FormEvent, useState } from 'react'
 
+import { WorkspaceHeader } from '../components/WorkspaceHeader'
 import '../workspace.css'
 
 type ModelOption = Readonly<{ id: string }>
@@ -284,13 +284,7 @@ export default function BuyerPage() {
 
   return (
     <main className="ws-main" style={{ '--ws-accent': '#3a7abf' } as CSSProperties}>
-      <header className="ws-header">
-        <Link href="/" className="ws-back">← Home</Link>
-        <span className="ws-header-sep" aria-hidden="true" />
-        <span className="ws-role-tag">Buyer</span>
-        <span className="ws-header-name">API Console</span>
-        <span className="ws-header-caption">OpenAI-compatible gateway</span>
-      </header>
+      <WorkspaceHeader name="API Console" caption="OpenAI-compatible gateway" />
 
       <div className="ws-body">
         {/* Two-column: config sidebar + chat */}
