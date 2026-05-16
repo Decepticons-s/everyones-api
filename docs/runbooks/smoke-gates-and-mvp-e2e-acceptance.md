@@ -90,21 +90,52 @@ curl -sS -i https://<staging-host>/api/ready
 
 Launch blocker remains open until this pack is attached or a time-bound risk exception is signed by security and platform owners.
 
-Required evidence:
-- Edge/proxy component name, managed policy ID or source-of-truth config location, exact max request size in bytes, last change timestamp, and approver.
-- Proof enforcement happens before app execution, with expected status/body such as HTTP 413.
-- Test transcript for a payload just below the limit and a payload above the limit.
-- Environment identifier and timestamp.
+**Config source of truth:** `deploy/nginx.conf` → `client_max_body_size 10m;`  
+**Component:** nginx reverse proxy (enforces before proxy_pass to app)  
+**Limit:** 10 485 760 bytes (10 MiB)  
+**Expected enforcement response:** HTTP 413 from nginx, before any app code runs  
+
+Fill in these fields on the VPS after deploy:
+
+- **Last change timestamp:** `git log --oneline deploy/nginx.conf | head -1`
+- **Approver:** operator name
+
+Test transcript (run from the VPS runbook, [docs/runbooks/vps-deployment.md](./vps-deployment.md) § 9):
+```
+# Payload below limit → nginx forwards → app returns 401 (reaches auth)
+# Payload above limit → nginx returns 413 (never reaches app)
+```
+Record exact curl output + timestamp.
 
 ### Edge/shared rate-limit evidence pack
 
 Launch blocker remains open until this pack is attached or a time-bound risk exception is signed by security and platform owners.
 
-Required evidence:
-- Edge/shared control component, managed policy ID or source-of-truth config location, keying scope such as IP/token/account/route, burst and sustained thresholds, window, retry semantics, and approver.
-- Proof enforcement is shared across instances or enforced before app routing.
-- Test transcript showing threshold crossing, HTTP 429 response behavior, and recovery window behavior.
-- Reduced-exposure controls if evidence is unavailable: allowlist, limited cohort, low quota, manual monitoring, rollback trigger, and exception expiry.
+**Config source of truth:** `deploy/nginx.conf` → `limit_req_zone … zone=api_per_ip:10m rate=60r/m`  
+**Component:** nginx reverse proxy (enforces before proxy_pass — shared across all app instances behind this proxy)  
+**Keying scope:** client IP (`$binary_remote_addr`)  
+**Sustained threshold:** 60 requests / minute  
+**Burst allowance:** +20 (nodelay — excess above burst immediately returns 429)  
+**Window:** 60 seconds rolling  
+**Retry semantics:** no Retry-After header by default; clients should back off before retrying  
+**Expected enforcement response:** HTTP 429 (set via `limit_req_status 429`)  
+
+Fill in these fields on the VPS after deploy:
+
+- **Last change timestamp:** `git log --oneline deploy/nginx.conf | head -1`
+- **Approver:** operator name
+
+Test transcript (run from the VPS runbook, [docs/runbooks/vps-deployment.md](./vps-deployment.md) § 10):
+```
+# Burst 25 requests → first ~20 return 401/200, requests 21+ return 429 from nginx
+# Wait 60 s → next request returns 401 (rate-limit window cleared)
+```
+Record exact loop output + timestamp.
+
+Reduced-exposure controls (apply while evidence is being collected):
+- Limit access to an allowlisted cohort via app-level bearer auth.
+- Keep `DEV_BUYER_BOOTSTRAP_TOKEN` private and share only with trusted testers.
+- Monitor access logs for unexpected volume spikes.
 
 ### Rollback evidence
 
