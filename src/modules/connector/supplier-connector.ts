@@ -31,6 +31,12 @@ export type CompleteConnectionRequest = Readonly<{
   connectorSessionRef: string
 }>
 
+export class ConnectorCompletionUnknownError extends Error {
+  constructor() {
+    super('supplier_connector_completion_unknown')
+  }
+}
+
 export type CompleteConnectionResult =
   | UnavailableConnectorResult
   | Readonly<{
@@ -113,6 +119,7 @@ export type ConnectorStreamEvent = Readonly<
 
 export type SupplierConnector = Readonly<{
   startConnection: (request: StartConnectionRequest) => Promise<StartConnectionResult>
+  // Must be idempotent by connectorSessionRef for safe completion reconcile.
   completeConnection: (request: CompleteConnectionRequest) => Promise<CompleteConnectionResult>
   refreshHealth: (request: RefreshHealthRequest) => Promise<RefreshHealthResult>
   executeStreamingRequest: (request: ExecuteStreamingRequest) => AsyncIterable<ConnectorStreamEvent>

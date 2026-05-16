@@ -59,7 +59,7 @@ export type SupplierConnectorSessionRecord = Readonly<{
   connectorType: SupplierConnectorType | 'mock'
   connectorSessionRef: string
   authorizationUrl: string
-  status: 'pending' | 'completing' | 'completed' | 'expired' | 'failed'
+  status: 'pending' | 'completing' | 'completion_unknown' | 'completed' | 'expired' | 'failed'
   expiresAt: string
   completionReservationToken: string | null
   completionReservedUntil: string | null

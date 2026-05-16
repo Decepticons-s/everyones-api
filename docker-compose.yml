@@ -1,0 +1,110 @@
+services:
+
+  # ── PostgreSQL ────────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: everyones_api
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d everyones_api"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ── Redis ─────────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # ── CLIProxy sidecar bridge ───────────────────────────────────────────────────
+  # Bridges the four supplier-connector endpoints to a CLIProxyAPI instance.
+  # CLIProxyAPI must be running on the host at CLIPROXY_BASE_URL (default :8317).
+  sidecar:
+    build:
+      context: .
+      dockerfile: Dockerfile.sidecar
+    restart: unless-stopped
+    ports:
+      - "9090:9090"          # exposed so browsers can reach the OAuth callback
+    environment:
+      SIDECAR_PORT: "9090"
+      CLIPROXY_BASE_URL: ${CLIPROXY_BASE_URL:-http://host.docker.internal:8317}
+      CLIPROXY_API_KEY: ${CLIPROXY_API_KEY}
+      SIDECAR_BEARER_TOKEN: ${SIDECAR_BEARER_TOKEN}
+    # Needed on Linux so host.docker.internal resolves to the Docker host
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  # ── One-shot DB migration ─────────────────────────────────────────────────────
+  # Runs `migrate up` and exits. The app service waits for this to complete.
+  db-migrate:
+    build:
+      context: .
+      target: migrate
+    environment:
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@postgres:5432/everyones_api
+      # loadConfig() validates all env vars; provide stubs for non-DB fields
+      REDIS_URL: redis://redis:6379
+      AUTH_SESSION_SECRET: ${AUTH_SESSION_SECRET}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  # ── everyones-api app ─────────────────────────────────────────────────────────
+  app:
+    build:
+      context: .
+      target: runner
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@postgres:5432/everyones_api
+      REDIS_URL: redis://redis:6379
+      AUTH_SESSION_SECRET: ${AUTH_SESSION_SECRET}
+
+      # Sidecar — app reaches sidecar via Docker internal hostname (HTTP is safe on bridge network)
+      CLIPROXY_SIDECAR_BASE_URL: http://sidecar:9090
+      CLIPROXY_SIDECAR_ALLOW_HTTP: "true"
+      CLIPROXY_SIDECAR_TIMEOUT_MS: "5000"
+      # Auth URL returned by sidecar is localhost:9090 (mapped to host port 9090)
+      CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: http://localhost:9090
+      # Required in production: must match SIDECAR_BEARER_TOKEN above
+      CLIPROXY_SIDECAR_BEARER_TOKEN: ${SIDECAR_BEARER_TOKEN}
+
+      # Admin credentials (used by seed:admin)
+      ADMIN_EMAIL: ${ADMIN_EMAIL}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      ADMIN_DISPLAY_NAME: ${ADMIN_DISPLAY_NAME:-Admin}
+
+      # Dev buyer bootstrap (keep enabled for controlled MVP)
+      DEV_BUYER_BOOTSTRAP_ENABLED: "true"
+      DEV_BUYER_BOOTSTRAP_TOKEN: ${DEV_BUYER_BOOTSTRAP_TOKEN}
+
+      # Set after running start/complete-supplier-connection scripts
+      CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF: ${CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF}
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      sidecar:
+        condition: service_started
+
+volumes:
+  postgres_data:
+  redis_data:

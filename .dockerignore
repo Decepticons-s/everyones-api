@@ -1,0 +1,14 @@
+.git
+.gitignore
+.claude
+.playwright-mcp
+node_modules
+.next
+test-results
+playwright-report
+coverage
+*.log
+.env*
+!.env.example
+.DS_Store
+docs/qa

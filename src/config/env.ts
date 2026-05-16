@@ -10,7 +10,10 @@ const envSchema = z.object({
   CLIPROXY_SIDECAR_BASE_URL: z.string().optional(),
   CLIPROXY_SIDECAR_TIMEOUT_MS: z.coerce.number().int().min(100).max(5_000).optional(),
   CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: z.string().optional(),
-  CLIPROXY_SIDECAR_BEARER_TOKEN: z.string().min(1).optional(),
+  CLIPROXY_SIDECAR_BEARER_TOKEN: z.string().trim().min(1).refine((value) => !/[\r\n]/.test(value), 'must not contain CR or LF').optional(),
+  // Opt-in to allow HTTP for internal service URLs (e.g. Docker bridge networks).
+  // Never set this when the sidecar URL is reachable from public networks.
+  CLIPROXY_SIDECAR_ALLOW_HTTP: z.enum(['true', 'false']).optional().transform((v) => v === 'true'),
 })
 
 export type AppConfig = Readonly<{
@@ -56,25 +59,30 @@ function createCLIProxySidecarConfig(env: ParsedEnv): CLIProxySidecarConfig | nu
     throw new Error('cliproxy sidecar config is incomplete')
   }
 
-  const baseUrl = parseSidecarBaseUrl(env.CLIPROXY_SIDECAR_BASE_URL, env.NODE_ENV)
+  if (env.NODE_ENV === 'production' && !env.CLIPROXY_SIDECAR_BEARER_TOKEN) {
+    throw new Error('cliproxy sidecar bearer token is required in production')
+  }
+
+  const allowHttp = env.CLIPROXY_SIDECAR_ALLOW_HTTP === true
+  const baseUrl = parseSidecarBaseUrl(env.CLIPROXY_SIDECAR_BASE_URL, env.NODE_ENV, allowHttp)
 
   return Object.freeze({
     baseUrl,
     timeoutMs: env.CLIPROXY_SIDECAR_TIMEOUT_MS,
-    authorizationUrlAllowlist: parseAuthorizationUrlAllowlist(env.CLIPROXY_AUTHORIZATION_URL_ALLOWLIST, env.NODE_ENV),
+    authorizationUrlAllowlist: parseAuthorizationUrlAllowlist(env.CLIPROXY_AUTHORIZATION_URL_ALLOWLIST, env.NODE_ENV, allowHttp),
     ...(env.CLIPROXY_SIDECAR_BEARER_TOKEN ? { bearerToken: env.CLIPROXY_SIDECAR_BEARER_TOKEN } : {}),
   })
 }
 
-function parseSidecarBaseUrl(baseUrl: string, nodeEnv: ParsedEnv['NODE_ENV']): string {
+function parseSidecarBaseUrl(baseUrl: string, nodeEnv: ParsedEnv['NODE_ENV'], allowHttp: boolean): string {
   const parsedUrl = new URL(baseUrl)
 
   if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
     throw new Error('cliproxy sidecar base URL protocol is not supported')
   }
 
-  if (nodeEnv === 'production' && parsedUrl.protocol !== 'https:') {
-    throw new Error('production cliproxy sidecar base URL must use HTTPS')
+  if (parsedUrl.protocol === 'http:' && !allowHttp && (nodeEnv === 'production' || !isLocalhost(parsedUrl.hostname))) {
+    throw new Error('cliproxy sidecar base URL HTTP entries are only allowed for local development')
   }
 
   if (parsedUrl.username || parsedUrl.password || parsedUrl.search || parsedUrl.hash) {
@@ -94,12 +102,12 @@ function parseSidecarBaseUrl(baseUrl: string, nodeEnv: ParsedEnv['NODE_ENV']): s
   return parsedUrl.toString().replace(/\/$/, '')
 }
 
-function parseAuthorizationUrlAllowlist(value: string, nodeEnv: ParsedEnv['NODE_ENV']): readonly AuthorizationUrlAllowlistEntry[] {
+function parseAuthorizationUrlAllowlist(value: string, nodeEnv: ParsedEnv['NODE_ENV'], allowHttp: boolean): readonly AuthorizationUrlAllowlistEntry[] {
   const entries = value
     .split(',')
     .map((entry) => entry.trim())
     .filter(Boolean)
-    .map((entry) => parseAuthorizationUrlAllowlistEntry(entry, nodeEnv))
+    .map((entry) => parseAuthorizationUrlAllowlistEntry(entry, nodeEnv, allowHttp))
 
   if (entries.length === 0) {
     throw new Error('cliproxy authorization URL allowlist cannot be empty')
@@ -108,14 +116,16 @@ function parseAuthorizationUrlAllowlist(value: string, nodeEnv: ParsedEnv['NODE_
   return Object.freeze(entries)
 }
 
-function parseAuthorizationUrlAllowlistEntry(entry: string, nodeEnv: ParsedEnv['NODE_ENV']): AuthorizationUrlAllowlistEntry {
+const BLOCKED_AUTHORIZATION_PATH_PREFIXES = Object.freeze(['/api/management', '/management', '/dashboard', '/debug', '/metrics'])
+
+function parseAuthorizationUrlAllowlistEntry(entry: string, nodeEnv: ParsedEnv['NODE_ENV'], allowHttp: boolean): AuthorizationUrlAllowlistEntry {
   const parsedUrl = new URL(entry)
 
   if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
     throw new Error('cliproxy authorization URL allowlist protocol is not supported')
   }
 
-  if (parsedUrl.protocol === 'http:' && (nodeEnv === 'production' || !isLocalhost(parsedUrl.hostname))) {
+  if (parsedUrl.protocol === 'http:' && !allowHttp && (nodeEnv === 'production' || !isLocalhost(parsedUrl.hostname))) {
     throw new Error('cliproxy authorization URL allowlist HTTP entries are only allowed for local development')
   }
 
@@ -123,12 +133,40 @@ function parseAuthorizationUrlAllowlistEntry(entry: string, nodeEnv: ParsedEnv['
     throw new Error('cliproxy authorization URL allowlist entry cannot include credentials, query, or hash')
   }
 
+  const pathPrefix = parsedUrl.pathname.replace(/\/$/, '') || '/'
+
+  if (isBlockedAuthorizationPathPrefix(pathPrefix)) {
+    throw new Error('cliproxy authorization URL allowlist entry path is blocked')
+  }
+
+  const canonicalPort = canonicalizeDefaultPort(parsedUrl.protocol, parsedUrl.port)
+
   return Object.freeze({
     protocol: parsedUrl.protocol,
     hostname: parsedUrl.hostname.toLowerCase(),
-    ...(parsedUrl.port ? { port: parsedUrl.port } : {}),
-    pathPrefix: parsedUrl.pathname.replace(/\/$/, '') || '/',
+    ...(canonicalPort ? { port: canonicalPort } : {}),
+    pathPrefix,
   })
+}
+
+function canonicalizeDefaultPort(protocol: string, port: string): string {
+  if (!port) {
+    return ''
+  }
+
+  if ((protocol === 'https:' && port === '443') || (protocol === 'http:' && port === '80')) {
+    return ''
+  }
+
+  return port
+}
+
+function isBlockedAuthorizationPathPrefix(pathPrefix: string): boolean {
+  const normalizedPathPrefix = pathPrefix.toLowerCase()
+
+  return BLOCKED_AUTHORIZATION_PATH_PREFIXES.some(
+    (blockedPrefix) => normalizedPathPrefix === blockedPrefix || normalizedPathPrefix.startsWith(`${blockedPrefix}/`),
+  )
 }
 
 function isLocalhost(hostname: string): boolean {
