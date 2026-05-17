@@ -28,8 +28,8 @@
 | 1 | 用户账号体系 | ✅ 完成 | 邮箱+密码注册登录，单账号 buyer+supplier 双角色，session cookie |
 | 2 | Buyer 钱包 + 预付款 | 待开始 | 余额查询 API、管理员手动充值、Buyer 钱包页面展示余额 |
 | 3 | Supplier 自助 OAuth 入驻 | ✅ 完成 | 真实 CLIProxyAPI OAuth（Codex/Claude/Gemini），写入 supplier_accounts（commit 756944c）|
-| 4 | 号池模型 · 卖家入池 | 🔜 下一步 | 连接账号按 plan_tier 自动入池、健康检查转 active；见 `docs/pool-model-design.md` Step 1 |
-| 5 | 号池模型 · 买家路由 | 待开始 | model→号池路由，买家一把 key 按 model 切池；见 design Step 2 |
+| 4 | 号池模型 · 卖家入池 | ✅ 完成 | 连接账号按 plan_tier 自动入池、健康检查转 active（commit cde760e）|
+| 5 | 号池模型 · 买家路由 | 🔜 进行中 | 2a 已完成（model_catalog.pool_tier，commit 8d892ba）；2b 路由查询改写 + 2c 模型白名单待做 |
 | 6 | 用量计费 + 收益分配 + 动态定价 | 待开始 | 按 token 计费扣 buyer 余额、supplier 分成、按池动态定价；design Step 3 |
 
 号池模型完整设计见 `docs/pool-model-design.md`。
@@ -52,6 +52,8 @@
 
 ## 最近完成切片
 
+- 号池 Step 2a — migration 0009 新增 `model_catalog.pool_tier`，现有 OpenAI 模型 seed 进 `plus` 池；路由数据基础，无行为变更。
+- 号池 Step 1 — 卖家连接账号时从 CLIProxyAPI `id_token.plan_type` 捕获 `plan_tier`（migration 0008），complete 路由自动健康检查使账号转 active 入池；连接器契约 `CompleteConnectionResult` 带回 planTier。
 - CLIProxyAPI OAuth-to-API 集成 — sidecar bridge 改为调用真实 CLIProxyAPI Management API OAuth（Codex/Claude/Gemini），新增 supplier 自助 OAuth API 路由（start/complete/accounts），dashboard `AddAccountDrawer` 接通真实流程；`SupportedSupplierProvider` 扩展为三家、migration 0007 放宽 provider 约束、session cookie 增加 userId。
 - Launch readiness quickstart/readiness gate — buyer quickstart endpoint copy 对齐实际 `/api/v1/*` routes；`/api/ready` 在 production sidecar required 但未 launch-ready 时 degraded/503 fail closed，且 diagnostics sanitized。
 - Public gateway chat non-stream Accept application wildcard parity — chat completions non-stream `Accept: application/*` 与 models JSON-compatible negotiation 对齐，valid q 通过，q=0 仍 strict JSON 400 且不进入 DB/auth/downstream。
