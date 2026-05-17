@@ -26,11 +26,13 @@
 | # | 功能 | 状态 | 说明 |
 |---|------|------|------|
 | 1 | 用户账号体系 | ✅ 完成 | 邮箱+密码注册登录，单账号 buyer+supplier 双角色，session cookie |
-| 2 | Buyer 钱包 + 预付款 | 🔜 下一步 | 余额查询 API、管理员手动充值、Buyer 钱包页面展示余额 |
-| 3 | Supplier 自助 OAuth 入驻 | 待开始 | Supplier 在 UI 发起 OAuth 连接订阅账号，写入 supplier_accounts |
-| 4 | 用量计费 → 扣款 → supplier 收益分配 | 待开始 | 每次 API 调用后按 token 扣 buyer 余额，分配到 supplier_payable |
-| 5 | 账号池调度 | 待开始 | 多 supplier 账号负载均衡与轮换选路 |
-| 6 | Marketplace UI 收尾 | 待开始 | 供需撮合界面，buyer 看可用额度/价格，supplier 看收益 |
+| 2 | Buyer 钱包 + 预付款 | 待开始 | 余额查询 API、管理员手动充值、Buyer 钱包页面展示余额 |
+| 3 | Supplier 自助 OAuth 入驻 | ✅ 完成 | 真实 CLIProxyAPI OAuth（Codex/Claude/Gemini），写入 supplier_accounts（commit 756944c）|
+| 4 | 号池模型 · 卖家入池 | 🔜 下一步 | 连接账号按 plan_tier 自动入池、健康检查转 active；见 `docs/pool-model-design.md` Step 1 |
+| 5 | 号池模型 · 买家路由 | 待开始 | model→号池路由，买家一把 key 按 model 切池；见 design Step 2 |
+| 6 | 用量计费 + 收益分配 + 动态定价 | 待开始 | 按 token 计费扣 buyer 余额、supplier 分成、按池动态定价；design Step 3 |
+
+号池模型完整设计见 `docs/pool-model-design.md`。
 
 ## 新 session 启动指引
 
