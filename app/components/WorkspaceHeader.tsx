@@ -10,17 +10,15 @@ interface WorkspaceHeaderProps {
 }
 
 const ROLE_TABS = [
-  { role: 'buyer',    href: '/buyer',    label: 'Buyer',    accent: 'var(--tide-500)' },
-  { role: 'supplier', href: '/supplier', label: 'Supplier', accent: 'var(--moonlight-500)' },
-  { role: 'admin',    href: '/admin',    label: 'Admin',    accent: 'var(--void-300)' },
+  { role: 'dashboard', href: '/dashboard', label: 'Dashboard', accent: 'var(--tide-500)' },
+  { role: 'admin',     href: '/admin',     label: 'Admin',     accent: 'var(--void-300)' },
 ] as const
 
 type Role = (typeof ROLE_TABS)[number]['role']
 
 function currentRoleFromPath(pathname: string): Role {
-  if (pathname.startsWith('/admin'))    return 'admin'
-  if (pathname.startsWith('/supplier')) return 'supplier'
-  return 'buyer'
+  if (pathname.startsWith('/admin')) return 'admin'
+  return 'dashboard'
 }
 
 async function logout(): Promise<void> {

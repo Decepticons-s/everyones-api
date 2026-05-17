@@ -1,9 +1,8 @@
 'use client'
 
-import { type CSSProperties, type FormEvent, useState } from 'react'
+import { type FormEvent, useState } from 'react'
 
-import { WorkspaceHeader } from '../components/WorkspaceHeader'
-import '../workspace.css'
+import { Icon } from './Icon'
 
 type ModelOption = Readonly<{ id: string }>
 
@@ -28,13 +27,6 @@ type SafeErrorDetail = Readonly<Partial<Record<SafeErrorFieldName, string>>>
 const MODELS_ENDPOINT = '/api/v1/models'
 const CHAT_COMPLETIONS_ENDPOINT = '/api/v1/chat/completions'
 const DEV_BUYER_BOOTSTRAP_ENDPOINT = '/api/auth/dev-buyer-bootstrap'
-
-const USAGE_PLACEHOLDERS = [
-  { icon: '📊', title: 'Usage Summary', desc: 'Request counts and token usage by period' },
-  { icon: '🎯', title: 'Quota Remaining', desc: 'Available quota across active contracts' },
-  { icon: '💳', title: 'Wallet Balance', desc: 'Current prepaid credit balance' },
-  { icon: '🧾', title: 'Top-up History', desc: 'Past balance additions and invoices' },
-] as const
 
 function getErrorMessage(error: unknown): string {
   if (error instanceof Error) return error.message
@@ -154,7 +146,16 @@ function createDisabledBootstrapError(): ConsoleError {
   })
 }
 
-export default function BuyerPage() {
+function AlertError({ error }: { error: ConsoleError }) {
+  return (
+    <div className="ds-alert ds-alert-error" role="alert">
+      <strong>{error.message}</strong>
+      {error.detail ? <pre>{error.detail}</pre> : null}
+    </div>
+  )
+}
+
+export function ApiConsole() {
   const [apiKey, setApiKey] = useState('')
   const [models, setModels] = useState<readonly ModelOption[]>([])
   const [selectedModel, setSelectedModel] = useState('')
@@ -196,7 +197,7 @@ export default function BuyerPage() {
       setApiKey(result.buyerApiKey)
       setModels(Object.freeze([Object.freeze({ id: result.model })]))
       setSelectedModel(result.model)
-      setBootstrapMessage('Dev/MVP test key loaded. Use Load models to verify available models.')
+      setBootstrapMessage('Dev/MVP test key loaded. Use Load to verify available models.')
     } catch (error: unknown) {
       setBootstrapError(Object.freeze({ message: `Dev key bootstrap failed. ${getErrorMessage(error)}` }))
     } finally {
@@ -283,177 +284,148 @@ export default function BuyerPage() {
   }
 
   return (
-    <main className="ws-main" style={{ '--ws-accent': '#3a7abf' } as CSSProperties}>
-      <WorkspaceHeader name="API Console" caption="OpenAI-compatible gateway" />
+    <>
+      {/* Page header */}
+      <div style={{ marginBottom: 24 }}>
+        <div className="eyebrow" style={{ marginBottom: 6 }}>OpenAI-compatible gateway</div>
+        <h1 style={{ fontFamily: 'var(--font-display)', fontWeight: 600, fontSize: 36, letterSpacing: '-0.02em', margin: 0, color: 'var(--fg-1)' }}>
+          API console
+        </h1>
+        <div style={{ fontFamily: 'var(--font-body)', fontSize: 15, color: 'var(--fg-2)', marginTop: 6 }}>
+          Test the gateway with a buyer key. Keys stay in browser state — nothing is persisted.
+        </div>
+      </div>
 
-      <div className="ws-body">
-        {/* Two-column: config sidebar + chat */}
-        <div className="ws-two-col">
+      <div className="console-grid">
+        {/* Left column */}
+        <div className="console-col">
+          {/* Credentials */}
+          <section className="card" aria-labelledby="console-cred">
+            <h2 className="card-title" id="console-cred">Credentials</h2>
 
-          {/* Left column: credentials, model, endpoints */}
-          <div className="ws-col-stack">
-            <section className="ws-card" aria-labelledby="cred-heading">
-              <h2 className="ws-card-title" id="cred-heading">Credentials</h2>
-
-              {/* Dev bootstrap */}
-              <div className="ws-bootstrap-notice">
-                <p className="ws-bootstrap-notice-title">Dev/MVP test key bootstrap</p>
-                <p className="ws-bootstrap-notice-desc">
-                  For local development only. Key stays in component state and is not persisted.
-                </p>
-                <div className="ws-field">
-                  <label className="ws-label" htmlFor="dev-bootstrap-token">Bootstrap token</label>
-                  <div className="ws-row">
-                    <input
-                      id="dev-bootstrap-token"
-                      name="devBootstrapToken"
-                      type="password"
-                      autoComplete="off"
-                      value={devBootstrapToken}
-                      onChange={(e) => setDevBootstrapToken(e.target.value)}
-                      placeholder="Paste dev token"
-                    />
-                    <button type="button" onClick={handleBootstrapDevBuyerKey} disabled={isBootstrappingKey}>
-                      {isBootstrappingKey ? '…' : 'Bootstrap'}
-                    </button>
-                  </div>
-                </div>
-                {bootstrapMessage ? (
-                  <p role="status" style={{ margin: '8px 0 0', fontSize: '12px', color: '#3a5c20' }}>
-                    {bootstrapMessage}
-                  </p>
-                ) : null}
-                {bootstrapError ? (
-                  <div className="ws-alert ws-alert-error" role="alert" style={{ marginTop: '10px' }}>
-                    <strong>{bootstrapError.message}</strong>
-                    {bootstrapError.detail ? <pre>{bootstrapError.detail}</pre> : null}
-                  </div>
-                ) : null}
+            {/* Dev bootstrap */}
+            <div style={{ background: 'var(--tide-50)', border: '1px solid var(--tide-100)', borderRadius: 12, padding: 14, marginBottom: 16 }}>
+              <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--tide-700)' }}>Dev / MVP test key</div>
+              <div style={{ fontSize: 12, color: 'var(--fg-2)', marginTop: 2, marginBottom: 10 }}>
+                Local development only. Key stays in component state.
               </div>
-
-              {/* API key */}
-              <div className="ws-field">
-                <label className="ws-label" htmlFor="buyer-api-key">Buyer API key</label>
-                <div className="ws-row">
+              <div className="field">
+                <label htmlFor="dev-bootstrap-token">Bootstrap token</label>
+                <div style={{ display: 'flex', gap: 8 }}>
                   <input
-                    id="buyer-api-key"
-                    name="apiKey"
+                    id="dev-bootstrap-token"
                     type="password"
                     autoComplete="off"
-                    value={apiKey}
-                    onChange={(e) => setApiKey(e.target.value)}
-                    placeholder="Paste a buyer key"
+                    value={devBootstrapToken}
+                    onChange={(e) => setDevBootstrapToken(e.target.value)}
+                    placeholder="Paste dev token"
+                    style={{ flex: 1, minWidth: 0 }}
                   />
-                  <button type="button" onClick={handleLoadModels} disabled={isLoadingModels}>
-                    {isLoadingModels ? '…' : 'Load'}
+                  <button className="btn btn-secondary btn-sm" type="button" onClick={handleBootstrapDevBuyerKey} disabled={isBootstrappingKey}>
+                    {isBootstrappingKey ? '…' : 'Bootstrap'}
                   </button>
                 </div>
-                {modelError ? (
-                  <div className="ws-alert ws-alert-error" role="alert">
-                    <strong>{modelError.message}</strong>
-                    {modelError.detail ? <pre>{modelError.detail}</pre> : null}
-                  </div>
-                ) : null}
               </div>
-            </section>
+              {bootstrapMessage ? (
+                <p role="status" style={{ margin: '8px 0 0', fontSize: 12, color: 'var(--sage-700)' }}>{bootstrapMessage}</p>
+              ) : null}
+              {bootstrapError ? <div style={{ marginTop: 10 }}><AlertError error={bootstrapError} /></div> : null}
+            </div>
 
-            <section className="ws-card" aria-labelledby="model-heading">
-              <h2 className="ws-card-title" id="model-heading">Model</h2>
-              <div className="ws-field">
-                <label className="ws-label" htmlFor="buyer-model">Selected model</label>
-                <select
-                  id="buyer-model"
-                  value={selectedModel}
-                  onChange={(e) => setSelectedModel(e.target.value)}
-                  disabled={models.length === 0}
-                >
-                  {models.length === 0 ? <option value="">Load models first</option> : null}
-                  {models.map((model) => (
-                    <option key={model.id} value={model.id}>{model.id}</option>
-                  ))}
-                </select>
-              </div>
-            </section>
-
-            <section className="ws-card" aria-label="API endpoint reference">
-              <h2 className="ws-card-title">Endpoints</h2>
-              <div className="ws-endpoint">
-                <div className="ws-endpoint-label">Models</div>
-                <code className="ws-endpoint-value">{MODELS_ENDPOINT}</code>
-              </div>
-              <div className="ws-endpoint">
-                <div className="ws-endpoint-label">Chat completions</div>
-                <code className="ws-endpoint-value">{CHAT_COMPLETIONS_ENDPOINT}</code>
-              </div>
-              <div className="ws-endpoint">
-                <div className="ws-endpoint-label">Auth header</div>
-                <code className="ws-endpoint-value">Authorization: Bearer KEY</code>
-              </div>
-              <p style={{ margin: '14px 0 0', fontSize: '11px', color: '#8a6f4d' }}>
-                Non-streaming chat completions only. Key stays in browser state.
-              </p>
-            </section>
-          </div>
-
-          {/* Right column: chat console */}
-          <section className="ws-card" aria-labelledby="chat-heading">
-            <h2 className="ws-card-title" id="chat-heading">Chat Completion</h2>
-            <form className="ws-chat-form" onSubmit={handleSubmitPrompt}>
-              <div className="ws-field" style={{ marginBottom: 0 }}>
-                <label className="ws-label" htmlFor="buyer-prompt">Prompt</label>
-                <textarea
-                  id="buyer-prompt"
-                  name="prompt"
-                  rows={7}
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                  placeholder="Ask the selected model something…"
+            {/* API key */}
+            <div className="field">
+              <label htmlFor="buyer-api-key">Buyer API key</label>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input
+                  id="buyer-api-key"
+                  type="password"
+                  autoComplete="off"
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  placeholder="Paste a buyer key"
+                  style={{ flex: 1, minWidth: 0 }}
                 />
+                <button className="btn btn-primary btn-sm" type="button" onClick={handleLoadModels} disabled={isLoadingModels}>
+                  {isLoadingModels ? '…' : 'Load'}
+                </button>
               </div>
-              <button type="submit" disabled={isSubmittingPrompt}>
-                {isSubmittingPrompt ? 'Sending…' : 'Send non-streaming request'}
-              </button>
-            </form>
+              {modelError ? <div style={{ marginTop: 8 }}><AlertError error={modelError} /></div> : null}
+            </div>
+          </section>
 
-            {chatError ? (
-              <div className="ws-alert ws-alert-error" role="alert" style={{ marginTop: '16px' }}>
-                <strong>{chatError.message}</strong>
-                {chatError.detail ? <pre>{chatError.detail}</pre> : null}
-              </div>
-            ) : null}
+          {/* Model */}
+          <section className="card" aria-labelledby="console-model">
+            <h2 className="card-title" id="console-model">Model</h2>
+            <div className="field">
+              <label htmlFor="buyer-model">Selected model</label>
+              <select
+                id="buyer-model"
+                value={selectedModel}
+                onChange={(e) => setSelectedModel(e.target.value)}
+                disabled={models.length === 0}
+              >
+                {models.length === 0 ? <option value="">Load models first</option> : null}
+                {models.map((model) => (
+                  <option key={model.id} value={model.id}>{model.id}</option>
+                ))}
+              </select>
+            </div>
+          </section>
 
-            {chatResult ? (
-              <div className="ws-response-box" aria-label="Chat completion response">
-                <div className="ws-response-label">Response</div>
-                <div className="ws-response-content">
-                  {chatResult.content || 'No assistant content was returned.'}
-                </div>
-                <div className="ws-code-block">
-                  <div className="ws-response-label">Raw JSON</div>
-                  <pre>{formatRawJson(chatResult.rawJson)}</pre>
-                </div>
-              </div>
-            ) : null}
+          {/* Endpoints */}
+          <section className="card" aria-label="API endpoint reference">
+            <h2 className="card-title">Endpoints</h2>
+            <div className="console-endpoint">
+              <div className="console-endpoint-label">Models</div>
+              <code className="console-endpoint-value">{MODELS_ENDPOINT}</code>
+            </div>
+            <div className="console-endpoint">
+              <div className="console-endpoint-label">Chat completions</div>
+              <code className="console-endpoint-value">{CHAT_COMPLETIONS_ENDPOINT}</code>
+            </div>
+            <div className="console-endpoint">
+              <div className="console-endpoint-label">Auth header</div>
+              <code className="console-endpoint-value">Authorization: Bearer KEY</code>
+            </div>
+            <p style={{ margin: '14px 0 0', fontSize: 12, color: 'var(--fg-3)' }}>
+              Non-streaming chat completions only. Key stays in browser state.
+            </p>
           </section>
         </div>
 
-        {/* Usage & Billing — coming soon */}
-        <div>
-          <div className="ws-section-header">
-            <h2 className="ws-section-title">Usage &amp; Billing</h2>
-            <span className="ws-badge-soon">Coming soon</span>
-          </div>
-          <div className="ws-placeholder-grid">
-            {USAGE_PLACEHOLDERS.map(({ icon, title, desc }) => (
-              <div key={title} className="ws-placeholder-card">
-                <span className="ws-placeholder-icon" aria-hidden="true">{icon}</span>
-                <h3 className="ws-placeholder-title">{title}</h3>
-                <p className="ws-placeholder-desc">{desc}</p>
+        {/* Right column — chat */}
+        <section className="card" aria-labelledby="console-chat">
+          <h2 className="card-title" id="console-chat">Chat completion</h2>
+          <form onSubmit={handleSubmitPrompt}>
+            <div className="field">
+              <label htmlFor="buyer-prompt">Prompt</label>
+              <textarea
+                id="buyer-prompt"
+                rows={8}
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                placeholder="Ask the selected model something…"
+              />
+            </div>
+            <button className="btn btn-primary" type="submit" disabled={isSubmittingPrompt} style={{ marginTop: 12 }}>
+              {isSubmittingPrompt ? 'Sending…' : <><Icon name="zap" size={14} /> Send request</>}
+            </button>
+          </form>
+
+          {chatError ? <div style={{ marginTop: 16 }}><AlertError error={chatError} /></div> : null}
+
+          {chatResult ? (
+            <div style={{ marginTop: 16 }}>
+              <div className="eyebrow" style={{ marginBottom: 6 }}>Response</div>
+              <div style={{ background: 'var(--surface-sunken)', border: '1px solid var(--border-soft)', borderRadius: 10, padding: '12px 14px', fontSize: 14, lineHeight: 1.5, color: 'var(--fg-1)', whiteSpace: 'pre-wrap' }}>
+                {chatResult.content || 'No assistant content was returned.'}
               </div>
-            ))}
-          </div>
-        </div>
+              <div className="eyebrow" style={{ margin: '14px 0 6px' }}>Raw JSON</div>
+              <pre>{formatRawJson(chatResult.rawJson)}</pre>
+            </div>
+          ) : null}
+        </section>
       </div>
-    </main>
+    </>
   )
 }

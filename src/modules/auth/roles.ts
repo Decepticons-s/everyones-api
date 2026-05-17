@@ -4,8 +4,7 @@ export type Role = (typeof ROLES)[number]
 
 const protectedRouteRoles: ReadonlyArray<Readonly<{ prefix: string; roles: readonly Role[] }>> = [
   { prefix: '/admin', roles: ['admin'] },
-  { prefix: '/buyer', roles: ['admin', 'buyer'] },
-  { prefix: '/supplier', roles: ['admin', 'supplier'] },
+  { prefix: '/dashboard', roles: ['admin', 'buyer', 'supplier'] },
 ]
 
 export function normalizeRoles(roles: readonly Role[]): Role[] {

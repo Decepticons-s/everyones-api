@@ -1,0 +1,243 @@
+'use client'
+
+import { useEffect, useState } from 'react'
+
+import { AddAccountDrawer } from '../components/dashboard/AddAccountDrawer'
+import { AccountCard } from '../components/dashboard/AccountCard'
+import { ApiConsole } from '../components/dashboard/ApiConsole'
+import { Icon } from '../components/dashboard/Icon'
+import { LogsTable } from '../components/dashboard/LogsTable'
+import { NotificationsPanel } from '../components/dashboard/NotificationsPanel'
+import { Sidebar } from '../components/dashboard/Sidebar'
+import { StatCard } from '../components/dashboard/StatCard'
+import { TopBar } from '../components/dashboard/TopBar'
+import './dashboard.css'
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+type Mode = 'seller' | 'buyer'
+type NavRoute = 'overview' | 'accounts' | 'sessions' | 'earnings' | 'browse' | 'console' | 'wallet' | 'settings'
+
+interface Toast {
+  kind: 'success' | 'error'
+  text: string
+}
+
+// ─── Sample data ──────────────────────────────────────────────────────────────
+
+const SELLER_ACCOUNTS = [
+  { id: 'claude-pro-a8f1', provider: 'Claude Pro',     status: 'active'      as const, earnedWeek: 42.10, tokensUsed: 84210,  tokensCap: 124000, utilization: 68 },
+  { id: 'gpt-plus-c2d4',   provider: 'ChatGPT Plus',   status: 're-auth'     as const, earnedWeek: 0,     tokensUsed: 0,      tokensCap: 0,      utilization: 0 },
+  { id: 'gemini-adv-99e0', provider: 'Gemini Adv.',    status: 'connecting'  as const, earnedWeek: 4.02,  tokensUsed: 8040,   tokensCap: 60000,  utilization: 13 },
+]
+
+const BUYER_ACCOUNTS = [
+  { id: 'claude-pro-7b21', provider: 'Claude Pro',     status: 'active' as const, pricePerK: 0.22, tokensAvail: 84,  hostRating: 4.9 },
+  { id: 'gpt-plus-1f0a',   provider: 'ChatGPT Plus',   status: 'active' as const, pricePerK: 0.18, tokensAvail: 122, hostRating: 4.8 },
+  { id: 'gemini-adv-d2e1', provider: 'Gemini Adv.',    status: 'live'   as const, pricePerK: 0.14, tokensAvail: 36,  hostRating: 4.7 },
+  { id: 'perplexity-90ac', provider: 'Perplexity Pro', status: 'active' as const, pricePerK: 0.20, tokensAvail: 58,  hostRating: 4.9 },
+]
+
+const SELLER_SESSIONS = [
+  { id: 'm-7b21-0042', status: 'complete', buyer: 'wei.chen', account: '—', tokens: 12480, amount: 6.24,  duration: '2m 18s' },
+  { id: 'm-7b21-0041', status: 'complete', buyer: 'a.barros', account: '—', tokens:  4820, amount: 2.41,  duration: '54s' },
+  { id: 'm-c2d4-0019', status: 'complete', buyer: 'haru.k',   account: '—', tokens: 22400, amount: 11.20, duration: '4m 02s' },
+  { id: 'm-99e0-0003', status: 'complete', buyer: 'mira.s',   account: '—', tokens:  2040, amount: 1.02,  duration: '32s' },
+  { id: 'm-7b21-0040', status: 'complete', buyer: 'jp.m',     account: '—', tokens:  6850, amount: 3.43,  duration: '1m 12s' },
+]
+
+const BUYER_SESSIONS = [
+  { id: 'm-self-0014', status: 'complete', buyer: '—', account: 'claude-pro-7b21',  tokens: 18240, amount: 4.01, duration: '3m 18s' },
+  { id: 'm-self-0013', status: 'complete', buyer: '—', account: 'gpt-plus-1f0a',    tokens:  6420, amount: 1.16, duration: '1m 04s' },
+  { id: 'm-self-0012', status: 'complete', buyer: '—', account: 'gemini-adv-d2e1',  tokens:  3800, amount: 0.53, duration: '38s' },
+]
+
+const SELLER_SIGNALS = [
+  { kind: 'success' as const, icon: 'check',          title: 'Account connected.',      body: 'gemini-adv-99e0 is live. Buyers can find it now.', time: '4m' },
+  { kind: 'money'   as const, icon: 'circle-dollar',  title: 'Payout settled.',         body: '¥124.40 transferred to your wallet.',              time: '2h' },
+  { kind: 'warn'    as const, icon: 'alert-triangle', title: 'gpt-plus-c2d4 paused.',   body: 'Token expired. Re-authorize from Settings.',        time: '6h' },
+  { kind: 'info'    as const, icon: 'sparkles',       title: 'Surge pricing tonight.',  body: 'Demand for Claude Pro is up 38%. Auto-priced.',     time: '1d' },
+]
+
+const BUYER_SIGNALS = [
+  { kind: 'success' as const, icon: 'check',     title: 'Session complete.',      body: '18,240 tokens used. Receipt mailed.',          time: '12m' },
+  { kind: 'info'    as const, icon: 'sparkles',  title: 'New account available.', body: 'A Claude Pro account joined at ¥0.20 / 1k.',  time: '3h' },
+  { kind: 'money'   as const, icon: 'wallet',    title: 'Wallet topped up.',      body: '¥50.00 added via Alipay.',                     time: '1d' },
+]
+
+// ─── Component ────────────────────────────────────────────────────────────────
+
+export default function DashboardPage() {
+  const [mode, setMode]             = useState<Mode>('seller')
+  const [route, setRoute]           = useState<NavRoute>('overview')
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [toast, setToast]           = useState<Toast | null>(null)
+
+  useEffect(() => {
+    if (!toast) return
+    const timer = setTimeout(() => setToast(null), 3000)
+    return () => clearTimeout(timer)
+  }, [toast])
+
+  const isSeller   = mode === 'seller'
+  const isConsole  = route === 'console'
+  const accounts   = isSeller ? SELLER_ACCOUNTS   : BUYER_ACCOUNTS
+  const sessions   = isSeller ? SELLER_SESSIONS   : BUYER_SESSIONS
+  const signals    = isSeller ? SELLER_SIGNALS    : BUYER_SIGNALS
+  const topbarTitle = isConsole ? 'API console' : isSeller ? 'Selling' : 'Browse'
+
+  function handleModeChange(next: Mode) {
+    setMode(next)
+    setRoute('overview')
+  }
+
+  function handleAccountAction(type: 'reauth' | 'launch', account: { id: string }) {
+    if (type === 'reauth') setToast({ kind: 'success', text: `Re-authorization started for ${account.id}.` })
+    if (type === 'launch') setToast({ kind: 'success', text: `Session started on ${account.id}.` })
+  }
+
+  return (
+    <div className="app-shell">
+      <Sidebar active={route} mode={mode} onNavigate={setRoute} onModeChange={handleModeChange} />
+
+      <div className="app-main">
+        <TopBar
+          title={topbarTitle}
+          balance={isSeller ? '1,284.40' : '142.60'}
+          mode={mode}
+        />
+
+        <div className="app-content">
+          {isConsole ? <ApiConsole /> : (
+          <>
+          {/* Page header */}
+          <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', marginBottom: 24, gap: 24 }}>
+            <div>
+              <div className="eyebrow" style={{ marginBottom: 6 }}>
+                {isSeller ? 'Wednesday · 28 May' : 'Find tokens · pay-as-you-go'}
+              </div>
+              <h1 style={{ fontFamily: 'var(--font-display)', fontWeight: 600, fontSize: 36, letterSpacing: '-0.02em', margin: 0, color: 'var(--fg-1)' }}>
+                {isSeller ? 'Good evening, Wei.' : 'What are you launching today?'}
+              </h1>
+              <div style={{ fontFamily: 'var(--font-body)', fontSize: 15, color: 'var(--fg-2)', marginTop: 6 }}>
+                {isSeller ? (
+                  <>Three accounts active. <span style={{ color: 'var(--money-positive)', fontWeight: 500 }}>¥84.20</span> earned this week.</>
+                ) : (
+                  <>{accounts.length} connects open right now. Average price <span style={{ fontFamily: 'var(--font-mono)' }}>¥0.19 / 1k</span>.</>
+                )}
+              </div>
+            </div>
+
+            {isSeller ? (
+              <button className="btn btn-primary" onClick={() => setDrawerOpen(true)}>
+                <Icon name="plus" size={14} /> Connect an account
+              </button>
+            ) : (
+              <button className="btn btn-primary">
+                <Icon name="zap" size={14} /> Quick start
+              </button>
+            )}
+          </div>
+
+          {/* Stats row */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16, marginBottom: 28 }}>
+            {isSeller ? (
+              <>
+                <StatCard eyebrow="Balance"            prefix="¥" value="1,284.40" accent="sage" delta="+ 6.6%"  deltaKind="up"   sparkline={[0.3, 0.4, 0.5, 0.4, 0.6, 0.7, 0.65, 0.85, 0.9, 1, 0.95]} />
+                <StatCard eyebrow="Earned · 7d"        prefix="¥" value="84.20"    accent="sage" delta="+ 12.4%" deltaKind="up"   sparkline={[0.2, 0.5, 0.3, 0.4, 0.6, 0.55, 0.8]} />
+                <StatCard eyebrow="Sessions hosted"    value="42" suffix="/ 60 cap"              delta="+ 8"     deltaKind="up"   sparkline={[0.3, 0.4, 0.35, 0.5, 0.45, 0.6, 0.7]} />
+                <StatCard eyebrow="Platform fee · 7d"  prefix="¥" value="8.42"                  delta="− 0.8%"  deltaKind="down" />
+              </>
+            ) : (
+              <>
+                <StatCard eyebrow="Wallet"             prefix="¥" value="142.60"   accent="moon" delta="" />
+                <StatCard eyebrow="Spent · 7d"         prefix="¥" value="11.40"                 delta="− 18.0%" deltaKind="down" sparkline={[0.6, 0.4, 0.3, 0.5, 0.2, 0.3, 0.15]} />
+                <StatCard eyebrow="Sessions started"   value="14" suffix="this week"             delta="+ 4"     deltaKind="up" />
+                <StatCard eyebrow="Avg. price · 1k"    prefix="¥" value="0.19"                  delta="− 5.2%"  deltaKind="down" />
+              </>
+            )}
+          </div>
+
+          {/* Main content grid */}
+          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 24 }}>
+            {/* Left column */}
+            <div>
+              <div className="section-head">
+                <h2>{isSeller ? 'Your accounts' : 'Available accounts'}</h2>
+                <a className="section-link">View all <Icon name="arrow-right" size={12} /></a>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+                {accounts.map((account) => (
+                  <AccountCard key={account.id} account={account} mode={mode} onAction={handleAccountAction} />
+                ))}
+              </div>
+
+              <div className="section-head" style={{ marginTop: 32 }}>
+                <h2>Recent sessions</h2>
+                <a className="section-link">Full history <Icon name="arrow-right" size={12} /></a>
+              </div>
+              <LogsTable sessions={sessions} mode={mode} />
+            </div>
+
+            {/* Right column */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <NotificationsPanel signals={signals} />
+
+              {/* Tip card */}
+              <div className="card" style={{ background: 'var(--surface-base-dark)', color: 'var(--cream-50)', borderColor: 'transparent', position: 'relative', overflow: 'hidden' }}>
+                <div style={{ position: 'absolute', right: -40, top: -40, color: 'var(--moonlight-300)', opacity: 0.9 }}>
+                  <svg width="140" height="140" viewBox="0 0 400 400" fill="none">
+                    <circle cx="180" cy="200" r="160" fill="currentColor" />
+                    <circle cx="250" cy="160" r="150" fill="var(--surface-base-dark)" />
+                  </svg>
+                </div>
+                <div style={{ position: 'relative' }}>
+                  <div className="eyebrow" style={{ color: 'rgba(245,239,226,0.55)', marginBottom: 10 }}>
+                    {isSeller ? 'Tip' : 'Try this'}
+                  </div>
+                  <div style={{ fontFamily: 'var(--font-display)', fontWeight: 600, fontSize: 20, lineHeight: 1.2, marginBottom: 8 }}>
+                    {isSeller ? 'Auto-pricing earns ~14% more.' : 'Pre-buy bundles save 12%.'}
+                  </div>
+                  <div style={{ fontSize: 13, color: 'rgba(245,239,226,0.72)', lineHeight: 1.5, marginBottom: 14 }}>
+                    {isSeller
+                      ? 'Let MoonDock adjust your prices to match demand. Set a floor and a ceiling — we do the rest.'
+                      : 'Top up ¥100 once a month and pay 12% less per session. No expiration.'
+                    }
+                  </div>
+                  <button className="btn btn-primary btn-sm">
+                    {isSeller ? 'Enable auto-pricing' : 'Buy a bundle'} <Icon name="arrow-right" size={12} />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+          </>
+          )}
+        </div>
+      </div>
+
+      <AddAccountDrawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        onConnect={(account) => setToast({ kind: 'success', text: `Account connected. ${account.name} is live.` })}
+      />
+
+      {/* Toast */}
+      {toast && (
+        <div style={{
+          position: 'fixed', bottom: 24, left: '50%', transform: 'translateX(-50%)',
+          display: 'flex', alignItems: 'center', gap: 12,
+          background: 'var(--surface-base)', border: '1px solid var(--border-soft)',
+          borderRadius: 12, padding: '12px 18px',
+          boxShadow: '0 1px 2px rgba(14,20,48,0.06), 0 12px 32px rgba(14,20,48,0.12)',
+          zIndex: 100,
+        }}>
+          <div style={{ width: 20, height: 20, borderRadius: '999px', background: 'var(--sage-500)', color: 'var(--cream-50)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="check" size={12} />
+          </div>
+          <span style={{ fontSize: 14, fontWeight: 500, color: 'var(--fg-1)' }}>{toast.text}</span>
+        </div>
+      )}
+    </div>
+  )
+}

@@ -25,16 +25,14 @@ function resolveErrorMessage(status: number): string {
 async function resolvePostLoginRedirect(): Promise<string> {
   try {
     const res = await fetch('/api/auth/me')
-    if (!res.ok) return '/buyer'
+    if (!res.ok) return '/dashboard'
     const data = (await res.json()) as { roles?: string[] }
     const roles = data.roles ?? []
     if (roles.includes('admin')) return '/admin'
-    if (roles.includes('buyer')) return '/buyer'
-    if (roles.includes('supplier')) return '/supplier'
   } catch {
     // fall through to default
   }
-  return '/buyer'
+  return '/dashboard'
 }
 
 async function submitLogin(payload: LoginPayload): Promise<{ ok: boolean; errorMessage: string | null }> {
