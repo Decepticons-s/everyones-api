@@ -45,6 +45,7 @@ function createAccountView(): SupplierAccountView {
     id: 'supplier-account-1',
     supplierUserId: 'supplier-user-1',
     provider: 'openai',
+    planTier: null,
     accountLabel: 'OpenAI Account',
     connectorType: 'cliproxy_sidecar',
     status: 'connected',

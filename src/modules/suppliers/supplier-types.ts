@@ -18,6 +18,7 @@ export type SupplierAccountRecord = Readonly<{
   connectorSessionId: string
   supplierUserId: string
   provider: SupportedSupplierProvider
+  planTier: string | null
   accountLabel: string
   connectorType: SupplierConnectorType
   connectorAccountRef: string
@@ -38,6 +39,7 @@ export type SupplierAccountView = Readonly<{
   id: string
   supplierUserId: string
   provider: SupportedSupplierProvider
+  planTier: string | null
   accountLabel: string
   connectorType: SupplierConnectorType
   status: SupplierAccountStatus

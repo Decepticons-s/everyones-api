@@ -78,6 +78,7 @@ function createSupplierAccount(connectorType: SupplierConnectorType): NonNullabl
     connectorSessionId: 'connector-session-id',
     supplierUserId: 'supplier-user-id',
     provider: 'openai',
+    planTier: null,
     accountLabel: 'fixture-account',
     connectorType,
     connectorAccountRef: 'fixture-connector-account-ref',

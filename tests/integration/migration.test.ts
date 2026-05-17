@@ -187,6 +187,8 @@ VALUES (
       '0004_gateway_lifecycle_skeleton',
       '0005_gateway_lifecycle_client_aborted',
       '0006_buyer_api_keys',
+      '0007_supplier_multi_provider',
+      '0008_supplier_account_plan_tier',
     ])
 
     await applyMigrations(database as DatabaseClient)

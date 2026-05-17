@@ -423,6 +423,7 @@ describe('admin refresh health API route', () => {
         id: '40000000-0000-0000-0000-000000000101',
         supplierUserId: '50000000-0000-0000-0000-000000000201',
         provider: 'openai',
+        planTier: null,
         accountLabel: 'OpenAI Account',
         connectorType: 'cliproxy_sidecar',
         status: 'active',

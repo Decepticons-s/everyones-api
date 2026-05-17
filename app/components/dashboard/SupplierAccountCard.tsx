@@ -3,6 +3,7 @@
 export interface SupplierAccount {
   id: string
   provider: string
+  planTier: string | null
   accountLabel: string
   status: string
   healthState: string
@@ -57,6 +58,7 @@ export function SupplierAccountCard({ account }: SupplierAccountCardProps) {
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontFamily: 'var(--font-body)', fontWeight: 600, fontSize: 14, color: 'var(--fg-1)', lineHeight: 1.1 }}>
             {providerLabel}
+            {account.planTier ? <span style={{ color: 'var(--fg-3)', fontWeight: 500 }}> · {account.planTier}</span> : null}
           </div>
           <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--fg-3)', lineHeight: 1.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {account.accountLabel}

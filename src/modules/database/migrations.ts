@@ -439,4 +439,13 @@ ADD CONSTRAINT supplier_connector_sessions_provider_check
 CHECK (provider IN ('openai'));
 `,
   },
+  {
+    id: '0008_supplier_account_plan_tier',
+    up: `
+ALTER TABLE supplier_accounts ADD COLUMN IF NOT EXISTS plan_tier TEXT;
+`,
+    down: `
+ALTER TABLE supplier_accounts DROP COLUMN IF EXISTS plan_tier;
+`,
+  },
 ])

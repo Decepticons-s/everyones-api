@@ -34,6 +34,7 @@ type CLIProxySidecarConnectorDependencies = Readonly<{
 
 const connectorRefMaxLength = 512
 const accountLabelMaxLength = 256
+const planTierMaxLength = 64
 const supportedModelMaxLength = 256
 const authorizationUrlMaxLength = 8192
 const disallowedSidecarResponseTextCharsRegex = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
@@ -73,6 +74,13 @@ const completeResponseSchema = z.strictObject({
     .refine((value) => value.trim().length > 0)
     .refine((value) => !disallowedSidecarResponseTextCharsRegex.test(value)),
   connectedAt: z.string().datetime({ offset: true }),
+  planTier: z
+    .string()
+    .min(1)
+    .max(planTierMaxLength)
+    .refine((value) => !disallowedSidecarResponseTextCharsRegex.test(value))
+    .nullable()
+    .optional(),
 })
 
 const completeBusinessFailureSchema = z.strictObject({
@@ -376,6 +384,7 @@ async function parseCompletedConnectionResponse(
       encryptedCredentialRef: parsedBody.encryptedCredentialRef,
       accountLabel: parsedBody.accountLabel,
       connectedAt: parsedBody.connectedAt,
+      planTier: parsedBody.planTier ?? null,
     })
   } catch {
     throw new ConnectorCompletionUnknownError()

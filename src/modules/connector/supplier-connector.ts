@@ -47,6 +47,8 @@ export type CompleteConnectionResult =
       encryptedCredentialRef: string
       accountLabel: string
       connectedAt: string
+      // Subscription tier (e.g. 'plus', 'pro', 'max') used for pool placement.
+      planTier?: string | null
     }>
 
 export type RefreshHealthRequest = Readonly<{

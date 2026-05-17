@@ -450,7 +450,7 @@ describe('mock supplier connector contract', () => {
 
     const expectedOperationKeys = Object.freeze({
       startResult: ['authorizationUrl', 'connectorSessionRef', 'connectorType', 'expiresAt', 'provider', 'status'],
-      completeResult: ['accountLabel', 'connectedAt', 'connectorAccountRef', 'connectorType', 'encryptedCredentialRef', 'provider', 'status'],
+      completeResult: ['accountLabel', 'connectedAt', 'connectorAccountRef', 'connectorType', 'encryptedCredentialRef', 'planTier', 'provider', 'status'],
       refreshResult: ['checkedAt', 'cooldownUntil', 'healthState', 'lastTokenRefreshAt', 'status', 'supportedModels'],
     } as const)
     const operationChecks = Object.freeze([
@@ -521,6 +521,7 @@ describe('mock supplier connector contract', () => {
       'connectorAccountRef',
       'connectorType',
       'encryptedCredentialRef',
+      'planTier',
       'provider',
       'status',
     ])

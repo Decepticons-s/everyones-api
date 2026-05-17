@@ -10,6 +10,7 @@ type SupplierAccountRow = Readonly<{
   connector_session_id: string
   supplier_user_id: string
   provider: SupportedSupplierProvider
+  plan_tier: string | null
   account_label: string
   connector_type: 'cliproxy_sidecar'
   connector_account_ref: string
@@ -76,6 +77,7 @@ export type CreateSupplierAccountInput = Readonly<{
   id: string
   supplierUserId: string
   provider: SupportedSupplierProvider
+  planTier: string | null
   accountLabel: string
   connectorType: 'cliproxy_sidecar'
   connectorAccountRef: string
@@ -755,6 +757,7 @@ INSERT INTO supplier_accounts (
   connector_session_id,
   supplier_user_id,
   provider,
+  plan_tier,
   account_label,
   connector_type,
   connector_account_ref,
@@ -762,7 +765,7 @@ INSERT INTO supplier_accounts (
   status,
   health_state
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'unknown')
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'unknown')
 RETURNING *
 `,
     [
@@ -770,6 +773,7 @@ RETURNING *
       connectorSessionId,
       input.supplierUserId,
       input.provider,
+      input.planTier,
       input.accountLabel,
       input.connectorType,
       input.connectorAccountRef,
@@ -819,6 +823,7 @@ function mapSupplierAccountRow(row: SupplierAccountRow): SupplierAccountRecord {
     connectorSessionId: row.connector_session_id,
     supplierUserId: row.supplier_user_id,
     provider: row.provider,
+    planTier: row.plan_tier ?? null,
     accountLabel: row.account_label,
     connectorType: row.connector_type,
     connectorAccountRef: row.connector_account_ref,

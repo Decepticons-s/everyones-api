@@ -22,6 +22,7 @@ const allowedConnectorResultKeys = Object.freeze([
   'model',
   'occurredAt',
   'outputTokens',
+  'planTier',
   'provider',
   'reason',
   'retryable',

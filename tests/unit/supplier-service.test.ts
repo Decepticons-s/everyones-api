@@ -20,6 +20,7 @@ const baseSupplierAccount: SupplierAccountRecord = Object.freeze({
   connectorSessionId: '40000000-0000-0000-0000-000000000001',
   supplierUserId: 'supplier-user-1',
   provider: 'openai',
+  planTier: null,
   accountLabel: 'Primary authorized account',
   connectorType: 'cliproxy_sidecar',
   connectorAccountRef: 'cliproxy-internal-account-1',
@@ -1365,6 +1366,7 @@ describe('supplier service', () => {
       'id',
       'supplierUserId',
       'provider',
+      'planTier',
       'accountLabel',
       'connectorType',
       'status',
@@ -3169,6 +3171,7 @@ describe('supplier service', () => {
     expect(view).toMatchObject({
       id: 'supplier-account-1',
       provider: 'openai',
+      planTier: null,
       accountLabel: 'Primary authorized account',
       connectorType: 'cliproxy_sidecar',
       status: 'connected',

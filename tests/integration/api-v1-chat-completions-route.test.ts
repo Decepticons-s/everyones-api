@@ -97,6 +97,7 @@ function createSupplierAccount(connectorType: SupplierConnectorType): NonNullabl
     connectorSessionId: 'connector-session-id',
     supplierUserId: 'supplier-user-id',
     provider: 'openai',
+    planTier: null,
     accountLabel: 'test-account',
     connectorType,
     connectorAccountRef: 'connector-account-ref',

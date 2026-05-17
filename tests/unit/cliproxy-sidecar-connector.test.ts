@@ -1071,6 +1071,7 @@ describe('CLIProxy sidecar connector', () => {
       encryptedCredentialRef: 'kms://credential-ref-1',
       accountLabel: 'Production OpenAI',
       connectedAt: '2026-04-25T00:00:00.000Z',
+      planTier: null,
     })
     expect(fetchMock).toHaveBeenCalledWith(
       'http://127.0.0.1:4010/supplier-connections/complete',

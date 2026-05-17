@@ -393,6 +393,7 @@ async function handleCompleteConnection(response: ServerResponse, body: string):
     encryptedCredentialRef: `cpa-authfile:${newFile.name}`,
     accountLabel,
     connectedAt: new Date().toISOString(),
+    planTier: newFile.planType ? newFile.planType.toLowerCase() : null,
   })
 }
 

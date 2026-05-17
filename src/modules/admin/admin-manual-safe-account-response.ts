@@ -21,6 +21,7 @@ export const adminManualSafeSupplierAccountViewSchema = z.object({
   id: z.string().min(1),
   supplierUserId: z.string().min(1),
   provider: z.enum(supplierProviders),
+  planTier: z.string().min(1).nullable(),
   accountLabel: z.string().min(1),
   connectorType: z.enum(connectorTypes),
   status: z.enum(supplierAccountStatuses),

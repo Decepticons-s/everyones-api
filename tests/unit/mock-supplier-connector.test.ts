@@ -79,6 +79,7 @@ describe('createMockSupplierConnector account-operation parity', () => {
       'connectorAccountRef',
       'connectorType',
       'encryptedCredentialRef',
+      'planTier',
       'provider',
       'status',
     ])

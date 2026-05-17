@@ -37,14 +37,29 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         authorizationUrlPolicy: connectorContext.authorizationUrlPolicy,
       })
 
-      return await supplierService.completeConnection({
+      const completion = await supplierService.completeConnection({
         supplierUserId: sessionResult.session.supplierUserId,
         provider: parsedBody.data.provider,
         connectorSessionRef: parsedBody.data.connectorSessionRef,
       })
+
+      // Best-effort: health-check the freshly connected account so it reaches
+      // 'active'/'healthy' and joins its pool immediately. On failure the
+      // account stays 'connected' and a later health check can still activate it.
+      try {
+        await supplierService.refreshHealth({
+          supplierUserId: sessionResult.session.supplierUserId,
+          supplierAccountId: completion.account.id,
+        })
+      } catch {
+        return completion.account
+      }
+
+      const accounts = await supplierService.listAccountViews(sessionResult.session.supplierUserId)
+      return accounts.find((account) => account.id === completion.account.id) ?? completion.account
     })
 
-    return NextResponse.json({ account: result.account }, { status: 200, headers: NO_STORE_HEADERS })
+    return NextResponse.json({ account: result }, { status: 200, headers: NO_STORE_HEADERS })
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : ''
 
