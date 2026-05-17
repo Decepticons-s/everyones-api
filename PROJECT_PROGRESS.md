@@ -30,7 +30,7 @@
 | 3 | Supplier 自助 OAuth 入驻 | ✅ 完成 | 真实 CLIProxyAPI OAuth（Codex/Claude/Gemini），写入 supplier_accounts（commit 756944c）|
 | 4 | 号池模型 · 卖家入池 | ✅ 完成 | 连接账号按 plan_tier 自动入池、健康检查转 active（commit cde760e）|
 | 5 | 号池模型 · 买家路由 | ✅ 完成 | 2a migration 0009；2b migration 0010 + 买家 selected_tier + 路由改写（commit 待做）；2c 移除模型白名单 |
-| 6 | 用量计费 + 收益分配 + 动态定价 | 待开始 | 按 token 计费扣 buyer 余额、supplier 分成、按池动态定价；design Step 3 |
+| 6 | 用量计费 + 收益分配 + 动态定价 | ✅ 完成 | migration 0011 + billing-repository + 402 pre-flight + supplier 70% share（commit 94414a6）|
 
 号池模型完整设计见 `docs/pool-model-design.md`。
 
@@ -52,6 +52,7 @@
 
 ## 最近完成切片
 
+- 用量计费 Step 3 — migration 0011（wallet_transactions + pool_tier_pricing + buyer FK 列）；billing-repository（getBuyerBalance/chargeForRequest/adminTopUp）；402 pre-flight 拒绝 0 余额；supplier 70% 分成（chargeForRequest atomic BEGIN/COMMIT）；POST /api/admin/wallets/topup + GET /api/buyer/wallet；dev bootstrap 种 $1,000 buyer 钱包；unit + integration 测试 1143/1145（commit 94414a6）
 - 号池 Step 2a — migration 0009 新增 `model_catalog.pool_tier`，现有 OpenAI 模型 seed 进 `plus` 池；路由数据基础，无行为变更。
 - 号池 Step 1 — 卖家连接账号时从 CLIProxyAPI `id_token.plan_type` 捕获 `plan_tier`（migration 0008），complete 路由自动健康检查使账号转 active 入池；连接器契约 `CompleteConnectionResult` 带回 planTier。
 - CLIProxyAPI OAuth-to-API 集成 — sidecar bridge 改为调用真实 CLIProxyAPI Management API OAuth（Codex/Claude/Gemini），新增 supplier 自助 OAuth API 路由（start/complete/accounts），dashboard `AddAccountDrawer` 接通真实流程；`SupportedSupplierProvider` 扩展为三家、migration 0007 放宽 provider 约束、session cookie 增加 userId。
