@@ -18,16 +18,16 @@ describe('role checks', () => {
   })
 
   test('denies protected shell routes by default', () => {
-    expect(canAccessPath('/buyer', [])).toBe(false)
-    expect(canAccessPath('/supplier', ['buyer'])).toBe(false)
+    expect(canAccessPath('/dashboard', [])).toBe(false)
+    expect(canAccessPath('/admin', [])).toBe(false)
+    expect(canAccessPath('/admin', ['buyer'])).toBe(false)
     expect(canAccessPath('/admin', ['supplier'])).toBe(false)
   })
 
   test('allows role-aware shell routes', () => {
-    expect(canAccessPath('/buyer', ['buyer'])).toBe(true)
-    expect(canAccessPath('/supplier', ['supplier'])).toBe(true)
+    expect(canAccessPath('/dashboard', ['buyer'])).toBe(true)
+    expect(canAccessPath('/dashboard', ['supplier'])).toBe(true)
+    expect(canAccessPath('/dashboard', ['admin'])).toBe(true)
     expect(canAccessPath('/admin', ['admin'])).toBe(true)
-    expect(canAccessPath('/buyer', ['admin'])).toBe(true)
-    expect(canAccessPath('/supplier', ['admin'])).toBe(true)
   })
 })

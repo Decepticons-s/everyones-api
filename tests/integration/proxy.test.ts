@@ -20,7 +20,7 @@ describe('role proxy', () => {
   test('redirects unauthenticated protected requests to login', () => {
     vi.stubEnv('AUTH_SESSION_SECRET', sessionSecret)
 
-    const response = proxy(createRequest('/buyer'))
+    const response = proxy(createRequest('/dashboard'))
 
     expect(response.status).toBe(307)
     expect(response.headers.get('location')).toBe('http://localhost/login')
@@ -49,7 +49,7 @@ describe('role proxy', () => {
     vi.stubEnv('AUTH_SESSION_SECRET', sessionSecret)
     const cookieValue = createSessionCookieValue(['supplier'], sessionSecret)
 
-    const response = proxy(createRequest('/supplier', cookieValue))
+    const response = proxy(createRequest('/dashboard', cookieValue))
 
     expect(response.status).toBe(200)
   })

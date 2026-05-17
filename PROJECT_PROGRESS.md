@@ -146,9 +146,32 @@
 
 ## Loop handoff
 
-当前真实最新完成 slice（2026-05-17）：
+当前真实最新完成 slice（2026-05-18）：
 
-**号池 Step 2b + 2c**（本 session 完成）：
+**E1 — 路由守卫不一致修复**（本 session 完成，见 `docs/frontend-real-data-plan.md` Part E）：
+1. **`proxy.ts`** — `config.matcher` 由 `['/buyer/:path*','/supplier/:path*','/admin/:path*']`
+   改为 `['/dashboard/:path*','/admin/:path*']`。修复真实安全漏洞：`/dashboard` 原先不在
+   matcher 中，中间件从不在其上运行，未登录访客可直接打开工作台。
+2. **`src/modules/auth/roles.ts`** — 无需改动：`protectedRouteRoles` 已正确列 `/admin`
+   与 `/dashboard`，`canAccessPath` 为前缀通用逻辑；全仓 grep 确认无其他非测试代码引用
+   `/buyer` / `/supplier` 旧前缀。
+3. **`tests/unit/auth.test.ts` + `tests/integration/proxy.test.ts`** — 改用 `/dashboard`
+   / `/admin`，覆盖未登录拒绝、错误角色拒绝、正确角色放行。这 2 个即既有 pre-existing
+   failures，现已转绿。
+4. **超出 E1 范围（留给 Part C）** — `tests/e2e/shell-routes.spec.ts` 与
+   `buyer-visible-flow.spec.ts` 仍引用 `/buyer`/`/supplier` 并断言不存在的工作台页面，
+   需对齐真实 `/dashboard`，属 Part C；不在 `npm test`（Playwright 独立套件）。
+
+当前验收结论：`npm test` 1153/1153 全绿（74 files，2 个 pre-existing failures 已解决，无回归）；
+浏览器验收：登出态 `/dashboard`→`/login`、buyer 角色 `/admin`→`/forbidden`、buyer 角色 `/dashboard` 放行。
+
+下一步建议：按 `docs/frontend-real-data-plan.md` Part D 排期进入 A1（计费归属修复）。
+
+---
+
+上一完成 slice（2026-05-17）：
+
+**号池 Step 2b + 2c**：
 1. **Migration 0010** — DROP `model_catalog.pool_tier`（migration 0009 遗留），ADD `buyer_api_keys.selected_tier TEXT NOT NULL DEFAULT 'plus'`。
 2. **买家 selected_tier** — `BuyerApiKeyRow/Record/VerificationRecord` 新增 `selected_tier`；repository 新增 `updateSelectedTier()`；auth service 在 success 中透传 `selectedTier`。
 3. **路由查询改写** — `findOneRoutableSupplierAccountForTier(tier)` 替换 `findOneRoutableSupplierAccountForModel(model)`；路由 SQL 按 `plan_tier = $1` 匹配，移除 `model_catalog`/`supplier_quota_policies` JOIN gate。
@@ -158,11 +181,7 @@
 7. **Step 2c 模型白名单移除** — `gateway-chat-completions-service.ts` 移除 allowlist gate；`gateway-internal-auth-composer.ts` `normalizeAllowedModel` 仅验证字符串非空/非纯空白/无 trim-drift，任何有效模型字符串透传。
 8. **测试全面对齐** — migration、route、sidecar fixture、lifecycle service、auth composer、buyer key service、chat completions service 各 test 文件更新对齐新接口与行为。
 
-当前验收结论：`npm test` 1113/1115（2 个已知 pre-existing failures：auth.test.ts 与 proxy.test.ts），`npm run typecheck` clean。
-
-下一步建议：
-- Step 3：用量计费（按 token 扣 buyer 余额）+ 收益分成（supplier 分成）+ 动态定价（按池 tier 定价）。
-- 或：先完成 VPS 部署，再开发 Step 3。
+验收结论（2026-05-17）：`npm test` 1113/1115（2 个已知 pre-existing failures：auth.test.ts 与 proxy.test.ts），`npm run typecheck` clean。
 
 每轮继续执行：先读取本文件和当天 `docs/progress/YYYY-MM-DD.md` 尾部、`git status --short`、必要 PRP Phase 2/3 小段；确认只剩排除项或当前 slice 文件；选择最小可测试可恢复 slice；分派 planner/code-architect 做计划和边界检查；分派 tdd-guide/dev agents RED→GREEN；主窗口验收 diff 并运行 targeted tests、`npm test`、`npm run typecheck`、`npm run lint`；并行 code/security/typescript review；修复所有 CRITICAL/HIGH/MEDIUM；把详细 checkpoint 写入当天进度文件；更新本 handoff；checks/review 通过后自动 commit。
 
