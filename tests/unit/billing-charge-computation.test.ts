@@ -1,7 +1,11 @@
 import { describe, expect, test } from 'vitest'
 
-import { computeChargeUsdCents, computeSupplierShareUsdCents } from '@/modules/billing/billing-repository'
-import type { TierPricing } from '@/modules/billing/billing-repository'
+import {
+  computeChargeUsdCents,
+  computeSupplierShareUsdCents,
+  DEFAULT_MODEL_PRICING,
+} from '@/modules/billing/billing-repository'
+import type { TierPricing, ModelPricing } from '@/modules/billing/billing-repository'
 
 const PLUS_PRICING: TierPricing = Object.freeze({
   tier: 'plus',
@@ -15,6 +19,16 @@ const PRO_PRICING: TierPricing = Object.freeze({
   inputUsdCentsPer1k: 2,
   outputUsdCentsPer1k: 5,
   supplierSharePct: 70,
+})
+
+const PREMIUM_MODEL: ModelPricing = Object.freeze({
+  inputRatio: 2.0,
+  outputRatio: 4.0,
+})
+
+const DISCOUNTED_MODEL: ModelPricing = Object.freeze({
+  inputRatio: 0.5,
+  outputRatio: 0.5,
 })
 
 describe('computeChargeUsdCents', () => {
@@ -54,6 +68,46 @@ describe('computeChargeUsdCents', () => {
   test('handles only output tokens', () => {
     // 1000 * 3/1000 = 3
     expect(computeChargeUsdCents(0, 1000, PLUS_PRICING)).toBe(3)
+  })
+
+  test('uses default model pricing (1.0 ratio) when omitted', () => {
+    const withDefault = computeChargeUsdCents(500, 1000, PLUS_PRICING)
+    const withExplicitDefault = computeChargeUsdCents(500, 1000, PLUS_PRICING, DEFAULT_MODEL_PRICING)
+    expect(withDefault).toBe(withExplicitDefault)
+  })
+
+  describe('model pricing ratios', () => {
+    test('applies 2x input ratio correctly', () => {
+      // 1000 input * (1 * 2.0)/1000 = 2; 0 output → 2
+      expect(computeChargeUsdCents(1000, 0, PLUS_PRICING, PREMIUM_MODEL)).toBe(2)
+    })
+
+    test('applies 4x output ratio correctly', () => {
+      // 0 input; 1000 output * (3 * 4.0)/1000 = 12
+      expect(computeChargeUsdCents(0, 1000, PLUS_PRICING, PREMIUM_MODEL)).toBe(12)
+    })
+
+    test('applies both input and output ratios together', () => {
+      // 500 input * (1 * 2.0)/1000 + 1000 output * (3 * 4.0)/1000
+      // = 1.0 + 12.0 = 13 → ceil → 13
+      expect(computeChargeUsdCents(500, 1000, PLUS_PRICING, PREMIUM_MODEL)).toBe(13)
+    })
+
+    test('applies 0.5x discount ratio correctly', () => {
+      // 10000 input * (1 * 0.5)/1000 + 10000 output * (3 * 0.5)/1000
+      // = 5 + 15 = 20
+      expect(computeChargeUsdCents(10_000, 10_000, PLUS_PRICING, DISCOUNTED_MODEL)).toBe(20)
+    })
+
+    test('still enforces minimum 1 cent even with low ratio', () => {
+      expect(computeChargeUsdCents(1, 1, PLUS_PRICING, DISCOUNTED_MODEL)).toBe(1)
+    })
+
+    test('ratio applies on top of tier rate', () => {
+      // Pro tier + 2x model: 500 * (2 * 2.0)/1000 + 1000 * (5 * 4.0)/1000
+      // = 2.0 + 20.0 = 22 → ceil → 22
+      expect(computeChargeUsdCents(500, 1000, PRO_PRICING, PREMIUM_MODEL)).toBe(22)
+    })
   })
 })
 

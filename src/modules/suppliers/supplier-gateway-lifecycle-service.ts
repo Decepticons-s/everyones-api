@@ -23,6 +23,7 @@ export type BillingCallbackInput = Readonly<{
   outputTokens: number
   supplierUserId: string
   gatewayRequestId: string
+  model: string
 }>
 
 type SupplierGatewayLifecycleDependencies = Readonly<{
@@ -175,6 +176,7 @@ export function createSupplierGatewayLifecycleService(dependencies: SupplierGate
                     outputTokens: capturedBillingUsage.outputTokens,
                     supplierUserId: request.supplierUserId,
                     gatewayRequestId,
+                    model: request.model,
                   }),
                 )
               } catch {

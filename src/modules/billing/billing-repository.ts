@@ -7,10 +7,21 @@ export type TierPricing = Readonly<{
   supplierSharePct: number
 }>
 
+export type ModelPricing = Readonly<{
+  inputRatio: number
+  outputRatio: number
+}>
+
+export const DEFAULT_MODEL_PRICING: ModelPricing = Object.freeze({
+  inputRatio: 1.0,
+  outputRatio: 1.0,
+})
+
 export type ChargeForRequestInput = Readonly<{
   buyerUserId: string
   supplierUserId: string
   tier: string
+  model: string
   inputTokens: number
   outputTokens: number
   gatewayRequestId: string
@@ -24,6 +35,7 @@ export type AdminTopUpInput = Readonly<{
 export type BillingRepository = Readonly<{
   getBuyerBalanceUsdCents: (buyerUserId: string) => Promise<number | null>
   getTierPricing: (tier: string) => Promise<TierPricing | null>
+  getModelPricing: (modelName: string) => Promise<ModelPricing>
   chargeForRequest: (input: ChargeForRequestInput) => Promise<void>
   adminTopUp: (input: AdminTopUpInput) => Promise<number>
 }>
@@ -38,6 +50,11 @@ type TierPricingRow = Readonly<{
   input_usd_cents_per_1k: string | number
   output_usd_cents_per_1k: string | number
   supplier_share_pct: string | number
+}>
+
+type ModelPricingRow = Readonly<{
+  input_ratio: string | number
+  output_ratio: string | number
 }>
 
 export function createBillingRepository(client: DatabaseClient): BillingRepository {
@@ -88,6 +105,10 @@ LIMIT 1
       })
     },
 
+    getModelPricing: async (modelName) => {
+      return fetchModelPricing(client, modelName)
+    },
+
     chargeForRequest: async (input) => {
       const pricing = await getTierPricingForCharge(client, input.tier)
 
@@ -95,7 +116,8 @@ LIMIT 1
         return
       }
 
-      const chargeUsdCents = computeChargeUsdCents(input.inputTokens, input.outputTokens, pricing)
+      const modelPricing = await fetchModelPricing(client, input.model)
+      const chargeUsdCents = computeChargeUsdCents(input.inputTokens, input.outputTokens, pricing, modelPricing)
       const supplierShareUsdCents = computeSupplierShareUsdCents(chargeUsdCents, pricing.supplierSharePct)
 
       await client.query('BEGIN')
@@ -205,6 +227,29 @@ VALUES ($1, $2, $3, $4, 'admin_topup')
   })
 }
 
+async function fetchModelPricing(client: DatabaseClient, modelName: string): Promise<ModelPricing> {
+  const result = await client.query<ModelPricingRow>(
+    `
+SELECT input_ratio, output_ratio
+FROM model_catalog
+WHERE model_name = $1
+  AND status = 'active'
+LIMIT 1
+`,
+    [modelName],
+  )
+
+  const row = result.rows[0]
+  if (!row) {
+    return DEFAULT_MODEL_PRICING
+  }
+
+  return Object.freeze({
+    inputRatio: toSafePositiveFloat(row.input_ratio),
+    outputRatio: toSafePositiveFloat(row.output_ratio),
+  })
+}
+
 async function getTierPricingForCharge(client: DatabaseClient, tier: string): Promise<TierPricing | null> {
   const result = await client.query<TierPricingRow>(
     `
@@ -230,8 +275,15 @@ LIMIT 1
   })
 }
 
-export function computeChargeUsdCents(inputTokens: number, outputTokens: number, pricing: TierPricing): number {
-  const totalCents = (inputTokens * pricing.inputUsdCentsPer1k + outputTokens * pricing.outputUsdCentsPer1k) / 1000
+export function computeChargeUsdCents(
+  inputTokens: number,
+  outputTokens: number,
+  pricing: TierPricing,
+  modelPricing: ModelPricing = DEFAULT_MODEL_PRICING,
+): number {
+  const effectiveInputRate = pricing.inputUsdCentsPer1k * modelPricing.inputRatio
+  const effectiveOutputRate = pricing.outputUsdCentsPer1k * modelPricing.outputRatio
+  const totalCents = (inputTokens * effectiveInputRate + outputTokens * effectiveOutputRate) / 1000
   return Math.max(1, Math.ceil(totalCents))
 }
 
@@ -247,4 +299,9 @@ function toSafeInteger(value: string | number): number {
 function toSafeFloat(value: string | number): number {
   const n = typeof value === 'string' ? Number.parseFloat(value) : value
   return Number.isFinite(n) ? n : 0
+}
+
+function toSafePositiveFloat(value: string | number): number {
+  const n = typeof value === 'string' ? Number.parseFloat(value) : value
+  return Number.isFinite(n) && n > 0 ? n : 1.0
 }

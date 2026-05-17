@@ -6,6 +6,11 @@ export type InternalGatewayStreamFrame =
       delta: string
     }>
   | Readonly<{
+      type: 'usage'
+      promptTokens: number
+      completionTokens: number
+    }>
+  | Readonly<{
       type: 'done'
     }>
   | Readonly<{
@@ -55,8 +60,19 @@ export function mapGatewayStreamEvent(event: ConnectorStreamEvent | unknown): In
     case 'upstream_failed':
       return createUpstreamFailedFrame()
     case 'first_token':
-    case 'usage_received':
       return null
+    case 'usage_received': {
+      const usage = event.usage
+      if (!isRecord(usage)) {
+        return null
+      }
+      const inputTokens = usage.inputTokens
+      const outputTokens = usage.outputTokens
+      if (typeof inputTokens !== 'number' || typeof outputTokens !== 'number') {
+        return null
+      }
+      return Object.freeze({ type: 'usage', promptTokens: inputTokens, completionTokens: outputTokens })
+    }
     default:
       return createUpstreamFailedFrame()
   }

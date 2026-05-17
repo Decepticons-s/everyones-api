@@ -197,6 +197,7 @@ VALUES (
       '0009_model_catalog_pool_tier',
       '0010_buyer_pool_selection',
       '0011_billing_step3',
+      '0012_model_catalog_billing_ratios',
     ])
 
     await applyMigrations(database as DatabaseClient)

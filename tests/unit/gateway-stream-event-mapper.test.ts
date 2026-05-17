@@ -72,13 +72,23 @@ describe('mapGatewayStreamEvent', () => {
     expect(Object.isFrozen(frame)).toBe(true)
   })
 
-  test('ignores persistence-only events', () => {
+  test('ignores first_token persistence-only event', () => {
     // Arrange
     const firstTokenEvent: ConnectorStreamEvent = {
       type: 'first_token',
       occurredAt: '2026-04-27T00:00:03.000Z',
       upstreamRequestId: 'upstream-request-sensitive',
     }
+
+    // Act
+    const firstTokenFrame = mapGatewayStreamEvent(firstTokenEvent)
+
+    // Assert
+    expect(firstTokenFrame).toBeNull()
+  })
+
+  test('maps usage_received to a frozen usage frame with token counts', () => {
+    // Arrange
     const usageEvent: ConnectorStreamEvent = {
       type: 'usage_received',
       occurredAt: '2026-04-27T00:00:04.000Z',
@@ -90,12 +100,11 @@ describe('mapGatewayStreamEvent', () => {
     }
 
     // Act
-    const firstTokenFrame = mapGatewayStreamEvent(firstTokenEvent)
     const usageFrame = mapGatewayStreamEvent(usageEvent)
 
     // Assert
-    expect(firstTokenFrame).toBeNull()
-    expect(usageFrame).toBeNull()
+    expect(usageFrame).toEqual({ type: 'usage', promptTokens: 10, completionTokens: 20 })
+    expect(Object.isFrozen(usageFrame)).toBe(true)
   })
 
   test('maps unknown thrown input to a frozen safe error frame', () => {

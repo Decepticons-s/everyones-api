@@ -262,7 +262,7 @@ describe('gateway chat completions service', () => {
     expect(Object.isFrozen(result)).toBe(true)
   })
 
-  test('filters first_token and usage_received events from returned stream', async () => {
+  test('maps first_token to null and usage_received to usage frame in returned stream', async () => {
     const lifecycleStream = {
       async *[Symbol.asyncIterator](): AsyncIterableIterator<ConnectorStreamEvent> {
         yield {
@@ -306,6 +306,7 @@ describe('gateway chat completions service', () => {
     }
 
     expect(frames).toEqual([
+      { type: 'usage', promptTokens: 1, completionTokens: 2 },
       { type: 'delta', delta: 'ok' },
       { type: 'done' },
     ])

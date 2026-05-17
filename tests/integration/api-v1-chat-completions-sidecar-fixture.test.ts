@@ -259,9 +259,9 @@ describe('api v1 chat completions sidecar fixture integration', () => {
           }),
         ]),
         usage: Object.freeze({
-          prompt_tokens: 0,
-          completion_tokens: 0,
-          total_tokens: 0,
+          prompt_tokens: 5,
+          completion_tokens: 2,
+          total_tokens: 7,
         }),
       }),
     )

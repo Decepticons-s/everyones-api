@@ -280,7 +280,7 @@ ORDER BY
       frames.push(frame)
     }
 
-    expect(frames.map((frame) => frame.type)).toEqual(['delta', 'delta', 'done'])
+    expect(frames.map((frame) => frame.type)).toEqual(['delta', 'delta', 'usage', 'done'])
     expect(frames.filter((frame) => frame.type === 'delta').map((frame) => frame.delta ?? '')).toEqual(['hello', ' world'])
 
     const gateway = await database.query<{ id: string; status: string }>('SELECT id, status FROM gateway_requests')
@@ -350,6 +350,7 @@ ORDER BY
     expect(frames).toEqual([
       { type: 'delta', delta: 'safe' },
       { type: 'delta', delta: ' frame' },
+      { type: 'usage', promptTokens: 5, completionTokens: 6 },
       { type: 'done' },
     ])
     const serializedFrames = JSON.stringify(frames)
@@ -423,6 +424,7 @@ ORDER BY
     expect(frames).toEqual([
       { type: 'delta', delta: 'auth' },
       { type: 'delta', delta: ' ok' },
+      { type: 'usage', promptTokens: 4, completionTokens: 5 },
       { type: 'done' },
     ])
 
@@ -558,7 +560,7 @@ ORDER BY
     for await (const frame of gatewayResult.stream) {
       frames.push(frame)
     }
-    expect(frames.map((frame) => frame.type)).toEqual(['delta', 'delta', 'done'])
+    expect(frames.map((frame) => frame.type)).toEqual(['delta', 'delta', 'usage', 'done'])
 
     const gatewayRows = await database.query<{ id: string; status: string }>('SELECT id, status FROM gateway_requests ORDER BY created_at, id')
     expect(gatewayRows.rows).toHaveLength(1)

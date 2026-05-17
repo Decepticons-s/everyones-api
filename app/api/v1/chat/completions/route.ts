@@ -16,6 +16,7 @@ import {
   createOpenAiChatCompletionResponse,
   createOpenAiChatCompletionSseEvents,
   MAX_OPENAI_ASSISTANT_CONTENT_LENGTH,
+  type GatewayResponseUsageFrame,
 } from '@/modules/gateway/gateway-openai-chat-completion-formatter'
 import { createSupplierGatewayLifecycleService } from '@/modules/suppliers/supplier-gateway-lifecycle-service'
 import { createSupplierRepository } from '@/modules/suppliers/supplier-repository'
@@ -70,7 +71,7 @@ type GatewayResponseDoneFrame = Readonly<{
   type: 'done'
 }>
 
-type GatewayResponseFrame = GatewayResponseDeltaFrame | GatewayResponseDoneFrame
+type GatewayResponseFrame = GatewayResponseDeltaFrame | GatewayResponseUsageFrame | GatewayResponseDoneFrame
 
 type GatewayHandlerResult = Readonly<
   | { success: true; data: null }
@@ -255,8 +256,24 @@ function isGatewayResponseDoneFrame(value: unknown): value is GatewayResponseDon
   return value.type === 'done'
 }
 
+function isGatewayResponseUsageFrame(value: unknown): value is GatewayResponseUsageFrame {
+  if (!isPlainObject(value)) {
+    return false
+  }
+
+  return (
+    value.type === 'usage' &&
+    typeof value.promptTokens === 'number' &&
+    typeof value.completionTokens === 'number'
+  )
+}
+
 function toGatewayResponseFrame(value: unknown): GatewayResponseFrame | null {
   if (isGatewayResponseDeltaFrame(value)) {
+    return value
+  }
+
+  if (isGatewayResponseUsageFrame(value)) {
     return value
   }
 
@@ -329,6 +346,7 @@ function createDefaultGatewayHandler(client: DatabaseClient, config: ReturnType<
             buyerUserId: input.buyerUserId,
             supplierUserId: billingInput.supplierUserId,
             tier: input.selectedTier,
+            model: billingInput.model,
             inputTokens: billingInput.inputTokens,
             outputTokens: billingInput.outputTokens,
             gatewayRequestId: billingInput.gatewayRequestId,

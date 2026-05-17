@@ -527,4 +527,17 @@ DROP TABLE IF EXISTS wallet_transactions;
 ALTER TABLE wallets DROP COLUMN IF EXISTS balance_usd_cents;
 `,
   },
+  {
+    id: '0012_model_catalog_billing_ratios',
+    up: `
+ALTER TABLE model_catalog
+  ADD COLUMN IF NOT EXISTS input_ratio NUMERIC(10,4) NOT NULL DEFAULT 1.0,
+  ADD COLUMN IF NOT EXISTS output_ratio NUMERIC(10,4) NOT NULL DEFAULT 1.0;
+`,
+    down: `
+ALTER TABLE model_catalog
+  DROP COLUMN IF EXISTS output_ratio,
+  DROP COLUMN IF EXISTS input_ratio;
+`,
+  },
 ])

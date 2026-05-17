@@ -3,11 +3,17 @@ export type GatewayResponseDeltaFrame = Readonly<{
   delta: string
 }>
 
+export type GatewayResponseUsageFrame = Readonly<{
+  type: 'usage'
+  promptTokens: number
+  completionTokens: number
+}>
+
 export type GatewayResponseDoneFrame = Readonly<{
   type: 'done'
 }>
 
-export type GatewayResponseFrame = GatewayResponseDeltaFrame | GatewayResponseDoneFrame
+export type GatewayResponseFrame = GatewayResponseDeltaFrame | GatewayResponseUsageFrame | GatewayResponseDoneFrame
 
 type OpenAiUsage = Readonly<{
   promptTokens: number
@@ -76,6 +82,10 @@ function collectAssistantContent(frames: readonly GatewayResponseFrame[]): strin
       break
     }
 
+    if (frame.type !== 'delta') {
+      continue
+    }
+
     totalContentLength += frame.delta.length
     if (totalContentLength > MAX_OPENAI_ASSISTANT_CONTENT_LENGTH) {
       throw new Error('upstream_unavailable')
@@ -85,6 +95,19 @@ function collectAssistantContent(frames: readonly GatewayResponseFrame[]): strin
   }
 
   return chunks.join('')
+}
+
+function collectUsageFromFrames(frames: readonly GatewayResponseFrame[]): OpenAiUsage {
+  for (const frame of frames) {
+    if (frame.type === 'usage') {
+      return Object.freeze({
+        promptTokens: frame.promptTokens,
+        completionTokens: frame.completionTokens,
+        totalTokens: frame.promptTokens + frame.completionTokens,
+      })
+    }
+  }
+  return Object.freeze({ promptTokens: 0, completionTokens: 0, totalTokens: 0 })
 }
 
 function createSseDataLine(payload: string): string {
@@ -115,6 +138,10 @@ export function createOpenAiChatCompletionSseEvents(input: CreateOpenAiChatCompl
   for (const frame of input.frames) {
     if (frame.type === 'done') {
       break
+    }
+
+    if (frame.type !== 'delta') {
+      continue
     }
 
     totalContentLength += frame.delta.length
@@ -162,7 +189,7 @@ export function createOpenAiChatCompletionSseEvents(input: CreateOpenAiChatCompl
 }
 
 export function createOpenAiChatCompletionResponse(input: CreateOpenAiChatCompletionResponseInput): OpenAiChatCompletionResponse {
-  const usage = input.usage ?? Object.freeze({ promptTokens: 0, completionTokens: 0, totalTokens: 0 })
+  const usage = input.usage ?? collectUsageFromFrames(input.frames)
   const content = collectAssistantContent(input.frames)
 
   const choices: OpenAiChatCompletionResponse['choices'] = Object.freeze([
