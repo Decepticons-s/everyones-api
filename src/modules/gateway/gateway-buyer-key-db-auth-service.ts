@@ -50,6 +50,7 @@ type GatewayBuyerKeyDbAuthSuccess = Readonly<{
   model: string
   buyerApiKeyId: string
   buyerUserId: string
+  selectedTier: string
 }>
 
 type GatewayBuyerKeyDbAuthFailure = Readonly<{
@@ -235,6 +236,7 @@ export function createGatewayBuyerKeyDbAuthService(
         model: internalAuthResult.model,
         buyerApiKeyId: verificationRecord.id,
         buyerUserId: verificationRecord.buyerUserId,
+        selectedTier: verificationRecord.selectedTier,
       })
     },
   })

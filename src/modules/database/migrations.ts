@@ -459,4 +459,18 @@ UPDATE model_catalog SET pool_tier = 'plus' WHERE provider = 'openai' AND pool_t
 ALTER TABLE model_catalog DROP COLUMN IF EXISTS pool_tier;
 `,
   },
+  {
+    id: '0010_buyer_pool_selection',
+    up: `
+ALTER TABLE model_catalog DROP COLUMN IF EXISTS pool_tier;
+
+ALTER TABLE buyer_api_keys ADD COLUMN IF NOT EXISTS selected_tier TEXT NOT NULL DEFAULT 'plus';
+`,
+    down: `
+ALTER TABLE buyer_api_keys DROP COLUMN IF EXISTS selected_tier;
+
+ALTER TABLE model_catalog ADD COLUMN IF NOT EXISTS pool_tier TEXT;
+UPDATE model_catalog SET pool_tier = 'plus' WHERE provider = 'openai' AND pool_tier IS NULL;
+`,
+  },
 ])

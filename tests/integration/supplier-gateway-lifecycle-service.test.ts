@@ -949,7 +949,7 @@ ORDER BY
     expect(usageCount.rows[0]?.count).toBe('0')
   })
 
-  test('does not persist lifecycle rows when model is disallowed by gateway', async () => {
+  test('does not persist lifecycle rows when model is blank', async () => {
     const database = await createMigratedDatabase()
     await seedSupplierAccount(database)
 
@@ -961,14 +961,14 @@ ORDER BY
 
     const invalidResult = gatewayService.handleInternalRequest({
       rawBody: {
-        model: ' gpt-4o-mini ',
+        model: '   ',
         messages: [{ role: 'user', content: 'hello' }],
       },
       supplierUserId: '10000000-0000-0000-0000-000000000401',
       supplierAccountId: '20000000-0000-0000-0000-000000000401',
     })
 
-    expect(invalidResult).toEqual({ ok: false, errorCode: 'gateway_chat_completions_model_not_allowed' })
+    expect(invalidResult).toEqual({ ok: false, errorCode: 'gateway_chat_completions_model_blank' })
 
     const gatewayCount = await database.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM gateway_requests')
     expect(gatewayCount.rows[0]?.count).toBe('0')

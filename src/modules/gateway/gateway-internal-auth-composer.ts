@@ -3,15 +3,12 @@ import {
   type GatewayBuyerApiKeyRejectionCode,
   verifyGatewayBuyerApiKey,
 } from '@/modules/gateway/gateway-buyer-api-key-verifier'
-import { isGatewayChatCompletionsModelAllowed } from '@/modules/gateway/gateway-chat-completions-model-allowlist'
 
 const GATEWAY_BUYER_API_KEY_INACTIVE_CODE = 'gateway_buyer_api_key_inactive'
-const GATEWAY_AUTH_MODEL_NOT_ALLOWED_CODE = 'gateway_auth_model_not_allowed'
 
 export const GATEWAY_INTERNAL_AUTH_REJECTION_CODES = Object.freeze([
   ...GATEWAY_BUYER_API_KEY_REJECTION_CODES,
   GATEWAY_BUYER_API_KEY_INACTIVE_CODE,
-  GATEWAY_AUTH_MODEL_NOT_ALLOWED_CODE,
 ] as const)
 
 export type GatewayInternalAuthRejectionCode = (typeof GATEWAY_INTERNAL_AUTH_REJECTION_CODES)[number]
@@ -71,10 +68,6 @@ function normalizeAllowedModel(model: unknown): string | null {
     return null
   }
 
-  if (!isGatewayChatCompletionsModelAllowed(model)) {
-    return null
-  }
-
   return model
 }
 
@@ -87,7 +80,8 @@ export async function composeGatewayInternalAuth(
 ): Promise<ComposeGatewayInternalAuthResult> {
   const allowedModel = normalizeAllowedModel(input.model)
   if (allowedModel === null) {
-    return toFailure(GATEWAY_AUTH_MODEL_NOT_ALLOWED_CODE)
+    const invalidModelCode: GatewayBuyerApiKeyRejectionCode = 'gateway_buyer_api_key_invalid'
+    return toFailure(invalidModelCode)
   }
 
   if (!isActiveBuyerApiKeyStatus(input.buyerApiKeyStatus)) {

@@ -135,7 +135,7 @@ function createRepositoryMock(supplierAccount: SupplierAccountLookup): Pick<Supp
     }),
     listRouteAttemptsByGatewayRequestId: vi.fn(async () => Object.freeze([])),
     listUsageEventsByGatewayRequestId: vi.fn(async () => Object.freeze([])),
-    findOneRoutableSupplierAccountForModel: vi.fn(async () => null),
+    findOneRoutableSupplierAccountForTier: vi.fn(async () => null),
   })
 }
 
@@ -186,6 +186,7 @@ describe('api v1 chat completions sidecar fixture integration', () => {
             model: 'gpt-5.5',
             buyerApiKeyId: 'buyer-key-id',
             buyerUserId: 'buyer-user-id',
+            selectedTier: 'plus',
           }),
         ),
       }),

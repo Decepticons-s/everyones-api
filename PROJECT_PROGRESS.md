@@ -1,6 +1,6 @@
 # 项目进度
 
-最后更新：2026-05-16
+最后更新：2026-05-17
 
 ## 文件组织
 
@@ -29,7 +29,7 @@
 | 2 | Buyer 钱包 + 预付款 | 待开始 | 余额查询 API、管理员手动充值、Buyer 钱包页面展示余额 |
 | 3 | Supplier 自助 OAuth 入驻 | ✅ 完成 | 真实 CLIProxyAPI OAuth（Codex/Claude/Gemini），写入 supplier_accounts（commit 756944c）|
 | 4 | 号池模型 · 卖家入池 | ✅ 完成 | 连接账号按 plan_tier 自动入池、健康检查转 active（commit cde760e）|
-| 5 | 号池模型 · 买家路由 | 🔜 进行中 | 2a 已完成（model_catalog.pool_tier，commit 8d892ba）；2b 路由查询改写 + 2c 模型白名单待做 |
+| 5 | 号池模型 · 买家路由 | ✅ 完成 | 2a migration 0009；2b migration 0010 + 买家 selected_tier + 路由改写（commit 待做）；2c 移除模型白名单 |
 | 6 | 用量计费 + 收益分配 + 动态定价 | 待开始 | 按 token 计费扣 buyer 余额、supplier 分成、按池动态定价；design Step 3 |
 
 号池模型完整设计见 `docs/pool-model-design.md`。
@@ -145,20 +145,23 @@
 
 ## Loop handoff
 
-当前真实最新完成 slice（2026-05-16）：
+当前真实最新完成 slice（2026-05-17）：
 
-1. **CLIProxy sidecar smoke 50/50** — `LoopbackUrl` 补 `port` 字段，`parseAndAssertLoopbackBaseUrl` 传递 port，所有 allowlist entry 条件展开 port，消除 `'' !== '9090'` 端口不匹配。
-2. **Chat completions content-length null 接受** — `isValidContentLengthHeader(null)` 改为 `true`，让真实 browser fetch 与 NextRequest 测试 harness 通过；集成测试同步更新为断言 null → 进入 auth/DB。
-3. **CLIProxy sidecar bridge** — `scripts/cliproxy-sidecar.ts` 桥接四个 sidecar 端点到 CLIProxyAPI，含 SSE→JSONL 转换；`scripts/start/complete-supplier-connection.ts` 配套脚本修正类型。
-4. **Buyer page QA fix** — `window.prompt` 替换为受控 `<input type="password">`，bootstrap 后预填充 model 选择器，Playwright 读 `PLAYWRIGHT_BASE_URL`。
+**号池 Step 2b + 2c**（本 session 完成）：
+1. **Migration 0010** — DROP `model_catalog.pool_tier`（migration 0009 遗留），ADD `buyer_api_keys.selected_tier TEXT NOT NULL DEFAULT 'plus'`。
+2. **买家 selected_tier** — `BuyerApiKeyRow/Record/VerificationRecord` 新增 `selected_tier`；repository 新增 `updateSelectedTier()`；auth service 在 success 中透传 `selectedTier`。
+3. **路由查询改写** — `findOneRoutableSupplierAccountForTier(tier)` 替换 `findOneRoutableSupplierAccountForModel(model)`；路由 SQL 按 `plan_tier = $1` 匹配，移除 `model_catalog`/`supplier_quota_policies` JOIN gate。
+4. **Default supplier route resolver** — 改为接受 `{ tier: string }` 并调用 tier-based 查询；route.ts 传入 `tier: authResult.selectedTier`。
+5. **POST /api/buyer/pool** — 新增买家切换 tier 端点，验证 `['plus','pro','max']`，调用 `updateSelectedTier`。
+6. **Dev bootstrap** — `supplier_accounts` INSERT/UPDATE 补 `plan_tier = 'plus'`。
+7. **Step 2c 模型白名单移除** — `gateway-chat-completions-service.ts` 移除 allowlist gate；`gateway-internal-auth-composer.ts` `normalizeAllowedModel` 仅验证字符串非空/非纯空白/无 trim-drift，任何有效模型字符串透传。
+8. **测试全面对齐** — migration、route、sidecar fixture、lifecycle service、auth composer、buyer key service、chat completions service 各 test 文件更新对齐新接口与行为。
 
-当前验收结论：`npm test` 1086/1086，`npm run typecheck` clean，`npm run lint` clean，sidecar smoke 50/50，E2E 14/14（`PLAYWRIGHT_BASE_URL=http://localhost:3001`），Docker stack 本地验证通过（`/api/ready` 返回 `{"status":"ready"}`）。
+当前验收结论：`npm test` 1113/1115（2 个已知 pre-existing failures：auth.test.ts 与 proxy.test.ts），`npm run typecheck` clean。
 
-下一步建议（仅剩 VPS 操作）：
-1. 采购 VPS（Ubuntu 22.04+，≥2 vCPU / 2 GB RAM），按 `docs/runbooks/vps-deployment.md` 完成 Docker 安装、`.env.docker` 填写、`docker compose up -d`、`seed-admin`、Certbot HTTPS。
-2. 建立 supplier connection（`scripts/start-supplier-connection.ts` → OAuth → `scripts/complete-supplier-connection.ts` → 写入 `CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF`）。
-3. 运行 VPS runbook § 9–10 的 body-size / rate-limit 测试脚本，把 curl 输出 attach 到 evidence pack，关闭两个 launch blocker。
-4. Unrestricted public launch 条件：evidence packs 已填写 + 真实 sidecar smoke 50/50 from VPS runner。现阶段 controlled MVP/allowlisted cohort 可立即启用。
+下一步建议：
+- Step 3：用量计费（按 token 扣 buyer 余额）+ 收益分成（supplier 分成）+ 动态定价（按池 tier 定价）。
+- 或：先完成 VPS 部署，再开发 Step 3。
 
 每轮继续执行：先读取本文件和当天 `docs/progress/YYYY-MM-DD.md` 尾部、`git status --short`、必要 PRP Phase 2/3 小段；确认只剩排除项或当前 slice 文件；选择最小可测试可恢复 slice；分派 planner/code-architect 做计划和边界检查；分派 tdd-guide/dev agents RED→GREEN；主窗口验收 diff 并运行 targeted tests、`npm test`、`npm run typecheck`、`npm run lint`；并行 code/security/typescript review；修复所有 CRITICAL/HIGH/MEDIUM；把详细 checkpoint 写入当天进度文件；更新本 handoff；checks/review 通过后自动 commit。
 

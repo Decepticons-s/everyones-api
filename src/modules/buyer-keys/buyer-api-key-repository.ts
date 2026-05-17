@@ -8,6 +8,7 @@ type BuyerApiKeyRow = Readonly<{
   key_prefix: string
   key_hash: string
   status: BuyerApiKeyStatus
+  selected_tier: string
   created_at: Date | string
   last_used_at: Date | string | null
   revoked_at: Date | string | null
@@ -18,6 +19,7 @@ export type BuyerApiKeyRecord = Readonly<{
   buyerUserId: string
   keyPrefix: string
   status: BuyerApiKeyStatus
+  selectedTier: string
   createdAt: string
   lastUsedAt: string | null
   revokedAt: string | null
@@ -29,6 +31,7 @@ export type BuyerApiKeyVerificationRecord = Readonly<{
   keyPrefix: string
   keyHash: string
   status: BuyerApiKeyStatus
+  selectedTier: string
   createdAt: string
   lastUsedAt: string | null
   revokedAt: string | null
@@ -59,6 +62,7 @@ export type CreateBuyerApiKeyInput = CreateActiveOrDisabledBuyerApiKeyInput | Cr
 export type BuyerApiKeyRepository = Readonly<{
   createBuyerApiKey: (input: CreateBuyerApiKeyInput) => Promise<BuyerApiKeyRecord>
   findActiveForVerificationByPrefix: (keyPrefix: string) => Promise<BuyerApiKeyVerificationRecord | null>
+  updateSelectedTier: (buyerApiKeyId: string, tier: string) => Promise<void>
 }>
 
 export function createBuyerApiKeyRepository(client: DatabaseClient): BuyerApiKeyRepository {
@@ -78,7 +82,7 @@ INSERT INTO buyer_api_keys (
   revoked_at
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, buyer_user_id, key_prefix, key_hash, status, created_at, last_used_at, revoked_at
+RETURNING id, buyer_user_id, key_prefix, key_hash, status, selected_tier, created_at, last_used_at, revoked_at
 `,
         [input.id, input.buyerUserId, input.keyPrefix, input.keyHash, input.status, input.name, revokedAt],
       )
@@ -88,7 +92,7 @@ RETURNING id, buyer_user_id, key_prefix, key_hash, status, created_at, last_used
     findActiveForVerificationByPrefix: async (keyPrefix) => {
       const result = await client.query<BuyerApiKeyRow>(
         `
-SELECT id, buyer_user_id, key_prefix, key_hash, status, created_at, last_used_at, revoked_at
+SELECT id, buyer_user_id, key_prefix, key_hash, status, selected_tier, created_at, last_used_at, revoked_at
 FROM buyer_api_keys
 WHERE key_prefix = $1
   AND status = 'active'
@@ -101,6 +105,22 @@ LIMIT 1
       const row = result.rows[0]
 
       return row ? mapVerificationRow(row) : null
+    },
+    updateSelectedTier: async (buyerApiKeyId, tier) => {
+      const result = await client.query<{ id: string }>(
+        `
+UPDATE buyer_api_keys
+SET selected_tier = $2, updated_at = NOW()
+WHERE id = $1
+  AND status = 'active'
+RETURNING id
+`,
+        [buyerApiKeyId, tier],
+      )
+
+      if (result.rows.length === 0) {
+        throw new Error('buyer_api_key_not_found')
+      }
     },
   })
 }
@@ -121,6 +141,7 @@ function mapSafeRow(row: BuyerApiKeyRow): BuyerApiKeyRecord {
     buyerUserId: row.buyer_user_id,
     keyPrefix: row.key_prefix,
     status: row.status,
+    selectedTier: row.selected_tier,
     createdAt: toIsoString(row.created_at, 'created_at'),
     lastUsedAt: row.last_used_at ? toIsoString(row.last_used_at, 'last_used_at') : null,
     revokedAt: row.revoked_at ? toIsoString(row.revoked_at, 'revoked_at') : null,
@@ -134,6 +155,7 @@ function mapVerificationRow(row: BuyerApiKeyRow): BuyerApiKeyVerificationRecord 
     keyPrefix: row.key_prefix,
     keyHash: row.key_hash,
     status: row.status,
+    selectedTier: row.selected_tier,
     createdAt: toIsoString(row.created_at, 'created_at'),
     lastUsedAt: row.last_used_at ? toIsoString(row.last_used_at, 'last_used_at') : null,
     revokedAt: row.revoked_at ? toIsoString(row.revoked_at, 'revoked_at') : null,

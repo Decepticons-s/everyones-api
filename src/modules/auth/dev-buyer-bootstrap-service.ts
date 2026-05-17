@@ -161,6 +161,7 @@ INSERT INTO supplier_accounts (
   connector_session_id,
   supplier_user_id,
   provider,
+  plan_tier,
   account_label,
   connector_type,
   connector_account_ref,
@@ -168,11 +169,12 @@ INSERT INTO supplier_accounts (
   status,
   health_state
 )
-VALUES ($1, $2, $3, 'openai', $4, 'cliproxy_sidecar', $5, $6, 'active', 'healthy')
+VALUES ($1, $2, $3, 'openai', 'plus', $4, 'cliproxy_sidecar', $5, $6, 'active', 'healthy')
 ON CONFLICT (id) DO UPDATE
 SET connector_session_id = EXCLUDED.connector_session_id,
     supplier_user_id = EXCLUDED.supplier_user_id,
     provider = EXCLUDED.provider,
+    plan_tier = EXCLUDED.plan_tier,
     account_label = EXCLUDED.account_label,
     connector_type = EXCLUDED.connector_type,
     connector_account_ref = EXCLUDED.connector_account_ref,

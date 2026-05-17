@@ -1,4 +1,3 @@
-import { isGatewayChatCompletionsModelAllowed } from '@/modules/gateway/gateway-chat-completions-model-allowlist'
 import {
   GATEWAY_CHAT_COMPLETIONS_PARSE_ERROR_CODES,
   normalizeGatewayChatCompletionsRequest,
@@ -27,7 +26,6 @@ export type HandleGatewayInternalAuthenticatedRequestInput = HandleGatewayIntern
 const GATEWAY_INTERNAL_ONLY_REJECTION_CODES = [
   'gateway_internal_invalid_supplier_user_id',
   'gateway_internal_invalid_supplier_account_id',
-  'gateway_chat_completions_model_not_allowed',
   'gateway_internal_auth_rejected',
   'gateway_upstream_failed',
 ] as const
@@ -201,13 +199,6 @@ export function createGatewayChatCompletionsService(
         })
       }
 
-      if (!isGatewayChatCompletionsModelAllowed(parseResult.value.model)) {
-        return Object.freeze({
-          ok: false,
-          errorCode: 'gateway_chat_completions_model_not_allowed',
-        })
-      }
-
       return runLifecycleRequest(input, parseResult.value.model, parseResult.value.messages)
     },
 
@@ -236,13 +227,6 @@ export function createGatewayChatCompletionsService(
         })
       }
 
-      if (!isGatewayChatCompletionsModelAllowed(parseResult.value.model)) {
-        return Object.freeze({
-          ok: false,
-          errorCode: 'gateway_chat_completions_model_not_allowed',
-        })
-      }
-
       const authenticateInternalRequest = dependencies.authenticateInternalRequest ?? composeGatewayInternalAuth
 
       try {
@@ -255,13 +239,6 @@ export function createGatewayChatCompletionsService(
 
         if (!authResult.ok) {
           return Object.freeze({ ok: false, errorCode: 'gateway_internal_auth_rejected' })
-        }
-
-        if (!isGatewayChatCompletionsModelAllowed(authResult.model)) {
-          return Object.freeze({
-            ok: false,
-            errorCode: 'gateway_chat_completions_model_not_allowed',
-          })
         }
 
         return runLifecycleRequest(input, authResult.model, parseResult.value.messages)

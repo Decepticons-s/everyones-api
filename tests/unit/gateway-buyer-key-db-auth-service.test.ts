@@ -35,9 +35,12 @@ describe('gateway buyer key db auth service', () => {
     const findActiveForVerificationByPrefix = vi.fn<BuyerApiKeyRepository['findActiveForVerificationByPrefix']>()
     const createBuyerApiKey = vi.fn<BuyerApiKeyRepository['createBuyerApiKey']>()
 
+    const updateSelectedTier = vi.fn<BuyerApiKeyRepository['updateSelectedTier']>()
+
     const repository: BuyerApiKeyRepository = Object.freeze({
       createBuyerApiKey,
       findActiveForVerificationByPrefix,
+      updateSelectedTier,
     })
 
     return { repository, findActiveForVerificationByPrefix }
@@ -54,6 +57,7 @@ describe('gateway buyer key db auth service', () => {
         keyPrefix: material.prefix,
         keyHash: material.hash,
         status: 'active',
+        selectedTier: 'plus',
         createdAt: new Date(0).toISOString(),
         lastUsedAt: null,
         revokedAt: null,
@@ -69,7 +73,7 @@ describe('gateway buyer key db auth service', () => {
 
     expect(findActiveForVerificationByPrefix).toHaveBeenCalledWith(createBuyerApiKeyDisplayPrefix(material.plaintextKey))
     expect(result).toEqual(
-      Object.freeze({ ok: true, model: 'gpt-5.3-codex', buyerApiKeyId: 'bak_1', buyerUserId: 'buyer_1' }),
+      Object.freeze({ ok: true, model: 'gpt-5.3-codex', buyerApiKeyId: 'bak_1', buyerUserId: 'buyer_1', selectedTier: 'plus' }),
     )
     expect(Object.isFrozen(result)).toBe(true)
   })
@@ -139,6 +143,7 @@ describe('gateway buyer key db auth service', () => {
         keyPrefix: material.prefix,
         keyHash: other.hash,
         status: 'active',
+        selectedTier: 'plus',
         createdAt: new Date(0).toISOString(),
         lastUsedAt: null,
         revokedAt: null,
@@ -152,7 +157,7 @@ describe('gateway buyer key db auth service', () => {
     )
   })
 
-  test('returns generic rejection when model is disallowed via internal composer', async () => {
+  test('returns success for any valid model name (model passes through)', async () => {
     const material = await createBuyerApiKeyMaterial()
     const { repository, findActiveForVerificationByPrefix } = createRepositoryMock()
 
@@ -163,6 +168,7 @@ describe('gateway buyer key db auth service', () => {
         keyPrefix: material.prefix,
         keyHash: material.hash,
         status: 'active',
+        selectedTier: 'plus',
         createdAt: new Date(0).toISOString(),
         lastUsedAt: null,
         revokedAt: null,
@@ -172,7 +178,7 @@ describe('gateway buyer key db auth service', () => {
     const service = createGatewayBuyerKeyDbAuthService({ buyerApiKeyRepository: repository })
 
     await expect(service.authenticate({ presentedKey: material.plaintextKey, model: 'gpt-4o' })).resolves.toEqual(
-      Object.freeze({ ok: false, errorCode: GATEWAY_BUYER_KEY_DB_AUTH_REJECTION_CODE }),
+      Object.freeze({ ok: true, model: 'gpt-4o', buyerApiKeyId: 'bak_3', buyerUserId: 'buyer_3', selectedTier: 'plus' }),
     )
   })
 
@@ -252,6 +258,7 @@ describe('gateway buyer key db auth service', () => {
         keyPrefix: material.prefix,
         keyHash: material.hash,
         status: 'active',
+        selectedTier: 'plus',
         createdAt: new Date(0).toISOString(),
         lastUsedAt: null,
         revokedAt: null,
@@ -301,6 +308,7 @@ describe('gateway buyer key db auth service', () => {
         keyPrefix: material.prefix,
         keyHash: material.hash,
         status: 'active',
+        selectedTier: 'plus',
         createdAt: new Date(0).toISOString(),
         lastUsedAt: null,
         revokedAt: null,

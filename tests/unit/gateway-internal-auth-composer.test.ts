@@ -26,7 +26,6 @@ describe('gateway internal auth composer', () => {
     }
 
     expect(GATEWAY_INTERNAL_AUTH_REJECTION_CODES).toContain('gateway_buyer_api_key_inactive')
-    expect(GATEWAY_INTERNAL_AUTH_REJECTION_CODES).toContain('gateway_auth_model_not_allowed')
   })
 
   test('returns frozen ok true for valid generated key, active status, and allowed model', async () => {
@@ -91,10 +90,10 @@ describe('gateway internal auth composer', () => {
     }
   })
 
-  test('returns model_not_allowed for disallowed/missing/non-string/blank/trim-drift model', async () => {
+  test('returns invalid for missing/non-string/blank/trim-drift model', async () => {
     const material = await createBuyerApiKeyMaterial()
 
-    const models: ReadonlyArray<unknown> = ['gpt-4o', undefined, null, 123, '', '   ', 'gpt-5.3-codex ']
+    const models: ReadonlyArray<unknown> = [undefined, null, 123, '', '   ', 'gpt-5.3-codex ']
 
     for (const model of models) {
       await expect(
@@ -104,8 +103,21 @@ describe('gateway internal auth composer', () => {
           buyerApiKeyStatus: 'active',
           model,
         }),
-      ).resolves.toEqual({ ok: false, errorCode: 'gateway_auth_model_not_allowed' })
+      ).resolves.toEqual({ ok: false, errorCode: 'gateway_buyer_api_key_invalid' })
     }
+  })
+
+  test('accepts any valid model string (model passes through)', async () => {
+    const material = await createBuyerApiKeyMaterial()
+
+    await expect(
+      composeGatewayInternalAuth({
+        presentedKey: material.plaintextKey,
+        storedHash: material.hash,
+        buyerApiKeyStatus: 'active',
+        model: 'gpt-4o',
+      }),
+    ).resolves.toEqual({ ok: true, model: 'gpt-4o' })
   })
 
   test('returns invalid for tampered hash', async () => {
