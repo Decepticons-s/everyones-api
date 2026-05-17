@@ -1,17 +1,25 @@
 /**
  * CLIProxy Sidecar Bridge
  *
- * Bridges the everyones-api supplier connector protocol to a local CLIProxyAPI instance.
+ * Bridges the everyones-api supplier connector protocol to a local CLIProxyAPI
+ * instance, driving real provider OAuth through the CLIProxyAPI Management API.
+ *
  * Run this alongside CLIProxyAPI for local development and smoke testing.
  *
  * Usage:
  *   npx tsx scripts/cliproxy-sidecar.ts
  *
  * Environment variables:
- *   SIDECAR_PORT           Port to listen on (default: 9090)
- *   CLIPROXY_BASE_URL      CLIProxyAPI base URL (default: http://localhost:8317)
- *   CLIPROXY_API_KEY       CLIProxyAPI API key
- *   SIDECAR_BEARER_TOKEN   Optional bearer token required for sidecar requests
+ *   SIDECAR_PORT             Port to listen on (default: 9090)
+ *   CLIPROXY_BASE_URL        CLIProxyAPI base URL (default: http://localhost:8317)
+ *   CLIPROXY_API_KEY         CLIProxyAPI API key (for /v1 inference)
+ *   CLIPROXY_MANAGEMENT_KEY  CLIProxyAPI Management API plaintext key (for OAuth)
+ *   SIDECAR_BEARER_TOKEN     Optional bearer token required for sidecar requests
+ *
+ * OAuth callback constraint: CLIProxyAPI completes the OAuth redirect on its own
+ * machine (localhost callback forwarder). The supplier must therefore authorize
+ * from a browser on the same host as CLIProxyAPI. Fine for local/single-host VPS
+ * MVP; not a multi-tenant SaaS topology.
  */
 
 import { randomUUID } from 'node:crypto'
@@ -19,46 +27,56 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 
 const SIDECAR_PORT = Number(process.env.SIDECAR_PORT ?? '9090')
 const CLIPROXY_BASE_URL = (process.env.CLIPROXY_BASE_URL ?? 'http://localhost:8317').replace(/\/$/, '')
-const CLIPROXY_API_KEY = process.env.CLIPROXY_API_KEY ?? 'sk-3b4def4aa49b38343b187f3b77044b0dad2276d4d8d03cc684bd020e629f6b22'
+const CLIPROXY_API_KEY = process.env.CLIPROXY_API_KEY ?? ''
+const CLIPROXY_MANAGEMENT_KEY = (process.env.CLIPROXY_MANAGEMENT_KEY ?? '').trim()
 const SIDECAR_BEARER_TOKEN = (process.env.SIDECAR_BEARER_TOKEN ?? '').trim()
 
-interface CpaAccount {
-  readonly email: string
-  readonly accountId: string
-  readonly planType: string
-  readonly expiredAt: string
-  readonly disabled: boolean
-  readonly lastRefreshAt: string
+const MANAGEMENT_BASE = `${CLIPROXY_BASE_URL}/v0/management`
+const SESSION_TTL_MS = 10 * 60 * 1000
+const UPSTREAM_TIMEOUT_MS = 15_000
+
+type SupplierProvider = 'openai' | 'anthropic' | 'gemini'
+
+interface ProviderBinding {
+  /** Management API path that mints the OAuth authorization URL. */
+  readonly authUrlPath: string
+  /** Substrings used to match a CLIProxyAPI auth-file `provider` value. */
+  readonly authFileProviderMatches: readonly string[]
 }
 
-// Pre-loaded CPA accounts from CLIProxyAPI auth dir (~/.cli-proxy-api)
-const KNOWN_ACCOUNTS: ReadonlyMap<string, CpaAccount> = new Map([
-  [
-    'cpa:d31094ae-0c4d-4021-87a1-e6d4edf82373',
-    {
-      email: 'ChristopherJimenez6057@outlook.com',
-      accountId: 'd31094ae-0c4d-4021-87a1-e6d4edf82373',
-      planType: 'plus',
-      expiredAt: '2026-05-22T04:10:57Z',
-      disabled: false,
-      lastRefreshAt: '2026-05-12T04:46:29Z',
-    },
-  ],
-  [
-    'cpa:ae07ba3b-f51f-4ef3-ad8b-673d1831fe48',
-    {
-      email: 'ChristineCastro9245Ol4@outlook.com',
-      accountId: 'ae07ba3b-f51f-4ef3-ad8b-673d1831fe48',
-      planType: 'plus',
-      expiredAt: '2026-05-22T04:10:55Z',
-      disabled: false,
-      lastRefreshAt: '2026-05-12T04:46:29Z',
-    },
-  ],
-])
+const PROVIDER_BINDINGS: Readonly<Record<SupplierProvider, ProviderBinding>> = {
+  openai: { authUrlPath: 'codex-auth-url', authFileProviderMatches: ['codex', 'openai'] },
+  anthropic: { authUrlPath: 'anthropic-auth-url', authFileProviderMatches: ['claude', 'anthropic'] },
+  gemini: { authUrlPath: 'gemini-cli-auth-url', authFileProviderMatches: ['gemini'] },
+}
 
-// In-memory OAuth sessions: sessionId → { supplierUserId, provider, accountRef }
-const pendingSessions = new Map<string, { supplierUserId: string; provider: string; accountRef: string }>()
+interface AuthFile {
+  /** Auth-file name, e.g. `codex-foo@bar.com-plus-cpa.json`. */
+  readonly name: string
+  readonly provider: string
+  readonly email: string
+  readonly planType: string
+  readonly disabled: boolean
+  readonly status: string
+  readonly lastRefresh: string | null
+  readonly updatedAt: string | null
+}
+
+interface PendingSession {
+  readonly supplierUserId: string
+  readonly provider: SupplierProvider
+  readonly state: string
+  /** Auth-file names that already existed when the OAuth flow started. */
+  readonly knownFileNames: ReadonlySet<string>
+  readonly createdAt: number
+}
+
+// In-memory OAuth sessions keyed by CLIProxyAPI OAuth `state`.
+const pendingSessions = new Map<string, PendingSession>()
+
+function isSupplierProvider(value: unknown): value is SupplierProvider {
+  return value === 'openai' || value === 'anthropic' || value === 'gemini'
+}
 
 function readBody(request: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -70,30 +88,147 @@ function readBody(request: IncomingMessage): Promise<string> {
 }
 
 function sendJson(response: ServerResponse, statusCode: number, body: unknown): void {
-  const json = JSON.stringify(body)
   response.statusCode = statusCode
   response.setHeader('content-type', 'application/json; charset=utf-8')
-  response.end(json)
+  response.end(JSON.stringify(body))
 }
 
-function pickFirstHealthyAccount(): [string, CpaAccount] | null {
-  for (const [ref, account] of KNOWN_ACCOUNTS) {
-    if (!account.disabled && new Date(account.expiredAt).getTime() > Date.now()) {
-      return [ref, account]
+function prunePendingSessions(): void {
+  const now = Date.now()
+  for (const [state, session] of pendingSessions) {
+    if (now - session.createdAt > SESSION_TTL_MS) {
+      pendingSessions.delete(state)
     }
   }
-  return null
 }
 
-function getHealthState(account: CpaAccount): 'healthy' | 'degraded' | 'unhealthy' {
-  if (account.disabled) return 'unhealthy'
-  const expiryMs = new Date(account.expiredAt).getTime()
-  if (expiryMs <= Date.now()) return 'unhealthy'
-  if (expiryMs <= Date.now() + 24 * 60 * 60 * 1000) return 'degraded'
+async function managementFetch(path: string): Promise<Response> {
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS)
+
+  try {
+    return await fetch(`${MANAGEMENT_BASE}${path}`, {
+      method: 'GET',
+      headers: { authorization: `Bearer ${CLIPROXY_MANAGEMENT_KEY}`, accept: 'application/json' },
+      signal: controller.signal,
+    })
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
+function toIsoOrNull(value: unknown): string | null {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    return null
+  }
+
+  const parsed = new Date(value)
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString()
+}
+
+function asString(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+function normalizeAuthFile(raw: Record<string, unknown>): AuthFile | null {
+  // CLIProxyAPI returns the auth-file name in `id`; `name` is not always set.
+  const name = (asString(raw.id) || asString(raw.name)).trim()
+  if (!name) {
+    return null
+  }
+
+  const idToken = raw.id_token && typeof raw.id_token === 'object' ? (raw.id_token as Record<string, unknown>) : {}
+
+  return {
+    name,
+    provider: asString(raw.provider).toLowerCase(),
+    email: asString(raw.email) || asString(raw.account),
+    planType: asString(idToken.plan_type) || asString(raw.account_type),
+    disabled: raw.disabled === true || raw.unavailable === true,
+    status: asString(raw.status).toLowerCase(),
+    lastRefresh: toIsoOrNull(raw.last_refresh) ?? toIsoOrNull(raw.modtime),
+    updatedAt: toIsoOrNull(raw.modtime) ?? toIsoOrNull(raw.updated_at) ?? toIsoOrNull(raw.created_at),
+  }
+}
+
+async function listAuthFiles(): Promise<readonly AuthFile[]> {
+  const response = await managementFetch('/auth-files')
+  if (!response.ok) {
+    throw new Error(`auth_files_failed_${response.status}`)
+  }
+
+  const payload: unknown = await response.json()
+  const rawList = Array.isArray(payload)
+    ? payload
+    : Array.isArray((payload as { files?: unknown })?.files)
+      ? (payload as { files: unknown[] }).files
+      : []
+
+  const files: AuthFile[] = []
+  for (const entry of rawList) {
+    if (entry && typeof entry === 'object') {
+      const normalized = normalizeAuthFile(entry as Record<string, unknown>)
+      if (normalized) {
+        files.push(normalized)
+      }
+    }
+  }
+
+  return files
+}
+
+function authFileMatchesProvider(file: AuthFile, provider: SupplierProvider): boolean {
+  const matches = PROVIDER_BINDINGS[provider].authFileProviderMatches
+  return matches.some((needle) => file.provider.includes(needle) || file.name.toLowerCase().includes(needle))
+}
+
+function healthStateForAuthFile(file: AuthFile): 'healthy' | 'degraded' | 'unhealthy' {
+  if (file.disabled || file.status === 'error' || file.status === 'failed') {
+    return 'unhealthy'
+  }
+  if (file.status === 'degraded' || file.status === 'expiring') {
+    return 'degraded'
+  }
   return 'healthy'
 }
 
+async function listInferenceModels(): Promise<readonly string[]> {
+  if (!CLIPROXY_API_KEY) {
+    return []
+  }
+
+  try {
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS)
+    let response: Response
+    try {
+      response = await fetch(`${CLIPROXY_BASE_URL}/v1/models`, {
+        headers: { authorization: `Bearer ${CLIPROXY_API_KEY}` },
+        signal: controller.signal,
+      })
+    } finally {
+      clearTimeout(timeout)
+    }
+
+    if (!response.ok) {
+      return []
+    }
+
+    const payload = (await response.json()) as { data?: Array<{ id?: unknown }> }
+    return (payload.data ?? [])
+      .map((model) => (typeof model.id === 'string' ? model.id : ''))
+      .filter((id): id is string => id.length > 0)
+  } catch {
+    return []
+  }
+}
+
 async function handleStartConnection(response: ServerResponse, body: string): Promise<void> {
+  if (!CLIPROXY_MANAGEMENT_KEY) {
+    sendJson(response, 503, { error: 'management_key_not_configured' })
+    return
+  }
+
   let parsed: { supplierUserId?: unknown; provider?: unknown }
   try {
     parsed = JSON.parse(body) as { supplierUserId?: unknown; provider?: unknown }
@@ -102,28 +237,107 @@ async function handleStartConnection(response: ServerResponse, body: string): Pr
     return
   }
 
-  if (typeof parsed.supplierUserId !== 'string' || parsed.provider !== 'openai') {
+  if (typeof parsed.supplierUserId !== 'string' || !isSupplierProvider(parsed.provider)) {
     sendJson(response, 400, { error: 'invalid_request' })
     return
   }
 
-  const picked = pickFirstHealthyAccount()
-  if (!picked) {
-    sendJson(response, 503, { error: 'no_accounts_available' })
+  const provider = parsed.provider
+  const supplierUserId = parsed.supplierUserId
+
+  let knownFileNames: ReadonlySet<string>
+  let authUrlResponse: Response
+  try {
+    knownFileNames = new Set((await listAuthFiles()).map((file) => file.name))
+    authUrlResponse = await managementFetch(`/${PROVIDER_BINDINGS[provider].authUrlPath}?is_webui=true`)
+  } catch {
+    sendJson(response, 502, { error: 'cliproxy_management_unreachable' })
     return
   }
 
-  const [accountRef] = picked
-  const sessionId = randomUUID()
-  pendingSessions.set(sessionId, { supplierUserId: parsed.supplierUserId, provider: 'openai', accountRef })
+  if (!authUrlResponse.ok) {
+    sendJson(response, 502, { error: 'cliproxy_auth_url_failed', upstreamStatus: authUrlResponse.status })
+    return
+  }
 
-  const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString()
-  const authorizationUrl = `http://localhost:${SIDECAR_PORT}/oauth/callback?session=${sessionId}`
+  let authUrlBody: { status?: unknown; url?: unknown; state?: unknown }
+  try {
+    authUrlBody = (await authUrlResponse.json()) as { status?: unknown; url?: unknown; state?: unknown }
+  } catch {
+    sendJson(response, 502, { error: 'cliproxy_auth_url_invalid' })
+    return
+  }
 
-  sendJson(response, 200, { authorizationUrl, connectorSessionRef: sessionId, expiresAt })
+  if (typeof authUrlBody.url !== 'string' || typeof authUrlBody.state !== 'string') {
+    sendJson(response, 502, { error: 'cliproxy_auth_url_invalid' })
+    return
+  }
+
+  prunePendingSessions()
+  pendingSessions.set(authUrlBody.state, {
+    supplierUserId,
+    provider,
+    state: authUrlBody.state,
+    knownFileNames,
+    createdAt: Date.now(),
+  })
+
+  sendJson(response, 200, {
+    authorizationUrl: authUrlBody.url,
+    connectorSessionRef: authUrlBody.state,
+    expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString(),
+  })
+}
+
+const COMPLETE_POLL_ATTEMPTS = 4
+const COMPLETE_POLL_INTERVAL_MS = 900
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/**
+ * Briefly polls the OAuth status so a single completeConnection call can catch
+ * an authorization that finished moments earlier. Bounded well under the
+ * platform connector's request timeout.
+ */
+async function pollAuthStatus(state: string): Promise<'ok' | 'wait' | 'error' | 'unreachable'> {
+  for (let attempt = 0; attempt < COMPLETE_POLL_ATTEMPTS; attempt += 1) {
+    const statusResponse = await managementFetch(`/get-auth-status?state=${encodeURIComponent(state)}`)
+    if (!statusResponse.ok) {
+      return 'unreachable'
+    }
+
+    const statusBody = (await statusResponse.json()) as { status?: unknown }
+    if (statusBody.status === 'ok') {
+      return 'ok'
+    }
+    if (statusBody.status === 'error') {
+      return 'error'
+    }
+
+    if (attempt < COMPLETE_POLL_ATTEMPTS - 1) {
+      await delay(COMPLETE_POLL_INTERVAL_MS)
+    }
+  }
+
+  return 'wait'
+}
+
+function pickNewlyConnectedAuthFile(files: readonly AuthFile[], session: PendingSession): AuthFile | null {
+  const candidates = files
+    .filter((file) => !session.knownFileNames.has(file.name) && authFileMatchesProvider(file, session.provider))
+    .sort((left, right) => (right.updatedAt ?? '').localeCompare(left.updatedAt ?? ''))
+
+  return candidates[0] ?? null
 }
 
 async function handleCompleteConnection(response: ServerResponse, body: string): Promise<void> {
+  if (!CLIPROXY_MANAGEMENT_KEY) {
+    sendJson(response, 503, { error: 'management_key_not_configured' })
+    return
+  }
+
   let parsed: { supplierUserId?: unknown; provider?: unknown; connectorSessionRef?: unknown }
   try {
     parsed = JSON.parse(body) as { supplierUserId?: unknown; provider?: unknown; connectorSessionRef?: unknown }
@@ -135,28 +349,59 @@ async function handleCompleteConnection(response: ServerResponse, body: string):
   const sessionRef = typeof parsed.connectorSessionRef === 'string' ? parsed.connectorSessionRef : null
   const session = sessionRef ? pendingSessions.get(sessionRef) : null
 
-  if (!session) {
+  if (!session || session.supplierUserId !== parsed.supplierUserId || session.provider !== parsed.provider) {
     sendJson(response, 422, { status: 'failed', reason: 'completion_not_completed' })
     return
   }
 
-  const account = KNOWN_ACCOUNTS.get(session.accountRef)
-  if (!account) {
+  let authStatus: 'ok' | 'wait' | 'error' | 'unreachable'
+  try {
+    authStatus = await pollAuthStatus(session.state)
+  } catch {
+    sendJson(response, 502, { error: 'cliproxy_management_unreachable' })
+    return
+  }
+
+  // `wait` (still in progress) and `error` (failed) are both surfaced as the
+  // platform's explicit business failure: the OAuth flow has not completed.
+  if (authStatus !== 'ok') {
     sendJson(response, 422, { status: 'failed', reason: 'completion_not_completed' })
     return
   }
 
-  pendingSessions.delete(sessionRef!)
+  let newFile: AuthFile | null
+  try {
+    newFile = pickNewlyConnectedAuthFile(await listAuthFiles(), session)
+  } catch {
+    sendJson(response, 502, { error: 'cliproxy_management_unreachable' })
+    return
+  }
+
+  if (!newFile) {
+    sendJson(response, 422, { status: 'failed', reason: 'completion_not_completed' })
+    return
+  }
+
+  pendingSessions.delete(session.state)
+
+  const accountLabel = newFile.email
+    ? `${newFile.email}${newFile.planType ? ` (${newFile.planType})` : ''}`
+    : newFile.name
 
   sendJson(response, 200, {
-    connectorAccountRef: session.accountRef,
-    encryptedCredentialRef: `enc:${session.accountRef}`,
-    accountLabel: `${account.email} (${account.planType})`,
+    connectorAccountRef: newFile.name,
+    encryptedCredentialRef: `cpa-authfile:${newFile.name}`,
+    accountLabel,
     connectedAt: new Date().toISOString(),
   })
 }
 
 async function handleRefreshHealth(response: ServerResponse, body: string): Promise<void> {
+  if (!CLIPROXY_MANAGEMENT_KEY) {
+    sendJson(response, 503, { error: 'management_key_not_configured' })
+    return
+  }
+
   let parsed: { connectorAccountRef?: unknown }
   try {
     parsed = JSON.parse(body) as { connectorAccountRef?: unknown }
@@ -166,19 +411,30 @@ async function handleRefreshHealth(response: ServerResponse, body: string): Prom
   }
 
   const accountRef = typeof parsed.connectorAccountRef === 'string' ? parsed.connectorAccountRef : null
-  const account = accountRef ? KNOWN_ACCOUNTS.get(accountRef) : null
+  if (!accountRef) {
+    sendJson(response, 400, { error: 'invalid_request' })
+    return
+  }
 
-  if (!account) {
+  let file: AuthFile | undefined
+  try {
+    file = (await listAuthFiles()).find((entry) => entry.name === accountRef)
+  } catch {
+    sendJson(response, 502, { error: 'cliproxy_management_unreachable' })
+    return
+  }
+
+  if (!file) {
     sendJson(response, 404, { error: 'account_not_found' })
     return
   }
 
   sendJson(response, 200, {
     status: 'checked',
-    healthState: getHealthState(account),
-    supportedModels: ['gpt-5.4', 'gpt-5.5'],
+    healthState: healthStateForAuthFile(file),
+    supportedModels: await listInferenceModels(),
     checkedAt: new Date().toISOString(),
-    lastTokenRefreshAt: account.lastRefreshAt,
+    lastTokenRefreshAt: file.lastRefresh,
     cooldownUntil: null,
   })
 }
@@ -301,7 +557,6 @@ async function handleStreamingRequest(response: ServerResponse, body: string): P
     reader.cancel().catch(() => {})
   }
 
-  // Emit completed if upstream didn't send [DONE]
   if (!response.writableEnded) {
     emitLine({ type: 'completed', occurredAt: new Date().toISOString() })
     response.end()
@@ -309,21 +564,12 @@ async function handleStreamingRequest(response: ServerResponse, body: string): P
 }
 
 const server = createServer(async (request: IncomingMessage, response: ServerResponse) => {
-  // Bearer token auth check
   if (SIDECAR_BEARER_TOKEN) {
     const authHeader = (request.headers.authorization ?? '').trim()
     if (!authHeader.startsWith('Bearer ') || authHeader.slice(7) !== SIDECAR_BEARER_TOKEN) {
       sendJson(response, 401, { error: 'unauthorized' })
       return
     }
-  }
-
-  // OAuth callback (GET, for browser redirect after user authorizes)
-  if (request.method === 'GET' && request.url?.startsWith('/oauth/callback')) {
-    response.statusCode = 200
-    response.setHeader('content-type', 'text/html; charset=utf-8')
-    response.end('<html><body><h1>Account connected</h1><p>You can close this window and return to the app.</p></body></html>')
-    return
   }
 
   if (request.method !== 'POST') {
@@ -339,37 +585,35 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
     return
   }
 
-  if (request.url === '/supplier-connections/start') {
-    await handleStartConnection(response, body)
-  } else if (request.url === '/supplier-connections/complete') {
-    await handleCompleteConnection(response, body)
-  } else if (request.url === '/supplier-accounts/refresh-health') {
-    await handleRefreshHealth(response, body)
-  } else if (request.url === '/supplier-chat/completions/stream') {
-    await handleStreamingRequest(response, body)
-  } else {
-    sendJson(response, 404, { error: 'not_found' })
+  try {
+    if (request.url === '/supplier-connections/start') {
+      await handleStartConnection(response, body)
+    } else if (request.url === '/supplier-connections/complete') {
+      await handleCompleteConnection(response, body)
+    } else if (request.url === '/supplier-accounts/refresh-health') {
+      await handleRefreshHealth(response, body)
+    } else if (request.url === '/supplier-chat/completions/stream') {
+      await handleStreamingRequest(response, body)
+    } else {
+      sendJson(response, 404, { error: 'not_found' })
+    }
+  } catch {
+    if (!response.headersSent) {
+      sendJson(response, 500, { error: 'sidecar_internal_error' })
+    } else if (!response.writableEnded) {
+      response.end()
+    }
   }
 })
 
 server.listen(SIDECAR_PORT, '127.0.0.1', () => {
   console.log(`\nCLIProxy Sidecar Bridge running on http://127.0.0.1:${SIDECAR_PORT}`)
   console.log(`Bridging to CLIProxyAPI at: ${CLIPROXY_BASE_URL}`)
-  console.log('\nLoaded accounts:')
-  for (const [ref, account] of KNOWN_ACCOUNTS) {
-    const health = getHealthState(account)
-    console.log(`  ${ref} → ${account.email} [${health}]`)
-  }
+  console.log(`Management API: ${MANAGEMENT_BASE} ${CLIPROXY_MANAGEMENT_KEY ? '(key configured)' : '(KEY MISSING - OAuth disabled)'}`)
   console.log('\nEndpoints:')
   console.log(`  POST http://127.0.0.1:${SIDECAR_PORT}/supplier-connections/start`)
   console.log(`  POST http://127.0.0.1:${SIDECAR_PORT}/supplier-connections/complete`)
   console.log(`  POST http://127.0.0.1:${SIDECAR_PORT}/supplier-accounts/refresh-health`)
   console.log(`  POST http://127.0.0.1:${SIDECAR_PORT}/supplier-chat/completions/stream`)
-  console.log('\nFor smoke tests, set:')
-  console.log(`  CLIPROXY_SIDECAR_BASE_URL=http://localhost:${SIDECAR_PORT}`)
-  console.log(`  CLIPROXY_AUTHORIZATION_URL_ALLOWLIST=http://localhost:${SIDECAR_PORT}`)
-  console.log(`  CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF=cpa:d31094ae-0c4d-4021-87a1-e6d4edf82373`)
-  console.log(`  CLIPROXY_SIDECAR_SUPPLIER_ACCOUNT_ID=<db-uuid-of-supplier-account>`)
-  console.log(`  CLIPROXY_SIDECAR_STREAM_MODEL=gpt-5.4`)
   console.log()
 })

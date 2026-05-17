@@ -1,3 +1,4 @@
+import type { SupportedSupplierProvider } from '@/modules/connector/supplier-connector'
 import type { DatabaseClient } from '@/modules/database/postgres'
 
 import type { SupplierAccountRecord, SupplierAccountStatus, SupplierConnectorSessionRecord } from './supplier-types'
@@ -8,7 +9,7 @@ type SupplierAccountRow = Readonly<{
   id: string
   connector_session_id: string
   supplier_user_id: string
-  provider: 'openai'
+  provider: SupportedSupplierProvider
   account_label: string
   connector_type: 'cliproxy_sidecar'
   connector_account_ref: string
@@ -28,7 +29,7 @@ type SupplierAccountRow = Readonly<{
 type SupplierConnectorSessionRow = Readonly<{
   id: string
   supplier_user_id: string
-  provider: 'openai'
+  provider: SupportedSupplierProvider
   connector_type: 'cliproxy_sidecar' | 'mock'
   connector_session_ref: string
   authorization_url: string
@@ -64,7 +65,7 @@ type SupplierUsageEventTelemetryRow = Readonly<{
 export type CreateConnectorSessionInput = Readonly<{
   id: string
   supplierUserId: string
-  provider: 'openai'
+  provider: SupportedSupplierProvider
   connectorType: 'cliproxy_sidecar' | 'mock'
   connectorSessionRef: string
   authorizationUrl: string
@@ -74,7 +75,7 @@ export type CreateConnectorSessionInput = Readonly<{
 export type CreateSupplierAccountInput = Readonly<{
   id: string
   supplierUserId: string
-  provider: 'openai'
+  provider: SupportedSupplierProvider
   accountLabel: string
   connectorType: 'cliproxy_sidecar'
   connectorAccountRef: string
@@ -137,8 +138,8 @@ export type RoutableSupplierAccount = Readonly<{
 export type SupplierRepository = Readonly<{
   assertSupplierUserCanConnect: (supplierUserId: string) => Promise<void>
   createConnectorSession: (input: CreateConnectorSessionInput) => Promise<SupplierConnectorSessionRecord>
-  reserveConnectorSession: (connectorSessionRef: string, supplierUserId: string, provider: 'openai') => Promise<SupplierConnectorSessionRecord>
-  reserveUnknownConnectorSession: (connectorSessionRef: string, supplierUserId: string, provider: 'openai') => Promise<SupplierConnectorSessionRecord>
+  reserveConnectorSession: (connectorSessionRef: string, supplierUserId: string, provider: SupportedSupplierProvider) => Promise<SupplierConnectorSessionRecord>
+  reserveUnknownConnectorSession: (connectorSessionRef: string, supplierUserId: string, provider: SupportedSupplierProvider) => Promise<SupplierConnectorSessionRecord>
   reserveUnknownConnectorSessionById: (connectorSessionId: string) => Promise<SupplierConnectorSessionRecord>
   markConnectorSessionCompletionUnknown: (connectorSessionId: string, completionReservationToken: string) => Promise<void>
   failConnectorSession: (connectorSessionId: string, completionReservationToken: string) => Promise<void>
@@ -151,7 +152,7 @@ export type SupplierRepository = Readonly<{
     id: string
     supplierUserId: string
     supplierAccountId: string
-    provider: 'openai'
+    provider: SupportedSupplierProvider
     model: string
     startedAt: string
   }) => Promise<void>
@@ -177,7 +178,7 @@ export type SupplierRepository = Readonly<{
   }) => Promise<void>
   listRouteAttemptsByGatewayRequestId: (gatewayRequestId: string) => Promise<readonly SupplierRouteAttemptTelemetryRecord[]>
   listUsageEventsByGatewayRequestId: (gatewayRequestId: string) => Promise<readonly SupplierUsageEventTelemetryRecord[]>
-  findOneRoutableSupplierAccountForModel: (provider: 'openai', model: string) => Promise<RoutableSupplierAccount | null>
+  findOneRoutableSupplierAccountForModel: (provider: SupportedSupplierProvider, model: string) => Promise<RoutableSupplierAccount | null>
 }>
 
 export function createSupplierRepository(client: DatabaseClient): SupplierRepository {
@@ -716,7 +717,7 @@ async function lockCompletingConnectorSession(
   connectorSessionId: string,
   completionReservationToken: string,
   supplierUserId: string,
-  provider: 'openai',
+  provider: SupportedSupplierProvider,
 ): Promise<SupplierConnectorSessionRecord> {
   const result = await client.query<SupplierConnectorSessionRow>(
     `

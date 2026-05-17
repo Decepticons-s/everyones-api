@@ -42,7 +42,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       return await authService.login(String(email), String(password))
     })
 
-    const cookieValue = createSessionCookieValue(result.roles as readonly Role[], config.authSessionSecret)
+    const cookieValue = createSessionCookieValue(result.roles as readonly Role[], config.authSessionSecret, result.userId)
     const response = NextResponse.json(
       { userId: result.userId },
       { status: 200, headers: LOGIN_RESPONSE_HEADERS },

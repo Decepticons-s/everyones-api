@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 
 import { AddAccountDrawer } from '../components/dashboard/AddAccountDrawer'
 import { AccountCard } from '../components/dashboard/AccountCard'
+import { SupplierAccountCard, type SupplierAccount } from '../components/dashboard/SupplierAccountCard'
 import { ApiConsole } from '../components/dashboard/ApiConsole'
 import { Icon } from '../components/dashboard/Icon'
 import { LogsTable } from '../components/dashboard/LogsTable'
@@ -72,12 +73,38 @@ export default function DashboardPage() {
   const [route, setRoute]           = useState<NavRoute>('overview')
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [toast, setToast]           = useState<Toast | null>(null)
+  const [supplierAccounts, setSupplierAccounts] = useState<SupplierAccount[]>([])
+  const [supplierAccountsLoaded, setSupplierAccountsLoaded] = useState(false)
 
   useEffect(() => {
     if (!toast) return
     const timer = setTimeout(() => setToast(null), 3000)
     return () => clearTimeout(timer)
   }, [toast])
+
+  async function loadSupplierAccounts() {
+    try {
+      const response = await fetch('/api/suppliers/accounts')
+      if (!response.ok) {
+        setSupplierAccountsLoaded(true)
+        return
+      }
+      const data = (await response.json()) as { accounts?: SupplierAccount[] }
+      setSupplierAccounts(data.accounts ?? [])
+    } catch {
+      // Leave the list empty; the connect drawer surfaces actionable errors.
+    } finally {
+      setSupplierAccountsLoaded(true)
+    }
+  }
+
+  useEffect(() => {
+    if (mode === 'seller') {
+      // Async on-mount fetch; state updates happen after the awaited response.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      void loadSupplierAccounts()
+    }
+  }, [mode])
 
   const isSeller   = mode === 'seller'
   const isConsole  = route === 'console'
@@ -166,11 +193,32 @@ export default function DashboardPage() {
                 <h2>{isSeller ? 'Your accounts' : 'Available accounts'}</h2>
                 <a className="section-link">View all <Icon name="arrow-right" size={12} /></a>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-                {accounts.map((account) => (
-                  <AccountCard key={account.id} account={account} mode={mode} onAction={handleAccountAction} />
-                ))}
-              </div>
+              {isSeller ? (
+                supplierAccounts.length > 0 ? (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+                    {supplierAccounts.map((account) => (
+                      <SupplierAccountCard key={account.id} account={account} />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="card" style={{ textAlign: 'center', padding: '32px 24px', color: 'var(--fg-2)' }}>
+                    <div style={{ fontFamily: 'var(--font-display)', fontWeight: 600, fontSize: 16, color: 'var(--fg-1)', marginBottom: 6 }}>
+                      {supplierAccountsLoaded ? 'No accounts connected yet' : 'Loading your accounts…'}
+                    </div>
+                    {supplierAccountsLoaded && (
+                      <div style={{ fontSize: 13 }}>
+                        Connect a provider account to start renting out your quota.
+                      </div>
+                    )}
+                  </div>
+                )
+              ) : (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+                  {accounts.map((account) => (
+                    <AccountCard key={account.id} account={account} mode={mode} onAction={handleAccountAction} />
+                  ))}
+                </div>
+              )}
 
               <div className="section-head" style={{ marginTop: 32 }}>
                 <h2>Recent sessions</h2>
@@ -219,7 +267,10 @@ export default function DashboardPage() {
       <AddAccountDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
-        onConnect={(account) => setToast({ kind: 'success', text: `Account connected. ${account.name} is live.` })}
+        onConnect={(account) => {
+          setToast({ kind: 'success', text: `Account connected. ${account.accountLabel} is live.` })
+          void loadSupplierAccounts()
+        }}
       />
 
       {/* Toast */}

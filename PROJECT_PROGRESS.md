@@ -46,9 +46,11 @@
 - 2026-04-30：`docs/progress/2026-04-30.md`
 - 2026-05-02：`docs/progress/2026-05-02.md`
 - 2026-05-16：`docs/progress/2026-05-16.md`
+- 2026-05-17：`docs/progress/2026-05-17.md`
 
 ## 最近完成切片
 
+- CLIProxyAPI OAuth-to-API 集成 — sidecar bridge 改为调用真实 CLIProxyAPI Management API OAuth（Codex/Claude/Gemini），新增 supplier 自助 OAuth API 路由（start/complete/accounts），dashboard `AddAccountDrawer` 接通真实流程；`SupportedSupplierProvider` 扩展为三家、migration 0007 放宽 provider 约束、session cookie 增加 userId。
 - Launch readiness quickstart/readiness gate — buyer quickstart endpoint copy 对齐实际 `/api/v1/*` routes；`/api/ready` 在 production sidecar required 但未 launch-ready 时 degraded/503 fail closed，且 diagnostics sanitized。
 - Public gateway chat non-stream Accept application wildcard parity — chat completions non-stream `Accept: application/*` 与 models JSON-compatible negotiation 对齐，valid q 通过，q=0 仍 strict JSON 400 且不进入 DB/auth/downstream。
 - Public gateway chat message-level unknown field request rejection — chat completions request boundary 显式拒绝当前不支持的 message-level OpenAI fields 与 symbol-keyed own properties，返回 strict JSON 400 且不进入 DB/auth/downstream。

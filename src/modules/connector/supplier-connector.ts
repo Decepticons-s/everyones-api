@@ -1,4 +1,4 @@
-export type SupportedSupplierProvider = 'openai'
+export type SupportedSupplierProvider = 'openai' | 'anthropic' | 'gemini'
 
 export type SupplierConnectorType = 'cliproxy_sidecar'
 export type SupplierConnectorRuntime = SupplierConnectorType | 'mock'

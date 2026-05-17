@@ -13,6 +13,7 @@ import type {
   StartConnectionRequest,
   StartedConnectionResult,
   SupplierConnector,
+  SupportedSupplierProvider,
 } from '@/modules/connector/supplier-connector'
 
 import { SUPPLIER_REPOSITORY_EXPECTED_ROW_ERROR, type SupplierRepository } from './supplier-repository'
@@ -22,7 +23,7 @@ export type { SupplierAccountRecord, SupplierAccountStatus, SupplierAccountView 
 
 export type CompleteSupplierConnectionRequest = Readonly<{
   supplierUserId: string
-  provider: 'openai'
+  provider: SupportedSupplierProvider
   connectorSessionRef: string
 }>
 

@@ -15,10 +15,12 @@ const connectorHealthStates = ['unknown', 'healthy', 'degraded', 'unhealthy', 'c
 
 const connectorTypes = ['cliproxy_sidecar'] as const
 
+const supplierProviders = ['openai', 'anthropic', 'gemini'] as const
+
 export const adminManualSafeSupplierAccountViewSchema = z.object({
   id: z.string().min(1),
   supplierUserId: z.string().min(1),
-  provider: z.literal('openai'),
+  provider: z.enum(supplierProviders),
   accountLabel: z.string().min(1),
   connectorType: z.enum(connectorTypes),
   status: z.enum(supplierAccountStatuses),

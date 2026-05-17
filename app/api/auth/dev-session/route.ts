@@ -15,9 +15,10 @@ export function GET(request: NextRequest) {
   }
 
   const roles = parseRoles(request.nextUrl.searchParams.get('roles') ?? undefined)
+  const userId = request.nextUrl.searchParams.get('userId')?.trim() || null
   const response = NextResponse.json({ roles })
 
-  response.cookies.set(SESSION_COOKIE_NAME, createSessionCookieValue(roles, sessionSecret), {
+  response.cookies.set(SESSION_COOKIE_NAME, createSessionCookieValue(roles, sessionSecret, userId), {
     httpOnly: true,
     sameSite: 'lax',
     secure: false,

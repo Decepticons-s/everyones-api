@@ -7,13 +7,15 @@ export const SESSION_COOKIE_NAME = 'everyones_api_session'
 
 export type AuthSession = Readonly<{
   roles: readonly Role[]
+  userId: string | null
 }>
 
 type SessionPayload = Readonly<{
   roles: readonly Role[]
+  userId?: string
 }>
 
-const emptySession: AuthSession = Object.freeze({ roles: Object.freeze([]) })
+const emptySession: AuthSession = Object.freeze({ roles: Object.freeze([]), userId: null })
 
 export function getSessionSecret(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const secret = env.AUTH_SESSION_SECRET
@@ -25,8 +27,12 @@ export function getSessionSecret(env: NodeJS.ProcessEnv = process.env): string |
   return secret
 }
 
-export function createSessionCookieValue(roles: readonly Role[], secret: string): string {
-  const payload = Buffer.from(JSON.stringify({ roles: normalizeRoles(roles) } satisfies SessionPayload), 'utf8').toString('base64url')
+export function createSessionCookieValue(roles: readonly Role[], secret: string, userId?: string | null): string {
+  const sessionPayload: SessionPayload = {
+    roles: normalizeRoles(roles),
+    ...(userId ? { userId } : {}),
+  }
+  const payload = Buffer.from(JSON.stringify(sessionPayload), 'utf8').toString('base64url')
   const signature = signPayload(payload, secret)
 
   return `${payload}.${signature}`
@@ -46,8 +52,9 @@ export function readSessionCookie(value: string | undefined, secret: string | un
   try {
     const parsedPayload = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as Partial<SessionPayload>
     const roles = Array.isArray(parsedPayload.roles) ? parseRoles(parsedPayload.roles.join(',')) : []
+    const userId = typeof parsedPayload.userId === 'string' && parsedPayload.userId.length > 0 ? parsedPayload.userId : null
 
-    return Object.freeze({ roles: Object.freeze(roles) })
+    return Object.freeze({ roles: Object.freeze(roles), userId })
   } catch {
     return emptySession
   }

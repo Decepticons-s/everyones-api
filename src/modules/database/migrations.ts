@@ -395,4 +395,48 @@ CREATE INDEX IF NOT EXISTS idx_buyer_api_keys_user_created ON buyer_api_keys (bu
 DROP TABLE IF EXISTS buyer_api_keys;
 `,
   },
+  {
+    id: '0007_supplier_multi_provider',
+    up: `
+ALTER TABLE supplier_connector_sessions
+DROP CONSTRAINT IF EXISTS supplier_connector_sessions_provider_check;
+ALTER TABLE supplier_connector_sessions
+ADD CONSTRAINT supplier_connector_sessions_provider_check
+CHECK (provider IN ('openai', 'anthropic', 'gemini'));
+
+ALTER TABLE supplier_accounts
+DROP CONSTRAINT IF EXISTS supplier_accounts_provider_check;
+ALTER TABLE supplier_accounts
+ADD CONSTRAINT supplier_accounts_provider_check
+CHECK (provider IN ('openai', 'anthropic', 'gemini'));
+
+ALTER TABLE gateway_requests
+DROP CONSTRAINT IF EXISTS gateway_requests_provider_check;
+ALTER TABLE gateway_requests
+ADD CONSTRAINT gateway_requests_provider_check
+CHECK (provider IN ('openai', 'anthropic', 'gemini'));
+`,
+    down: `
+UPDATE gateway_requests SET provider = 'openai' WHERE provider <> 'openai';
+ALTER TABLE gateway_requests
+DROP CONSTRAINT IF EXISTS gateway_requests_provider_check;
+ALTER TABLE gateway_requests
+ADD CONSTRAINT gateway_requests_provider_check
+CHECK (provider IN ('openai'));
+
+UPDATE supplier_accounts SET provider = 'openai' WHERE provider <> 'openai';
+ALTER TABLE supplier_accounts
+DROP CONSTRAINT IF EXISTS supplier_accounts_provider_check;
+ALTER TABLE supplier_accounts
+ADD CONSTRAINT supplier_accounts_provider_check
+CHECK (provider IN ('openai'));
+
+UPDATE supplier_connector_sessions SET provider = 'openai' WHERE provider <> 'openai';
+ALTER TABLE supplier_connector_sessions
+DROP CONSTRAINT IF EXISTS supplier_connector_sessions_provider_check;
+ALTER TABLE supplier_connector_sessions
+ADD CONSTRAINT supplier_connector_sessions_provider_check
+CHECK (provider IN ('openai'));
+`,
+  },
 ])
