@@ -170,10 +170,54 @@ Currently inert. Wire it to the existing buyer quickstart / API console flow.
 
 ---
 
+## Part E — Route guard inconsistency (`/dashboard` is unprotected)
+
+A three-way mismatch between the proxy matcher, the route policy, and the actual
+pages. Found while auditing the 2 pre-existing test failures
+(`tests/unit/auth.test.ts`, `tests/integration/proxy.test.ts`).
+
+Current state:
+- `proxy.ts` `config.matcher` = `['/buyer/:path*', '/supplier/:path*', '/admin/:path*']`.
+- `canAccessPath` `protectedRouteRoles` (`src/modules/auth/roles.ts:5`) = `/admin`
+  and `/dashboard`.
+- Actual page folders: `app/admin` and `app/dashboard` only — there is **no
+  `app/buyer` or `app/supplier`** (buyer + supplier views were merged into the
+  `/dashboard` workspace with a mode toggle).
+
+Consequences:
+1. **Real security gap:** `/dashboard` is NOT in the proxy `matcher`, so the
+   middleware never runs on it. The dashboard workspace has no route-level auth
+   guard — an unauthenticated visitor can load `/dashboard` directly. Page-level
+   checks (if any) are the only thing standing in the way.
+2. `/buyer` and `/supplier` in the matcher point at non-existent pages — the
+   middleware runs, `canAccessPath` returns `true` (not in `protectedRouteRoles`),
+   request falls through to a 404. Dead, misleading config.
+3. The 2 failing tests assert the old `/buyer` / `/supplier` route names and are
+   stale — they predate the merge into `/dashboard`.
+
+Fix steps:
+1. `proxy.ts` — change `config.matcher` to `['/dashboard/:path*', '/admin/:path*']`.
+2. `src/modules/auth/roles.ts` — `protectedRouteRoles` already lists `/admin` and
+   `/dashboard` correctly; remove any remaining `/buyer` / `/supplier` assumptions.
+   Confirm no other code references those prefixes.
+3. Update `tests/unit/auth.test.ts` and `tests/integration/proxy.test.ts` to use
+   `/dashboard` and `/admin` instead of `/buyer` / `/supplier`. Cover:
+   unauthenticated `/dashboard` → redirect to `/login`; wrong-role `/admin` →
+   redirect to `/forbidden`; correct role → allowed.
+4. Verify in a browser: logged-out `/dashboard` redirects to `/login`;
+   non-admin `/admin` redirects to `/forbidden`.
+
+This also unblocks the suite — these are 2 of the 2 known pre-existing failures.
+Best done early since Part C touches the dashboard and admin pages.
+
 ## Part D — Suggested slice sequencing (one per session)
 
 Part A is independent of Parts B–D and is the highest-priority correctness fix.
+Part E is small, self-contained, and best done first (it fixes a real auth gap
+and unblocks the test suite).
 
+0. **E1** — fix proxy matcher + route guard inconsistency; update stale
+   `auth.test.ts` / `proxy.test.ts`.
 1. **A1** — migration + propagate `upstream_request_id`; split `chargeForRequest`.
 2. **A2** — usage-queue consumer + async supplier attribution + tests.
 3. **B1** — extend `/api/auth/me`; add session-cookie buyer wallet endpoint.
