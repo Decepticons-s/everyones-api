@@ -8,12 +8,21 @@ import type { SupplierStreamingService } from './supplier-streaming-service'
 export type InternalGatewayStreamingRequest = Readonly<{
   supplierUserId: string
   supplierAccountId: string
+  buyerUserId?: string
+  buyerApiKeyId?: string
   model: string
   messages: readonly ConnectorChatMessage[]
 }>
 
 export type SupplierGatewayLifecycleService = Readonly<{
   executeInternalStreamingRequest: (request: InternalGatewayStreamingRequest) => AsyncIterable<ConnectorStreamEvent>
+}>
+
+export type BillingCallbackInput = Readonly<{
+  inputTokens: number
+  outputTokens: number
+  supplierUserId: string
+  gatewayRequestId: string
 }>
 
 type SupplierGatewayLifecycleDependencies = Readonly<{
@@ -31,6 +40,7 @@ type SupplierGatewayLifecycleDependencies = Readonly<{
     | 'appendUsageEvent'
   >
   streamingService: Pick<SupplierStreamingService, 'executeStreamingRequest'>
+  onBillingRequired?: (input: BillingCallbackInput) => Promise<void>
   now?: () => string
   createId?: () => string
 }>
@@ -65,6 +75,8 @@ export function createSupplierGatewayLifecycleService(dependencies: SupplierGate
         id: gatewayRequestId,
         supplierUserId: request.supplierUserId,
         supplierAccountId: request.supplierAccountId,
+        buyerUserId: request.buyerUserId ?? null,
+        buyerApiKeyId: request.buyerApiKeyId ?? null,
         provider: account.provider,
         model: request.model,
         startedAt,
@@ -103,6 +115,7 @@ export function createSupplierGatewayLifecycleService(dependencies: SupplierGate
       let hasTerminalState = false
       let didStreamThrow = false
       let didStreamCompleteNaturally = false
+      let capturedBillingUsage: Readonly<{ inputTokens: number; outputTokens: number }> | null = null
 
       try {
         for await (const event of dependencies.streamingService.executeStreamingRequest(request)) {
@@ -123,6 +136,10 @@ export function createSupplierGatewayLifecycleService(dependencies: SupplierGate
           }
 
           if (event.type === 'usage_received') {
+            const inputTokens = sanitizeUsageValue(event.usage.inputTokens)
+            const outputTokens = sanitizeUsageValue(event.usage.outputTokens)
+            capturedBillingUsage = Object.freeze({ inputTokens, outputTokens })
+
             await dependencies.repository.appendUsageEvent({
               id: createId(),
               gatewayRequestId,
@@ -130,8 +147,8 @@ export function createSupplierGatewayLifecycleService(dependencies: SupplierGate
               eventType: 'usage_received',
               occurredAt: event.occurredAt,
               payload: Object.freeze({
-                inputTokens: sanitizeUsageValue(event.usage.inputTokens),
-                outputTokens: sanitizeUsageValue(event.usage.outputTokens),
+                inputTokens,
+                outputTokens,
                 billableUnits: sanitizeUsageValue(event.usage.billableUnits),
               }),
             })
@@ -149,6 +166,21 @@ export function createSupplierGatewayLifecycleService(dependencies: SupplierGate
             await dependencies.repository.completeRouteAttempt(routeAttemptId, event.occurredAt)
             await dependencies.repository.completeGatewayRequest(gatewayRequestId, event.occurredAt)
             hasTerminalState = true
+
+            if (capturedBillingUsage !== null && dependencies.onBillingRequired) {
+              try {
+                await dependencies.onBillingRequired(
+                  Object.freeze({
+                    inputTokens: capturedBillingUsage.inputTokens,
+                    outputTokens: capturedBillingUsage.outputTokens,
+                    supplierUserId: request.supplierUserId,
+                    gatewayRequestId,
+                  }),
+                )
+              } catch {
+                // Best-effort billing; do not break the completed request.
+              }
+            }
           }
 
           if (event.type === 'upstream_failed') {

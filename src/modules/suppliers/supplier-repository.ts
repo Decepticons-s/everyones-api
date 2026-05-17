@@ -154,6 +154,8 @@ export type SupplierRepository = Readonly<{
     id: string
     supplierUserId: string
     supplierAccountId: string
+    buyerUserId: string | null
+    buyerApiKeyId: string | null
     provider: SupportedSupplierProvider
     model: string
     startedAt: string
@@ -464,14 +466,16 @@ INSERT INTO gateway_requests (
   id,
   supplier_user_id,
   supplier_account_id,
+  buyer_user_id,
+  buyer_api_key_id,
   provider,
   model,
   status,
   started_at
 )
-VALUES ($1, $2, $3, $4, $5, 'started', $6)
+VALUES ($1, $2, $3, $4, $5, $6, $7, 'started', $8)
 `,
-        [input.id, input.supplierUserId, input.supplierAccountId, input.provider, input.model, input.startedAt],
+        [input.id, input.supplierUserId, input.supplierAccountId, input.buyerUserId, input.buyerApiKeyId, input.provider, input.model, input.startedAt],
       )
     },
     completeGatewayRequest: async (gatewayRequestId, completedAt) => {

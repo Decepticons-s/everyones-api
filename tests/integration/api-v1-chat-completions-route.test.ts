@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => {
     withDatabaseClient: vi.fn(),
     createBuyerApiKeyRepository: vi.fn(),
     createGatewayBuyerKeyDbAuthService: vi.fn(),
+    createBillingRepository: vi.fn(),
     createSupplierRepository: vi.fn(),
     createMockSupplierConnector: vi.fn(),
     createCLIProxySidecarConnector: vi.fn(),
@@ -43,6 +44,10 @@ vi.mock('@/modules/database/postgres', () => ({
 
 vi.mock('@/modules/buyer-keys/buyer-api-key-repository', () => ({
   createBuyerApiKeyRepository: mocks.createBuyerApiKeyRepository,
+}))
+
+vi.mock('@/modules/billing/billing-repository', () => ({
+  createBillingRepository: mocks.createBillingRepository,
 }))
 
 vi.mock('@/modules/gateway/gateway-buyer-key-db-auth-service', () => ({
@@ -249,6 +254,7 @@ describe('api v1 chat completions route', () => {
     mocks.withDatabaseClient.mockReset()
     mocks.createBuyerApiKeyRepository.mockReset()
     mocks.createGatewayBuyerKeyDbAuthService.mockReset()
+    mocks.createBillingRepository.mockReset()
     mocks.createSupplierRepository.mockReset()
     mocks.createMockSupplierConnector.mockReset()
     mocks.createCLIProxySidecarConnector.mockReset()
@@ -272,6 +278,15 @@ describe('api v1 chat completions route', () => {
     mocks.withDatabaseClient.mockImplementation(async (_pool: unknown, callback: (client: unknown) => Promise<unknown>) => {
       return await callback(Object.freeze({ query: vi.fn() }))
     })
+
+    mocks.createBillingRepository.mockReturnValue(
+      Object.freeze({
+        getBuyerBalanceUsdCents: vi.fn(async () => 100_000),
+        getTierPricing: vi.fn(async () => null),
+        chargeForRequest: vi.fn(async () => undefined),
+        adminTopUp: vi.fn(async () => 0),
+      }),
+    )
 
     mocks.createBuyerApiKeyRepository.mockReturnValue(Object.freeze({ findActiveForVerificationByPrefix: vi.fn() }))
     mocks.createSupplierRepository.mockReturnValue(createRepositoryMock(createSupplierAccount('cliproxy_sidecar')))
@@ -2165,6 +2180,7 @@ describe('api v1 chat completions route', () => {
         rawBody,
         buyerApiKeyId: 'buyer-key-id',
         buyerUserId: 'buyer-user-id',
+        selectedTier: 'plus',
         supplierUserId: 'supplier-user-id',
         supplierAccountId: 'supplier-account-id',
       }),

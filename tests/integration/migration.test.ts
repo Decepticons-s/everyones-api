@@ -28,6 +28,7 @@ ORDER BY table_name
       'buyer_api_keys',
       'gateway_requests',
       'model_catalog',
+      'pool_tier_pricing',
       'roles',
       'route_attempts',
       'schema_migrations',
@@ -37,6 +38,7 @@ ORDER BY table_name
       'usage_events',
       'user_roles',
       'users',
+      'wallet_transactions',
       'wallets',
     ])
   })
@@ -59,6 +61,7 @@ ORDER BY indexname
         'idx_buyer_api_keys_prefix_status',
         'idx_buyer_api_keys_active_prefix_unique',
         'idx_buyer_api_keys_user_created',
+        'idx_gateway_requests_buyer_user',
         'idx_gateway_requests_supplier_user_created',
         'idx_route_attempts_gateway_request_created',
         'idx_supplier_accounts_id_user_provider',
@@ -71,6 +74,8 @@ ORDER BY indexname
         'idx_supplier_quota_policies_account_status',
         'idx_usage_events_gateway_request_created',
         'idx_user_roles_role_id',
+        'idx_wallet_transactions_gateway_request',
+        'idx_wallet_transactions_wallet_created',
         'idx_wallets_user_id',
       ]),
     )
@@ -191,6 +196,7 @@ VALUES (
       '0008_supplier_account_plan_tier',
       '0009_model_catalog_pool_tier',
       '0010_buyer_pool_selection',
+      '0011_billing_step3',
     ])
 
     await applyMigrations(database as DatabaseClient)

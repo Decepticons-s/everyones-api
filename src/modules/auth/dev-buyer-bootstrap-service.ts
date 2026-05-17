@@ -7,6 +7,9 @@ const SUPPLIER_ROLE_ID = '00000000-0000-0000-0000-000000000002'
 
 const BUYER_USER_ID = '10000000-0000-0000-0000-000000000701'
 const SUPPLIER_USER_ID = '10000000-0000-0000-0000-000000000702'
+const BUYER_WALLET_ID = '50000000-0000-0000-0000-000000000701'
+const SUPPLIER_WALLET_ID = '50000000-0000-0000-0000-000000000702'
+const DEV_BUYER_BOOTSTRAP_BALANCE_USD_CENTS = 100_000
 const SUPPLIER_CONNECTOR_SESSION_ID = '40000000-0000-0000-0000-000000000702'
 const SUPPLIER_ACCOUNT_ID = '20000000-0000-0000-0000-000000000702'
 const SUPPLIER_QUOTA_POLICY_ID = '30000000-0000-0000-0000-000000000702'
@@ -120,6 +123,16 @@ async function ensureBuyerFixture(client: DatabaseClient): Promise<void> {
     'INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT (user_id, role_id) DO NOTHING',
     [BUYER_USER_ID, BUYER_ROLE_ID],
   )
+
+  await client.query(
+    `
+INSERT INTO wallets (id, user_id, wallet_type, currency, status, balance_usd_cents)
+VALUES ($1, $2, 'buyer_cash', 'USD', 'active', $3)
+ON CONFLICT (user_id, wallet_type, currency) DO UPDATE
+SET balance_usd_cents = $3, status = 'active', updated_at = NOW()
+`,
+    [BUYER_WALLET_ID, BUYER_USER_ID, DEV_BUYER_BOOTSTRAP_BALANCE_USD_CENTS],
+  )
 }
 
 async function ensureSupplierFixture(
@@ -134,6 +147,15 @@ async function ensureSupplierFixture(
   await client.query(
     'INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT (user_id, role_id) DO NOTHING',
     [SUPPLIER_USER_ID, SUPPLIER_ROLE_ID],
+  )
+
+  await client.query(
+    `
+INSERT INTO wallets (id, user_id, wallet_type, currency, status, balance_usd_cents)
+VALUES ($1, $2, 'supplier_payable', 'USD', 'active', 0)
+ON CONFLICT (user_id, wallet_type, currency) DO NOTHING
+`,
+    [SUPPLIER_WALLET_ID, SUPPLIER_USER_ID],
   )
 
   await client.query(

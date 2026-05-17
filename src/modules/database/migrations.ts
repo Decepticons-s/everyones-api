@@ -473,4 +473,58 @@ ALTER TABLE model_catalog ADD COLUMN IF NOT EXISTS pool_tier TEXT;
 UPDATE model_catalog SET pool_tier = 'plus' WHERE provider = 'openai' AND pool_tier IS NULL;
 `,
   },
+  {
+    id: '0011_billing_step3',
+    up: `
+ALTER TABLE wallets ADD COLUMN IF NOT EXISTS balance_usd_cents BIGINT NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS wallet_transactions (
+  id UUID PRIMARY KEY,
+  wallet_id UUID NOT NULL REFERENCES wallets(id) ON DELETE RESTRICT,
+  amount_usd_cents BIGINT NOT NULL,
+  balance_after_usd_cents BIGINT NOT NULL,
+  reason TEXT NOT NULL CHECK (reason IN ('admin_topup', 'request_charge', 'supplier_payout')),
+  gateway_request_id UUID REFERENCES gateway_requests(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_wallet_transactions_wallet_created ON wallet_transactions (wallet_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_wallet_transactions_gateway_request ON wallet_transactions (gateway_request_id) WHERE gateway_request_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS pool_tier_pricing (
+  tier TEXT PRIMARY KEY,
+  input_usd_cents_per_1k INTEGER NOT NULL,
+  output_usd_cents_per_1k INTEGER NOT NULL,
+  supplier_share_pct NUMERIC(5,2) NOT NULL DEFAULT 70.00,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled'))
+);
+
+INSERT INTO pool_tier_pricing (tier, input_usd_cents_per_1k, output_usd_cents_per_1k, supplier_share_pct)
+VALUES
+  ('plus', 1, 3, 70.00),
+  ('pro',  2, 5, 70.00),
+  ('max',  3, 8, 70.00)
+ON CONFLICT (tier) DO UPDATE SET
+  input_usd_cents_per_1k = EXCLUDED.input_usd_cents_per_1k,
+  output_usd_cents_per_1k = EXCLUDED.output_usd_cents_per_1k,
+  supplier_share_pct = EXCLUDED.supplier_share_pct,
+  status = EXCLUDED.status;
+
+ALTER TABLE gateway_requests ADD COLUMN IF NOT EXISTS buyer_user_id UUID REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE gateway_requests ADD COLUMN IF NOT EXISTS buyer_api_key_id UUID REFERENCES buyer_api_keys(id) ON DELETE SET NULL;
+
+CREATE INDEX IF NOT EXISTS idx_gateway_requests_buyer_user ON gateway_requests (buyer_user_id, created_at DESC) WHERE buyer_user_id IS NOT NULL;
+`,
+    down: `
+DROP INDEX IF EXISTS idx_gateway_requests_buyer_user;
+ALTER TABLE gateway_requests DROP COLUMN IF EXISTS buyer_api_key_id;
+ALTER TABLE gateway_requests DROP COLUMN IF EXISTS buyer_user_id;
+
+DROP TABLE IF EXISTS pool_tier_pricing;
+DROP INDEX IF EXISTS idx_wallet_transactions_gateway_request;
+DROP INDEX IF EXISTS idx_wallet_transactions_wallet_created;
+DROP TABLE IF EXISTS wallet_transactions;
+ALTER TABLE wallets DROP COLUMN IF EXISTS balance_usd_cents;
+`,
+  },
 ])

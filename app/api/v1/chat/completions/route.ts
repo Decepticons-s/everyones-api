@@ -5,6 +5,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { createAdminManualInMemorySlidingWindowRateLimiter } from '@/modules/admin/admin-manual-in-memory-sliding-window-rate-limiter'
 
 import { loadConfig } from '@/config/env'
+import { createBillingRepository } from '@/modules/billing/billing-repository'
 import { createBuyerApiKeyRepository } from '@/modules/buyer-keys/buyer-api-key-repository'
 import { resolveSupplierConnectorFactory } from '@/modules/connector/supplier-connector-runtime'
 import { createDatabasePool, withDatabaseClient, type DatabaseClient } from '@/modules/database/postgres'
@@ -22,7 +23,7 @@ import { resolveDefaultSupplierRoute } from '@/modules/suppliers/default-supplie
 import { createSupplierStreamingService } from '@/modules/suppliers/supplier-streaming-service'
 import { createStructuredLog } from '@/modules/observability/logger'
 
-type ApiFailure = Readonly<{ success: false; data: null; error: 'unauthorized' | 'invalid_request' | 'upstream_unavailable' | 'rate_limited' }>
+type ApiFailure = Readonly<{ success: false; data: null; error: 'unauthorized' | 'invalid_request' | 'upstream_unavailable' | 'rate_limited' | 'insufficient_balance' }>
 
 type BuyerAuthSuccess = Readonly<{
   ok: true
@@ -55,6 +56,7 @@ type GatewayHandlerInput = Readonly<{
   rawBody: Record<string, unknown>
   buyerApiKeyId: string
   buyerUserId: string
+  selectedTier: string
   supplierUserId: string
   supplierAccountId: string
 }>
@@ -317,7 +319,23 @@ function createDefaultGatewayHandler(client: DatabaseClient, config: ReturnType<
     )
     const connector = createConnector()
     const streamingService = createSupplierStreamingService({ repository, connector })
-    const lifecycleService = createSupplierGatewayLifecycleService({ repository, streamingService })
+    const billingRepository = createBillingRepository(client)
+    const lifecycleService = createSupplierGatewayLifecycleService({
+      repository,
+      streamingService,
+      onBillingRequired: async (billingInput) => {
+        await billingRepository.chargeForRequest(
+          Object.freeze({
+            buyerUserId: input.buyerUserId,
+            supplierUserId: billingInput.supplierUserId,
+            tier: input.selectedTier,
+            inputTokens: billingInput.inputTokens,
+            outputTokens: billingInput.outputTokens,
+            gatewayRequestId: billingInput.gatewayRequestId,
+          }),
+        )
+      },
+    })
     const gatewayService = createGatewayChatCompletionsService({ lifecycleService })
 
     const serviceResult = gatewayService.handleInternalRequest(
@@ -325,6 +343,8 @@ function createDefaultGatewayHandler(client: DatabaseClient, config: ReturnType<
         rawBody: input.rawBody,
         supplierUserId: input.supplierUserId,
         supplierAccountId: input.supplierAccountId,
+        buyerUserId: input.buyerUserId,
+        buyerApiKeyId: input.buyerApiKeyId,
       }),
     )
 
@@ -622,6 +642,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         return createFailureResponse(401, 'unauthorized')
       }
 
+      const billingRepository = createBillingRepository(client)
+      const buyerBalance = await billingRepository.getBuyerBalanceUsdCents(authResult.buyerUserId)
+
+      if (buyerBalance === null || buyerBalance <= 0) {
+        return createFailureResponse(402, 'insufficient_balance')
+      }
+
       const resolver = getActiveSupplierRouteResolver() ?? createDefaultSupplierRouteResolver(client)
 
       let supplierRoute: unknown
@@ -650,6 +677,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
             rawBody: parsedBody,
             buyerApiKeyId: authResult.buyerApiKeyId,
             buyerUserId: authResult.buyerUserId,
+            selectedTier: authResult.selectedTier,
             supplierUserId: supplierRoute.supplierUserId,
             supplierAccountId: supplierRoute.supplierAccountId,
           }),

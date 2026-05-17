@@ -168,6 +168,10 @@ VALUES ('10000000-0000-0000-0000-000000000501', 'buyer-route@example.com', 'Buye
 INSERT INTO user_roles (user_id, role_id)
 VALUES ('10000000-0000-0000-0000-000000000501', '00000000-0000-0000-0000-000000000001')
 `)
+  await database.query(`
+INSERT INTO wallets (id, user_id, wallet_type, currency, status, balance_usd_cents)
+VALUES ('50000000-0000-0000-0000-000000000501', '10000000-0000-0000-0000-000000000501', 'buyer_cash', 'USD', 'active', 100000)
+`)
 
   const material = await createBuyerApiKeyMaterial()
   const repository = createBuyerApiKeyRepository(asDatabaseClient(database))

@@ -576,6 +576,8 @@ ORDER BY
       id: unrelatedGatewayRequestId,
       supplierUserId: '10000000-0000-0000-0000-000000000401',
       supplierAccountId: '20000000-0000-0000-0000-000000000401',
+      buyerUserId: null,
+      buyerApiKeyId: null,
       provider: 'openai',
       model: 'gpt-5.5',
       startedAt: '2026-04-27T00:00:11.000Z',

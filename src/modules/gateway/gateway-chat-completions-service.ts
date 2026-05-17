@@ -14,6 +14,8 @@ export type HandleGatewayInternalRequestInput = Readonly<{
   rawBody: unknown
   supplierUserId: string
   supplierAccountId: string
+  buyerUserId?: string
+  buyerApiKeyId?: string
 }>
 
 export type HandleGatewayInternalAuthenticatedRequestInput = HandleGatewayInternalRequestInput &
@@ -154,6 +156,8 @@ export function createGatewayChatCompletionsService(
       const rawStream = dependencies.lifecycleService.executeInternalStreamingRequest({
         supplierUserId: input.supplierUserId,
         supplierAccountId: input.supplierAccountId,
+        buyerUserId: input.buyerUserId,
+        buyerApiKeyId: input.buyerApiKeyId,
         model: normalizedModel,
         messages: normalizedMessages,
       })

@@ -1,0 +1,98 @@
+import { NextResponse, type NextRequest } from 'next/server'
+
+import { loadConfig } from '@/config/env'
+import { createBillingRepository } from '@/modules/billing/billing-repository'
+import { createDatabasePool, withDatabaseClient } from '@/modules/database/postgres'
+import { verifyAdminRouteAuthorization } from '@/modules/admin/admin-route-guard'
+
+type ApiFailure = Readonly<{ success: false; data: null; error: string }>
+type ApiSuccess = Readonly<{ success: true; data: Readonly<{ balanceUsdCents: number }> }>
+
+const MAX_TOP_UP_USD_CENTS = 10_000_000
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function createFailureResponse(status: number, error: string): NextResponse<ApiFailure> {
+  return NextResponse.json(Object.freeze({ success: false, data: null, error }), { status })
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+
+  const prototype = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
+}
+
+export async function POST(request: NextRequest): Promise<NextResponse> {
+  const authResult = verifyAdminRouteAuthorization({
+    authorizationHeader: request.headers.get('authorization') ?? undefined,
+    adminTriggerToken: process.env.ADMIN_TRIGGER_TOKEN,
+  })
+
+  if (!authResult.ok) {
+    return NextResponse.json(authResult.response, { status: 401 })
+  }
+
+  let parsedBody: unknown
+
+  try {
+    parsedBody = await request.json()
+  } catch {
+    return createFailureResponse(400, 'invalid_request')
+  }
+
+  if (!isPlainObject(parsedBody)) {
+    return createFailureResponse(400, 'invalid_request')
+  }
+
+  const buyerUserId = parsedBody['buyerUserId']
+  const amountUsdCents = parsedBody['amountUsdCents']
+
+  if (typeof buyerUserId !== 'string' || !UUID_PATTERN.test(buyerUserId)) {
+    return createFailureResponse(400, 'invalid_buyer_user_id')
+  }
+
+  if (typeof amountUsdCents !== 'number' || !Number.isInteger(amountUsdCents) || amountUsdCents <= 0 || amountUsdCents > MAX_TOP_UP_USD_CENTS) {
+    return createFailureResponse(400, 'invalid_amount')
+  }
+
+  let pool: ReturnType<typeof createDatabasePool> | null = null
+  let response: NextResponse
+
+  try {
+    const config = loadConfig()
+    pool = createDatabasePool(config.databaseUrl)
+
+    response = await withDatabaseClient(pool, async (client) => {
+      const billingRepository = createBillingRepository(client)
+
+      try {
+        const balanceAfter = await billingRepository.adminTopUp({ buyerUserId, amountUsdCents })
+
+        return NextResponse.json(
+          Object.freeze({ success: true, data: Object.freeze({ balanceUsdCents: balanceAfter }) }) satisfies ApiSuccess,
+          { status: 200 },
+        )
+      } catch (error: unknown) {
+        if (error instanceof Error && error.message === 'buyer_wallet_not_found') {
+          return createFailureResponse(404, 'buyer_wallet_not_found')
+        }
+
+        throw error
+      }
+    })
+  } catch {
+    response = createFailureResponse(503, 'upstream_unavailable')
+  }
+
+  if (pool !== null) {
+    try {
+      await pool.end()
+    } catch {
+      // Best-effort cleanup.
+    }
+  }
+
+  return response
+}
