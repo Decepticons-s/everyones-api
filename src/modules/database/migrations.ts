@@ -448,4 +448,15 @@ ALTER TABLE supplier_accounts ADD COLUMN IF NOT EXISTS plan_tier TEXT;
 ALTER TABLE supplier_accounts DROP COLUMN IF EXISTS plan_tier;
 `,
   },
+  {
+    id: '0009_model_catalog_pool_tier',
+    up: `
+ALTER TABLE model_catalog ADD COLUMN IF NOT EXISTS pool_tier TEXT;
+
+UPDATE model_catalog SET pool_tier = 'plus' WHERE provider = 'openai' AND pool_tier IS NULL;
+`,
+    down: `
+ALTER TABLE model_catalog DROP COLUMN IF EXISTS pool_tier;
+`,
+  },
 ])

@@ -189,6 +189,7 @@ VALUES (
       '0006_buyer_api_keys',
       '0007_supplier_multi_provider',
       '0008_supplier_account_plan_tier',
+      '0009_model_catalog_pool_tier',
     ])
 
     await applyMigrations(database as DatabaseClient)
