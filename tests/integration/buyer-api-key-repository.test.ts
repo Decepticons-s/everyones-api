@@ -122,6 +122,32 @@ describe('buyer api key repository', () => {
     expect(missing).toBeNull()
   })
 
+  test('does not return active keys when the owner is not an active buyer', async () => {
+    const database = await createMigratedDatabase()
+    const disabledBuyerUserId = '10000000-0000-0000-0000-000000000614'
+    await createBuyerUserWithRole(database, disabledBuyerUserId)
+    await database.query(
+      `
+UPDATE users
+SET status = 'disabled'
+WHERE id = $1
+`,
+      [disabledBuyerUserId],
+    )
+    const repository = createBuyerApiKeyRepository(database as DatabaseClient)
+
+    await repository.createBuyerApiKey({
+      id: '70000000-0000-0000-0000-000000000614',
+      buyerUserId: disabledBuyerUserId,
+      keyPrefix: 'eak_inactive',
+      keyHash: VALID_HASH_1,
+      status: 'active',
+      name: null,
+    })
+    await expect(repository.findActiveForVerificationByPrefix('eak_inactive')).resolves.toBeNull()
+    await expect(repository.findActiveByBuyerUserId(disabledBuyerUserId)).resolves.toBeNull()
+  })
+
   test('rejects duplicate active key prefix but allows reused prefix for non-active statuses', async () => {
     const database = await createMigratedDatabase()
     const buyerUserId = '10000000-0000-0000-0000-000000000606'

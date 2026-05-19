@@ -151,19 +151,21 @@
 
 当前真实最新完成 slice（2026-05-20）：
 
-**B1/C1-lite — buyer wallet real-data UI + admin top-up acceptance**（本 session 完成，见 `docs/frontend-real-data-plan.md` Part B/C/D 与 `docs/progress/2026-05-20.md`）：
-1. **Session wallet read** — `/api/buyer/wallet` 支持 signed session cookie + buyer role + `userId` 的浏览器读取路径，同时保留原 bearer `eak_` API-key 路径；无 `userId` 的 buyer session 在 DB 前 fail closed。
-2. **Selected tier lookup** — `buyer-api-key-repository` 新增 `findActiveByBuyerUserId()`，dashboard wallet 可展示 active key 的 `selectedTier`，无 active key 时安全默认 `plus`。
-3. **Dashboard wallet UI** — buyer mode 调用真实 `/api/buyer/wallet`，TopBar/StatCard/right wallet panel 展示真实 USD balance 和 selected tier；移除 buyer-visible fake `¥142.60` wallet 值和 fake “Wallet topped up” signal；补 loading/error UI。
-4. **Admin top-up UI** — `/admin` 从 placeholder grid 收敛为 live “Buyer wallet top-up” form，提交 buyer user ID、USD cents、admin trigger token，成功后展示 API 返回的 updated balance。
-5. **Admin top-up route hardening** — `/api/admin/wallets/topup` 增加限流：未授权请求使用保守 fallback bucket；授权请求使用 token fingerprint bucket + 全局 circuit breaker；不信任 `x-forwarded-for`。
-6. **Tests** — 新增 session wallet route tests、admin top-up rate-limit route tests、Playwright real-data wallet/top-up E2E。
+**B2/C2-lite — buyer available pools real-data UI**（本 session 完成，见 `docs/frontend-real-data-plan.md` Part B/C 与 `docs/progress/2026-05-20.md`）：
+1. **Buyer pools read API** — 新增 `GET /api/buyer/pools`，支持 signed buyer session 和 bearer `eak_`；返回 active tier pricing、healthy/degraded supplier-account counts、active/idle status 与 safe envelopes。
+2. **Bearer read-path hardening** — buyer pools bearer path 在 DB/key verification 前增加 token-present global guard + token fingerprint limiter，避免 unbounded scrypt/DB amplification。
+3. **Supplier availability read** — `supplier-repository` 新增 `listBuyerPoolAvailability()`，从 `pool_tier_pricing` + active healthy/degraded `supplier_accounts` 计算 buyer 可见池 availability，不触碰 supplier payout attribution。
+4. **Buyer key active-owner guard** — `findActiveForVerificationByPrefix()` / `findActiveByBuyerUserId()` 现在要求 key owner 仍是 active buyer，防止 disabled user 的 stale active key 继续通过 read endpoint。
+5. **Dashboard available pools UI** — buyer “Available accounts” 从 mock `BUYER_ACCOUNTS` 切到 `/api/buyer/pools`；展示真实 USD input/output price、availability count、loading/empty/error state；idle pool CTA 改为 disabled `Unavailable`。
+6. **Tests** — 新增 buyer pools route tests、supplier repository SQL availability test、buyer pools Playwright E2E；扩展 buyer key repository active-owner regression；更新 supplier repository mocks。
 
-当前验收结论：`npm run typecheck` clean；`npm run lint` clean；targeted route/unit tests 24/24；wallet/top-up E2E 4/4；`npm test -- --reporter=dot` 77 files / 1180 tests 全绿；final code/security/typescript review 无 CRITICAL/HIGH。
+当前验收结论：`npm run typecheck` clean；`npm run lint` clean；broader targeted tests 8 files / 382 tests 全绿；buyer pools E2E 3/3；final code/security/typescript review 无 CRITICAL/HIGH/MEDIUM。
+
+上一 slice（同日已提交 `ed95738`）：B1/C1-lite buyer wallet real-data UI + admin top-up acceptance；详见 `docs/progress/2026-05-20.md`。
 
 仍需保持的重要边界：标准 CLIProxy HTTP 不能钉账号，因此 supplier payout 不能回退到 request path 的预选账号；必须继续以 usage queue 的真实 `auth_index` 作为收益归属来源。
 
-下一步建议：继续前端 real-data adaptation 的下一个最小可测试 slice，优先 B2/C2：buyer transactions/sessions/pools read API 中选一条最短链路，并把 dashboard StatCards/LogsTable 或 available pools 从 mock 数据切到真实 API。
+下一步建议：继续前端 real-data adaptation，优先 B2/C2 的下一条最短链路：`GET /api/buyer/sessions` + dashboard `LogsTable` buyer recent sessions real-data，或 `GET /api/buyer/transactions` + buyer wallet transaction history/Spent · 7d StatCard。
 
 ---
 

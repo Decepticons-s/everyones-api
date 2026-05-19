@@ -63,6 +63,13 @@ type SupplierUsageEventTelemetryRow = Readonly<{
   created_at: Date | string
 }>
 
+type BuyerPoolAvailabilityRow = Readonly<{
+  tier: string
+  input_usd_cents_per_1k: string | number
+  output_usd_cents_per_1k: string | number
+  available_account_count: string | number
+}>
+
 export type CreateConnectorSessionInput = Readonly<{
   id: string
   supplierUserId: string
@@ -137,6 +144,14 @@ export type RoutableSupplierAccount = Readonly<{
   supplierAccountId: string
 }>
 
+export type BuyerPoolAvailabilityRecord = Readonly<{
+  tier: string
+  inputUsdCentsPer1k: number
+  outputUsdCentsPer1k: number
+  availableAccountCount: number
+  status: 'active' | 'idle'
+}>
+
 export type GatewayRequestBillingAttributionRecord = Readonly<{
   id: string
   provider: SupportedSupplierProvider
@@ -209,6 +224,7 @@ export type SupplierRepository = Readonly<{
   findGatewayRequestBillingAttributionByUpstreamRequestId: (upstreamRequestId: string) => Promise<GatewayRequestBillingAttributionRecord | null>
   findSupplierAccountByConnectorAccountRef: (connectorAccountRef: string) => Promise<SupplierUsageAttributionAccount | null>
   markGatewayRequestSupplierPayoutUnmatched: (gatewayRequestId: string) => Promise<void>
+  listBuyerPoolAvailability: () => Promise<readonly BuyerPoolAvailabilityRecord[]>
   findOneRoutableSupplierAccountForTier: (tier: string) => Promise<RoutableSupplierAccount | null>
 }>
 
@@ -783,6 +799,48 @@ RETURNING id
         return
       }
     },
+    listBuyerPoolAvailability: async () => {
+      const result = await client.query<BuyerPoolAvailabilityRow>(
+        `
+SELECT
+  pool_tier_pricing.tier,
+  pool_tier_pricing.input_usd_cents_per_1k,
+  pool_tier_pricing.output_usd_cents_per_1k,
+  COUNT(supplier_accounts.id) AS available_account_count
+FROM pool_tier_pricing
+LEFT JOIN supplier_accounts ON supplier_accounts.plan_tier = pool_tier_pricing.tier
+  AND supplier_accounts.status = 'active'
+  AND supplier_accounts.health_state IN ('healthy', 'degraded')
+  AND EXISTS (
+    SELECT 1
+    FROM users
+    WHERE users.id = supplier_accounts.supplier_user_id
+      AND users.status = 'active'
+  )
+  AND EXISTS (
+    SELECT 1
+    FROM user_roles
+    WHERE user_roles.user_id = supplier_accounts.supplier_user_id
+      AND user_roles.role_id = '00000000-0000-0000-0000-000000000002'
+  )
+WHERE pool_tier_pricing.status = 'active'
+GROUP BY
+  pool_tier_pricing.tier,
+  pool_tier_pricing.input_usd_cents_per_1k,
+  pool_tier_pricing.output_usd_cents_per_1k
+ORDER BY
+  CASE pool_tier_pricing.tier
+    WHEN 'plus' THEN 0
+    WHEN 'pro' THEN 1
+    WHEN 'max' THEN 2
+    ELSE 999
+  END,
+  pool_tier_pricing.tier
+`,
+      )
+
+      return Object.freeze(result.rows.map(mapBuyerPoolAvailabilityRow))
+    },
     findOneRoutableSupplierAccountForTier: async (tier) => {
       const result = await client.query<Readonly<{ supplier_user_id: string; supplier_account_id: string }>>(
         `
@@ -982,6 +1040,18 @@ function mapUsageEventTelemetryRow(row: SupplierUsageEventTelemetryRow): Supplie
   })
 }
 
+function mapBuyerPoolAvailabilityRow(row: BuyerPoolAvailabilityRow): BuyerPoolAvailabilityRecord {
+  const availableAccountCount = toSafeInteger(row.available_account_count)
+
+  return Object.freeze({
+    tier: row.tier,
+    inputUsdCentsPer1k: toSafeInteger(row.input_usd_cents_per_1k),
+    outputUsdCentsPer1k: toSafeInteger(row.output_usd_cents_per_1k),
+    availableAccountCount,
+    status: availableAccountCount > 0 ? 'active' : 'idle',
+  })
+}
+
 const PROJECT_UUID_LIKE_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 function assertGatewayRequestId(gatewayRequestId: string): void {
@@ -992,4 +1062,14 @@ function assertGatewayRequestId(gatewayRequestId: string): void {
 
 function toIsoString(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString()
+}
+
+function toSafeInteger(value: string | number): number {
+  const parsed = typeof value === 'number' ? value : Number(value)
+
+  if (!Number.isSafeInteger(parsed)) {
+    throw new Error('supplier_repository_invalid_integer')
+  }
+
+  return parsed
 }

@@ -86,6 +86,7 @@ function createRepository(overrides: Partial<SupplierRepository> = Object.freeze
     findGatewayRequestBillingAttributionByUpstreamRequestId: async () => null,
     findSupplierAccountByConnectorAccountRef: async () => null,
     markGatewayRequestSupplierPayoutUnmatched: async () => undefined,
+    listBuyerPoolAvailability: async () => [],
     findOneRoutableSupplierAccountForTier: async () => null,
     finalizeConnection: async () => {
       throw new Error('not_used')

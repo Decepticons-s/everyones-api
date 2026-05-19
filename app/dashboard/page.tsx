@@ -29,20 +29,16 @@ interface BuyerWallet {
   selectedTier: string
 }
 
+interface BuyerPool {
+  tier: string
+  label: string
+  inputUsdCentsPer1k: number
+  outputUsdCentsPer1k: number
+  availableAccountCount: number
+  status: 'active' | 'idle'
+}
+
 // ─── Sample data ──────────────────────────────────────────────────────────────
-
-const SELLER_ACCOUNTS = [
-  { id: 'claude-pro-a8f1', provider: 'Claude Pro',     status: 'active'      as const, earnedWeek: 42.10, tokensUsed: 84210,  tokensCap: 124000, utilization: 68 },
-  { id: 'gpt-plus-c2d4',   provider: 'ChatGPT Plus',   status: 're-auth'     as const, earnedWeek: 0,     tokensUsed: 0,      tokensCap: 0,      utilization: 0 },
-  { id: 'gemini-adv-99e0', provider: 'Gemini Adv.',    status: 'connecting'  as const, earnedWeek: 4.02,  tokensUsed: 8040,   tokensCap: 60000,  utilization: 13 },
-]
-
-const BUYER_ACCOUNTS = [
-  { id: 'claude-pro-7b21', provider: 'Claude Pro',     status: 'active' as const, pricePerK: 0.22, tokensAvail: 84,  hostRating: 4.9 },
-  { id: 'gpt-plus-1f0a',   provider: 'ChatGPT Plus',   status: 'active' as const, pricePerK: 0.18, tokensAvail: 122, hostRating: 4.8 },
-  { id: 'gemini-adv-d2e1', provider: 'Gemini Adv.',    status: 'live'   as const, pricePerK: 0.14, tokensAvail: 36,  hostRating: 4.7 },
-  { id: 'perplexity-90ac', provider: 'Perplexity Pro', status: 'active' as const, pricePerK: 0.20, tokensAvail: 58,  hostRating: 4.9 },
-]
 
 const SELLER_SESSIONS = [
   { id: 'm-7b21-0042', status: 'complete', buyer: 'wei.chen', account: '—', tokens: 12480, amount: 6.24,  duration: '2m 18s' },
@@ -88,6 +84,29 @@ function isBuyerWalletResponse(value: unknown): value is Readonly<{ success: tru
   return Number.isSafeInteger(data.balanceUsdCents) && typeof data.selectedTier === 'string'
 }
 
+function isBuyerPool(value: unknown): value is BuyerPool {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+
+  const pool = value as Partial<BuyerPool>
+  return typeof pool.tier === 'string'
+    && typeof pool.label === 'string'
+    && Number.isSafeInteger(pool.inputUsdCentsPer1k)
+    && Number.isSafeInteger(pool.outputUsdCentsPer1k)
+    && Number.isSafeInteger(pool.availableAccountCount)
+    && (pool.status === 'active' || pool.status === 'idle')
+}
+
+function isBuyerPoolsResponse(value: unknown): value is Readonly<{ success: true; data: readonly BuyerPool[] }> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+
+  const body = value as { success?: unknown; data?: unknown }
+  return body.success === true && Array.isArray(body.data) && body.data.every(isBuyerPool)
+}
+
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export default function DashboardPage() {
@@ -100,6 +119,9 @@ export default function DashboardPage() {
   const [buyerWallet, setBuyerWallet] = useState<BuyerWallet | null>(null)
   const [buyerWalletLoaded, setBuyerWalletLoaded] = useState(false)
   const [buyerWalletError, setBuyerWalletError] = useState<string | null>(null)
+  const [buyerPools, setBuyerPools] = useState<BuyerPool[]>([])
+  const [buyerPoolsLoaded, setBuyerPoolsLoaded] = useState(false)
+  const [buyerPoolsError, setBuyerPoolsError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!toast) return
@@ -154,6 +176,34 @@ export default function DashboardPage() {
     }
   }
 
+  async function loadBuyerPools() {
+    await Promise.resolve()
+    setBuyerPoolsLoaded(false)
+    setBuyerPoolsError(null)
+
+    try {
+      const response = await fetch('/api/buyer/pools', {
+        headers: Object.freeze({ Accept: 'application/json' }),
+        cache: 'no-store',
+      })
+      const data: unknown = await response.json().catch(() => null)
+
+      if (!response.ok || !isBuyerPoolsResponse(data)) {
+        setBuyerPools([])
+        setBuyerPoolsError('Could not load available pools.')
+        return
+      }
+
+      setBuyerPoolsError(null)
+      setBuyerPools([...data.data])
+    } catch {
+      setBuyerPools([])
+      setBuyerPoolsError('Could not load available pools.')
+    } finally {
+      setBuyerPoolsLoaded(true)
+    }
+  }
+
   useEffect(() => {
     if (mode === 'seller') {
       // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -165,15 +215,19 @@ export default function DashboardPage() {
     if (mode === 'buyer') {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       void loadBuyerWallet()
+      void loadBuyerPools()
     }
   }, [mode])
 
   const isSeller   = mode === 'seller'
   const isConsole  = route === 'console'
-  const accounts   = isSeller ? SELLER_ACCOUNTS   : BUYER_ACCOUNTS
   const sessions   = isSeller ? SELLER_SESSIONS   : BUYER_SESSIONS
   const signals    = isSeller ? SELLER_SIGNALS    : BUYER_SIGNALS
   const buyerWalletBalance = buyerWallet ? formatUsdCents(buyerWallet.balanceUsdCents) : '—'
+  const openBuyerPools = buyerPools.filter((pool) => pool.status === 'active')
+  const buyerAveragePoolPrice = openBuyerPools.length > 0
+    ? formatUsdCents(Math.round(openBuyerPools.reduce((total, pool) => total + pool.outputUsdCentsPer1k, 0) / openBuyerPools.length))
+    : '—'
   const topbarTitle = isConsole ? 'API console' : isSeller ? 'Selling' : 'Browse'
 
   function handleModeChange(next: Mode) {
@@ -212,8 +266,10 @@ export default function DashboardPage() {
               <div style={{ fontFamily: 'var(--font-body)', fontSize: 15, color: 'var(--fg-2)', marginTop: 6 }}>
                 {isSeller ? (
                   <>Three accounts active. <span style={{ color: 'var(--money-positive)', fontWeight: 500 }}>¥84.20</span> earned this week.</>
+                ) : buyerPoolsError ? (
+                  <>Available pool data is temporarily unavailable.</>
                 ) : (
-                  <>{accounts.length} connects open right now. Average price <span style={{ fontFamily: 'var(--font-mono)' }}>¥0.19 / 1k</span>.</>
+                  <>{buyerPoolsLoaded ? openBuyerPools.length : '—'} pools open right now. Average output price <span style={{ fontFamily: 'var(--font-mono)' }}>{buyerAveragePoolPrice} / 1k</span>.</>
                 )}
               </div>
             </div>
@@ -275,11 +331,38 @@ export default function DashboardPage() {
                     )}
                   </div>
                 )
-              ) : (
+              ) : buyerPoolsError ? (
+                <div className="card" role="alert" style={{ textAlign: 'center', padding: '32px 24px', color: 'var(--ember-500)' }}>
+                  Could not load available pools.
+                </div>
+              ) : buyerPools.length > 0 ? (
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-                  {accounts.map((account) => (
-                    <AccountCard key={account.id} account={account} mode={mode} onAction={handleAccountAction} />
+                  {buyerPools.map((pool) => (
+                    <AccountCard
+                      key={pool.tier}
+                      account={Object.freeze({
+                        id: pool.tier,
+                        provider: pool.label,
+                        status: pool.status,
+                        inputUsdCentsPer1k: pool.inputUsdCentsPer1k,
+                        outputUsdCentsPer1k: pool.outputUsdCentsPer1k,
+                        availableAccountCount: pool.availableAccountCount,
+                      })}
+                      mode={mode}
+                      onAction={handleAccountAction}
+                    />
                   ))}
+                </div>
+              ) : (
+                <div className="card" style={{ textAlign: 'center', padding: '32px 24px', color: 'var(--fg-2)' }}>
+                  <div style={{ fontFamily: 'var(--font-display)', fontWeight: 600, fontSize: 16, color: 'var(--fg-1)', marginBottom: 6 }}>
+                    {buyerPoolsLoaded ? 'No pools available yet' : 'Loading available pools…'}
+                  </div>
+                  {buyerPoolsLoaded && (
+                    <div style={{ fontSize: 13 }}>
+                      Healthy supplier accounts will appear here as soon as they are ready.
+                    </div>
+                  )}
                 </div>
               )}
 

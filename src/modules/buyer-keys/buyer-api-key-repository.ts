@@ -93,11 +93,15 @@ RETURNING id, buyer_user_id, key_prefix, key_hash, status, selected_tier, create
     findActiveForVerificationByPrefix: async (keyPrefix) => {
       const result = await client.query<BuyerApiKeyRow>(
         `
-SELECT id, buyer_user_id, key_prefix, key_hash, status, selected_tier, created_at, last_used_at, revoked_at
+SELECT buyer_api_keys.id, buyer_api_keys.buyer_user_id, buyer_api_keys.key_prefix, buyer_api_keys.key_hash, buyer_api_keys.status, buyer_api_keys.selected_tier, buyer_api_keys.created_at, buyer_api_keys.last_used_at, buyer_api_keys.revoked_at
 FROM buyer_api_keys
-WHERE key_prefix = $1
-  AND status = 'active'
-ORDER BY created_at DESC, id DESC
+INNER JOIN users ON users.id = buyer_api_keys.buyer_user_id
+  AND users.status = 'active'
+INNER JOIN user_roles ON user_roles.user_id = buyer_api_keys.buyer_user_id
+  AND user_roles.role_id = '00000000-0000-0000-0000-000000000001'
+WHERE buyer_api_keys.key_prefix = $1
+  AND buyer_api_keys.status = 'active'
+ORDER BY buyer_api_keys.created_at DESC, buyer_api_keys.id DESC
 LIMIT 1
 `,
         [keyPrefix],
@@ -110,11 +114,15 @@ LIMIT 1
     findActiveByBuyerUserId: async (buyerUserId) => {
       const result = await client.query<BuyerApiKeyRow>(
         `
-SELECT id, buyer_user_id, key_prefix, key_hash, status, selected_tier, created_at, last_used_at, revoked_at
+SELECT buyer_api_keys.id, buyer_api_keys.buyer_user_id, buyer_api_keys.key_prefix, buyer_api_keys.key_hash, buyer_api_keys.status, buyer_api_keys.selected_tier, buyer_api_keys.created_at, buyer_api_keys.last_used_at, buyer_api_keys.revoked_at
 FROM buyer_api_keys
-WHERE buyer_user_id = $1
-  AND status = 'active'
-ORDER BY created_at DESC, id DESC
+INNER JOIN users ON users.id = buyer_api_keys.buyer_user_id
+  AND users.status = 'active'
+INNER JOIN user_roles ON user_roles.user_id = buyer_api_keys.buyer_user_id
+  AND user_roles.role_id = '00000000-0000-0000-0000-000000000001'
+WHERE buyer_api_keys.buyer_user_id = $1
+  AND buyer_api_keys.status = 'active'
+ORDER BY buyer_api_keys.created_at DESC, buyer_api_keys.id DESC
 LIMIT 1
 `,
         [buyerUserId],

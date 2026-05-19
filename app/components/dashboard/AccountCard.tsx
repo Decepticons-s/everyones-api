@@ -19,9 +19,9 @@ interface BuyerAccount {
   id: string
   provider: string
   status: AccountStatus
-  pricePerK: number
-  tokensAvail: number
-  hostRating: number
+  inputUsdCentsPer1k: number
+  outputUsdCentsPer1k: number
+  availableAccountCount: number
 }
 
 type Account = SellerAccount | BuyerAccount
@@ -120,27 +120,31 @@ function SellerBody({ account, onAction }: { account: SellerAccount; onAction: (
 }
 
 function BuyerBody({ account, onAction }: { account: BuyerAccount; onAction: () => void }) {
+  const outputPrice = `$${(account.outputUsdCentsPer1k / 100).toLocaleString('en-US', Object.freeze({ minimumFractionDigits: 2, maximumFractionDigits: 2 }))}`
+  const inputPrice = `$${(account.inputUsdCentsPer1k / 100).toLocaleString('en-US', Object.freeze({ minimumFractionDigits: 2, maximumFractionDigits: 2 }))}`
+  const isLaunchable = account.availableAccountCount > 0
+  const availability = isLaunchable
+    ? `${account.availableAccountCount} ${account.availableAccountCount === 1 ? 'account' : 'accounts'} available`
+    : 'No healthy accounts'
+
   return (
     <>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 4 }}>
         <span className="tnum" style={{ fontFamily: 'var(--font-mono)', fontSize: 22, fontWeight: 500, color: 'var(--fg-1)' }}>
-          ¥{account.pricePerK.toFixed(2)}
+          {outputPrice}
         </span>
-        <span style={{ fontFamily: 'var(--font-body)', fontSize: 12, color: 'var(--fg-3)' }}>/ 1k tokens</span>
+        <span style={{ fontFamily: 'var(--font-body)', fontSize: 12, color: 'var(--fg-3)' }}>/ 1k output</span>
       </div>
       <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 10, fontFamily: 'var(--font-body)', fontSize: 12, color: 'var(--fg-2)' }}>
+        <span>{availability}</span>
         <span>
-          <span style={{ color: 'var(--fg-3)' }}>tokens </span>
-          <span className="tnum" style={{ color: 'var(--fg-1)', fontFamily: 'var(--font-mono)' }}>{account.tokensAvail}k</span>
-        </span>
-        <span>
-          <span style={{ color: 'var(--fg-3)' }}>host rating </span>
-          <span style={{ color: 'var(--fg-1)' }}>{account.hostRating}★</span>
+          <span style={{ color: 'var(--fg-3)' }}>input </span>
+          <span className="tnum" style={{ color: 'var(--fg-1)', fontFamily: 'var(--font-mono)' }}>{inputPrice}</span>
         </span>
       </div>
       <div style={{ marginTop: 14 }}>
-        <button className="btn btn-primary btn-sm" style={{ width: '100%', justifyContent: 'center' }} onClick={onAction}>
-          <Icon name="zap" size={13} /> Start session
+        <button className="btn btn-primary btn-sm" style={{ width: '100%', justifyContent: 'center' }} onClick={onAction} disabled={!isLaunchable}>
+          <Icon name="zap" size={13} /> {isLaunchable ? 'Start session' : 'Unavailable'}
         </button>
       </div>
     </>
