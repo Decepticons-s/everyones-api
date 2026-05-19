@@ -73,6 +73,7 @@ function createRepository(overrides: Partial<SupplierRepository> = Object.freeze
     failConnectorSession: async () => undefined,
     createGatewayRequest: async () => undefined,
     completeGatewayRequest: async () => undefined,
+    setGatewayRequestUpstreamRequestId: async () => undefined,
     failGatewayRequest: async () => undefined,
     abortGatewayRequest: async () => undefined,
     createRouteAttempt: async () => undefined,
@@ -82,6 +83,9 @@ function createRepository(overrides: Partial<SupplierRepository> = Object.freeze
     appendUsageEvent: async () => undefined,
     listRouteAttemptsByGatewayRequestId: async () => Object.freeze([]),
     listUsageEventsByGatewayRequestId: async () => Object.freeze([]),
+    findGatewayRequestBillingAttributionByUpstreamRequestId: async () => null,
+    findSupplierAccountByConnectorAccountRef: async () => null,
+    markGatewayRequestSupplierPayoutUnmatched: async () => undefined,
     findOneRoutableSupplierAccountForTier: async () => null,
     finalizeConnection: async () => {
       throw new Error('not_used')

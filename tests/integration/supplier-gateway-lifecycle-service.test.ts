@@ -580,6 +580,7 @@ ORDER BY
       supplierAccountId: '20000000-0000-0000-0000-000000000401',
       buyerUserId: null,
       buyerApiKeyId: null,
+      selectedTier: 'plus',
       provider: 'openai',
       model: 'gpt-5.5',
       startedAt: '2026-04-27T00:00:11.000Z',
@@ -1045,8 +1046,10 @@ ORDER BY
 
     expect(events.map((event) => event.type)).toEqual(['first_token', 'chunk', 'chunk', 'usage_received', 'completed'])
 
-    const gateway = await database.query<{ status: string }>('SELECT status FROM gateway_requests')
-    expect(gateway.rows).toEqual([{ status: 'completed' }])
+    const gateway = await database.query<{ status: string; upstream_request_id: string | null; supplier_payout_state: string }>(
+      'SELECT status, upstream_request_id, supplier_payout_state FROM gateway_requests',
+    )
+    expect(gateway.rows).toEqual([{ status: 'completed', upstream_request_id: 'upstream-401', supplier_payout_state: 'pending' }])
 
     const route = await database.query<{ status: string }>('SELECT status FROM route_attempts')
     expect(route.rows).toEqual([{ status: 'completed' }])
@@ -1076,6 +1079,92 @@ ORDER BY
       routeReason: 'initial_attempt',
       retryEligible: true,
     })
+  })
+
+  test('persists null gateway upstream_request_id when first token request id is sanitized', async () => {
+    const database = await createMigratedDatabase()
+    await seedSupplierAccount(database)
+
+    const connector = createMockSupplierConnector({
+      streamEvents: Object.freeze([
+        Object.freeze({ type: 'first_token' as const, occurredAt: '2026-04-27T00:00:50.000Z', upstreamRequestId: 'bad request id with spaces' }),
+        Object.freeze({ type: 'completed' as const, occurredAt: '2026-04-27T00:00:50.001Z' }),
+      ]),
+    })
+
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const streamingService = createSupplierStreamingService({ repository, connector })
+    const lifecycleService = createSupplierGatewayLifecycleService({ repository, streamingService })
+
+    await collectEvents(
+      lifecycleService.executeInternalStreamingRequest({
+        supplierUserId: '10000000-0000-0000-0000-000000000401',
+        supplierAccountId: '20000000-0000-0000-0000-000000000401',
+        model: 'gpt-5.5',
+        messages: Object.freeze([{ role: 'user', content: 'hello' }]),
+      }),
+    )
+
+    const gateway = await database.query<{ upstream_request_id: string | null }>('SELECT upstream_request_id FROM gateway_requests')
+    expect(gateway.rows).toEqual([{ upstream_request_id: null }])
+
+    const usage = await database.query<{ payload: unknown }>("SELECT payload FROM usage_events WHERE event_type = 'first_token'")
+    expect(usage.rows).toEqual([{ payload: { upstreamRequestId: '[redacted]' } }])
+  })
+
+  test('keeps lifecycle non-completed when billing callback fails after usage', async () => {
+    const database = await createMigratedDatabase()
+    await seedSupplierAccount(database)
+
+    const connector = createMockSupplierConnector({
+      streamEvents: Object.freeze([
+        Object.freeze({ type: 'first_token' as const, occurredAt: '2026-04-27T00:00:40.000Z', upstreamRequestId: 'upstream-501' }),
+        Object.freeze({ type: 'chunk' as const, occurredAt: '2026-04-27T00:00:40.001Z', delta: 'bill' }),
+        Object.freeze({
+          type: 'usage_received' as const,
+          occurredAt: '2026-04-27T00:00:40.002Z',
+          usage: Object.freeze({ inputTokens: 100, outputTokens: 200, billableUnits: 300 }),
+        }),
+        Object.freeze({ type: 'completed' as const, occurredAt: '2026-04-27T00:00:40.003Z' }),
+      ]),
+    })
+
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const streamingService = createSupplierStreamingService({ repository, connector })
+    const lifecycleService = createSupplierGatewayLifecycleService({
+      repository,
+      streamingService,
+      onBillingRequired: async () => {
+        throw new Error('buyer_insufficient_balance')
+      },
+    })
+
+    const events = await collectEvents(
+      lifecycleService.executeInternalStreamingRequest({
+        supplierUserId: '10000000-0000-0000-0000-000000000401',
+        supplierAccountId: '20000000-0000-0000-0000-000000000401',
+        model: 'gpt-5.5',
+        messages: Object.freeze([{ role: 'user', content: 'hello' }]),
+      }),
+    )
+
+    expect(events.map((event) => event.type)).toEqual(['first_token', 'chunk', 'usage_received', 'upstream_failed'])
+
+    const gateway = await database.query<{ status: string; completed_at: Date | string | null; failed_at: Date | string | null }>(
+      'SELECT status, completed_at, failed_at FROM gateway_requests',
+    )
+    expect(gateway.rows).toHaveLength(1)
+    expect(gateway.rows[0]?.status).toBe('upstream_failed')
+    expect(gateway.rows[0]?.completed_at).toBeNull()
+    expect(gateway.rows[0]?.failed_at).not.toBeNull()
+
+    const route = await database.query<{ status: string; completed_at: Date | string | null; failed_at: Date | string | null }>(
+      'SELECT status, completed_at, failed_at FROM route_attempts',
+    )
+    expect(route.rows).toHaveLength(1)
+    expect(route.rows[0]?.status).toBe('upstream_failed')
+    expect(route.rows[0]?.completed_at).toBeNull()
+    expect(route.rows[0]?.failed_at).not.toBeNull()
   })
 
   test('keeps completed terminal state when iterator throws on pull after completed', async () => {

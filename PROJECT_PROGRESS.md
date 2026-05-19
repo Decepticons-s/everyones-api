@@ -1,6 +1,6 @@
 # 项目进度
 
-最后更新：2026-05-17
+最后更新：2026-05-19
 
 ## 文件组织
 
@@ -49,6 +49,8 @@
 - 2026-05-02：`docs/progress/2026-05-02.md`
 - 2026-05-16：`docs/progress/2026-05-16.md`
 - 2026-05-17：`docs/progress/2026-05-17.md`
+- 2026-05-18：`docs/progress/2026-05-18.md`
+- 2026-05-19：`docs/progress/2026-05-19.md`
 
 ## 最近完成切片
 
@@ -146,30 +148,28 @@
 
 ## Loop handoff
 
-当前真实最新完成 slice（2026-05-18）：
+当前真实最新完成 slice（2026-05-19）：
 
-**E1 — 路由守卫不一致修复**（本 session 完成，见 `docs/frontend-real-data-plan.md` Part E）：
-1. **`proxy.ts`** — `config.matcher` 由 `['/buyer/:path*','/supplier/:path*','/admin/:path*']`
-   改为 `['/dashboard/:path*','/admin/:path*']`。修复真实安全漏洞：`/dashboard` 原先不在
-   matcher 中，中间件从不在其上运行，未登录访客可直接打开工作台。
-2. **`src/modules/auth/roles.ts`** — 无需改动：`protectedRouteRoles` 已正确列 `/admin`
-   与 `/dashboard`，`canAccessPath` 为前缀通用逻辑；全仓 grep 确认无其他非测试代码引用
-   `/buyer` / `/supplier` 旧前缀。
-3. **`tests/unit/auth.test.ts` + `tests/integration/proxy.test.ts`** — 改用 `/dashboard`
-   / `/admin`，覆盖未登录拒绝、错误角色拒绝、正确角色放行。这 2 个即既有 pre-existing
-   failures，现已转绿。
-4. **超出 E1 范围（留给 Part C）** — `tests/e2e/shell-routes.spec.ts` 与
-   `buyer-visible-flow.spec.ts` 仍引用 `/buyer`/`/supplier` 并断言不存在的工作台页面，
-   需对齐真实 `/dashboard`，属 Part C；不在 `npm test`（Playwright 独立套件）。
+**A1/A2 — 计费归属与 usage-queue supplier payout 完整性修复**（本 session 完成，见 `docs/frontend-real-data-plan.md` Part D/Part A 与 `docs/progress/2026-05-19.md`）：
+1. **A1 attribution foundation** — migration 0013/0014 增加 `gateway_requests.upstream_request_id`、`supplier_payout_state`、`selected_tier` FK 与 per-request charge/payout 唯一索引；`first_token.upstreamRequestId` 经 sanitizer 后写入 gateway row。
+2. **Request-time billing split** — `chargeForRequest()` 只扣 buyer/写 `request_charge`，不再把预选 supplier 用于 payout；重复 charge 不会二次扣款，也不会重开 terminal payout state。
+3. **Fail-closed lifecycle billing** — 有 billing callback 但没有 `usage_received` 时不再标记 `completed`；buyer charge 失败后 request/route 标记 `upstream_failed`。
+4. **A2 usage queue consumer** — 新增 `src/modules/billing/usage-queue-consumer.ts` 和 `scripts/settle-usage-queue.ts`，按 CLIProxy usage `request_id` + `auth_index` 反查真实供应账号结算 payout。
+5. **Payout eligibility guard** — `creditSupplierShareForUsage()` 只有在 gateway `completed`、payout `pending`、且 buyer `request_charge` 已存在时才返回 `settled`；否则返回 `not_eligible` 供 usage queue retry。零分成 eligible payout 也会把 gateway state 置为 `settled`，但不写 0 金额交易。
+6. **Usage payload validation** — usage provider/model 必须匹配 gateway attribution；`auth_index` 账号 provider/tier 必须匹配 selected tier；token 字段必须显式存在、严格整数字符串/安全整数、非负且 ≤ 1_000_000_000；`failed` 必须是 boolean。
+7. **Redis processing semantics** — drain 原子移动 queue 到 `usage-queue:processing`，每次运行也读取既有 processing backlog；脚本 ack terminal statuses（`settled|already_settled|skipped_failed|invalid|unmatched` 和 malformed raw），保留 `not_eligible` 重试。
+8. **Admin top-up transaction** — `adminTopUp()` 钱包余额更新与 ledger insert 已包进事务。
+9. **Mock fixture alignment** — default mock supplier connector 在 `completed` 前发 `usage_received`，contract/route/bootstrap 测试同步更新。
 
-当前验收结论：`npm test` 1153/1153 全绿（74 files，2 个 pre-existing failures 已解决，无回归）；
-浏览器验收：登出态 `/dashboard`→`/login`、buyer 角色 `/admin`→`/forbidden`、buyer 角色 `/dashboard` 放行。
+当前验收结论：`npm run typecheck` clean；`npm run lint` clean；`npm test -- --reporter=dot` 75 files / 1176 tests 全绿；`npm run build` 通过；final blocker/security review 无 CRITICAL/HIGH。
 
-下一步建议：按 `docs/frontend-real-data-plan.md` Part D 排期进入 A1（计费归属修复）。
+重要边界：标准 CLIProxy HTTP 不能钉账号，因此 supplier payout 不能回退到 request path 的预选账号；必须继续以 usage queue 的真实 `auth_index` 作为收益归属来源。
+
+下一步建议：进入下一个 launch-critical slice（建议从前端 real-data adaptation / buyer wallet + admin top-up UI 验收，或按 manage 窗口重新排序）。
 
 ---
 
-上一完成 slice（2026-05-17）：
+上一完成 slice（2026-05-18）：
 
 **号池 Step 2b + 2c**：
 1. **Migration 0010** — DROP `model_catalog.pool_tier`（migration 0009 遗留），ADD `buyer_api_keys.selected_tier TEXT NOT NULL DEFAULT 'plus'`。

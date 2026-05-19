@@ -38,6 +38,25 @@ async function seedWallets(db: PGlite, buyerBalance: number): Promise<void> {
   )
 }
 
+async function expectSupplierPayoutState(db: PGlite, balanceUsdCents: number, payoutCount: string, payoutState: string): Promise<void> {
+  const supplierResult = await db.query<{ balance_usd_cents: number }>(
+    `SELECT balance_usd_cents FROM wallets WHERE user_id = $1 AND wallet_type = 'supplier_payable'`,
+    [SUPPLIER_USER_ID],
+  )
+  const txResult = await db.query<{ count: string }>(
+    `SELECT COUNT(*)::text AS count FROM wallet_transactions WHERE reason = 'supplier_payout' AND gateway_request_id = $1`,
+    [GATEWAY_REQUEST_ID],
+  )
+  const gatewayResult = await db.query<{ supplier_payout_state: string }>(
+    `SELECT supplier_payout_state FROM gateway_requests WHERE id = $1`,
+    [GATEWAY_REQUEST_ID],
+  )
+
+  expect(Number(supplierResult.rows[0]!.balance_usd_cents)).toBe(balanceUsdCents)
+  expect(txResult.rows[0]!.count).toBe(payoutCount)
+  expect(gatewayResult.rows[0]!.supplier_payout_state).toBe(payoutState)
+}
+
 async function seedGatewayRequestFixture(db: PGlite): Promise<void> {
   await db.query(
     `INSERT INTO user_roles (user_id, role_id) VALUES ($1, '00000000-0000-0000-0000-000000000002')`,
@@ -136,10 +155,28 @@ describe('billing repository', () => {
 
       expect(pricing).toBeNull()
     })
+
+    test('throws when tier pricing contains invalid numeric values', async () => {
+      const db = await createMigratedDatabase()
+      const repo = createBillingRepository(db as DatabaseClient)
+      await db.query(`ALTER TABLE pool_tier_pricing ALTER COLUMN input_usd_cents_per_1k TYPE TEXT USING input_usd_cents_per_1k::text`)
+      await db.query(`UPDATE pool_tier_pricing SET input_usd_cents_per_1k = 'not-a-number' WHERE tier = 'plus'`)
+
+      await expect(repo.getTierPricing('plus')).rejects.toThrow('billing_repository_invalid_number')
+    })
+
+    test('throws when active model pricing contains invalid numeric values', async () => {
+      const db = await createMigratedDatabase()
+      const repo = createBillingRepository(db as DatabaseClient)
+      await db.query(`ALTER TABLE model_catalog ALTER COLUMN input_ratio TYPE TEXT USING input_ratio::text`)
+      await db.query(`UPDATE model_catalog SET input_ratio = 'not-a-number' WHERE model_name = 'gpt-5.5'`)
+
+      await expect(repo.getModelPricing('gpt-5.5')).rejects.toThrow('billing_repository_invalid_positive_number')
+    })
   })
 
   describe('chargeForRequest', () => {
-    test('debits buyer wallet and credits supplier wallet', async () => {
+    test('debits buyer wallet and leaves supplier payout pending', async () => {
       const db = await createMigratedDatabase()
       await seedWallets(db, 1000)
       await seedGatewayRequestFixture(db)
@@ -147,7 +184,6 @@ describe('billing repository', () => {
 
       await repo.chargeForRequest({
         buyerUserId: BUYER_USER_ID,
-        supplierUserId: SUPPLIER_USER_ID,
         tier: 'plus',
         model: 'gpt-5.5',
         inputTokens: 1000,
@@ -163,14 +199,17 @@ describe('billing repository', () => {
         `SELECT balance_usd_cents FROM wallets WHERE user_id = $1 AND wallet_type = 'supplier_payable'`,
         [SUPPLIER_USER_ID],
       )
+      const gatewayResult = await db.query<{ supplier_payout_state: string }>(
+        `SELECT supplier_payout_state FROM gateway_requests WHERE id = $1`,
+        [GATEWAY_REQUEST_ID],
+      )
 
-      // charge: ceil((1000*1 + 2000*3)/1000) = ceil(7) = 7 cents
       expect(Number(buyerResult.rows[0]!.balance_usd_cents)).toBe(993)
-      // supplier share: floor(7 * 70/100) = floor(4.9) = 4 cents
-      expect(Number(supplierResult.rows[0]!.balance_usd_cents)).toBe(4)
+      expect(Number(supplierResult.rows[0]!.balance_usd_cents)).toBe(0)
+      expect(gatewayResult.rows[0]!.supplier_payout_state).toBe('pending')
     })
 
-    test('inserts buyer wallet_transaction with request_charge reason', async () => {
+    test('inserts buyer wallet_transaction with request_charge reason only', async () => {
       const db = await createMigratedDatabase()
       await seedWallets(db, 1000)
       await seedGatewayRequestFixture(db)
@@ -178,7 +217,6 @@ describe('billing repository', () => {
 
       await repo.chargeForRequest({
         buyerUserId: BUYER_USER_ID,
-        supplierUserId: SUPPLIER_USER_ID,
         tier: 'plus',
         model: 'gpt-5.5',
         inputTokens: 500,
@@ -187,7 +225,7 @@ describe('billing repository', () => {
       })
 
       const txResult = await db.query<{ reason: string; amount_usd_cents: number; gateway_request_id: string }>(
-        `SELECT reason, amount_usd_cents, gateway_request_id FROM wallet_transactions WHERE reason = 'request_charge'`,
+        `SELECT reason, amount_usd_cents, gateway_request_id FROM wallet_transactions ORDER BY reason`,
       )
 
       expect(txResult.rows).toHaveLength(1)
@@ -196,28 +234,97 @@ describe('billing repository', () => {
       expect(txResult.rows[0]!.gateway_request_id).toBe(GATEWAY_REQUEST_ID)
     })
 
-    test('inserts supplier wallet_transaction with supplier_payout reason', async () => {
+    test('does not debit buyer when gateway request is missing', async () => {
+      const db = await createMigratedDatabase()
+      await seedWallets(db, 1000)
+      const repo = createBillingRepository(db as DatabaseClient)
+
+      await expect(
+        repo.chargeForRequest({
+          buyerUserId: BUYER_USER_ID,
+          tier: 'plus',
+          model: 'gpt-5.5',
+          inputTokens: 1000,
+          outputTokens: 2000,
+          gatewayRequestId: GATEWAY_REQUEST_ID,
+        }),
+      ).rejects.toThrow('gateway_request_not_found')
+
+      const buyerResult = await db.query<{ balance_usd_cents: number }>(
+        `SELECT balance_usd_cents FROM wallets WHERE user_id = $1 AND wallet_type = 'buyer_cash'`,
+        [BUYER_USER_ID],
+      )
+      const txResult = await db.query<{ count: string }>(
+        `SELECT COUNT(*)::text AS count FROM wallet_transactions WHERE reason = 'request_charge'`,
+      )
+
+      expect(Number(buyerResult.rows[0]!.balance_usd_cents)).toBe(1000)
+      expect(txResult.rows[0]!.count).toBe('0')
+    })
+
+    test('does not double-debit buyer or reopen settled payout after request is charged', async () => {
       const db = await createMigratedDatabase()
       await seedWallets(db, 1000)
       await seedGatewayRequestFixture(db)
       const repo = createBillingRepository(db as DatabaseClient)
-
-      await repo.chargeForRequest({
+      const chargeInput = Object.freeze({
         buyerUserId: BUYER_USER_ID,
-        supplierUserId: SUPPLIER_USER_ID,
         tier: 'plus',
         model: 'gpt-5.5',
-        inputTokens: 10_000,
-        outputTokens: 10_000,
+        inputTokens: 1000,
+        outputTokens: 2000,
         gatewayRequestId: GATEWAY_REQUEST_ID,
       })
 
-      const txResult = await db.query<{ reason: string; amount_usd_cents: number }>(
-        `SELECT reason, amount_usd_cents FROM wallet_transactions WHERE reason = 'supplier_payout'`,
+      await repo.chargeForRequest(chargeInput)
+      await db.query(`UPDATE gateway_requests SET supplier_payout_state = 'settled' WHERE id = $1`, [GATEWAY_REQUEST_ID])
+      await repo.chargeForRequest(chargeInput)
+
+      const buyerResult = await db.query<{ balance_usd_cents: number }>(
+        `SELECT balance_usd_cents FROM wallets WHERE user_id = $1 AND wallet_type = 'buyer_cash'`,
+        [BUYER_USER_ID],
+      )
+      const txResult = await db.query<{ count: string }>(
+        `SELECT COUNT(*)::text AS count FROM wallet_transactions WHERE reason = 'request_charge' AND gateway_request_id = $1`,
+        [GATEWAY_REQUEST_ID],
+      )
+      const gatewayResult = await db.query<{ supplier_payout_state: string }>(
+        `SELECT supplier_payout_state FROM gateway_requests WHERE id = $1`,
+        [GATEWAY_REQUEST_ID],
       )
 
-      expect(txResult.rows).toHaveLength(1)
-      expect(Number(txResult.rows[0]!.amount_usd_cents)).toBeGreaterThan(0)
+      expect(Number(buyerResult.rows[0]!.balance_usd_cents)).toBe(993)
+      expect(txResult.rows[0]!.count).toBe('1')
+      expect(gatewayResult.rows[0]!.supplier_payout_state).toBe('settled')
+    })
+
+    test('does not reopen terminal supplier payout state on first buyer charge', async () => {
+      const db = await createMigratedDatabase()
+      await seedWallets(db, 1000)
+      await seedGatewayRequestFixture(db)
+      await db.query(`UPDATE gateway_requests SET supplier_payout_state = 'settled' WHERE id = $1`, [GATEWAY_REQUEST_ID])
+      const repo = createBillingRepository(db as DatabaseClient)
+
+      await repo.chargeForRequest({
+        buyerUserId: BUYER_USER_ID,
+        tier: 'plus',
+        model: 'gpt-5.5',
+        inputTokens: 1000,
+        outputTokens: 2000,
+        gatewayRequestId: GATEWAY_REQUEST_ID,
+      })
+
+      const gatewayResult = await db.query<{ supplier_payout_state: string }>(
+        `SELECT supplier_payout_state FROM gateway_requests WHERE id = $1`,
+        [GATEWAY_REQUEST_ID],
+      )
+      const chargeResult = await db.query<{ count: string }>(
+        `SELECT COUNT(*)::text AS count FROM wallet_transactions WHERE reason = 'request_charge' AND gateway_request_id = $1`,
+        [GATEWAY_REQUEST_ID],
+      )
+
+      expect(gatewayResult.rows[0]!.supplier_payout_state).toBe('settled')
+      expect(chargeResult.rows[0]!.count).toBe('1')
     })
 
     test('throws buyer_insufficient_balance when balance is zero', async () => {
@@ -229,7 +336,6 @@ describe('billing repository', () => {
       await expect(
         repo.chargeForRequest({
           buyerUserId: BUYER_USER_ID,
-          supplierUserId: SUPPLIER_USER_ID,
           tier: 'plus',
           model: 'gpt-5.5',
           inputTokens: 100,
@@ -241,7 +347,6 @@ describe('billing repository', () => {
 
     test('throws buyer_insufficient_balance when balance is less than charge', async () => {
       const db = await createMigratedDatabase()
-      // Balance = 3 cents, charge for large request > 3 cents
       await seedWallets(db, 3)
       await seedGatewayRequestFixture(db)
       const repo = createBillingRepository(db as DatabaseClient)
@@ -249,7 +354,6 @@ describe('billing repository', () => {
       await expect(
         repo.chargeForRequest({
           buyerUserId: BUYER_USER_ID,
-          supplierUserId: SUPPLIER_USER_ID,
           tier: 'max',
           model: 'gpt-5.5',
           inputTokens: 10_000,
@@ -259,21 +363,22 @@ describe('billing repository', () => {
       ).rejects.toThrow('buyer_insufficient_balance')
     })
 
-    test('skips charge when tier pricing not found', async () => {
+    test('throws tier_pricing_not_found when tier pricing is missing', async () => {
       const db = await createMigratedDatabase()
       await seedWallets(db, 1000)
       await seedGatewayRequestFixture(db)
       const repo = createBillingRepository(db as DatabaseClient)
 
-      await repo.chargeForRequest({
-        buyerUserId: BUYER_USER_ID,
-        supplierUserId: SUPPLIER_USER_ID,
-        tier: 'unknown_tier',
-        model: 'gpt-5.5',
-        inputTokens: 1000,
-        outputTokens: 1000,
-        gatewayRequestId: GATEWAY_REQUEST_ID,
-      })
+      await expect(
+        repo.chargeForRequest({
+          buyerUserId: BUYER_USER_ID,
+          tier: 'unknown_tier',
+          model: 'gpt-5.5',
+          inputTokens: 1000,
+          outputTokens: 1000,
+          gatewayRequestId: GATEWAY_REQUEST_ID,
+        }),
+      ).rejects.toThrow('tier_pricing_not_found')
 
       const buyerResult = await db.query<{ balance_usd_cents: number }>(
         `SELECT balance_usd_cents FROM wallets WHERE user_id = $1 AND wallet_type = 'buyer_cash'`,
@@ -281,6 +386,110 @@ describe('billing repository', () => {
       )
 
       expect(Number(buyerResult.rows[0]!.balance_usd_cents)).toBe(1000)
+    })
+  })
+
+  describe('creditSupplierShareForUsage', () => {
+    test('does not credit supplier payout until gateway request is completed and buyer charge exists', async () => {
+      const db = await createMigratedDatabase()
+      await seedWallets(db, 1000)
+      await seedGatewayRequestFixture(db)
+      const repo = createBillingRepository(db as DatabaseClient)
+      const payoutInput = Object.freeze({
+        supplierUserId: SUPPLIER_USER_ID,
+        tier: 'plus',
+        model: 'gpt-5.5',
+        inputTokens: 10_000,
+        outputTokens: 10_000,
+        gatewayRequestId: GATEWAY_REQUEST_ID,
+      })
+
+      await repo.creditSupplierShareForUsage(payoutInput)
+      await expectSupplierPayoutState(db, 0, '0', 'pending')
+
+      await db.query(`UPDATE gateway_requests SET status = 'completed', completed_at = NOW() WHERE id = $1`, [GATEWAY_REQUEST_ID])
+      await repo.creditSupplierShareForUsage(payoutInput)
+      await expectSupplierPayoutState(db, 0, '0', 'pending')
+
+      await repo.chargeForRequest({
+        buyerUserId: BUYER_USER_ID,
+        tier: 'plus',
+        model: 'gpt-5.5',
+        inputTokens: 1000,
+        outputTokens: 1000,
+        gatewayRequestId: GATEWAY_REQUEST_ID,
+      })
+      await repo.creditSupplierShareForUsage(payoutInput)
+
+      await expectSupplierPayoutState(db, 28, '1', 'settled')
+    })
+
+    test('settles eligible zero-share payout without inserting a supplier payout transaction', async () => {
+      const db = await createMigratedDatabase()
+      await seedWallets(db, 1000)
+      await seedGatewayRequestFixture(db)
+      await db.query(`UPDATE pool_tier_pricing SET supplier_share_pct = 0 WHERE tier = 'plus'`)
+      await db.query(`UPDATE gateway_requests SET status = 'completed', completed_at = NOW() WHERE id = $1`, [GATEWAY_REQUEST_ID])
+      const repo = createBillingRepository(db as DatabaseClient)
+      await repo.chargeForRequest({
+        buyerUserId: BUYER_USER_ID,
+        tier: 'plus',
+        model: 'gpt-5.5',
+        inputTokens: 1000,
+        outputTokens: 1000,
+        gatewayRequestId: GATEWAY_REQUEST_ID,
+      })
+
+      const result = await repo.creditSupplierShareForUsage({
+        supplierUserId: SUPPLIER_USER_ID,
+        tier: 'plus',
+        model: 'gpt-5.5',
+        inputTokens: 1,
+        outputTokens: 1,
+        gatewayRequestId: GATEWAY_REQUEST_ID,
+      })
+
+      expect(result).toBe('settled')
+      await expectSupplierPayoutState(db, 0, '0', 'settled')
+    })
+
+    test('does not double-credit supplier payout after request is settled', async () => {
+      const db = await createMigratedDatabase()
+      await seedWallets(db, 1000)
+      await seedGatewayRequestFixture(db)
+      await db.query(`UPDATE gateway_requests SET status = 'completed', completed_at = NOW() WHERE id = $1`, [GATEWAY_REQUEST_ID])
+      const repo = createBillingRepository(db as DatabaseClient)
+      await repo.chargeForRequest({
+        buyerUserId: BUYER_USER_ID,
+        tier: 'plus',
+        model: 'gpt-5.5',
+        inputTokens: 1000,
+        outputTokens: 1000,
+        gatewayRequestId: GATEWAY_REQUEST_ID,
+      })
+      const payoutInput = Object.freeze({
+        supplierUserId: SUPPLIER_USER_ID,
+        tier: 'plus',
+        model: 'gpt-5.5',
+        inputTokens: 10_000,
+        outputTokens: 10_000,
+        gatewayRequestId: GATEWAY_REQUEST_ID,
+      })
+
+      await repo.creditSupplierShareForUsage(payoutInput)
+      await repo.creditSupplierShareForUsage(payoutInput)
+
+      const supplierResult = await db.query<{ balance_usd_cents: number }>(
+        `SELECT balance_usd_cents FROM wallets WHERE user_id = $1 AND wallet_type = 'supplier_payable'`,
+        [SUPPLIER_USER_ID],
+      )
+      const txResult = await db.query<{ count: string }>(
+        `SELECT COUNT(*)::text AS count FROM wallet_transactions WHERE reason = 'supplier_payout' AND gateway_request_id = $1`,
+        [GATEWAY_REQUEST_ID],
+      )
+
+      expect(Number(supplierResult.rows[0]!.balance_usd_cents)).toBe(28)
+      expect(txResult.rows[0]!.count).toBe('1')
     })
   })
 

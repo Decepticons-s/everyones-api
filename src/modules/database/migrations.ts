@@ -540,4 +540,51 @@ ALTER TABLE model_catalog
   DROP COLUMN IF EXISTS input_ratio;
 `,
   },
+  {
+    id: '0013_gateway_request_upstream_attribution',
+    up: `
+ALTER TABLE gateway_requests ADD COLUMN IF NOT EXISTS upstream_request_id TEXT;
+ALTER TABLE gateway_requests ADD COLUMN IF NOT EXISTS supplier_payout_state TEXT NOT NULL DEFAULT 'pending';
+
+ALTER TABLE gateway_requests
+  DROP CONSTRAINT IF EXISTS gateway_requests_supplier_payout_state_check;
+ALTER TABLE gateway_requests
+  ADD CONSTRAINT gateway_requests_supplier_payout_state_check
+  CHECK (supplier_payout_state IN ('pending', 'settled', 'unmatched'));
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_gateway_requests_upstream_request_id
+  ON gateway_requests (upstream_request_id)
+  WHERE upstream_request_id IS NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_wallet_transactions_request_charge_once
+  ON wallet_transactions (gateway_request_id)
+  WHERE reason = 'request_charge' AND gateway_request_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_wallet_transactions_supplier_payout_once
+  ON wallet_transactions (gateway_request_id)
+  WHERE reason = 'supplier_payout' AND gateway_request_id IS NOT NULL;
+`,
+    down: `
+DROP INDEX IF EXISTS idx_wallet_transactions_supplier_payout_once;
+DROP INDEX IF EXISTS idx_wallet_transactions_request_charge_once;
+DROP INDEX IF EXISTS idx_gateway_requests_upstream_request_id;
+ALTER TABLE gateway_requests DROP CONSTRAINT IF EXISTS gateway_requests_supplier_payout_state_check;
+ALTER TABLE gateway_requests DROP COLUMN IF EXISTS supplier_payout_state;
+ALTER TABLE gateway_requests DROP COLUMN IF EXISTS upstream_request_id;
+`,
+  },
+  {
+    id: '0014_gateway_request_selected_tier',
+    up: `
+ALTER TABLE gateway_requests ADD COLUMN IF NOT EXISTS selected_tier TEXT NOT NULL DEFAULT 'plus';
+ALTER TABLE gateway_requests
+  DROP CONSTRAINT IF EXISTS gateway_requests_selected_tier_fk;
+ALTER TABLE gateway_requests
+  ADD CONSTRAINT gateway_requests_selected_tier_fk
+  FOREIGN KEY (selected_tier) REFERENCES pool_tier_pricing(tier);
+`,
+    down: `
+ALTER TABLE gateway_requests DROP CONSTRAINT IF EXISTS gateway_requests_selected_tier_fk;
+ALTER TABLE gateway_requests DROP COLUMN IF EXISTS selected_tier;
+`,
+  },
 ])

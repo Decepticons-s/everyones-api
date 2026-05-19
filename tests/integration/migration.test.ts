@@ -75,6 +75,8 @@ ORDER BY indexname
         'idx_usage_events_gateway_request_created',
         'idx_user_roles_role_id',
         'idx_wallet_transactions_gateway_request',
+        'idx_wallet_transactions_request_charge_once',
+        'idx_wallet_transactions_supplier_payout_once',
         'idx_wallet_transactions_wallet_created',
         'idx_wallets_user_id',
       ]),
@@ -88,6 +90,136 @@ ORDER BY indexname
     const result = await database.query<{ name: string }>('SELECT name FROM roles ORDER BY name')
 
     expect(result.rows.map((row) => row.name)).toEqual(['admin', 'buyer', 'supplier'])
+  })
+
+  test('adds gateway request upstream attribution columns', async () => {
+    const database = await createMigratedDatabase()
+
+    await database.query(`
+INSERT INTO users (id, email, display_name, status)
+VALUES ('10000000-0000-0000-0000-000000000413', 'owner-413@example.com', 'Owner 413', 'active')
+`)
+    await database.query(`
+INSERT INTO user_roles (user_id, role_id)
+VALUES ('10000000-0000-0000-0000-000000000413', '00000000-0000-0000-0000-000000000002')
+`)
+    await database.query(`
+INSERT INTO supplier_connector_sessions (
+  id,
+  supplier_user_id,
+  provider,
+  connector_type,
+  connector_session_ref,
+  authorization_url,
+  status,
+  expires_at
+)
+VALUES (
+  '40000000-0000-0000-0000-000000000413',
+  '10000000-0000-0000-0000-000000000413',
+  'openai',
+  'mock',
+  'mock-session-413',
+  'http://localhost:3010/mock/cliproxy/connect/openai',
+  'pending',
+  '2099-01-01T00:00:00.000Z'
+)
+`)
+    await database.query(`
+INSERT INTO supplier_accounts (
+  id,
+  connector_session_id,
+  supplier_user_id,
+  provider,
+  account_label,
+  connector_type,
+  connector_account_ref,
+  encrypted_credential_ref,
+  status,
+  health_state
+)
+VALUES (
+  '20000000-0000-0000-0000-000000000413',
+  '40000000-0000-0000-0000-000000000413',
+  '10000000-0000-0000-0000-000000000413',
+  'openai',
+  'Supplier Account 413',
+  'cliproxy_sidecar',
+  'cliproxy-account-413',
+  'kms://supplier-account-413',
+  'active',
+  'healthy'
+)
+`)
+    await database.query(`
+INSERT INTO gateway_requests (
+  id,
+  supplier_user_id,
+  supplier_account_id,
+  provider,
+  model,
+  status,
+  started_at,
+  upstream_request_id
+)
+VALUES (
+  '50000000-0000-0000-0000-000000000413',
+  '10000000-0000-0000-0000-000000000413',
+  '20000000-0000-0000-0000-000000000413',
+  'openai',
+  'gpt-5.5',
+  'started',
+  '2026-04-27T00:00:00.000Z',
+  'upstream-413'
+)
+`)
+    await database.query(`
+INSERT INTO wallets (id, user_id, wallet_type, currency, status, balance_usd_cents)
+VALUES
+  ('80000000-0000-0000-0000-000000000413', '10000000-0000-0000-0000-000000000413', 'buyer_cash', 'USD', 'active', 1000),
+  ('80000000-0000-0000-0000-000000000414', '10000000-0000-0000-0000-000000000413', 'supplier_payable', 'USD', 'active', 0)
+`)
+    await database.query(`
+INSERT INTO wallet_transactions (id, wallet_id, amount_usd_cents, balance_after_usd_cents, reason, gateway_request_id)
+VALUES
+  ('90000000-0000-0000-0000-000000000413', '80000000-0000-0000-0000-000000000413', -7, 993, 'request_charge', '50000000-0000-0000-0000-000000000413'),
+  ('90000000-0000-0000-0000-000000000414', '80000000-0000-0000-0000-000000000414', 4, 4, 'supplier_payout', '50000000-0000-0000-0000-000000000413')
+`)
+
+    await expect(
+      database.query(`
+INSERT INTO wallet_transactions (id, wallet_id, amount_usd_cents, balance_after_usd_cents, reason, gateway_request_id)
+VALUES ('90000000-0000-0000-0000-000000000415', '80000000-0000-0000-0000-000000000413', -7, 986, 'request_charge', '50000000-0000-0000-0000-000000000413')
+`),
+    ).rejects.toThrow()
+    await expect(
+      database.query(`
+INSERT INTO wallet_transactions (id, wallet_id, amount_usd_cents, balance_after_usd_cents, reason, gateway_request_id)
+VALUES ('90000000-0000-0000-0000-000000000416', '80000000-0000-0000-0000-000000000414', 4, 8, 'supplier_payout', '50000000-0000-0000-0000-000000000413')
+`),
+    ).rejects.toThrow()
+
+    const gatewayRows = await database.query<{ upstream_request_id: string; supplier_payout_state: string }>(
+      `SELECT upstream_request_id, supplier_payout_state FROM gateway_requests WHERE id = '50000000-0000-0000-0000-000000000413'`,
+    )
+    expect(gatewayRows.rows).toEqual([{ upstream_request_id: 'upstream-413', supplier_payout_state: 'pending' }])
+
+    await database.query(
+      `UPDATE gateway_requests SET supplier_payout_state = 'settled' WHERE id = '50000000-0000-0000-0000-000000000413'`,
+    )
+    await database.query(
+      `UPDATE gateway_requests SET supplier_payout_state = 'unmatched' WHERE id = '50000000-0000-0000-0000-000000000413'`,
+    )
+    await expect(
+      database.query(
+        `UPDATE gateway_requests SET supplier_payout_state = 'credited_preselected' WHERE id = '50000000-0000-0000-0000-000000000413'`,
+      ),
+    ).rejects.toThrow()
+    await expect(
+      database.query(
+        `UPDATE gateway_requests SET selected_tier = 'invalid-tier' WHERE id = '50000000-0000-0000-0000-000000000413'`,
+      ),
+    ).rejects.toThrow()
   })
 
   test('enforces gateway request account ownership by user and provider', async () => {
@@ -198,6 +330,8 @@ VALUES (
       '0010_buyer_pool_selection',
       '0011_billing_step3',
       '0012_model_catalog_billing_ratios',
+      '0013_gateway_request_upstream_attribution',
+      '0014_gateway_request_selected_tier',
     ])
 
     await applyMigrations(database as DatabaseClient)

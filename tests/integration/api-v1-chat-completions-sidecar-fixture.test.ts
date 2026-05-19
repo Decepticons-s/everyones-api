@@ -106,6 +106,7 @@ function createRepositoryMock(supplierAccount: SupplierAccountLookup): Pick<Supp
     findSupplierAccountById: vi.fn(async () => supplierAccount),
     createGatewayRequest: vi.fn(async () => undefined),
     completeGatewayRequest: vi.fn(async () => undefined),
+    setGatewayRequestUpstreamRequestId: vi.fn(async () => undefined),
     failGatewayRequest: vi.fn(async () => undefined),
     abortGatewayRequest: vi.fn(async () => undefined),
     createRouteAttempt: vi.fn(async () => undefined),
@@ -140,6 +141,9 @@ function createRepositoryMock(supplierAccount: SupplierAccountLookup): Pick<Supp
     }),
     listRouteAttemptsByGatewayRequestId: vi.fn(async () => Object.freeze([])),
     listUsageEventsByGatewayRequestId: vi.fn(async () => Object.freeze([])),
+    findGatewayRequestBillingAttributionByUpstreamRequestId: vi.fn(async () => null),
+    findSupplierAccountByConnectorAccountRef: vi.fn(async () => null),
+    markGatewayRequestSupplierPayoutUnmatched: vi.fn(async () => undefined),
     findOneRoutableSupplierAccountForTier: vi.fn(async () => null),
   })
 }
@@ -188,6 +192,7 @@ describe('api v1 chat completions sidecar fixture integration', () => {
         getBuyerBalanceUsdCents: vi.fn(async () => 100_000),
         getTierPricing: vi.fn(async () => null),
         chargeForRequest: vi.fn(async () => undefined),
+        creditSupplierShareForUsage: vi.fn(async () => undefined),
         adminTopUp: vi.fn(async () => 0),
       }),
     )

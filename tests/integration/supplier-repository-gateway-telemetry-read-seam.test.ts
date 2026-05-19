@@ -124,6 +124,51 @@ describe('supplier repository gateway telemetry read seam', () => {
     expect(Object.isFrozen(usageEvents)).toBe(true)
   })
 
+  test('only attaches upstream request id to the expected supplier account gateway request', async () => {
+    const database = await createMigratedDatabase()
+    await seedSupplierAccount(database)
+    const repository = createSupplierRepository(database as DatabaseClient)
+    const gatewayRequestId = '30000000-0000-0000-0000-000000000510'
+
+    await repository.createGatewayRequest({
+      id: gatewayRequestId,
+      supplierUserId: '10000000-0000-0000-0000-000000000501',
+      supplierAccountId: '20000000-0000-0000-0000-000000000501',
+      buyerUserId: null,
+      buyerApiKeyId: null,
+      selectedTier: 'plus',
+      provider: 'openai',
+      model: 'gpt-5.5',
+      startedAt: '2026-04-28T00:00:00.000Z',
+    })
+
+    await expect(
+      repository.setGatewayRequestUpstreamRequestId(
+        Object.freeze({
+          gatewayRequestId,
+          supplierUserId: '10000000-0000-0000-0000-000000000501',
+          supplierAccountId: '20000000-0000-0000-0000-000000000599',
+          upstreamRequestId: 'upstream-wrong-account',
+        }),
+      ),
+    ).rejects.toThrow('supplier_repository_expected_row')
+
+    await repository.setGatewayRequestUpstreamRequestId(
+      Object.freeze({
+        gatewayRequestId,
+        supplierUserId: '10000000-0000-0000-0000-000000000501',
+        supplierAccountId: '20000000-0000-0000-0000-000000000501',
+        upstreamRequestId: 'upstream-owned-account',
+      }),
+    )
+
+    const gatewayRows = await database.query<{ upstream_request_id: string | null }>(
+      `SELECT upstream_request_id FROM gateway_requests WHERE id = $1`,
+      [gatewayRequestId],
+    )
+    expect(gatewayRows.rows).toEqual([{ upstream_request_id: 'upstream-owned-account' }])
+  })
+
   test('lists only route attempts for gateway A with frozen deterministic telemetry records and no private fields', async () => {
     const database = await createMigratedDatabase()
     await seedSupplierAccount(database)
@@ -141,6 +186,7 @@ describe('supplier repository gateway telemetry read seam', () => {
       supplierAccountId: '20000000-0000-0000-0000-000000000501',
       buyerUserId: null,
       buyerApiKeyId: null,
+      selectedTier: 'plus',
       provider: 'openai',
       model: 'gpt-5.5',
       startedAt: '2026-04-28T00:00:00.000Z',
@@ -151,6 +197,7 @@ describe('supplier repository gateway telemetry read seam', () => {
       supplierAccountId: '20000000-0000-0000-0000-000000000501',
       buyerUserId: null,
       buyerApiKeyId: null,
+      selectedTier: 'plus',
       provider: 'openai',
       model: 'gpt-5.5',
       startedAt: '2026-04-28T00:00:00.001Z',
@@ -205,6 +252,7 @@ describe('supplier repository gateway telemetry read seam', () => {
       supplierAccountId: '20000000-0000-0000-0000-000000000501',
       buyerUserId: null,
       buyerApiKeyId: null,
+      selectedTier: 'plus',
       provider: 'openai',
       model: 'gpt-5.5',
       startedAt: '2026-04-28T00:00:01.000Z',
@@ -215,6 +263,7 @@ describe('supplier repository gateway telemetry read seam', () => {
       supplierAccountId: '20000000-0000-0000-0000-000000000501',
       buyerUserId: null,
       buyerApiKeyId: null,
+      selectedTier: 'plus',
       provider: 'openai',
       model: 'gpt-5.5',
       startedAt: '2026-04-28T00:00:01.001Z',
@@ -320,6 +369,7 @@ describe('supplier repository gateway telemetry read seam', () => {
       supplierAccountId: '20000000-0000-0000-0000-000000000501',
       buyerUserId: null,
       buyerApiKeyId: null,
+      selectedTier: 'plus',
       provider: 'openai',
       model: 'gpt-5.5',
       startedAt: '2026-04-28T00:00:03.000Z',
@@ -416,6 +466,7 @@ WHERE gateway_request_id = $1
       supplierAccountId: '20000000-0000-0000-0000-000000000501',
       buyerUserId: null,
       buyerApiKeyId: null,
+      selectedTier: 'plus',
       provider: 'openai',
       model: 'gpt-5.5',
       startedAt: '2026-04-28T00:00:02.000Z',
@@ -426,6 +477,7 @@ WHERE gateway_request_id = $1
       supplierAccountId: '20000000-0000-0000-0000-000000000501',
       buyerUserId: null,
       buyerApiKeyId: null,
+      selectedTier: 'plus',
       provider: 'openai',
       model: 'gpt-5.5',
       startedAt: '2026-04-28T00:00:02.001Z',

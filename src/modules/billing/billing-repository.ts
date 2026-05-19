@@ -19,6 +19,14 @@ export const DEFAULT_MODEL_PRICING: ModelPricing = Object.freeze({
 
 export type ChargeForRequestInput = Readonly<{
   buyerUserId: string
+  tier: string
+  model: string
+  inputTokens: number
+  outputTokens: number
+  gatewayRequestId: string
+}>
+
+export type CreditSupplierShareForUsageInput = Readonly<{
   supplierUserId: string
   tier: string
   model: string
@@ -32,11 +40,14 @@ export type AdminTopUpInput = Readonly<{
   amountUsdCents: number
 }>
 
+export type CreditSupplierShareForUsageResult = 'settled' | 'not_eligible'
+
 export type BillingRepository = Readonly<{
   getBuyerBalanceUsdCents: (buyerUserId: string) => Promise<number | null>
   getTierPricing: (tier: string) => Promise<TierPricing | null>
   getModelPricing: (modelName: string) => Promise<ModelPricing>
   chargeForRequest: (input: ChargeForRequestInput) => Promise<void>
+  creditSupplierShareForUsage: (input: CreditSupplierShareForUsageInput) => Promise<CreditSupplierShareForUsageResult>
   adminTopUp: (input: AdminTopUpInput) => Promise<number>
 }>
 
@@ -113,16 +124,46 @@ LIMIT 1
       const pricing = await getTierPricingForCharge(client, input.tier)
 
       if (!pricing) {
-        return
+        throw new Error('tier_pricing_not_found')
       }
 
       const modelPricing = await fetchModelPricing(client, input.model)
       const chargeUsdCents = computeChargeUsdCents(input.inputTokens, input.outputTokens, pricing, modelPricing)
-      const supplierShareUsdCents = computeSupplierShareUsdCents(chargeUsdCents, pricing.supplierSharePct)
 
       await client.query('BEGIN')
 
       try {
+        const existingChargeResult = await client.query<{ id: string }>(
+          `
+SELECT id
+FROM wallet_transactions
+WHERE gateway_request_id = $1
+  AND reason = 'request_charge'
+LIMIT 1
+`,
+          [input.gatewayRequestId],
+        )
+
+        if (existingChargeResult.rows.length > 0) {
+          await client.query('ROLLBACK')
+          return
+        }
+
+        const gatewayResult = await client.query<{ id: string }>(
+          `
+UPDATE gateway_requests
+SET updated_at = NOW()
+WHERE id = $1
+RETURNING id
+`,
+          [input.gatewayRequestId],
+        )
+
+        if (gatewayResult.rows.length === 0) {
+          await client.query('ROLLBACK')
+          throw new Error('gateway_request_not_found')
+        }
+
         const buyerResult = await client.query<WalletRow>(
           `
 UPDATE wallets
@@ -153,34 +194,6 @@ VALUES ($1, $2, $3, $4, 'request_charge', $5)
           [crypto.randomUUID(), buyerWalletId, -chargeUsdCents, buyerBalanceAfter, input.gatewayRequestId],
         )
 
-        if (supplierShareUsdCents > 0) {
-          const supplierResult = await client.query<WalletRow>(
-            `
-UPDATE wallets
-SET balance_usd_cents = balance_usd_cents + $1,
-    updated_at = NOW()
-WHERE user_id = $2
-  AND wallet_type = 'supplier_payable'
-  AND status = 'active'
-RETURNING id, balance_usd_cents
-`,
-            [supplierShareUsdCents, input.supplierUserId],
-          )
-
-          if (supplierResult.rows.length > 0) {
-            const supplierWalletId = supplierResult.rows[0]!.id
-            const supplierBalanceAfter = toSafeInteger(supplierResult.rows[0]!.balance_usd_cents)
-
-            await client.query(
-              `
-INSERT INTO wallet_transactions (id, wallet_id, amount_usd_cents, balance_after_usd_cents, reason, gateway_request_id)
-VALUES ($1, $2, $3, $4, 'supplier_payout', $5)
-`,
-              [crypto.randomUUID(), supplierWalletId, supplierShareUsdCents, supplierBalanceAfter, input.gatewayRequestId],
-            )
-          }
-        }
-
         await client.query('COMMIT')
       } catch (error) {
         try {
@@ -193,9 +206,97 @@ VALUES ($1, $2, $3, $4, 'supplier_payout', $5)
       }
     },
 
+    creditSupplierShareForUsage: async (input) => {
+      const pricing = await getTierPricingForCharge(client, input.tier)
+
+      if (!pricing) {
+        throw new Error('tier_pricing_not_found')
+      }
+
+      const modelPricing = await fetchModelPricing(client, input.model)
+      const chargeUsdCents = computeChargeUsdCents(input.inputTokens, input.outputTokens, pricing, modelPricing)
+      const supplierShareUsdCents = computeSupplierShareUsdCents(chargeUsdCents, pricing.supplierSharePct)
+
+      await client.query('BEGIN')
+
+      try {
+        const gatewayResult = await client.query<{ id: string }>(
+          `
+UPDATE gateway_requests
+SET supplier_payout_state = 'settled',
+    updated_at = NOW()
+WHERE id = $1
+  AND status = 'completed'
+  AND supplier_payout_state = 'pending'
+  AND EXISTS (
+    SELECT 1
+    FROM wallet_transactions
+    WHERE gateway_request_id = $1
+      AND reason = 'request_charge'
+  )
+RETURNING id
+`,
+          [input.gatewayRequestId],
+        )
+
+        if (gatewayResult.rows.length === 0) {
+          await client.query('ROLLBACK')
+          return 'not_eligible'
+        }
+
+        if (supplierShareUsdCents <= 0) {
+          await client.query('COMMIT')
+          return 'settled'
+        }
+
+        const supplierResult = await client.query<WalletRow>(
+          `
+UPDATE wallets
+SET balance_usd_cents = balance_usd_cents + $1,
+    updated_at = NOW()
+WHERE user_id = $2
+  AND wallet_type = 'supplier_payable'
+  AND status = 'active'
+RETURNING id, balance_usd_cents
+`,
+          [supplierShareUsdCents, input.supplierUserId],
+        )
+
+        if (supplierResult.rows.length === 0) {
+          await client.query('ROLLBACK')
+          throw new Error('supplier_wallet_not_found')
+        }
+
+        const supplierWalletId = supplierResult.rows[0]!.id
+        const supplierBalanceAfter = toSafeInteger(supplierResult.rows[0]!.balance_usd_cents)
+
+        await client.query(
+          `
+INSERT INTO wallet_transactions (id, wallet_id, amount_usd_cents, balance_after_usd_cents, reason, gateway_request_id)
+VALUES ($1, $2, $3, $4, 'supplier_payout', $5)
+`,
+          [crypto.randomUUID(), supplierWalletId, supplierShareUsdCents, supplierBalanceAfter, input.gatewayRequestId],
+        )
+
+        await client.query('COMMIT')
+        return 'settled'
+      } catch (error) {
+        try {
+          await client.query('ROLLBACK')
+        } catch {
+          // Best-effort rollback.
+        }
+
+        throw error
+      }
+    },
+
     adminTopUp: async (input) => {
-      const result = await client.query<WalletRow>(
-        `
+      await client.query('BEGIN')
+
+      try {
+        const result = await client.query<WalletRow>(
+          `
 UPDATE wallets
 SET balance_usd_cents = balance_usd_cents + $1,
     updated_at = NOW()
@@ -204,25 +305,36 @@ WHERE user_id = $2
   AND status = 'active'
 RETURNING id, balance_usd_cents
 `,
-        [input.amountUsdCents, input.buyerUserId],
-      )
+          [input.amountUsdCents, input.buyerUserId],
+        )
 
-      if (result.rows.length === 0) {
-        throw new Error('buyer_wallet_not_found')
-      }
+        if (result.rows.length === 0) {
+          await client.query('ROLLBACK')
+          throw new Error('buyer_wallet_not_found')
+        }
 
-      const walletId = result.rows[0]!.id
-      const balanceAfter = toSafeInteger(result.rows[0]!.balance_usd_cents)
+        const walletId = result.rows[0]!.id
+        const balanceAfter = toSafeInteger(result.rows[0]!.balance_usd_cents)
 
-      await client.query(
-        `
+        await client.query(
+          `
 INSERT INTO wallet_transactions (id, wallet_id, amount_usd_cents, balance_after_usd_cents, reason)
 VALUES ($1, $2, $3, $4, 'admin_topup')
 `,
-        [crypto.randomUUID(), walletId, input.amountUsdCents, balanceAfter],
-      )
+          [crypto.randomUUID(), walletId, input.amountUsdCents, balanceAfter],
+        )
 
-      return balanceAfter
+        await client.query('COMMIT')
+        return balanceAfter
+      } catch (error) {
+        try {
+          await client.query('ROLLBACK')
+        } catch {
+          // Best-effort rollback.
+        }
+
+        throw error
+      }
     },
   })
 }
@@ -293,15 +405,30 @@ export function computeSupplierShareUsdCents(chargeUsdCents: number, supplierSha
 
 function toSafeInteger(value: string | number): number {
   const n = typeof value === 'string' ? Number.parseInt(value, 10) : value
-  return Number.isSafeInteger(n) ? n : 0
+
+  if (!Number.isSafeInteger(n)) {
+    throw new Error('billing_repository_invalid_number')
+  }
+
+  return n
 }
 
 function toSafeFloat(value: string | number): number {
   const n = typeof value === 'string' ? Number.parseFloat(value) : value
-  return Number.isFinite(n) ? n : 0
+
+  if (!Number.isFinite(n)) {
+    throw new Error('billing_repository_invalid_number')
+  }
+
+  return n
 }
 
 function toSafePositiveFloat(value: string | number): number {
   const n = typeof value === 'string' ? Number.parseFloat(value) : value
-  return Number.isFinite(n) && n > 0 ? n : 1.0
+
+  if (!Number.isFinite(n) || n <= 0) {
+    throw new Error('billing_repository_invalid_positive_number')
+  }
+
+  return n
 }

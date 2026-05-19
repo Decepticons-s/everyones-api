@@ -135,6 +135,7 @@ function createRepositoryMock(supplierAccount: SupplierAccountLookup): Pick<Supp
     findSupplierAccountById: vi.fn(async () => supplierAccount),
     createGatewayRequest: vi.fn(async () => undefined),
     completeGatewayRequest: vi.fn(async () => undefined),
+    setGatewayRequestUpstreamRequestId: vi.fn(async () => undefined),
     failGatewayRequest: vi.fn(async () => undefined),
     abortGatewayRequest: vi.fn(async () => undefined),
     createRouteAttempt: vi.fn(async () => undefined),
@@ -169,6 +170,9 @@ function createRepositoryMock(supplierAccount: SupplierAccountLookup): Pick<Supp
     }),
     listRouteAttemptsByGatewayRequestId: vi.fn(async () => Object.freeze([])),
     listUsageEventsByGatewayRequestId: vi.fn(async () => Object.freeze([])),
+    findGatewayRequestBillingAttributionByUpstreamRequestId: vi.fn(async () => null),
+    findSupplierAccountByConnectorAccountRef: vi.fn(async () => null),
+    markGatewayRequestSupplierPayoutUnmatched: vi.fn(async () => undefined),
     findOneRoutableSupplierAccountForTier: vi.fn(async () => null),
   })
 }
@@ -284,6 +288,7 @@ describe('api v1 chat completions route', () => {
         getBuyerBalanceUsdCents: vi.fn(async () => 100_000),
         getTierPricing: vi.fn(async () => null),
         chargeForRequest: vi.fn(async () => undefined),
+        creditSupplierShareForUsage: vi.fn(async () => undefined),
         adminTopUp: vi.fn(async () => 0),
       }),
     )
@@ -296,6 +301,11 @@ describe('api v1 chat completions route', () => {
           type: 'first_token' as const,
           occurredAt: '2026-04-25T00:00:00.000Z',
           upstreamRequestId: 'mock-upstream-request',
+        }),
+        Object.freeze({
+          type: 'usage_received' as const,
+          occurredAt: '2026-04-25T00:00:00.005Z',
+          usage: Object.freeze({ inputTokens: 0, outputTokens: 0, billableUnits: 0 }),
         }),
         Object.freeze({ type: 'completed' as const, occurredAt: '2026-04-25T00:00:00.010Z' }),
       ]),

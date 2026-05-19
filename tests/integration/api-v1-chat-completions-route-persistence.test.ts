@@ -425,7 +425,7 @@ ORDER BY created_at, id
 
       const usageEvents = await supplierRepository.listUsageEventsByGatewayRequestId(gatewayRequestId)
       const usageEventTypes = usageEvents.map((event) => event.eventType)
-      expect(usageEventTypes).toEqual(['request_started', 'routed', 'first_token', 'completed'])
+      expect(usageEventTypes).toEqual(['request_started', 'routed', 'first_token', 'usage_received', 'completed'])
       expect(usageEventTypes).not.toContain('upstream_failed')
       expect(usageEventTypes).not.toContain('client_aborted')
 

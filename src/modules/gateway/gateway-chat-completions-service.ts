@@ -16,6 +16,7 @@ export type HandleGatewayInternalRequestInput = Readonly<{
   supplierAccountId: string
   buyerUserId?: string
   buyerApiKeyId?: string
+  selectedTier?: string
 }>
 
 export type HandleGatewayInternalAuthenticatedRequestInput = HandleGatewayInternalRequestInput &
@@ -158,6 +159,7 @@ export function createGatewayChatCompletionsService(
         supplierAccountId: input.supplierAccountId,
         buyerUserId: input.buyerUserId,
         buyerApiKeyId: input.buyerApiKeyId,
+        selectedTier: input.selectedTier,
         model: normalizedModel,
         messages: normalizedMessages,
       })

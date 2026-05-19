@@ -299,7 +299,7 @@ describe('mock supplier connector contract', () => {
     const secondAttemptEvents = await collectEvents(connector.executeStreamingRequest(request))
 
     expect(firstAttemptEvents).toEqual(secondAttemptEvents)
-    expect(firstAttemptEvents.map((event) => event.type)).toEqual(['first_token', 'chunk', 'completed'])
+    expect(firstAttemptEvents.map((event) => event.type)).toEqual(['first_token', 'chunk', 'usage_received', 'completed'])
 
     const chunkEvent = firstAttemptEvents.find((event) => event.type === 'chunk')
     expect(chunkEvent).toMatchObject({

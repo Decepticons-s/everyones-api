@@ -137,6 +137,28 @@ export type RoutableSupplierAccount = Readonly<{
   supplierAccountId: string
 }>
 
+export type GatewayRequestBillingAttributionRecord = Readonly<{
+  id: string
+  provider: SupportedSupplierProvider
+  selectedTier: string
+  model: string
+  supplierPayoutState: 'pending' | 'settled' | 'unmatched'
+}>
+
+export type SupplierUsageAttributionAccount = Readonly<{
+  supplierUserId: string
+  supplierAccountId: string
+  provider: SupportedSupplierProvider
+  planTier: string | null
+}>
+
+export type SetGatewayRequestUpstreamRequestIdInput = Readonly<{
+  gatewayRequestId: string
+  supplierUserId: string
+  supplierAccountId: string
+  upstreamRequestId: string | null
+}>
+
 export type SupplierRepository = Readonly<{
   assertSupplierUserCanConnect: (supplierUserId: string) => Promise<void>
   createConnectorSession: (input: CreateConnectorSessionInput) => Promise<SupplierConnectorSessionRecord>
@@ -156,11 +178,13 @@ export type SupplierRepository = Readonly<{
     supplierAccountId: string
     buyerUserId: string | null
     buyerApiKeyId: string | null
+    selectedTier: string
     provider: SupportedSupplierProvider
     model: string
     startedAt: string
   }) => Promise<void>
   completeGatewayRequest: (gatewayRequestId: string, completedAt: string) => Promise<void>
+  setGatewayRequestUpstreamRequestId: (input: SetGatewayRequestUpstreamRequestIdInput) => Promise<void>
   failGatewayRequest: (gatewayRequestId: string, failedAt: string) => Promise<void>
   abortGatewayRequest: (gatewayRequestId: string, abortedAt: string) => Promise<void>
   createRouteAttempt: (input: {
@@ -182,6 +206,9 @@ export type SupplierRepository = Readonly<{
   }) => Promise<void>
   listRouteAttemptsByGatewayRequestId: (gatewayRequestId: string) => Promise<readonly SupplierRouteAttemptTelemetryRecord[]>
   listUsageEventsByGatewayRequestId: (gatewayRequestId: string) => Promise<readonly SupplierUsageEventTelemetryRecord[]>
+  findGatewayRequestBillingAttributionByUpstreamRequestId: (upstreamRequestId: string) => Promise<GatewayRequestBillingAttributionRecord | null>
+  findSupplierAccountByConnectorAccountRef: (connectorAccountRef: string) => Promise<SupplierUsageAttributionAccount | null>
+  markGatewayRequestSupplierPayoutUnmatched: (gatewayRequestId: string) => Promise<void>
   findOneRoutableSupplierAccountForTier: (tier: string) => Promise<RoutableSupplierAccount | null>
 }>
 
@@ -468,14 +495,25 @@ INSERT INTO gateway_requests (
   supplier_account_id,
   buyer_user_id,
   buyer_api_key_id,
+  selected_tier,
   provider,
   model,
   status,
   started_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, 'started', $8)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'started', $9)
 `,
-        [input.id, input.supplierUserId, input.supplierAccountId, input.buyerUserId, input.buyerApiKeyId, input.provider, input.model, input.startedAt],
+        [
+          input.id,
+          input.supplierUserId,
+          input.supplierAccountId,
+          input.buyerUserId,
+          input.buyerApiKeyId,
+          input.selectedTier,
+          input.provider,
+          input.model,
+          input.startedAt,
+        ],
       )
     },
     completeGatewayRequest: async (gatewayRequestId, completedAt) => {
@@ -487,6 +525,24 @@ WHERE id = $1
 RETURNING id
 `,
         [gatewayRequestId, completedAt],
+      )
+
+      if (result.rows.length === 0) {
+        throw new Error(SUPPLIER_REPOSITORY_EXPECTED_ROW_ERROR)
+      }
+    },
+    setGatewayRequestUpstreamRequestId: async (input) => {
+      const result = await client.query<{ id: string }>(
+        `
+UPDATE gateway_requests
+SET upstream_request_id = $4,
+    updated_at = NOW()
+WHERE id = $1
+  AND supplier_user_id = $2
+  AND supplier_account_id = $3
+RETURNING id
+`,
+        [input.gatewayRequestId, input.supplierUserId, input.supplierAccountId, input.upstreamRequestId],
       )
 
       if (result.rows.length === 0) {
@@ -654,6 +710,78 @@ ORDER BY
       )
 
       return Object.freeze(result.rows.map((row) => mapUsageEventTelemetryRow(row)))
+    },
+    findGatewayRequestBillingAttributionByUpstreamRequestId: async (upstreamRequestId) => {
+      const result = await client.query<
+        Readonly<{
+          id: string
+          provider: SupportedSupplierProvider
+          selected_tier: string
+          model: string
+          supplier_payout_state: 'pending' | 'settled' | 'unmatched'
+        }>
+      >(
+        `
+SELECT id, provider, selected_tier, model, supplier_payout_state
+FROM gateway_requests
+WHERE upstream_request_id = $1
+LIMIT 1
+`,
+        [upstreamRequestId],
+      )
+      const row = result.rows[0]
+
+      if (!row) {
+        return null
+      }
+
+      return Object.freeze({
+        id: row.id,
+        provider: row.provider,
+        selectedTier: row.selected_tier,
+        model: row.model,
+        supplierPayoutState: row.supplier_payout_state,
+      })
+    },
+    findSupplierAccountByConnectorAccountRef: async (connectorAccountRef) => {
+      const result = await client.query<Readonly<{ id: string; supplier_user_id: string; provider: SupportedSupplierProvider; plan_tier: string | null }>>(
+        `
+SELECT id, supplier_user_id, provider, plan_tier
+FROM supplier_accounts
+WHERE connector_account_ref = $1
+LIMIT 1
+`,
+        [connectorAccountRef],
+      )
+      const row = result.rows[0]
+
+      if (!row) {
+        return null
+      }
+
+      return Object.freeze({
+        supplierUserId: row.supplier_user_id,
+        supplierAccountId: row.id,
+        provider: row.provider,
+        planTier: row.plan_tier,
+      })
+    },
+    markGatewayRequestSupplierPayoutUnmatched: async (gatewayRequestId) => {
+      const result = await client.query<{ id: string }>(
+        `
+UPDATE gateway_requests
+SET supplier_payout_state = 'unmatched',
+    updated_at = NOW()
+WHERE id = $1
+  AND supplier_payout_state = 'pending'
+RETURNING id
+`,
+        [gatewayRequestId],
+      )
+
+      if (result.rows.length === 0) {
+        return
+      }
     },
     findOneRoutableSupplierAccountForTier: async (tier) => {
       const result = await client.query<Readonly<{ supplier_user_id: string; supplier_account_id: string }>>(

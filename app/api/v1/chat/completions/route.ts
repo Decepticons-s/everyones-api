@@ -344,7 +344,6 @@ function createDefaultGatewayHandler(client: DatabaseClient, config: ReturnType<
         await billingRepository.chargeForRequest(
           Object.freeze({
             buyerUserId: input.buyerUserId,
-            supplierUserId: billingInput.supplierUserId,
             tier: input.selectedTier,
             model: billingInput.model,
             inputTokens: billingInput.inputTokens,
@@ -363,6 +362,7 @@ function createDefaultGatewayHandler(client: DatabaseClient, config: ReturnType<
         supplierAccountId: input.supplierAccountId,
         buyerUserId: input.buyerUserId,
         buyerApiKeyId: input.buyerApiKeyId,
+        selectedTier: input.selectedTier,
       }),
     )
 

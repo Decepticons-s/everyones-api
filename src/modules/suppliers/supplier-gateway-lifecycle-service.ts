@@ -10,6 +10,7 @@ export type InternalGatewayStreamingRequest = Readonly<{
   supplierAccountId: string
   buyerUserId?: string
   buyerApiKeyId?: string
+  selectedTier?: string
   model: string
   messages: readonly ConnectorChatMessage[]
 }>
@@ -32,6 +33,7 @@ type SupplierGatewayLifecycleDependencies = Readonly<{
     | 'findSupplierAccountById'
     | 'createGatewayRequest'
     | 'completeGatewayRequest'
+    | 'setGatewayRequestUpstreamRequestId'
     | 'failGatewayRequest'
     | 'abortGatewayRequest'
     | 'createRouteAttempt'
@@ -78,6 +80,7 @@ export function createSupplierGatewayLifecycleService(dependencies: SupplierGate
         supplierAccountId: request.supplierAccountId,
         buyerUserId: request.buyerUserId ?? null,
         buyerApiKeyId: request.buyerApiKeyId ?? null,
+        selectedTier: request.selectedTier ?? 'plus',
         provider: account.provider,
         model: request.model,
         startedAt,
@@ -126,13 +129,23 @@ export function createSupplierGatewayLifecycleService(dependencies: SupplierGate
 
           if (event.type === 'first_token' && !hasPersistedFirstToken) {
             hasPersistedFirstToken = true
+            const upstreamRequestId = sanitizeUpstreamRequestId(event.upstreamRequestId)
+
+            await dependencies.repository.setGatewayRequestUpstreamRequestId(
+              Object.freeze({
+                gatewayRequestId,
+                supplierUserId: request.supplierUserId,
+                supplierAccountId: request.supplierAccountId,
+                upstreamRequestId: upstreamRequestId === REDACTED_VALUE ? null : upstreamRequestId,
+              }),
+            )
             await dependencies.repository.appendUsageEvent({
               id: createId(),
               gatewayRequestId,
               routeAttemptId,
               eventType: 'first_token',
               occurredAt: event.occurredAt,
-              payload: Object.freeze({ upstreamRequestId: sanitizeUpstreamRequestId(event.upstreamRequestId) }),
+              payload: Object.freeze({ upstreamRequestId }),
             })
           }
 
@@ -156,17 +169,36 @@ export function createSupplierGatewayLifecycleService(dependencies: SupplierGate
           }
 
           if (event.type === 'completed') {
-            await dependencies.repository.appendUsageEvent({
-              id: createId(),
-              gatewayRequestId,
-              routeAttemptId,
-              eventType: 'completed',
-              occurredAt: event.occurredAt,
-              payload: Object.freeze({}),
-            })
-            await dependencies.repository.completeRouteAttempt(routeAttemptId, event.occurredAt)
-            await dependencies.repository.completeGatewayRequest(gatewayRequestId, event.occurredAt)
-            hasTerminalState = true
+            if (dependencies.onBillingRequired && capturedBillingUsage === null) {
+              await dependencies.repository.appendUsageEvent({
+                id: createId(),
+                gatewayRequestId,
+                routeAttemptId,
+                eventType: 'upstream_failed',
+                occurredAt: event.occurredAt,
+                payload: Object.freeze({
+                  attemptNumber: 1,
+                  routeReason: 'initial_attempt',
+                  retryEligible: false,
+                  retryable: false,
+                  afterFirstToken: hasPersistedFirstToken,
+                  failureCode: 'billing_usage_missing',
+                  safeMessage: 'billing usage missing',
+                }),
+              })
+              await dependencies.repository.failRouteAttempt(routeAttemptId, event.occurredAt)
+              await dependencies.repository.failGatewayRequest(gatewayRequestId, event.occurredAt)
+              hasTerminalState = true
+              yield Object.freeze({
+                type: 'upstream_failed' as const,
+                occurredAt: event.occurredAt,
+                retryable: false,
+                afterFirstToken: hasPersistedFirstToken,
+                failureCode: 'billing_usage_missing',
+                safeMessage: 'billing usage missing',
+              })
+              continue
+            }
 
             if (capturedBillingUsage !== null && dependencies.onBillingRequired) {
               try {
@@ -180,9 +212,48 @@ export function createSupplierGatewayLifecycleService(dependencies: SupplierGate
                   }),
                 )
               } catch {
-                // Best-effort billing; do not break the completed request.
+                await dependencies.repository.appendUsageEvent({
+                  id: createId(),
+                  gatewayRequestId,
+                  routeAttemptId,
+                  eventType: 'upstream_failed',
+                  occurredAt: event.occurredAt,
+                  payload: Object.freeze({
+                    attemptNumber: 1,
+                    routeReason: 'initial_attempt',
+                    retryEligible: false,
+                    retryable: false,
+                    afterFirstToken: true,
+                    failureCode: 'billing_failed',
+                    safeMessage: 'billing failed',
+                  }),
+                })
+                await dependencies.repository.failRouteAttempt(routeAttemptId, event.occurredAt)
+                await dependencies.repository.failGatewayRequest(gatewayRequestId, event.occurredAt)
+                hasTerminalState = true
+                yield Object.freeze({
+                  type: 'upstream_failed' as const,
+                  occurredAt: event.occurredAt,
+                  retryable: false,
+                  afterFirstToken: true,
+                  failureCode: 'billing_failed',
+                  safeMessage: 'billing failed',
+                })
+                continue
               }
             }
+
+            await dependencies.repository.appendUsageEvent({
+              id: createId(),
+              gatewayRequestId,
+              routeAttemptId,
+              eventType: 'completed',
+              occurredAt: event.occurredAt,
+              payload: Object.freeze({}),
+            })
+            await dependencies.repository.completeRouteAttempt(routeAttemptId, event.occurredAt)
+            await dependencies.repository.completeGatewayRequest(gatewayRequestId, event.occurredAt)
+            hasTerminalState = true
           }
 
           if (event.type === 'upstream_failed') {
