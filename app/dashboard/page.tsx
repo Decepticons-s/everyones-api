@@ -38,21 +38,24 @@ interface BuyerPool {
   status: 'active' | 'idle'
 }
 
+interface BuyerSession {
+  id: string
+  status: 'complete' | 'running' | 'failed' | 'aborted'
+  account: string
+  tokens: number
+  costUsdCents: number
+  durationSeconds: number
+}
+
 // ─── Sample data ──────────────────────────────────────────────────────────────
 
 const SELLER_SESSIONS = [
-  { id: 'm-7b21-0042', status: 'complete', buyer: 'wei.chen', account: '—', tokens: 12480, amount: 6.24,  duration: '2m 18s' },
-  { id: 'm-7b21-0041', status: 'complete', buyer: 'a.barros', account: '—', tokens:  4820, amount: 2.41,  duration: '54s' },
-  { id: 'm-c2d4-0019', status: 'complete', buyer: 'haru.k',   account: '—', tokens: 22400, amount: 11.20, duration: '4m 02s' },
-  { id: 'm-99e0-0003', status: 'complete', buyer: 'mira.s',   account: '—', tokens:  2040, amount: 1.02,  duration: '32s' },
-  { id: 'm-7b21-0040', status: 'complete', buyer: 'jp.m',     account: '—', tokens:  6850, amount: 3.43,  duration: '1m 12s' },
-]
-
-const BUYER_SESSIONS = [
-  { id: 'm-self-0014', status: 'complete', buyer: '—', account: 'claude-pro-7b21',  tokens: 18240, amount: 4.01, duration: '3m 18s' },
-  { id: 'm-self-0013', status: 'complete', buyer: '—', account: 'gpt-plus-1f0a',    tokens:  6420, amount: 1.16, duration: '1m 04s' },
-  { id: 'm-self-0012', status: 'complete', buyer: '—', account: 'gemini-adv-d2e1',  tokens:  3800, amount: 0.53, duration: '38s' },
-]
+  { id: 'm-7b21-0042', status: 'complete', buyer: 'wei.chen', account: '—', tokens: 12480, amountLabel: '¥6.24',  duration: '2m 18s' },
+  { id: 'm-7b21-0041', status: 'complete', buyer: 'a.barros', account: '—', tokens:  4820, amountLabel: '¥2.41',  duration: '54s' },
+  { id: 'm-c2d4-0019', status: 'complete', buyer: 'haru.k',   account: '—', tokens: 22400, amountLabel: '¥11.20', duration: '4m 02s' },
+  { id: 'm-99e0-0003', status: 'complete', buyer: 'mira.s',   account: '—', tokens:  2040, amountLabel: '¥1.02',  duration: '32s' },
+  { id: 'm-7b21-0040', status: 'complete', buyer: 'jp.m',     account: '—', tokens:  6850, amountLabel: '¥3.43',  duration: '1m 12s' },
+] as const
 
 const SELLER_SIGNALS = [
   { kind: 'success' as const, icon: 'check',          title: 'Account connected.',      body: 'gemini-adv-99e0 is live. Buyers can find it now.', time: '4m' },
@@ -68,6 +71,17 @@ const BUYER_SIGNALS = [
 
 function formatUsdCents(cents: number): string {
   return `$${(cents / 100).toLocaleString('en-US', Object.freeze({ minimumFractionDigits: 2, maximumFractionDigits: 2 }))}`
+}
+
+function formatDuration(seconds: number): string {
+  const minutes = Math.floor(seconds / 60)
+  const remainingSeconds = seconds % 60
+
+  if (minutes === 0) {
+    return `${remainingSeconds}s`
+  }
+
+  return `${minutes}m ${remainingSeconds.toString().padStart(2, '0')}s`
 }
 
 function isBuyerWalletResponse(value: unknown): value is Readonly<{ success: true; data: BuyerWallet }> {
@@ -107,6 +121,29 @@ function isBuyerPoolsResponse(value: unknown): value is Readonly<{ success: true
   return body.success === true && Array.isArray(body.data) && body.data.every(isBuyerPool)
 }
 
+function isBuyerSession(value: unknown): value is BuyerSession {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+
+  const session = value as Partial<BuyerSession>
+  return typeof session.id === 'string'
+    && (session.status === 'complete' || session.status === 'running' || session.status === 'failed' || session.status === 'aborted')
+    && typeof session.account === 'string'
+    && Number.isSafeInteger(session.tokens)
+    && Number.isSafeInteger(session.costUsdCents)
+    && Number.isSafeInteger(session.durationSeconds)
+}
+
+function isBuyerSessionsResponse(value: unknown): value is Readonly<{ success: true; data: readonly BuyerSession[] }> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+
+  const body = value as { success?: unknown; data?: unknown }
+  return body.success === true && Array.isArray(body.data) && body.data.every(isBuyerSession)
+}
+
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export default function DashboardPage() {
@@ -122,6 +159,9 @@ export default function DashboardPage() {
   const [buyerPools, setBuyerPools] = useState<BuyerPool[]>([])
   const [buyerPoolsLoaded, setBuyerPoolsLoaded] = useState(false)
   const [buyerPoolsError, setBuyerPoolsError] = useState<string | null>(null)
+  const [buyerSessions, setBuyerSessions] = useState<BuyerSession[]>([])
+  const [buyerSessionsLoaded, setBuyerSessionsLoaded] = useState(false)
+  const [buyerSessionsError, setBuyerSessionsError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!toast) return
@@ -204,6 +244,34 @@ export default function DashboardPage() {
     }
   }
 
+  async function loadBuyerSessions() {
+    await Promise.resolve()
+    setBuyerSessionsLoaded(false)
+    setBuyerSessionsError(null)
+
+    try {
+      const response = await fetch('/api/buyer/sessions', {
+        headers: Object.freeze({ Accept: 'application/json' }),
+        cache: 'no-store',
+      })
+      const data: unknown = await response.json().catch(() => null)
+
+      if (!response.ok || !isBuyerSessionsResponse(data)) {
+        setBuyerSessions([])
+        setBuyerSessionsError('Could not load recent sessions.')
+        return
+      }
+
+      setBuyerSessionsError(null)
+      setBuyerSessions([...data.data])
+    } catch {
+      setBuyerSessions([])
+      setBuyerSessionsError('Could not load recent sessions.')
+    } finally {
+      setBuyerSessionsLoaded(true)
+    }
+  }
+
   useEffect(() => {
     if (mode === 'seller') {
       // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -216,12 +284,22 @@ export default function DashboardPage() {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       void loadBuyerWallet()
       void loadBuyerPools()
+      void loadBuyerSessions()
     }
   }, [mode])
 
   const isSeller   = mode === 'seller'
   const isConsole  = route === 'console'
-  const sessions   = isSeller ? SELLER_SESSIONS   : BUYER_SESSIONS
+  const buyerLogSessions = buyerSessions.map((session) => Object.freeze({
+    id: session.id,
+    status: session.status,
+    buyer: '—',
+    account: session.account,
+    tokens: session.tokens,
+    amountLabel: formatUsdCents(session.costUsdCents),
+    duration: formatDuration(session.durationSeconds),
+  }))
+  const sessions   = isSeller ? SELLER_SESSIONS   : buyerLogSessions
   const signals    = isSeller ? SELLER_SIGNALS    : BUYER_SIGNALS
   const buyerWalletBalance = buyerWallet ? formatUsdCents(buyerWallet.balanceUsdCents) : '—'
   const openBuyerPools = buyerPools.filter((pool) => pool.status === 'active')
@@ -370,7 +448,24 @@ export default function DashboardPage() {
                 <h2>Recent sessions</h2>
                 <a className="section-link">Full history <Icon name="arrow-right" size={12} /></a>
               </div>
-              <LogsTable sessions={sessions} mode={mode} />
+              {!isSeller && buyerSessionsError ? (
+                <div className="card" role="alert" style={{ textAlign: 'center', padding: '32px 24px', color: 'var(--ember-500)' }}>
+                  Could not load recent sessions.
+                </div>
+              ) : !isSeller && sessions.length === 0 ? (
+                <div className="card" style={{ textAlign: 'center', padding: '32px 24px', color: 'var(--fg-2)' }}>
+                  <div style={{ fontFamily: 'var(--font-display)', fontWeight: 600, fontSize: 16, color: 'var(--fg-1)', marginBottom: 6 }}>
+                    {buyerSessionsLoaded ? 'No recent sessions yet' : 'Loading recent sessions…'}
+                  </div>
+                  {buyerSessionsLoaded && (
+                    <div style={{ fontSize: 13 }}>
+                      Completed buyer requests will appear here after your first session.
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <LogsTable sessions={sessions} mode={mode} />
+              )}
             </div>
 
             {/* Right column */}

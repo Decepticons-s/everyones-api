@@ -151,21 +151,21 @@
 
 当前真实最新完成 slice（2026-05-20）：
 
-**B2/C2-lite — buyer available pools real-data UI**（本 session 完成，见 `docs/frontend-real-data-plan.md` Part B/C 与 `docs/progress/2026-05-20.md`）：
-1. **Buyer pools read API** — 新增 `GET /api/buyer/pools`，支持 signed buyer session 和 bearer `eak_`；返回 active tier pricing、healthy/degraded supplier-account counts、active/idle status 与 safe envelopes。
-2. **Bearer read-path hardening** — buyer pools bearer path 在 DB/key verification 前增加 token-present global guard + token fingerprint limiter，避免 unbounded scrypt/DB amplification。
-3. **Supplier availability read** — `supplier-repository` 新增 `listBuyerPoolAvailability()`，从 `pool_tier_pricing` + active healthy/degraded `supplier_accounts` 计算 buyer 可见池 availability，不触碰 supplier payout attribution。
-4. **Buyer key active-owner guard** — `findActiveForVerificationByPrefix()` / `findActiveByBuyerUserId()` 现在要求 key owner 仍是 active buyer，防止 disabled user 的 stale active key 继续通过 read endpoint。
-5. **Dashboard available pools UI** — buyer “Available accounts” 从 mock `BUYER_ACCOUNTS` 切到 `/api/buyer/pools`；展示真实 USD input/output price、availability count、loading/empty/error state；idle pool CTA 改为 disabled `Unavailable`。
-6. **Tests** — 新增 buyer pools route tests、supplier repository SQL availability test、buyer pools Playwright E2E；扩展 buyer key repository active-owner regression；更新 supplier repository mocks。
+**B2/C2-lite — buyer recent sessions real-data UI**（本 session 完成，见 `docs/frontend-real-data-plan.md` Part B/C 与 `docs/progress/2026-05-20.md`）：
+1. **Buyer sessions read API** — 新增 `GET /api/buyer/sessions`，支持 signed buyer session 和 bearer `eak_`；返回 buyer recent gateway request history 与 safe envelopes。
+2. **Read-path hardening** — session-authenticated reads 在 DB allocation 前限流；bearer reads 保留 strict token-fingerprint limiter，并把 token-present global guard 调整为高阈值 circuit breaker，避免 20/min shared bucket 造成 easy cross-user DoS。
+3. **Buyer session repository** — 新增 `listRecentBuyerSessions()`，从 `gateway_requests`、latest `usage_received` payload、`request_charge` ledger row、`supplier_accounts.account_label` 读取 tokens/cost/account/duration；JSON token extraction 有 numeric guard，account fallback null-safe。
+4. **Read indexes** — migration `0015_buyer_session_read_indexes` 新增 buyer session query 对应 indexes：`idx_gateway_requests_buyer_started`、`idx_usage_events_gateway_event_occurred`、`idx_wallet_transactions_gateway_reason_created`。
+5. **Dashboard recent sessions UI** — buyer “Recent sessions” 从 mock `BUYER_SESSIONS` 切到 `/api/buyer/sessions`；展示真实 USD cost、tokens、duration、loading/empty/error state；status badge 按 complete/running/failed/aborted 使用不同 pill class。
+6. **Tests** — 新增 buyer sessions route tests、buyer session repository SQL test、buyer sessions Playwright E2E；更新 migration tests。
 
-当前验收结论：`npm run typecheck` clean；`npm run lint` clean；broader targeted tests 8 files / 382 tests 全绿；buyer pools E2E 3/3；final code/security/typescript review 无 CRITICAL/HIGH/MEDIUM。
+当前验收结论：`npm run typecheck` clean；`npm run lint` clean；sessions/migration targeted tests 3 files / 13 tests 全绿；buyer sessions E2E 3/3；full `npm test -- --reporter=dot` 81 files / 1194 tests 全绿；`npm run build` passing；final code/security/typescript/database review 无 CRITICAL/HIGH/MEDIUM。
 
-上一 slice（同日已提交 `ed95738`）：B1/C1-lite buyer wallet real-data UI + admin top-up acceptance；详见 `docs/progress/2026-05-20.md`。
+上一 slice（同日已提交 `0f12da4`）：B2/C2-lite buyer available pools real-data UI；再上一 slice（同日已提交 `ed95738`）：B1/C1-lite buyer wallet real-data UI + admin top-up acceptance；详见 `docs/progress/2026-05-20.md`。
 
 仍需保持的重要边界：标准 CLIProxy HTTP 不能钉账号，因此 supplier payout 不能回退到 request path 的预选账号；必须继续以 usage queue 的真实 `auth_index` 作为收益归属来源。
 
-下一步建议：继续前端 real-data adaptation，优先 B2/C2 的下一条最短链路：`GET /api/buyer/sessions` + dashboard `LogsTable` buyer recent sessions real-data，或 `GET /api/buyer/transactions` + buyer wallet transaction history/Spent · 7d StatCard。
+下一步建议：继续前端 real-data adaptation，优先 B2/C2 的下一条最短链路：`GET /api/buyer/transactions` + buyer wallet transaction history / Spent · 7d StatCard，或 buyer/seller dashboard remaining mock stat real-data replacement。
 
 ---
 

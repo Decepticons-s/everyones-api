@@ -61,6 +61,7 @@ ORDER BY indexname
         'idx_buyer_api_keys_prefix_status',
         'idx_buyer_api_keys_active_prefix_unique',
         'idx_buyer_api_keys_user_created',
+        'idx_gateway_requests_buyer_started',
         'idx_gateway_requests_buyer_user',
         'idx_gateway_requests_supplier_user_created',
         'idx_route_attempts_gateway_request_created',
@@ -72,8 +73,10 @@ ORDER BY indexname
         'idx_supplier_connector_sessions_user_role',
         'idx_supplier_connector_sessions_user_status',
         'idx_supplier_quota_policies_account_status',
+        'idx_usage_events_gateway_event_occurred',
         'idx_usage_events_gateway_request_created',
         'idx_user_roles_role_id',
+        'idx_wallet_transactions_gateway_reason_created',
         'idx_wallet_transactions_gateway_request',
         'idx_wallet_transactions_request_charge_once',
         'idx_wallet_transactions_supplier_payout_once',
@@ -332,6 +335,7 @@ VALUES (
       '0012_model_catalog_billing_ratios',
       '0013_gateway_request_upstream_attribution',
       '0014_gateway_request_selected_tier',
+      '0015_buyer_session_read_indexes',
     ])
 
     await applyMigrations(database as DatabaseClient)

@@ -6,11 +6,11 @@ type Mode = 'seller' | 'buyer'
 
 interface Session {
   id: string
-  status: string
+  status: 'complete' | 'running' | 'failed' | 'aborted'
   buyer: string
   account: string
   tokens: number
-  amount: number
+  amountLabel: string
   duration: string
 }
 
@@ -37,6 +37,13 @@ const TD_STYLE: React.CSSProperties = {
   color: 'var(--fg-1)',
 }
 
+const STATUS_CLASS: Record<Session['status'], string> = Object.freeze({
+  complete: 'pill pill-success',
+  running: 'pill pill-info',
+  failed: 'pill pill-warn',
+  aborted: 'pill pill-idle',
+})
+
 export function LogsTable({ sessions, mode }: LogsTableProps) {
   const isSeller = mode === 'seller'
 
@@ -58,7 +65,7 @@ export function LogsTable({ sessions, mode }: LogsTableProps) {
             <tr key={session.id} style={{ borderTop: i === 0 ? 'none' : '1px solid var(--border-soft)' }}>
               <td style={TD_STYLE}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <span className="pill pill-success" style={{ padding: '3px 8px' }}>
+                  <span className={STATUS_CLASS[session.status]} style={{ padding: '3px 8px' }}>
                     <span className="pill-dot" />
                     {session.status}
                   </span>
@@ -74,7 +81,7 @@ export function LogsTable({ sessions, mode }: LogsTableProps) {
                 {session.tokens.toLocaleString()}
               </td>
               <td style={{ ...TD_STYLE, textAlign: 'right', fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums', color: isSeller ? 'var(--money-positive)' : 'var(--fg-1)', fontWeight: 500 }}>
-                {isSeller ? '+ ' : '− '}¥{session.amount.toFixed(2)}
+                {isSeller ? '+ ' : '− '}{session.amountLabel}
               </td>
               <td style={{ ...TD_STYLE, textAlign: 'right', fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums', color: 'var(--fg-3)' }}>
                 {session.duration}

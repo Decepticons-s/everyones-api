@@ -587,4 +587,24 @@ ALTER TABLE gateway_requests DROP CONSTRAINT IF EXISTS gateway_requests_selected
 ALTER TABLE gateway_requests DROP COLUMN IF EXISTS selected_tier;
 `,
   },
+  {
+    id: '0015_buyer_session_read_indexes',
+    up: `
+CREATE INDEX IF NOT EXISTS idx_gateway_requests_buyer_started
+  ON gateway_requests (buyer_user_id, started_at DESC, id DESC)
+  WHERE buyer_user_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_usage_events_gateway_event_occurred
+  ON usage_events (gateway_request_id, event_type, occurred_at DESC, created_at DESC, id DESC);
+
+CREATE INDEX IF NOT EXISTS idx_wallet_transactions_gateway_reason_created
+  ON wallet_transactions (gateway_request_id, reason, created_at DESC, id DESC)
+  WHERE gateway_request_id IS NOT NULL;
+`,
+    down: `
+DROP INDEX IF EXISTS idx_wallet_transactions_gateway_reason_created;
+DROP INDEX IF EXISTS idx_usage_events_gateway_event_occurred;
+DROP INDEX IF EXISTS idx_gateway_requests_buyer_started;
+`,
+  },
 ])
