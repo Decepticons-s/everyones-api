@@ -3,8 +3,9 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { loadConfig } from '@/config/env'
 import { createBillingRepository } from '@/modules/billing/billing-repository'
 import { createBuyerApiKeyDisplayPrefix } from '@/modules/buyer-keys/buyer-api-key-primitives'
-import { createBuyerApiKeyRepository } from '@/modules/buyer-keys/buyer-api-key-repository'
+import { createBuyerApiKeyRepository, type BuyerApiKeyRepository } from '@/modules/buyer-keys/buyer-api-key-repository'
 import { createDatabasePool, withDatabaseClient } from '@/modules/database/postgres'
+import { readSessionCookie, getSessionSecret, SESSION_COOKIE_NAME } from '@/modules/auth/session'
 import { verifyGatewayBuyerApiKey } from '@/modules/gateway/gateway-buyer-api-key-verifier'
 
 type ApiFailure = Readonly<{ success: false; data: null; error: string }>
@@ -41,10 +42,60 @@ function isReasonablePresentedKey(value: string): boolean {
   return value.startsWith('eak_') && value.length <= MAX_PRESENTED_KEY_LENGTH && PRESENTED_KEY_PATTERN.test(value)
 }
 
-export async function GET(request: NextRequest): Promise<NextResponse> {
+async function verifyBearerBuyer(
+  repository: BuyerApiKeyRepository,
+  presentedKey: string,
+): Promise<Readonly<{ buyerUserId: string; selectedTier: string }> | null> {
+  let keyPrefix: string
+  try {
+    keyPrefix = createBuyerApiKeyDisplayPrefix(presentedKey)
+  } catch {
+    return null
+  }
+
+  const verificationRecord = await repository.findActiveForVerificationByPrefix(keyPrefix)
+
+  if (!verificationRecord) {
+    return null
+  }
+
+  const keyVerificationResult = await verifyGatewayBuyerApiKey({
+    presentedKey,
+    storedHash: verificationRecord.keyHash,
+  })
+
+  if (!keyVerificationResult.ok) {
+    return null
+  }
+
+  return Object.freeze({ buyerUserId: verificationRecord.buyerUserId, selectedTier: verificationRecord.selectedTier })
+}
+
+async function resolveBuyerWalletSubject(
+  request: NextRequest,
+  repository: BuyerApiKeyRepository,
+): Promise<Readonly<{ buyerUserId: string; selectedTier: string }> | null> {
+  const session = readSessionCookie(request.cookies.get(SESSION_COOKIE_NAME)?.value, getSessionSecret())
+
+  if (session.userId && session.roles.includes('buyer')) {
+    const activeKey = await repository.findActiveByBuyerUserId(session.userId)
+    return Object.freeze({ buyerUserId: session.userId, selectedTier: activeKey?.selectedTier ?? 'plus' })
+  }
+
   const presentedKey = parseBearerToken(request.headers.get('authorization'))
 
   if (presentedKey === null || !isReasonablePresentedKey(presentedKey)) {
+    return null
+  }
+
+  return await verifyBearerBuyer(repository, presentedKey)
+}
+
+export async function GET(request: NextRequest): Promise<NextResponse> {
+  const session = readSessionCookie(request.cookies.get(SESSION_COOKIE_NAME)?.value, getSessionSecret())
+  const presentedKey = parseBearerToken(request.headers.get('authorization'))
+
+  if ((!session.userId || !session.roles.includes('buyer')) && (presentedKey === null || !isReasonablePresentedKey(presentedKey))) {
     return createFailureResponse(401, 'unauthorized')
   }
 
@@ -57,38 +108,21 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
     response = await withDatabaseClient(pool, async (client) => {
       const repository = createBuyerApiKeyRepository(client)
+      const subject = await resolveBuyerWalletSubject(request, repository)
 
-      let keyPrefix: string
-      try {
-        keyPrefix = createBuyerApiKeyDisplayPrefix(presentedKey)
-      } catch {
-        return createFailureResponse(401, 'unauthorized')
-      }
-
-      const verificationRecord = await repository.findActiveForVerificationByPrefix(keyPrefix)
-
-      if (!verificationRecord) {
-        return createFailureResponse(401, 'unauthorized')
-      }
-
-      const keyVerificationResult = await verifyGatewayBuyerApiKey({
-        presentedKey,
-        storedHash: verificationRecord.keyHash,
-      })
-
-      if (!keyVerificationResult.ok) {
+      if (!subject) {
         return createFailureResponse(401, 'unauthorized')
       }
 
       const billingRepository = createBillingRepository(client)
-      const balanceUsdCents = await billingRepository.getBuyerBalanceUsdCents(verificationRecord.buyerUserId)
+      const balanceUsdCents = await billingRepository.getBuyerBalanceUsdCents(subject.buyerUserId)
 
       return NextResponse.json(
         Object.freeze({
           success: true,
           data: Object.freeze({
             balanceUsdCents: balanceUsdCents ?? 0,
-            selectedTier: verificationRecord.selectedTier,
+            selectedTier: subject.selectedTier,
           }),
         }) satisfies ApiSuccess,
         { status: 200 },

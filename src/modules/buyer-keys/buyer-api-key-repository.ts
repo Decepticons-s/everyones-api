@@ -62,6 +62,7 @@ export type CreateBuyerApiKeyInput = CreateActiveOrDisabledBuyerApiKeyInput | Cr
 export type BuyerApiKeyRepository = Readonly<{
   createBuyerApiKey: (input: CreateBuyerApiKeyInput) => Promise<BuyerApiKeyRecord>
   findActiveForVerificationByPrefix: (keyPrefix: string) => Promise<BuyerApiKeyVerificationRecord | null>
+  findActiveByBuyerUserId: (buyerUserId: string) => Promise<BuyerApiKeyRecord | null>
   updateSelectedTier: (buyerApiKeyId: string, tier: string) => Promise<void>
 }>
 
@@ -105,6 +106,23 @@ LIMIT 1
       const row = result.rows[0]
 
       return row ? mapVerificationRow(row) : null
+    },
+    findActiveByBuyerUserId: async (buyerUserId) => {
+      const result = await client.query<BuyerApiKeyRow>(
+        `
+SELECT id, buyer_user_id, key_prefix, key_hash, status, selected_tier, created_at, last_used_at, revoked_at
+FROM buyer_api_keys
+WHERE buyer_user_id = $1
+  AND status = 'active'
+ORDER BY created_at DESC, id DESC
+LIMIT 1
+`,
+        [buyerUserId],
+      )
+
+      const row = result.rows[0]
+
+      return row ? mapSafeRow(row) : null
     },
     updateSelectedTier: async (buyerApiKeyId, tier) => {
       const result = await client.query<{ id: string }>(

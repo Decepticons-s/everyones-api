@@ -24,6 +24,11 @@ interface Toast {
   text: string
 }
 
+interface BuyerWallet {
+  balanceUsdCents: number
+  selectedTier: string
+}
+
 // ─── Sample data ──────────────────────────────────────────────────────────────
 
 const SELLER_ACCOUNTS = [
@@ -63,8 +68,25 @@ const SELLER_SIGNALS = [
 const BUYER_SIGNALS = [
   { kind: 'success' as const, icon: 'check',     title: 'Session complete.',      body: '18,240 tokens used. Receipt mailed.',          time: '12m' },
   { kind: 'info'    as const, icon: 'sparkles',  title: 'New account available.', body: 'A Claude Pro account joined at ¥0.20 / 1k.',  time: '3h' },
-  { kind: 'money'   as const, icon: 'wallet',    title: 'Wallet topped up.',      body: '¥50.00 added via Alipay.',                     time: '1d' },
 ]
+
+function formatUsdCents(cents: number): string {
+  return `$${(cents / 100).toLocaleString('en-US', Object.freeze({ minimumFractionDigits: 2, maximumFractionDigits: 2 }))}`
+}
+
+function isBuyerWalletResponse(value: unknown): value is Readonly<{ success: true; data: BuyerWallet }> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+
+  const body = value as { success?: unknown; data?: unknown }
+  if (body.success !== true || typeof body.data !== 'object' || body.data === null || Array.isArray(body.data)) {
+    return false
+  }
+
+  const data = body.data as { balanceUsdCents?: unknown; selectedTier?: unknown }
+  return Number.isSafeInteger(data.balanceUsdCents) && typeof data.selectedTier === 'string'
+}
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
@@ -75,6 +97,9 @@ export default function DashboardPage() {
   const [toast, setToast]           = useState<Toast | null>(null)
   const [supplierAccounts, setSupplierAccounts] = useState<SupplierAccount[]>([])
   const [supplierAccountsLoaded, setSupplierAccountsLoaded] = useState(false)
+  const [buyerWallet, setBuyerWallet] = useState<BuyerWallet | null>(null)
+  const [buyerWalletLoaded, setBuyerWalletLoaded] = useState(false)
+  const [buyerWalletError, setBuyerWalletError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!toast) return
@@ -98,11 +123,48 @@ export default function DashboardPage() {
     }
   }
 
+  async function loadBuyerWallet() {
+    await Promise.resolve()
+    setBuyerWalletLoaded(false)
+    setBuyerWalletError(null)
+
+    try {
+      const response = await fetch('/api/buyer/wallet', {
+        headers: Object.freeze({ Accept: 'application/json' }),
+        cache: 'no-store',
+      })
+      const data: unknown = await response.json().catch(() => null)
+
+      if (!response.ok || !isBuyerWalletResponse(data)) {
+        setBuyerWallet(null)
+        setBuyerWalletError('Could not load wallet balance.')
+        return
+      }
+
+      setBuyerWalletError(null)
+      setBuyerWallet(Object.freeze({
+        balanceUsdCents: data.data.balanceUsdCents,
+        selectedTier: data.data.selectedTier,
+      }))
+    } catch {
+      setBuyerWallet(null)
+      setBuyerWalletError('Could not load wallet balance.')
+    } finally {
+      setBuyerWalletLoaded(true)
+    }
+  }
+
   useEffect(() => {
     if (mode === 'seller') {
-      // Async on-mount fetch; state updates happen after the awaited response.
       // eslint-disable-next-line react-hooks/set-state-in-effect
       void loadSupplierAccounts()
+    }
+  }, [mode])
+
+  useEffect(() => {
+    if (mode === 'buyer') {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      void loadBuyerWallet()
     }
   }, [mode])
 
@@ -111,6 +173,7 @@ export default function DashboardPage() {
   const accounts   = isSeller ? SELLER_ACCOUNTS   : BUYER_ACCOUNTS
   const sessions   = isSeller ? SELLER_SESSIONS   : BUYER_SESSIONS
   const signals    = isSeller ? SELLER_SIGNALS    : BUYER_SIGNALS
+  const buyerWalletBalance = buyerWallet ? formatUsdCents(buyerWallet.balanceUsdCents) : '—'
   const topbarTitle = isConsole ? 'API console' : isSeller ? 'Selling' : 'Browse'
 
   function handleModeChange(next: Mode) {
@@ -130,7 +193,7 @@ export default function DashboardPage() {
       <div className="app-main">
         <TopBar
           title={topbarTitle}
-          balance={isSeller ? '1,284.40' : '142.60'}
+          balance={isSeller ? '1,284.40' : buyerWalletBalance}
           mode={mode}
         />
 
@@ -177,7 +240,7 @@ export default function DashboardPage() {
               </>
             ) : (
               <>
-                <StatCard eyebrow="Wallet"             prefix="¥" value="142.60"   accent="moon" delta="" />
+                <StatCard eyebrow="Wallet"             value={buyerWalletBalance}   accent="moon" delta={buyerWalletError ? 'unavailable' : ''} />
                 <StatCard eyebrow="Spent · 7d"         prefix="¥" value="11.40"                 delta="− 18.0%" deltaKind="down" sparkline={[0.6, 0.4, 0.3, 0.5, 0.2, 0.3, 0.15]} />
                 <StatCard eyebrow="Sessions started"   value="14" suffix="this week"             delta="+ 4"     deltaKind="up" />
                 <StatCard eyebrow="Avg. price · 1k"    prefix="¥" value="0.19"                  delta="− 5.2%"  deltaKind="down" />
@@ -229,6 +292,23 @@ export default function DashboardPage() {
 
             {/* Right column */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              {!isSeller && (
+                <section className="card" aria-label="Buyer wallet">
+                  <div className="eyebrow" style={{ marginBottom: 8 }}>Buyer wallet</div>
+                  <div style={{ fontFamily: 'var(--font-display)', fontWeight: 600, fontSize: 28, color: 'var(--fg-1)', marginBottom: 10 }}>
+                    {buyerWalletLoaded ? buyerWalletBalance : 'Loading…'}
+                  </div>
+                  {buyerWalletError ? (
+                    <div role="alert" style={{ color: 'var(--ember-500)', fontSize: 13 }}>{buyerWalletError}</div>
+                  ) : (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 13, color: 'var(--fg-2)' }}>
+                      <span>Selected tier</span>
+                      <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--fg-1)' }}>{buyerWallet?.selectedTier ?? '—'}</span>
+                    </div>
+                  )}
+                </section>
+              )}
+
               <NotificationsPanel signals={signals} />
 
               {/* Tip card */}

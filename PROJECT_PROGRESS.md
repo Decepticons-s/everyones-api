@@ -1,6 +1,6 @@
 # 项目进度
 
-最后更新：2026-05-19
+最后更新：2026-05-20
 
 ## 文件组织
 
@@ -51,6 +51,7 @@
 - 2026-05-17：`docs/progress/2026-05-17.md`
 - 2026-05-18：`docs/progress/2026-05-18.md`
 - 2026-05-19：`docs/progress/2026-05-19.md`
+- 2026-05-20：`docs/progress/2026-05-20.md`
 
 ## 最近完成切片
 
@@ -148,24 +149,21 @@
 
 ## Loop handoff
 
-当前真实最新完成 slice（2026-05-19）：
+当前真实最新完成 slice（2026-05-20）：
 
-**A1/A2 — 计费归属与 usage-queue supplier payout 完整性修复**（本 session 完成，见 `docs/frontend-real-data-plan.md` Part D/Part A 与 `docs/progress/2026-05-19.md`）：
-1. **A1 attribution foundation** — migration 0013/0014 增加 `gateway_requests.upstream_request_id`、`supplier_payout_state`、`selected_tier` FK 与 per-request charge/payout 唯一索引；`first_token.upstreamRequestId` 经 sanitizer 后写入 gateway row。
-2. **Request-time billing split** — `chargeForRequest()` 只扣 buyer/写 `request_charge`，不再把预选 supplier 用于 payout；重复 charge 不会二次扣款，也不会重开 terminal payout state。
-3. **Fail-closed lifecycle billing** — 有 billing callback 但没有 `usage_received` 时不再标记 `completed`；buyer charge 失败后 request/route 标记 `upstream_failed`。
-4. **A2 usage queue consumer** — 新增 `src/modules/billing/usage-queue-consumer.ts` 和 `scripts/settle-usage-queue.ts`，按 CLIProxy usage `request_id` + `auth_index` 反查真实供应账号结算 payout。
-5. **Payout eligibility guard** — `creditSupplierShareForUsage()` 只有在 gateway `completed`、payout `pending`、且 buyer `request_charge` 已存在时才返回 `settled`；否则返回 `not_eligible` 供 usage queue retry。零分成 eligible payout 也会把 gateway state 置为 `settled`，但不写 0 金额交易。
-6. **Usage payload validation** — usage provider/model 必须匹配 gateway attribution；`auth_index` 账号 provider/tier 必须匹配 selected tier；token 字段必须显式存在、严格整数字符串/安全整数、非负且 ≤ 1_000_000_000；`failed` 必须是 boolean。
-7. **Redis processing semantics** — drain 原子移动 queue 到 `usage-queue:processing`，每次运行也读取既有 processing backlog；脚本 ack terminal statuses（`settled|already_settled|skipped_failed|invalid|unmatched` 和 malformed raw），保留 `not_eligible` 重试。
-8. **Admin top-up transaction** — `adminTopUp()` 钱包余额更新与 ledger insert 已包进事务。
-9. **Mock fixture alignment** — default mock supplier connector 在 `completed` 前发 `usage_received`，contract/route/bootstrap 测试同步更新。
+**B1/C1-lite — buyer wallet real-data UI + admin top-up acceptance**（本 session 完成，见 `docs/frontend-real-data-plan.md` Part B/C/D 与 `docs/progress/2026-05-20.md`）：
+1. **Session wallet read** — `/api/buyer/wallet` 支持 signed session cookie + buyer role + `userId` 的浏览器读取路径，同时保留原 bearer `eak_` API-key 路径；无 `userId` 的 buyer session 在 DB 前 fail closed。
+2. **Selected tier lookup** — `buyer-api-key-repository` 新增 `findActiveByBuyerUserId()`，dashboard wallet 可展示 active key 的 `selectedTier`，无 active key 时安全默认 `plus`。
+3. **Dashboard wallet UI** — buyer mode 调用真实 `/api/buyer/wallet`，TopBar/StatCard/right wallet panel 展示真实 USD balance 和 selected tier；移除 buyer-visible fake `¥142.60` wallet 值和 fake “Wallet topped up” signal；补 loading/error UI。
+4. **Admin top-up UI** — `/admin` 从 placeholder grid 收敛为 live “Buyer wallet top-up” form，提交 buyer user ID、USD cents、admin trigger token，成功后展示 API 返回的 updated balance。
+5. **Admin top-up route hardening** — `/api/admin/wallets/topup` 增加限流：未授权请求使用保守 fallback bucket；授权请求使用 token fingerprint bucket + 全局 circuit breaker；不信任 `x-forwarded-for`。
+6. **Tests** — 新增 session wallet route tests、admin top-up rate-limit route tests、Playwright real-data wallet/top-up E2E。
 
-当前验收结论：`npm run typecheck` clean；`npm run lint` clean；`npm test -- --reporter=dot` 75 files / 1176 tests 全绿；`npm run build` 通过；final blocker/security review 无 CRITICAL/HIGH。
+当前验收结论：`npm run typecheck` clean；`npm run lint` clean；targeted route/unit tests 24/24；wallet/top-up E2E 4/4；`npm test -- --reporter=dot` 77 files / 1180 tests 全绿；final code/security/typescript review 无 CRITICAL/HIGH。
 
-重要边界：标准 CLIProxy HTTP 不能钉账号，因此 supplier payout 不能回退到 request path 的预选账号；必须继续以 usage queue 的真实 `auth_index` 作为收益归属来源。
+仍需保持的重要边界：标准 CLIProxy HTTP 不能钉账号，因此 supplier payout 不能回退到 request path 的预选账号；必须继续以 usage queue 的真实 `auth_index` 作为收益归属来源。
 
-下一步建议：进入下一个 launch-critical slice（建议从前端 real-data adaptation / buyer wallet + admin top-up UI 验收，或按 manage 窗口重新排序）。
+下一步建议：继续前端 real-data adaptation 的下一个最小可测试 slice，优先 B2/C2：buyer transactions/sessions/pools read API 中选一条最短链路，并把 dashboard StatCards/LogsTable 或 available pools 从 mock 数据切到真实 API。
 
 ---
 
