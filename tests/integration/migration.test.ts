@@ -63,6 +63,7 @@ ORDER BY indexname
         'idx_buyer_api_keys_user_created',
         'idx_gateway_requests_buyer_started',
         'idx_gateway_requests_buyer_user',
+        'idx_gateway_requests_supplier_started',
         'idx_gateway_requests_supplier_user_created',
         'idx_route_attempts_gateway_request_created',
         'idx_supplier_accounts_id_user_provider',
@@ -133,6 +134,21 @@ WHERE schemaname = 'public'
     await expect(
       database.query("UPDATE pool_tier_pricing SET supplier_share_pct = 100 WHERE tier = 'plus'"),
     ).rejects.toThrow()
+  })
+
+  test('creates supplier recent session read index with expected definition', async () => {
+    const database = await createMigratedDatabase()
+    const result = await database.query<{ indexname: string; indexdef: string }>(
+      `
+SELECT indexname, indexdef
+FROM pg_indexes
+WHERE schemaname = 'public'
+  AND indexname = 'idx_gateway_requests_supplier_started'
+`,
+    )
+
+    expect(result.rows).toHaveLength(1)
+    expect(result.rows[0]!.indexdef).toContain('supplier_user_id, started_at DESC, id DESC')
   })
 
   test('seeds buyer supplier and admin roles idempotently', async () => {
@@ -387,6 +403,7 @@ VALUES (
       '0015_buyer_session_read_indexes',
       '0016_buyer_transaction_read_indexes',
       '0017_supplier_earnings_read_hardening',
+      '0018_supplier_session_read_indexes',
     ])
 
     await applyMigrations(database as DatabaseClient)

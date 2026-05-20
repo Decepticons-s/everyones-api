@@ -641,4 +641,14 @@ DROP INDEX IF EXISTS idx_wallet_transactions_supplier_payout_recent;
 ALTER TABLE pool_tier_pricing DROP CONSTRAINT IF EXISTS pool_tier_pricing_supplier_share_pct_range;
 `,
   },
+  {
+    id: '0018_supplier_session_read_indexes',
+    up: `
+CREATE INDEX IF NOT EXISTS idx_gateway_requests_supplier_started
+  ON gateway_requests (supplier_user_id, started_at DESC, id DESC);
+`,
+    down: `
+DROP INDEX IF EXISTS idx_gateway_requests_supplier_started;
+`,
+  },
 ])

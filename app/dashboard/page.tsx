@@ -71,15 +71,16 @@ interface SupplierEarnings {
   activeAccountCount: number
 }
 
-// ─── Sample data ──────────────────────────────────────────────────────────────
+interface SupplierSession {
+  id: string
+  status: 'complete' | 'running' | 'failed' | 'aborted'
+  buyer: string
+  tokens: number
+  earnedUsdCents: number
+  durationSeconds: number
+}
 
-const SELLER_SESSIONS = [
-  { id: 'm-7b21-0042', status: 'complete', buyer: 'wei.chen', account: '—', tokens: 12480, amountLabel: '¥6.24',  duration: '2m 18s' },
-  { id: 'm-7b21-0041', status: 'complete', buyer: 'a.barros', account: '—', tokens:  4820, amountLabel: '¥2.41',  duration: '54s' },
-  { id: 'm-c2d4-0019', status: 'complete', buyer: 'haru.k',   account: '—', tokens: 22400, amountLabel: '¥11.20', duration: '4m 02s' },
-  { id: 'm-99e0-0003', status: 'complete', buyer: 'mira.s',   account: '—', tokens:  2040, amountLabel: '¥1.02',  duration: '32s' },
-  { id: 'm-7b21-0040', status: 'complete', buyer: 'jp.m',     account: '—', tokens:  6850, amountLabel: '¥3.43',  duration: '1m 12s' },
-] as const
+// ─── Sample data ──────────────────────────────────────────────────────────────
 
 const SELLER_SIGNALS = [
   { kind: 'success' as const, icon: 'check',          title: 'Account connected.',      body: 'gemini-adv-99e0 is live. Buyers can find it now.', time: '4m' },
@@ -250,6 +251,29 @@ function isSupplierEarningsResponse(value: unknown): value is Readonly<{ success
   return body.success === true && isSupplierEarnings(body.data)
 }
 
+function isSupplierSession(value: unknown): value is SupplierSession {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+
+  const session = value as Partial<SupplierSession>
+  return typeof session.id === 'string'
+    && (session.status === 'complete' || session.status === 'running' || session.status === 'failed' || session.status === 'aborted')
+    && typeof session.buyer === 'string'
+    && Number.isSafeInteger(session.tokens)
+    && Number.isSafeInteger(session.earnedUsdCents)
+    && Number.isSafeInteger(session.durationSeconds)
+}
+
+function isSupplierSessionsResponse(value: unknown): value is Readonly<{ success: true; data: readonly SupplierSession[] }> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+
+  const body = value as { success?: unknown; data?: unknown }
+  return body.success === true && Array.isArray(body.data) && body.data.every(isSupplierSession)
+}
+
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export default function DashboardPage() {
@@ -275,6 +299,9 @@ export default function DashboardPage() {
   const [supplierEarnings, setSupplierEarnings] = useState<SupplierEarnings | null>(null)
   const [supplierEarningsLoaded, setSupplierEarningsLoaded] = useState(false)
   const [supplierEarningsError, setSupplierEarningsError] = useState<string | null>(null)
+  const [supplierSessions, setSupplierSessions] = useState<SupplierSession[]>([])
+  const [supplierSessionsLoaded, setSupplierSessionsLoaded] = useState(false)
+  const [supplierSessionsError, setSupplierSessionsError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!toast) return
@@ -328,6 +355,33 @@ export default function DashboardPage() {
       setSupplierEarningsError('Seller earnings data is temporarily unavailable.')
     } finally {
       setSupplierEarningsLoaded(true)
+    }
+  }
+
+  async function loadSupplierSessions() {
+    setSupplierSessionsLoaded(false)
+    setSupplierSessionsError(null)
+
+    try {
+      const response = await fetch('/api/suppliers/sessions', {
+        headers: Object.freeze({ Accept: 'application/json' }),
+        cache: 'no-store',
+      })
+      const data: unknown = await response.json().catch(() => null)
+
+      if (!response.ok || !isSupplierSessionsResponse(data)) {
+        setSupplierSessions([])
+        setSupplierSessionsError('Could not load recent hosted sessions.')
+        return
+      }
+
+      setSupplierSessionsError(null)
+      setSupplierSessions([...data.data])
+    } catch {
+      setSupplierSessions([])
+      setSupplierSessionsError('Could not load recent hosted sessions.')
+    } finally {
+      setSupplierSessionsLoaded(true)
     }
   }
 
@@ -454,6 +508,7 @@ export default function DashboardPage() {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       void loadSupplierAccounts()
       void loadSupplierEarnings()
+      void loadSupplierSessions()
     }
   }, [mode])
 
@@ -478,7 +533,16 @@ export default function DashboardPage() {
     amountLabel: formatUsdCents(session.costUsdCents),
     duration: formatDuration(session.durationSeconds),
   }))
-  const sessions   = isSeller ? SELLER_SESSIONS   : buyerLogSessions
+  const supplierLogSessions = supplierSessions.map((session) => Object.freeze({
+    id: session.id,
+    status: session.status,
+    buyer: session.buyer,
+    account: '—',
+    tokens: session.tokens,
+    amountLabel: formatUsdCents(session.earnedUsdCents),
+    duration: formatDuration(session.durationSeconds),
+  }))
+  const sessions   = isSeller ? supplierLogSessions   : buyerLogSessions
   const signals    = isSeller ? SELLER_SIGNALS    : BUYER_SIGNALS
   const buyerWalletBalance = buyerWallet ? formatUsdCents(buyerWallet.balanceUsdCents) : '—'
   const sellerBalance = supplierEarningsLoaded && supplierEarnings && !supplierEarningsError ? formatUsdCents(supplierEarnings.payableBalanceUsdCents) : '—'
@@ -640,9 +704,24 @@ export default function DashboardPage() {
                 <h2>Recent sessions</h2>
                 <a className="section-link">Full history <Icon name="arrow-right" size={12} /></a>
               </div>
-              {!isSeller && buyerSessionsError ? (
+              {isSeller && supplierSessionsError ? (
+                <div className="card" role="alert" style={{ textAlign: 'center', padding: '32px 24px', color: 'var(--ember-500)' }}>
+                  Could not load recent hosted sessions.
+                </div>
+              ) : !isSeller && buyerSessionsError ? (
                 <div className="card" role="alert" style={{ textAlign: 'center', padding: '32px 24px', color: 'var(--ember-500)' }}>
                   Could not load recent sessions.
+                </div>
+              ) : isSeller && sessions.length === 0 ? (
+                <div className="card" style={{ textAlign: 'center', padding: '32px 24px', color: 'var(--fg-2)' }}>
+                  <div style={{ fontFamily: 'var(--font-display)', fontWeight: 600, fontSize: 16, color: 'var(--fg-1)', marginBottom: 6 }}>
+                    {supplierSessionsLoaded ? 'No recent hosted sessions yet' : 'Loading recent hosted sessions…'}
+                  </div>
+                  {supplierSessionsLoaded && (
+                    <div style={{ fontSize: 13 }}>
+                      Completed buyer requests will appear here after your first hosted session.
+                    </div>
+                  )}
                 </div>
               ) : !isSeller && sessions.length === 0 ? (
                 <div className="card" style={{ textAlign: 'center', padding: '32px 24px', color: 'var(--fg-2)' }}>

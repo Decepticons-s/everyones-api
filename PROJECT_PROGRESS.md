@@ -151,22 +151,22 @@
 
 当前真实最新完成 slice（2026-05-20）：
 
-**B3/C2-lite — seller earnings aggregate real-data UI**（本 session 完成，见 `docs/frontend-real-data-plan.md` Part B/C 与 `docs/progress/2026-05-20.md`）：
-1. **Supplier earnings read API** — 新增 `GET /api/suppliers/earnings`，仅支持 signed supplier session；返回 payable balance、7d earned payouts、estimated platform fee、hosted sessions、active account count safe envelope。
+**B3/C2-lite — seller recent sessions real-data UI**（本 session 完成，见 `docs/frontend-real-data-plan.md` Part B/C 与 `docs/progress/2026-05-20.md`）：
+1. **Supplier sessions read API** — 新增 `GET /api/suppliers/sessions`，仅支持 signed supplier session；返回 supplier-hosted recent gateway request rows 的 safe envelope。
 2. **Read-path hardening** — route 在 DB allocation 前用 Redis fixed-window session limiter；limiter dependency failure fail closed 为 429；auth/non-supplier fail closed 且不分配 DB。
-3. **Financial response hardening** — success/failure 都带 `Cache-Control: private, no-store` 与 `Vary: Cookie`；config/upstream/pool cleanup/limiter failure 都写 sanitized structured log，不返回 raw thrown message。
-4. **Supplier repository** — 新增 `getSupplierDashboardSummary()`；USD active `supplier_payable` wallet scope；7d earnings/session count 基于 tenant-validated settled `supplier_payout` wallet transactions；distinct gateway request 防重复计数；platform fee 从 pool tier supplier share 估算。
-5. **DB/Auth hardening** — migration `0017_supplier_earnings_read_hardening` 新增 supplier payout recent partial index 与 `supplier_share_pct` range constraint（允许 0-share，拒绝负数/100%+）；session cookie payload 新增 signed expiry，login/register/dev-session cookie 设置 `maxAge`。
-6. **Dashboard seller aggregates** — seller topbar/header/Balance/Earned · 7d/Sessions hosted/Platform fee · 7d 改用 `/api/suppliers/earnings` 真实 USD 数据；移除覆盖路径中的 `¥84.20`、`1,284.40`、`42`、`¥8.42` mock；保留 safe error state。
-7. **Tests** — 新增 supplier repository dashboard summary integration、supplier earnings route integration、seller earnings Playwright E2E；扩展 migration/session tests；更新 repository mocks。
+3. **Sensitive response hardening** — success/failure 都带 `Cache-Control: private, no-store` 与 `Vary: Cookie`；config/upstream/pool cleanup/limiter failure 都写 sanitized structured log，不返回 raw thrown message。
+4. **Supplier sessions repository** — 新增 `listRecentSupplierSessions()`；按 `gateway_requests.supplier_user_id` tenant scope 返回最近 10 条；tokens 来自 latest `usage_received`；earned amount 来自当前 supplier active USD `supplier_payable` wallet 的 positive `supplier_payout` transaction；buyer fallback 为非 PII 的 `Unknown buyer`；duration/status 与 buyer recent sessions 语义对齐。
+5. **Read index** — migration `0018_supplier_session_read_indexes` 新增 `idx_gateway_requests_supplier_started`，覆盖 supplier recent sessions 的 tenant filter + started_at/id sort。
+6. **Dashboard seller sessions** — seller Recent sessions table 改用 `/api/suppliers/sessions` 真实 USD 数据；渲染 buyer label、tokens、earned、duration、loading/empty/error state；移除覆盖路径中的 `SELLER_SESSIONS` hardcoded rows 和旧 yen amount。
+7. **Tests** — 新增 supplier session repository integration、supplier sessions route integration、migration assertion、seller sessions Playwright E2E，覆盖 real rows、empty、safe error、pre-DB rate limit、tenant isolation、non-PII buyer fallback 和 read index。
 
-当前验收结论：`npm run typecheck` clean；`npm run lint` clean；supplier earnings targeted integration 2 files / 8 tests 全绿；migration/billing/supplier targeted 3 files / 35 tests 全绿；seller earnings E2E 2/2；full `npm test -- --reporter=dot` 85 files / 1221 tests 全绿；`npm run build` passing；final code/security/typescript/database review 无 CRITICAL/HIGH/MEDIUM。
+当前验收结论：`npm run typecheck` clean；`npm run lint` clean；supplier sessions targeted integration/migration 3 files / 16 tests 全绿；seller sessions E2E 3/3；full `npm test -- --reporter=dot` 87 files / 1229 tests 全绿；`npm run build` passing；final code/security/typescript/database review 无 CRITICAL/HIGH/MEDIUM。
 
-上一 slice（同日已提交 `73d2d1e`）：B2/C2-lite buyer wallet transactions real-data UI；再上一 slice（同日已提交 `5ecba85`）：buyer recent sessions real-data UI；详见 `docs/progress/2026-05-20.md`。
+上一 slice（同日已提交 `37baeaf`）：B3/C2-lite seller earnings aggregate real-data UI；再上一 slice（同日已提交 `73d2d1e`）：B2/C2-lite buyer wallet transactions real-data UI；详见 `docs/progress/2026-05-20.md`。
 
 仍需保持的重要边界：标准 CLIProxy HTTP 不能钉账号，因此 supplier payout 不能回退到 request path 的预选账号；必须继续以 usage queue 的真实 `auth_index` 作为收益归属来源。
 
-下一步建议：继续 frontend real-data adaptation 的剩余 mock stat/table replacement，优先 seller recent sessions / seller notification feed real-data 或 admin/operator real-data visibility 的最短可验收链路。
+下一步建议：继续 frontend real-data adaptation 的剩余 mock replacement，优先 seller notification feed real-data 或 admin/operator real-data visibility 的最短可验收链路。
 
 ---
 
