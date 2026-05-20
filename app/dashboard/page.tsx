@@ -13,8 +13,6 @@ import { StatCard } from '../components/dashboard/StatCard'
 import { TopBar } from '../components/dashboard/TopBar'
 import './dashboard.css'
 
-// ─── Types ────────────────────────────────────────────────────────────────────
-
 type Mode = 'seller' | 'buyer'
 type NavRoute = 'overview' | 'accounts' | 'sessions' | 'earnings' | 'browse' | 'console' | 'wallet' | 'settings'
 
@@ -86,11 +84,9 @@ function formatUsdCents(cents: number): string {
 function formatDuration(seconds: number): string {
   const minutes = Math.floor(seconds / 60)
   const remainingSeconds = seconds % 60
-
   if (minutes === 0) {
     return `${remainingSeconds}s`
   }
-
   return `${minutes}m ${remainingSeconds.toString().padStart(2, '0')}s`
 }
 
@@ -98,7 +94,6 @@ function formatSignedUsdCents(cents: number): string {
   if (cents < 0) {
     return `− ${formatUsdCents(Math.abs(cents))}`
   }
-
   return `+ ${formatUsdCents(cents)}`
 }
 
@@ -116,11 +111,9 @@ function formatTransactionReason(reason: BuyerTransactionReason): string {
 
 function formatTransactionDate(value: string): string {
   const date = new Date(value)
-
   if (!Number.isFinite(date.getTime())) {
     return '—'
   }
-
   return date.toLocaleDateString('en-US', Object.freeze({ month: 'short', day: 'numeric' }))
 }
 
@@ -259,7 +252,6 @@ function isSupplierSessionsResponse(value: unknown): value is Readonly<{ success
   return body.success === true && Array.isArray(body.data) && body.data.every(isSupplierSession)
 }
 
-// ─── Component ────────────────────────────────────────────────────────────────
 
 export default function DashboardPage() {
   const [mode, setMode]             = useState<Mode>('seller')
@@ -570,7 +562,6 @@ export default function DashboardPage() {
         <div className="app-content">
           {isConsole ? <ApiConsole /> : (
           <>
-          {/* Page header */}
           <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', marginBottom: 24, gap: 24 }}>
             <div>
               <div className="eyebrow" style={{ marginBottom: 6 }}>
@@ -605,7 +596,6 @@ export default function DashboardPage() {
             )}
           </div>
 
-          {/* Stats row */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16, marginBottom: 28 }}>
             {isSeller ? (
               <>
@@ -624,9 +614,7 @@ export default function DashboardPage() {
             )}
           </div>
 
-          {/* Main content grid */}
           <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 24 }}>
-            {/* Left column */}
             <div>
               <div className="section-head">
                 <h2>{isSeller ? 'Your accounts' : 'Available accounts'}</h2>
@@ -725,7 +713,6 @@ export default function DashboardPage() {
               )}
             </div>
 
-            {/* Right column */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
               {!isSeller && (
                 <section className="card" aria-label="Buyer wallet">
@@ -775,33 +762,6 @@ export default function DashboardPage() {
                   )}
                 </section>
               )}
-
-              {/* Tip card */}
-              <div className="card" style={{ background: 'var(--surface-base-dark)', color: 'var(--cream-50)', borderColor: 'transparent', position: 'relative', overflow: 'hidden' }}>
-                <div style={{ position: 'absolute', right: -40, top: -40, color: 'var(--moonlight-300)', opacity: 0.9 }}>
-                  <svg width="140" height="140" viewBox="0 0 400 400" fill="none">
-                    <circle cx="180" cy="200" r="160" fill="currentColor" />
-                    <circle cx="250" cy="160" r="150" fill="var(--surface-base-dark)" />
-                  </svg>
-                </div>
-                <div style={{ position: 'relative' }}>
-                  <div className="eyebrow" style={{ color: 'rgba(245,239,226,0.55)', marginBottom: 10 }}>
-                    {isSeller ? 'Tip' : 'Try this'}
-                  </div>
-                  <div style={{ fontFamily: 'var(--font-display)', fontWeight: 600, fontSize: 20, lineHeight: 1.2, marginBottom: 8 }}>
-                    {isSeller ? 'Auto-pricing earns ~14% more.' : 'Pre-buy bundles save 12%.'}
-                  </div>
-                  <div style={{ fontSize: 13, color: 'rgba(245,239,226,0.72)', lineHeight: 1.5, marginBottom: 14 }}>
-                    {isSeller
-                      ? 'Let MoonDock adjust your prices to match demand. Set a floor and a ceiling — we do the rest.'
-                      : 'Top up ¥100 once a month and pay 12% less per session. No expiration.'
-                    }
-                  </div>
-                  <button className="btn btn-primary btn-sm">
-                    {isSeller ? 'Enable auto-pricing' : 'Buy a bundle'} <Icon name="arrow-right" size={12} />
-                  </button>
-                </div>
-              </div>
             </div>
           </div>
           </>
@@ -818,7 +778,6 @@ export default function DashboardPage() {
         }}
       />
 
-      {/* Toast */}
       {toast && (
         <div style={{
           position: 'fixed', bottom: 24, left: '50%', transform: 'translateX(-50%)',
