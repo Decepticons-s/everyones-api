@@ -29,6 +29,16 @@ interface AdminWalletView {
   updatedAt: string
 }
 
+interface AdminAuditLogView {
+  id: string
+  actorUserId: string | null
+  actorDisplayName: string | null
+  action: string
+  targetType: string
+  targetId: string | null
+  createdAt: string
+}
+
 interface SupplierAccountView {
   id: string
   supplierUserId: string
@@ -103,6 +113,30 @@ function isAdminWalletsResponse(value: unknown): value is Readonly<{ success: tr
   return body.success === true && Array.isArray(body.data) && body.data.every(isAdminWalletView)
 }
 
+function isAdminAuditLogView(value: unknown): value is AdminAuditLogView {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+
+  const auditLog = value as Partial<AdminAuditLogView>
+  return typeof auditLog.id === 'string'
+    && isNullableString(auditLog.actorUserId)
+    && isNullableString(auditLog.actorDisplayName)
+    && typeof auditLog.action === 'string'
+    && typeof auditLog.targetType === 'string'
+    && isNullableString(auditLog.targetId)
+    && typeof auditLog.createdAt === 'string'
+}
+
+function isAdminAuditLogsResponse(value: unknown): value is Readonly<{ success: true; data: readonly AdminAuditLogView[] }> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+
+  const body = value as { success?: unknown; data?: unknown }
+  return body.success === true && Array.isArray(body.data) && body.data.every(isAdminAuditLogView)
+}
+
 function isSupplierAccountView(value: unknown): value is SupplierAccountView {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return false
@@ -150,6 +184,9 @@ export default function AdminPage() {
   const [wallets, setWallets] = useState<readonly AdminWalletView[]>([])
   const [walletsLoaded, setWalletsLoaded] = useState(false)
   const [walletsError, setWalletsError] = useState<string | null>(null)
+  const [auditLogs, setAuditLogs] = useState<readonly AdminAuditLogView[]>([])
+  const [auditLogsLoaded, setAuditLogsLoaded] = useState(false)
+  const [auditLogsError, setAuditLogsError] = useState<string | null>(null)
   const [supplierAccounts, setSupplierAccounts] = useState<readonly SupplierAccountView[]>([])
   const [supplierAccountsLoaded, setSupplierAccountsLoaded] = useState(false)
   const [supplierAccountsError, setSupplierAccountsError] = useState<string | null>(null)
@@ -186,6 +223,43 @@ export default function AdminPage() {
         setWallets(result.wallets)
         setWalletsError(result.error)
         setWalletsLoaded(true)
+      })
+
+    return () => controller.abort()
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+
+    void fetch('/api/admin/audit-logs', {
+      headers: Object.freeze({ Accept: 'application/json' }),
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        const body: unknown = await response.json().catch(() => null)
+
+        if (!response.ok || !isAdminAuditLogsResponse(body)) {
+          return Object.freeze({ auditLogs: Object.freeze([]) as readonly AdminAuditLogView[], error: 'Could not load audit logs.' })
+        }
+
+        return Object.freeze({ auditLogs: [...body.data] as readonly AdminAuditLogView[], error: null })
+      })
+      .catch((fetchError: unknown) => {
+        if (fetchError instanceof DOMException && fetchError.name === 'AbortError') {
+          return null
+        }
+
+        return Object.freeze({ auditLogs: Object.freeze([]) as readonly AdminAuditLogView[], error: 'Could not load audit logs.' })
+      })
+      .then((result) => {
+        if (result === null || controller.signal.aborted) {
+          return
+        }
+
+        setAuditLogs(result.auditLogs)
+        setAuditLogsError(result.error)
+        setAuditLogsLoaded(true)
       })
 
     return () => controller.abort()
@@ -360,6 +434,44 @@ export default function AdminPage() {
           ) : (
             <div style={{ color: 'var(--fg-2)', fontSize: 13 }}>
               {walletsLoaded ? 'No wallets found.' : 'Loading wallets…'}
+            </div>
+          )}
+        </section>
+
+        <section className="ws-card" aria-label="Audit log visibility">
+          <div className="ws-section-header">
+            <h2 className="ws-section-title">Audit log visibility</h2>
+            <span className="ws-badge-soon">Live read</span>
+          </div>
+
+          {auditLogsError ? (
+            <div className="ws-alert ws-alert-error" role="alert">Could not load audit logs.</div>
+          ) : auditLogs.length > 0 ? (
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                <thead>
+                  <tr style={{ color: 'var(--fg-2)', textAlign: 'left' }}>
+                    <th style={{ padding: '0 12px 10px 0', fontWeight: 600 }}>Actor</th>
+                    <th style={{ padding: '0 12px 10px 0', fontWeight: 600 }}>Action</th>
+                    <th style={{ padding: '0 12px 10px 0', fontWeight: 600 }}>Target</th>
+                    <th style={{ padding: '0 0 10px 0', fontWeight: 600 }}>Created</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {auditLogs.map((auditLog) => (
+                    <tr key={auditLog.id} style={{ borderTop: '1px solid var(--border-soft)' }}>
+                      <td style={{ padding: '12px 12px 12px 0', color: 'var(--fg-1)', fontWeight: 600 }}>{auditLog.actorDisplayName ?? 'System'}</td>
+                      <td style={{ padding: '12px 12px 12px 0', color: 'var(--fg-2)' }}>{auditLog.action}</td>
+                      <td style={{ padding: '12px 12px 12px 0', color: 'var(--fg-2)' }}>{auditLog.targetType}</td>
+                      <td style={{ padding: '12px 0', color: 'var(--fg-2)', fontFamily: 'var(--font-mono)' }}>{auditLog.createdAt}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div style={{ color: 'var(--fg-2)', fontSize: 13 }}>
+              {auditLogsLoaded ? 'No audit logs found.' : 'Loading audit logs…'}
             </div>
           )}
         </section>
