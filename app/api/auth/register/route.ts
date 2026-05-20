@@ -12,6 +12,15 @@ const REGISTER_RESPONSE_HEADERS = Object.freeze({
   Pragma: 'no-cache',
 })
 
+const DATABASE_UNAVAILABLE_ERROR_CODES = Object.freeze([
+  'ECONNREFUSED',
+  'ETIMEDOUT',
+  'ECONNRESET',
+  'ENOTFOUND',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+])
+
 export async function POST(request: NextRequest): Promise<NextResponse> {
   let pool: ReturnType<typeof createDatabasePool> | null = null
 
@@ -27,9 +36,23 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
     const { email, password, displayName } = body as Record<string, unknown>
 
-    if (!email || !password || !displayName) {
+    if (typeof email !== 'string' || email.length === 0) {
       return NextResponse.json(
-        { error: 'invalid_input', field: !email ? 'email' : !password ? 'password' : 'displayName' },
+        { error: 'invalid_input', field: 'email' },
+        { status: 400, headers: REGISTER_RESPONSE_HEADERS },
+      )
+    }
+
+    if (typeof password !== 'string' || password.length === 0) {
+      return NextResponse.json(
+        { error: 'invalid_input', field: 'password' },
+        { status: 400, headers: REGISTER_RESPONSE_HEADERS },
+      )
+    }
+
+    if (typeof displayName !== 'string' || displayName.length === 0) {
+      return NextResponse.json(
+        { error: 'invalid_input', field: 'displayName' },
         { status: 400, headers: REGISTER_RESPONSE_HEADERS },
       )
     }
@@ -39,7 +62,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
     const result = await withDatabaseClient(pool, async (client) => {
       const authService = createUserAuthService(client)
-      return await authService.register(String(email), String(password), String(displayName))
+      return await authService.register(email, password, displayName)
     })
 
     const cookieValue = createSessionCookieValue(result.roles as readonly Role[], config.authSessionSecret, result.userId)
@@ -73,6 +96,21 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       )
     }
 
+    if (isDatabaseUnavailableError(error)) {
+      process.stderr.write(
+        `${createStructuredLog({
+          level: 'warn',
+          event: 'api_auth_register_database_unavailable',
+          metadata: Object.freeze({ stage: 'database' }),
+        })}\n`,
+      )
+
+      return NextResponse.json(
+        { error: 'database_unavailable' },
+        { status: 503, headers: REGISTER_RESPONSE_HEADERS },
+      )
+    }
+
     process.stderr.write(
       `${createStructuredLog({
         level: 'error',
@@ -102,4 +140,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
 function isAuthError(error: unknown, code: string): boolean {
   return typeof error === 'object' && error !== null && (error as Record<string, unknown>)['code'] === code
+}
+
+function isDatabaseUnavailableError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) {
+    return false
+  }
+
+  const code = (error as Record<string, unknown>)['code']
+
+  return typeof code === 'string' && DATABASE_UNAVAILABLE_ERROR_CODES.includes(code)
 }

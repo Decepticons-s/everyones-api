@@ -8,6 +8,8 @@ const sessionSecret = 'a'.repeat(32)
 afterEach(() => {
   vi.unstubAllEnvs()
   vi.restoreAllMocks()
+  vi.resetModules()
+  vi.unmock('@/modules/database/postgres')
 })
 
 function makeEnv(): void {
@@ -105,17 +107,53 @@ describe('POST /api/auth/register', () => {
     expect(response.status).toBe(400)
   })
 
-  test('returns 500 when database pool creation fails', async () => {
-    vi.stubEnv('DATABASE_URL', 'postgres://localhost/test')
-    vi.stubEnv('REDIS_URL', 'redis://localhost')
-    vi.stubEnv('AUTH_SESSION_SECRET', sessionSecret)
-    vi.stubEnv('NODE_ENV', 'test')
+  test('returns 400 when fields are not strings', async () => {
+    makeEnv()
+    const { POST } = await import('../../../app/api/auth/register/route')
+    const request = new NextRequest('http://localhost/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: ['user@example.com'], password: 'password123', displayName: 'Test' }),
+    })
+    const response = await POST(request)
+    const body = await response.json()
 
-    vi.mock('@/modules/database/postgres', async (importOriginal) => {
+    expect(response.status).toBe(400)
+    expect(body).toEqual({ error: 'invalid_input', field: 'email' })
+  })
+
+  test('returns 503 when database connection is refused', async () => {
+    makeEnv()
+
+    vi.doMock('@/modules/database/postgres', async (importOriginal) => {
       const original = await importOriginal<typeof import('@/modules/database/postgres')>()
       return {
         ...original,
-        withDatabaseClient: vi.fn().mockRejectedValue(new Error('db connection failed')),
+        withDatabaseClient: vi.fn().mockRejectedValue(Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' })),
+      }
+    })
+
+    const { POST } = await import('../../../app/api/auth/register/route')
+    const request = new NextRequest('http://localhost/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'user@example.com', password: 'password123', displayName: 'Test' }),
+    })
+    const response = await POST(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(503)
+    expect(body).toEqual({ error: 'database_unavailable' })
+  })
+
+  test('returns 500 when an unexpected database error occurs', async () => {
+    makeEnv()
+
+    vi.doMock('@/modules/database/postgres', async (importOriginal) => {
+      const original = await importOriginal<typeof import('@/modules/database/postgres')>()
+      return {
+        ...original,
+        withDatabaseClient: vi.fn().mockRejectedValue(new Error('unexpected db error')),
       }
     })
 
@@ -128,8 +166,6 @@ describe('POST /api/auth/register', () => {
     const response = await POST(request)
 
     expect(response.status).toBe(500)
-
-    vi.unmock('@/modules/database/postgres')
   })
 })
 

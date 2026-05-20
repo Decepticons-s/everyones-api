@@ -55,6 +55,7 @@
 
 ## 最近完成切片
 
+- Register database-unavailable response hardening — `/api/auth/register` 非字符串字段 fail closed 为 400；数据库连接拒绝返回安全 `503 database_unavailable`，不再落到模糊 500；register route tests/typecheck/lint/review 通过。
 - 用量计费 Step 3 — migration 0011（wallet_transactions + pool_tier_pricing + buyer FK 列）；billing-repository（getBuyerBalance/chargeForRequest/adminTopUp）；402 pre-flight 拒绝 0 余额；supplier 70% 分成（chargeForRequest atomic BEGIN/COMMIT）；POST /api/admin/wallets/topup + GET /api/buyer/wallet；dev bootstrap 种 $1,000 buyer 钱包；unit + integration 测试 1143/1145（commit 94414a6）
 - 号池 Step 2a — migration 0009 新增 `model_catalog.pool_tier`，现有 OpenAI 模型 seed 进 `plus` 池；路由数据基础，无行为变更。
 - 号池 Step 1 — 卖家连接账号时从 CLIProxyAPI `id_token.plan_type` 捕获 `plan_tier`（migration 0008），complete 路由自动健康检查使账号转 active 入池；连接器契约 `CompleteConnectionResult` 带回 planTier。
