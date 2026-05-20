@@ -33,3 +33,35 @@ test('homepage Chinese seller card does not show unsupported typical earnings ra
   await expect(sellerCard).not.toContainText('典型收益')
   await expect(sellerCard).not.toContainText(/¥\s*38\s*–\s*84/)
 })
+
+test('homepage stat strip does not show unsupported fixed platform aggregates', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('lang', 'en'))
+
+  await page.goto('/')
+
+  const statStrip = page.getByTestId('homepage-stat-strip')
+  await expect(statStrip).toBeVisible()
+  const statValues = await statStrip.getByTestId('homepage-stat-value').allTextContents()
+  expect(statValues.length).toBeGreaterThan(0)
+  expect(statValues.every((value) => value.trim().length > 0)).toBe(true)
+  await expect(statStrip).not.toContainText('4,820')
+  await expect(statStrip).not.toContainText('¥ 1.2M')
+  await expect(statStrip).not.toContainText('42k')
+  await expect(statStrip).not.toContainText('¥ 0.19')
+})
+
+test('homepage Chinese stat strip does not show unsupported fixed platform aggregates', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('lang', 'zh'))
+
+  await page.goto('/')
+
+  const statStrip = page.getByTestId('homepage-stat-strip')
+  await expect(statStrip).toBeVisible()
+  const statValues = await statStrip.getByTestId('homepage-stat-value').allTextContents()
+  expect(statValues.length).toBeGreaterThan(0)
+  expect(statValues.every((value) => value.trim().length > 0)).toBe(true)
+  await expect(statStrip).not.toContainText('4,820')
+  await expect(statStrip).not.toContainText('¥ 1.2M')
+  await expect(statStrip).not.toContainText('42k')
+  await expect(statStrip).not.toContainText('¥ 0.19')
+})

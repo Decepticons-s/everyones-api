@@ -16,10 +16,10 @@ const en = {
     trustLine:  'Tokens stored encrypted · Withdraw any time · 10% platform fee',
   },
   stats: [
-    { value: '4,820', label: 'Accounts active' },
-    { value: '¥ 1.2M', label: 'Paid to sellers · 30d' },
-    { value: '42k',   label: 'Sessions started · 7d' },
-    { value: '¥ 0.19', label: 'Avg price · 1k tokens' },
+    { value: 'Live', label: 'Account availability' },
+    { value: 'Usage-based', label: 'Seller payouts' },
+    { value: 'Session-backed', label: 'Buyer activity' },
+    { value: 'Tier-based', label: 'Pool pricing' },
   ],
   dualPath: {
     eyebrow: 'Two sides, one platform',
@@ -147,10 +147,10 @@ const zh = {
     trustLine:  'Token 加密存储 · 随时提现 · 平台抽成 10%',
   },
   stats: [
-    { value: '4,820', label: '活跃账号' },
-    { value: '¥ 1.2M', label: '30 天卖家收益' },
-    { value: '42k',   label: '7 天会话数' },
-    { value: '¥ 0.19', label: '均价 · 每千 Token' },
+    { value: '实时', label: '账号可用性' },
+    { value: '按用量', label: '卖家收益' },
+    { value: '按会话', label: '买家活动' },
+    { value: '按档位', label: '号池定价' },
   ],
   dualPath: {
     eyebrow: '供需两侧，一个平台',

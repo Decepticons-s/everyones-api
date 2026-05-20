@@ -138,10 +138,10 @@ export function LandingPage() {
             </div>
 
             {/* Stat strip */}
-            <div className="lp-stats" role="list" aria-label="Platform highlights">
+            <div className="lp-stats" role="list" aria-label="Platform highlights" data-testid="homepage-stat-strip">
               {t.stats.map(({ value, label }) => (
                 <div key={label} className="lp-stat" role="listitem">
-                  <div className="lp-stat-value">{value}</div>
+                  <div className="lp-stat-value" data-testid="homepage-stat-value">{value}</div>
                   <div className="lp-stat-label">{label}</div>
                 </div>
               ))}
