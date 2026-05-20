@@ -661,4 +661,15 @@ CREATE INDEX IF NOT EXISTS idx_supplier_accounts_admin_updated
 DROP INDEX IF EXISTS idx_supplier_accounts_admin_updated;
 `,
   },
+  {
+    id: '0020_admin_wallet_visibility_indexes',
+    up: `
+CREATE INDEX IF NOT EXISTS idx_wallets_admin_updated
+  ON wallets (updated_at DESC, id DESC)
+  WHERE currency = 'USD';
+`,
+    down: `
+DROP INDEX IF EXISTS idx_wallets_admin_updated;
+`,
+  },
 ])

@@ -151,19 +151,20 @@
 
 当前真实最新完成 slice（2026-05-20）：
 
-**B4/C4-lite — admin supplier account real-data visibility**（本 session 完成，见 `docs/frontend-real-data-plan.md` Part B/B4、Part C/C4 与 `docs/progress/2026-05-20.md`）：
-1. **Admin supplier accounts API** — 新增 `GET /api/admin/supplier-accounts`，仅 signed admin session 可读，Redis session limiter 在 DB 前 fail closed，响应 `private, no-store` + `Vary: Cookie`。
-2. **Safe projection** — repository 新增 bounded `listAdminSupplierAccounts()`（50 rows，`updated_at DESC, id DESC`），migration `0019_admin_supplier_account_visibility_indexes` 支撑 top-N read；API 只返回 `SupplierAccountView`，不暴露 connector account ref / encrypted credential ref。
-3. **Admin UI** — `/admin` 新增 “Supplier account visibility” real-data section，显示 account label/provider/plan/status+health/latency，并保留 loading/empty/safe error states。
-4. **Tests** — 新增 route integration、repository integration、migration coverage、admin Playwright E2E，并更新 repository mocks。
+**Admin wallet real-data visibility**（本 session 完成，见 `docs/progress/2026-05-20.md`）：
+1. **Admin wallets API** — 新增 `GET /api/admin/wallets`，仅 signed admin session 可读，Redis session limiter 在 DB 前 fail closed，响应 `private, no-store` + `Vary: Cookie`，错误 envelope 只返回 safe codes。
+2. **Safe projection** — billing repository 新增 bounded `listAdminWallets()`（50 USD rows，`updated_at DESC, id DESC`），只 join `users.display_name`；不暴露 user email、transaction refs、raw upstream errors 或 credentials。
+3. **Database index** — migration `0020_admin_wallet_visibility_indexes` 新增 partial `idx_wallets_admin_updated`（`updated_at DESC, id DESC WHERE currency = 'USD'`）支撑当前 admin top-N read；普通 transaction migration 下的 non-concurrent index build 属 rollout concern。
+4. **Admin UI** — `/admin` 新增 “Billing & wallets” real-data section，显示 owner display name / wallet type / status / USD balance，并保留 loading/empty/safe error states 与 abort cleanup。
+5. **Tests** — 新增 admin wallets route integration、billing repository coverage、migration coverage、admin Playwright E2E，并强化 UI runtime narrowing。
 
-当前验收结论：RED targeted integration/E2E 已确认缺 route/repository/migration/UI；GREEN targeted integration 3 files / 17 tests；admin E2E 2/2；`npm run typecheck` clean；`npm run lint` clean；full `npm test -- --reporter=dot` 89 files / 1237 tests 全绿；`npm run build` passing；final code/security/typescript/database review 无 CRITICAL/HIGH blockers。
+当前验收结论：RED targeted integration/E2E 已确认缺 route/repository/migration/UI；GREEN targeted integration 3 files / 43 tests；admin wallets E2E 2/2；`npm run typecheck` clean；`npm run lint` clean；full `npm test -- --reporter=dot` 90 files / 1245 tests 全绿；`npm run build` passing；final code/security/typescript review 无 CRITICAL/HIGH/MEDIUM，database review 剩余 non-concurrent index build 为部署窗口/runner 能力 concern。
 
-上一 slice（同日已提交 `6f65be8`）：C5-lite dashboard Quick start button wiring；再上一 slice（同日已提交 `f8dd5b1`）：dashboard notifications mock removal；详见 `docs/progress/2026-05-20.md`。
+上一 slice（同日已提交 `3f106f7`）：B4/C4-lite admin supplier account real-data visibility；再上一 slice（同日已提交 `6f65be8`）：C5-lite dashboard Quick start button wiring；详见 `docs/progress/2026-05-20.md`。
 
 仍需保持的重要边界：标准 CLIProxy HTTP 不能钉账号，因此 supplier payout 不能回退到 request path 的预选账号；必须继续以 usage queue 的真实 `auth_index` 作为收益归属来源。
 
-下一步建议：继续 frontend real-data adaptation 的剩余 admin/operator reads，优先选择下一个最短可验收链路（例如 admin overview/wallets/audit logs 中的一条安全 read path）。
+下一步建议：继续 frontend real-data adaptation 的剩余 admin/operator reads，优先选择下一个最短可验收链路（例如 admin overview/audit logs 中的一条安全 read path）。
 
 ---
 

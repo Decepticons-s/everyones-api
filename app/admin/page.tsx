@@ -15,6 +15,20 @@ interface TopUpSuccessResponse {
   data: Readonly<{ balanceUsdCents: number }>
 }
 
+type AdminWalletType = 'buyer_cash' | 'supplier_payable' | 'platform_revenue'
+type AdminWalletStatus = 'active' | 'frozen' | 'closed'
+
+interface AdminWalletView {
+  id: string
+  userId: string
+  userDisplayName: string
+  walletType: AdminWalletType
+  currency: 'USD'
+  status: AdminWalletStatus
+  balanceUsdCents: number
+  updatedAt: string
+}
+
 interface SupplierAccountView {
   id: string
   supplierUserId: string
@@ -54,6 +68,39 @@ function isTopUpSuccessResponse(value: unknown): value is TopUpSuccessResponse {
 
 function isNullableString(value: unknown): value is string | null {
   return typeof value === 'string' || value === null
+}
+
+function isAdminWalletType(value: unknown): value is AdminWalletType {
+  return value === 'buyer_cash' || value === 'supplier_payable' || value === 'platform_revenue'
+}
+
+function isAdminWalletStatus(value: unknown): value is AdminWalletStatus {
+  return value === 'active' || value === 'frozen' || value === 'closed'
+}
+
+function isAdminWalletView(value: unknown): value is AdminWalletView {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+
+  const wallet = value as Partial<AdminWalletView>
+  return typeof wallet.id === 'string'
+    && typeof wallet.userId === 'string'
+    && typeof wallet.userDisplayName === 'string'
+    && isAdminWalletType(wallet.walletType)
+    && wallet.currency === 'USD'
+    && isAdminWalletStatus(wallet.status)
+    && Number.isSafeInteger(wallet.balanceUsdCents)
+    && typeof wallet.updatedAt === 'string'
+}
+
+function isAdminWalletsResponse(value: unknown): value is Readonly<{ success: true; data: readonly AdminWalletView[] }> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+
+  const body = value as { success?: unknown; data?: unknown }
+  return body.success === true && Array.isArray(body.data) && body.data.every(isAdminWalletView)
 }
 
 function isSupplierAccountView(value: unknown): value is SupplierAccountView {
@@ -100,9 +147,49 @@ export default function AdminPage() {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [status, setStatus] = useState<string | null>(null)
+  const [wallets, setWallets] = useState<readonly AdminWalletView[]>([])
+  const [walletsLoaded, setWalletsLoaded] = useState(false)
+  const [walletsError, setWalletsError] = useState<string | null>(null)
   const [supplierAccounts, setSupplierAccounts] = useState<readonly SupplierAccountView[]>([])
   const [supplierAccountsLoaded, setSupplierAccountsLoaded] = useState(false)
   const [supplierAccountsError, setSupplierAccountsError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+
+    void fetch('/api/admin/wallets', {
+      headers: Object.freeze({ Accept: 'application/json' }),
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        const body: unknown = await response.json().catch(() => null)
+
+        if (!response.ok || !isAdminWalletsResponse(body)) {
+          return Object.freeze({ wallets: Object.freeze([]) as readonly AdminWalletView[], error: 'Could not load wallets.' })
+        }
+
+        return Object.freeze({ wallets: [...body.data] as readonly AdminWalletView[], error: null })
+      })
+      .catch((fetchError: unknown) => {
+        if (fetchError instanceof DOMException && fetchError.name === 'AbortError') {
+          return null
+        }
+
+        return Object.freeze({ wallets: Object.freeze([]) as readonly AdminWalletView[], error: 'Could not load wallets.' })
+      })
+      .then((result) => {
+        if (result === null || controller.signal.aborted) {
+          return
+        }
+
+        setWallets(result.wallets)
+        setWalletsError(result.error)
+        setWalletsLoaded(true)
+      })
+
+    return () => controller.abort()
+  }, [])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -235,6 +322,44 @@ export default function AdminPage() {
           ) : (
             <div style={{ color: 'var(--fg-2)', fontSize: 13 }}>
               {supplierAccountsLoaded ? 'No supplier accounts found.' : 'Loading supplier accounts…'}
+            </div>
+          )}
+        </section>
+
+        <section className="ws-card" aria-label="Billing & wallets">
+          <div className="ws-section-header">
+            <h2 className="ws-section-title">Billing & wallets</h2>
+            <span className="ws-badge-soon">Live read</span>
+          </div>
+
+          {walletsError ? (
+            <div className="ws-alert ws-alert-error" role="alert">Could not load wallets.</div>
+          ) : wallets.length > 0 ? (
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                <thead>
+                  <tr style={{ color: 'var(--fg-2)', textAlign: 'left' }}>
+                    <th style={{ padding: '0 12px 10px 0', fontWeight: 600 }}>Owner</th>
+                    <th style={{ padding: '0 12px 10px 0', fontWeight: 600 }}>Wallet</th>
+                    <th style={{ padding: '0 12px 10px 0', fontWeight: 600 }}>Status</th>
+                    <th style={{ padding: '0 0 10px 0', fontWeight: 600 }}>Balance</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {wallets.map((wallet) => (
+                    <tr key={wallet.id} style={{ borderTop: '1px solid var(--border-soft)' }}>
+                      <td style={{ padding: '12px 12px 12px 0', color: 'var(--fg-1)', fontWeight: 600 }}>{wallet.userDisplayName}</td>
+                      <td style={{ padding: '12px 12px 12px 0', color: 'var(--fg-2)' }}>{wallet.walletType}</td>
+                      <td style={{ padding: '12px 12px 12px 0', color: 'var(--fg-2)' }}>{wallet.status}</td>
+                      <td style={{ padding: '12px 0', color: 'var(--fg-2)', fontFamily: 'var(--font-mono)' }}>{formatUsdCents(wallet.balanceUsdCents)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div style={{ color: 'var(--fg-2)', fontSize: 13 }}>
+              {walletsLoaded ? 'No wallets found.' : 'Loading wallets…'}
             </div>
           )}
         </section>

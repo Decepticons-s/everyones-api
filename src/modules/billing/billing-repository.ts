@@ -41,6 +41,19 @@ export type AdminTopUpInput = Readonly<{
 }>
 
 export type BuyerTransactionReason = 'admin_topup' | 'request_charge' | 'supplier_payout'
+export type AdminWalletType = 'buyer_cash' | 'supplier_payable' | 'platform_revenue'
+export type AdminWalletStatus = 'active' | 'frozen' | 'closed'
+
+export type AdminWalletView = Readonly<{
+  id: string
+  userId: string
+  userDisplayName: string
+  walletType: AdminWalletType
+  currency: 'USD'
+  status: AdminWalletStatus
+  balanceUsdCents: number
+  updatedAt: string
+}>
 
 export type BuyerTransactionRecord = Readonly<{
   id: string
@@ -60,6 +73,7 @@ export type CreditSupplierShareForUsageResult = 'settled' | 'not_eligible'
 
 export type BillingRepository = Readonly<{
   getBuyerBalanceUsdCents: (buyerUserId: string) => Promise<number | null>
+  listAdminWallets: () => Promise<readonly AdminWalletView[]>
   listBuyerTransactions: (buyerUserId: string) => Promise<BuyerTransactionsResult>
   getTierPricing: (tier: string) => Promise<TierPricing | null>
   getModelPricing: (modelName: string) => Promise<ModelPricing>
@@ -85,6 +99,17 @@ type ModelPricingRow = Readonly<{
   output_ratio: string | number
 }>
 
+type AdminWalletRow = Readonly<{
+  id: string
+  user_id: string
+  user_display_name: string
+  wallet_type: AdminWalletType
+  currency: 'USD'
+  status: AdminWalletStatus
+  balance_usd_cents: string | number
+  updated_at: string | Date
+}>
+
 type BuyerTransactionRow = Readonly<{
   id: string
   amount_usd_cents: string | number
@@ -98,6 +123,7 @@ type BuyerSpentSummaryRow = Readonly<{
   spent_last_7d_usd_cents: string | number
 }>
 
+const ADMIN_WALLET_LIMIT = 50
 const BUYER_TRANSACTION_LIMIT = 20
 
 export function createBillingRepository(client: DatabaseClient): BillingRepository {
@@ -122,6 +148,30 @@ LIMIT 1
       }
 
       return toSafeInteger(row.balance_usd_cents)
+    },
+
+    listAdminWallets: async () => {
+      const result = await client.query<AdminWalletRow>(
+        `
+SELECT
+  wallets.id,
+  wallets.user_id,
+  users.display_name AS user_display_name,
+  wallets.wallet_type,
+  wallets.currency,
+  wallets.status,
+  wallets.balance_usd_cents,
+  wallets.updated_at
+FROM wallets
+INNER JOIN users ON users.id = wallets.user_id
+WHERE wallets.currency = 'USD'
+ORDER BY wallets.updated_at DESC, wallets.id DESC
+LIMIT $1
+`,
+        [ADMIN_WALLET_LIMIT],
+      )
+
+      return Object.freeze(result.rows.map(mapAdminWalletRow))
     },
 
     listBuyerTransactions: async (buyerUserId) => {
@@ -417,6 +467,19 @@ VALUES ($1, $2, $3, $4, 'admin_topup')
         throw error
       }
     },
+  })
+}
+
+function mapAdminWalletRow(row: AdminWalletRow): AdminWalletView {
+  return Object.freeze({
+    id: row.id,
+    userId: row.user_id,
+    userDisplayName: row.user_display_name,
+    walletType: row.wallet_type,
+    currency: row.currency,
+    status: row.status,
+    balanceUsdCents: toSafeInteger(row.balance_usd_cents),
+    updatedAt: toIsoString(row.updated_at),
   })
 }
 

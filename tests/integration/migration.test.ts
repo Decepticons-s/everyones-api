@@ -86,6 +86,7 @@ ORDER BY indexname
         'idx_wallet_transactions_supplier_payout_once',
         'idx_wallet_transactions_supplier_payout_recent',
         'idx_wallet_transactions_wallet_created',
+        'idx_wallets_admin_updated',
         'idx_wallets_user_id',
       ]),
     )
@@ -165,6 +166,22 @@ WHERE schemaname = 'public'
 
     expect(result.rows).toHaveLength(1)
     expect(result.rows[0]!.indexdef).toContain('updated_at DESC, id DESC')
+  })
+
+  test('creates admin wallet visibility index with expected definition', async () => {
+    const database = await createMigratedDatabase()
+    const result = await database.query<{ indexname: string; indexdef: string }>(
+      `
+SELECT indexname, indexdef
+FROM pg_indexes
+WHERE schemaname = 'public'
+  AND indexname = 'idx_wallets_admin_updated'
+`,
+    )
+
+    expect(result.rows).toHaveLength(1)
+    expect(result.rows[0]!.indexdef).toContain('updated_at DESC, id DESC')
+    expect(result.rows[0]!.indexdef).toContain("currency = 'USD'")
   })
 
   test('seeds buyer supplier and admin roles idempotently', async () => {
@@ -421,6 +438,7 @@ VALUES (
       '0017_supplier_earnings_read_hardening',
       '0018_supplier_session_read_indexes',
       '0019_admin_supplier_account_visibility_indexes',
+      '0020_admin_wallet_visibility_indexes',
     ])
 
     await applyMigrations(database as DatabaseClient)

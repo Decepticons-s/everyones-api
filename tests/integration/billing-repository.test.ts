@@ -126,6 +126,82 @@ describe('billing repository', () => {
     })
   })
 
+  describe('listAdminWallets', () => {
+    test('lists recent USD wallets for admin visibility without exposing emails', async () => {
+      const db = await createMigratedDatabase()
+      await db.query(
+        `INSERT INTO users (id, email, display_name, status)
+         VALUES
+           ('aa000000-0000-0000-0000-000000000101', 'buyer-secret@test.com', 'Buyer Visible', 'active'),
+           ('aa000000-0000-0000-0000-000000000102', 'supplier-secret@test.com', 'Supplier Visible', 'active')`,
+      )
+      await db.query(
+        `INSERT INTO wallets (id, user_id, wallet_type, currency, status, balance_usd_cents, updated_at)
+         VALUES
+           ('bb000000-0000-0000-0000-000000000101', 'aa000000-0000-0000-0000-000000000101', 'buyer_cash', 'USD', 'active', 12500, '2026-05-20T10:00:00.000Z'),
+           ('bb000000-0000-0000-0000-000000000102', 'aa000000-0000-0000-0000-000000000102', 'supplier_payable', 'USD', 'active', 7800, '2026-05-20T11:00:00.000Z'),
+           ('bb000000-0000-0000-0000-000000000103', 'aa000000-0000-0000-0000-000000000101', 'buyer_cash', 'EUR', 'active', 99999, '2026-05-20T12:00:00.000Z')`,
+      )
+      const repo = createBillingRepository(db as DatabaseClient)
+
+      const wallets = await repo.listAdminWallets()
+
+      expect(wallets).toEqual([
+        expect.objectContaining({
+          id: 'bb000000-0000-0000-0000-000000000102',
+          userId: 'aa000000-0000-0000-0000-000000000102',
+          userDisplayName: 'Supplier Visible',
+          walletType: 'supplier_payable',
+          currency: 'USD',
+          status: 'active',
+          balanceUsdCents: 7800,
+        }),
+        expect.objectContaining({
+          id: 'bb000000-0000-0000-0000-000000000101',
+          userId: 'aa000000-0000-0000-0000-000000000101',
+          userDisplayName: 'Buyer Visible',
+          walletType: 'buyer_cash',
+          currency: 'USD',
+          status: 'active',
+          balanceUsdCents: 12500,
+        }),
+      ])
+      expect(JSON.stringify(wallets)).not.toContain('secret@test.com')
+      expect(Object.isFrozen(wallets)).toBe(true)
+      expect(wallets.every((wallet) => Object.isFrozen(wallet))).toBe(true)
+    })
+
+    test('caps admin wallet visibility to the most recent 50 USD wallets', async () => {
+      const db = await createMigratedDatabase()
+
+      for (let index = 1; index <= 51; index += 1) {
+        const suffix = index.toString().padStart(12, '0')
+        await db.query(
+          `INSERT INTO users (id, email, display_name, status)
+           VALUES ($1, $2, $3, 'active')`,
+          [`aa000000-0000-0000-0000-${suffix}`, `wallet-${index}@test.com`, `Wallet ${index}`],
+        )
+        await db.query(
+          `INSERT INTO wallets (id, user_id, wallet_type, currency, status, balance_usd_cents, updated_at)
+           VALUES ($1, $2, 'buyer_cash', 'USD', 'active', $3, $4)`,
+          [
+            `bb000000-0000-0000-0000-${suffix}`,
+            `aa000000-0000-0000-0000-${suffix}`,
+            index,
+            `2026-05-20T00:00:${index.toString().padStart(2, '0')}.000Z`,
+          ],
+        )
+      }
+      const repo = createBillingRepository(db as DatabaseClient)
+
+      const wallets = await repo.listAdminWallets()
+
+      expect(wallets).toHaveLength(50)
+      expect(wallets[0]!.id).toBe('bb000000-0000-0000-0000-000000000051')
+      expect(wallets.at(-1)!.id).toBe('bb000000-0000-0000-0000-000000000002')
+    })
+  })
+
   describe('listBuyerTransactions', () => {
     test('lists buyer wallet transactions and seven-day spend summary', async () => {
       const db = await createMigratedDatabase()
