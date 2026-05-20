@@ -597,7 +597,7 @@ export default function DashboardPage() {
                 <Icon name="plus" size={14} /> Connect an account
               </button>
             ) : (
-              <button className="btn btn-primary">
+              <button className="btn btn-primary" onClick={() => setRoute('console')}>
                 <Icon name="zap" size={14} /> Quick start
               </button>
             )}
