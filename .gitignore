@@ -10,6 +10,16 @@ test-results
 !.env.docker.example
 .DS_Store
 PROJECT_PROGRESS.md
+.playwright-mcp/
+screenshots/
+artifacts/
+**/*-full.png
+**/*-design-check.png
+**/dashboard-*.png
+**/homepage-*.png
+**/login-design-check.png
+**/*screenshot*.png
+**/*snapshot*.png
 scripts/autopilot-bin/
 scripts/claude-autopilot-loop.sh
 scripts/claude-autopilot-once.sh

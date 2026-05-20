@@ -9,6 +9,9 @@ interface TopBarProps {
 }
 
 export function TopBar({ title, balance, mode }: TopBarProps) {
+  const accountLabel = mode === 'seller' ? 'Seller account' : 'Buyer account'
+  const accountInitial = mode === 'seller' ? 'S' : 'B'
+
   return (
     <header className="topbar">
       <div className="topbar-title">{title}</div>
@@ -18,7 +21,7 @@ export function TopBar({ title, balance, mode }: TopBarProps) {
         <span className="topbar-balance-value">{balance}</span>
       </div>
 
-      <div className="avatar" title="Lin Wei">LW</div>
+      <div className="avatar" title={accountLabel}>{accountInitial}</div>
     </header>
   )
 }

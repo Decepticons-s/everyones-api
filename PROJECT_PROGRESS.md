@@ -56,6 +56,7 @@
 
 ## 最近完成切片
 
+- Dashboard hardcoded identity/header mock cleanup — dashboard topbar 移除 `Lin Wei` / `LW`，seller header 移除 `Good evening, Wei.` / `Wednesday · 28 May`，改为中性 account/workspace copy；E2E/unit/typecheck/lint/full tests/build/review 通过。
 - Homepage fixed platform-fee claim removal — public homepage 移除固定 `10% platform fee` / `Fee (10%)` / `固定 10% 手续费` claims，改为 fee visibility copy；英文/default/中文 E2E/typecheck/lint/full tests/build/review 通过。
 - Chinese homepage local copy adjustment — 中文首页 footer 改为“产品来自杭州。”，hero trust line 移除“平台抽成 10%”；E2E/typecheck/lint/full tests/build/review 通过。
 - Homepage sample receipt fixed-metrics mock removal — public homepage how-it-works receipt 移除固定 `12,480` / `¥ 6.93` / `¥ 0.69` / `¥ 6.24` 示例结算数值，改为非数值 request/wallet/settlement descriptors；中英文 E2E/typecheck/lint/full tests/build/review 通过。
@@ -160,18 +161,18 @@
 
 当前真实最新完成 slice（2026-05-21）：
 
-**Homepage fixed platform-fee claim removal**（本 session 完成，见 `docs/progress/2026-05-21.md`）：
-1. **Fixed fee claim cleanup** — public homepage 移除英文 hero `10% platform fee`、how-it-works `We take a flat 10% fee, nothing else.`、receipt `Fee (10%)`，中文 how-it-works/receipt 移除 `固定 10% 手续费` / `手续费（10%）`。
-2. **Replacement copy** — fee 文案改为非数值 fee visibility：英文 `Platform fees are shown before settlement.`，中文 `平台费用会在结算前展示。`，receipt label 改为 `Platform fee` / `平台手续费`。
-3. **Regression coverage** — `tests/e2e/homepage-hero-mock-stats.spec.ts` 覆盖英文/default/中文路径；新增 `homepage-how-it-works` test id，断言旧固定 fee claims 不再出现在 hero/how-it-works/receipt。
+**Dashboard hardcoded identity/header mock cleanup**（本 session 完成，见 `docs/progress/2026-05-21.md`）：
+1. **Topbar identity cleanup** — dashboard topbar 不再渲染 hardcoded `Lin Wei` / `LW`，改为按 mode 派生的 `Seller account` / `S` 与 `Buyer account` / `B`。
+2. **Header copy cleanup** — seller dashboard 不再渲染 mock date/greeting `Wednesday · 28 May` / `Good evening, Wei.`，改为 neutral `Seller overview` / `Seller workspace`。
+3. **Regression coverage and artifact guard** — `tests/e2e/dashboard-topbar-inert-controls-real-data.spec.ts` 覆盖 buyer/seller positive avatar 与 removed mock copy；`tests/unit/dashboard-topbar.test.ts` 覆盖 TopBar mapping；`.gitignore` 继续排除 `.playwright-mcp/` 与 generated screenshots/artifacts。
 
-当前验收结论：targeted homepage E2E 13/13 passing；浏览器 MCP snapshots 确认中英文 fee visibility copy 已渲染；`npm run typecheck` clean；`npm run lint` clean；`npm test -- --reporter=dot --maxWorkers=2` 96 files / 1272 tests passing；`npm run build` clean；code/security/typescript/TDD review 对 code/test 无 CRITICAL/HIGH/MEDIUM，未跟踪截图继续排除不 staging。
+当前验收结论：targeted dashboard E2E 3/3 passing；TopBar unit 2/2 passing；`npm run typecheck` clean；`npm run lint` clean；`npm test -- --reporter=dot --maxWorkers=2` 97 files / 1274 tests passing；`npm run build` clean；code/security/typescript/TDD review 对 code/test 无 CRITICAL/HIGH/MEDIUM，未跟踪 `.playwright-mcp/` 与截图继续排除不 staging。
 
-上一 slice：Chinese homepage local copy adjustment；再上一 slice：Homepage sample receipt fixed-metrics mock removal；详见 `docs/progress/2026-05-21.md`。
+上一 slice：Homepage fixed platform-fee claim removal；再上一 slice：Chinese homepage local copy adjustment；详见 `docs/progress/2026-05-21.md`。
 
 仍需保持的重要边界：标准 CLIProxy HTTP 不能钉账号，因此 supplier payout 不能回退到 request path 的预选账号；必须继续以 usage queue 的真实 `auth_index` 作为收益归属来源。
 
-下一步建议：继续 frontend real-data adaptation 中剩余的最短可验收 mock-removal / real-data slice；每个 slice 继续 RED→GREEN、浏览器/E2E 验收、review、更新进度并提交。
+下一步建议：继续按已识别 backlog 逐项清理 frontend mock data，下一项优先处理 homepage illustrative account/chart mocks（`claude-pro-a8f1`、固定 bar heights），不要只挑最小 copy slice；每个 slice 继续 RED→GREEN、浏览器/E2E 验收、review、更新进度并提交。
 
 ---
 
@@ -193,4 +194,4 @@
 
 ## 工作区排除项
 
-`.gitignore`、`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/当前 slice 外工作区改动；均不属于进度拆分 slice，后续提交前需继续排除。继续排除 `.env` 和 credentials。
+`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`package.json` autopilot scripts 仍为会话前/当前 slice 外工作区改动；均不属于进度拆分 slice，后续提交前需继续排除。继续排除 `.env`、credentials、未跟踪 `.playwright-mcp/` 与截图 artifacts。

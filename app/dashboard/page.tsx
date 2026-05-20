@@ -537,6 +537,8 @@ export default function DashboardPage() {
   const buyerStartedSessions = buyerSessionsLoaded && !buyerSessionsError ? String(buyerSessions.length) : '—'
   const buyerAveragePrice = buyerPoolsLoaded && !buyerPoolsError ? buyerAveragePoolPrice : '—'
   const topbarTitle = isConsole ? 'API console' : isSeller ? 'Selling' : 'Browse'
+  const dashboardEyebrow = isSeller ? 'Seller overview' : 'Find tokens · pay-as-you-go'
+  const dashboardHeading = isSeller ? 'Seller workspace' : 'What are you launching today?'
 
   function handleModeChange(next: Mode) {
     setMode(next)
@@ -565,10 +567,10 @@ export default function DashboardPage() {
           <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', marginBottom: 24, gap: 24 }}>
             <div>
               <div className="eyebrow" style={{ marginBottom: 6 }}>
-                {isSeller ? 'Wednesday · 28 May' : 'Find tokens · pay-as-you-go'}
+                {dashboardEyebrow}
               </div>
               <h1 style={{ fontFamily: 'var(--font-display)', fontWeight: 600, fontSize: 36, letterSpacing: '-0.02em', margin: 0, color: 'var(--fg-1)' }}>
-                {isSeller ? 'Good evening, Wei.' : 'What are you launching today?'}
+                {dashboardHeading}
               </h1>
               <div style={{ fontFamily: 'var(--font-body)', fontSize: 15, color: 'var(--fg-2)', marginTop: 6 }}>
                 {isSeller ? (

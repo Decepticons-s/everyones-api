@@ -79,10 +79,17 @@ test('buyer dashboard hides inert topbar controls until search and notifications
   await page.goto('/dashboard')
   await page.getByRole('button', { name: 'Buyer' }).click()
 
+  const topbar = page.locator('header.topbar')
   await expect(page.getByText('Plus pool')).toBeVisible()
-  await expect(page.locator('header.topbar input')).toHaveCount(0)
+  await expect(page.getByText('Find tokens · pay-as-you-go', { exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'What are you launching today?' })).toBeVisible()
+  await expect(topbar.locator('.avatar')).toHaveAttribute('title', 'Buyer account')
+  await expect(topbar.locator('.avatar')).toHaveText('B')
+  await expect(page.locator('.app-content')).not.toContainText('Good evening, Wei.')
+  await expect(page.locator('.app-content')).not.toContainText('Wednesday · 28 May')
+  await expect(topbar.locator('input')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Notifications' })).toHaveCount(0)
-  await expect(page.locator('header.topbar kbd')).toHaveCount(0)
+  await expect(topbar.locator('kbd')).toHaveCount(0)
 })
 
 test('seller dashboard hides inert topbar controls until search and notifications are real', async ({ page }) => {
@@ -95,4 +102,20 @@ test('seller dashboard hides inert topbar controls until search and notification
   await expect(page.locator('header.topbar input')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Notifications' })).toHaveCount(0)
   await expect(page.locator('header.topbar kbd')).toHaveCount(0)
+})
+
+test('seller dashboard does not show hardcoded mock identity or date', async ({ page }) => {
+  await mockSellerDashboardReads(page)
+
+  await page.goto(`/api/auth/dev-session?roles=supplier&userId=${SUPPLIER_USER_ID}`)
+  await page.goto('/dashboard')
+
+  const topbar = page.locator('header.topbar')
+  await expect(topbar.locator('.avatar')).toHaveAttribute('title', 'Seller account')
+  await expect(topbar.locator('.avatar')).toHaveText('S')
+  await expect(topbar.locator('.avatar')).not.toHaveAttribute('title', 'Lin Wei')
+  await expect(topbar.locator('.avatar')).not.toHaveText('LW')
+  await expect(page.locator('.app-content')).not.toContainText('Good evening, Wei.')
+  await expect(page.locator('.app-content')).not.toContainText('Wednesday · 28 May')
+  await expect(page.getByRole('heading', { name: 'Seller workspace' })).toBeVisible()
 })
