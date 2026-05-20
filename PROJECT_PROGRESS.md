@@ -151,15 +151,15 @@
 
 当前真实最新完成 slice（2026-05-20）：
 
-**Dashboard promotional tip-card mock removal**（本 session 完成，见 `docs/progress/2026-05-20.md`）：
-1. **Buyer promo removal** — 移除 buyer dashboard 右栏 unsupported bundle 折扣假文案：`Pre-buy bundles save 12%.`、`Top up ¥100 once a month...`、`Buy a bundle`；无真实 discount/bundle backend 前不展示。
-2. **Seller promo removal** — 移除 seller dashboard 右栏 unsupported auto-pricing 假文案：`Auto-pricing earns ~14% more.`、`Let MoonDock adjust your prices...`、`Enable auto-pricing`；无真实 pricing controls/source 前不展示。
-3. **Dashboard file cleanup** — 同步清理 touched file 的过时 section comments/blank lines，使 `app/dashboard/page.tsx` 回到 798 行，低于项目 800 行 guideline；钱包、账户/号池、sessions、KPI、Quick start、Connect account 行为不变。
-4. **Tests** — 新增 dashboard tip-card Playwright E2E，mock 现有 buyer/seller dashboard reads，断言真实 dashboard 内容仍可见且旧 promo claims 不再渲染。
+**Dashboard sidebar footer claim removal**（本 session 完成，见 `docs/progress/2026-05-20.md`）：
+1. **Operational claim cleanup** — 移除 dashboard sidebar footer 的硬编码运营承诺 `Trading hours: 24/7. Withdraws settle in 1–2 days.`；无真实 operations/settlement source 前不展示。
+2. **Static footer cleanup** — 移除相邻 `v0.4 — beta` footer block，使 sidebar 只保留可操作导航、settings、logout。
+3. **Layout preservation** — prior topbar search-control removal 后给 `.topbar-balance` 增加 flex spacer，保持 balance/avatar 右对齐。
+4. **Tests** — 新增 dashboard sidebar footer Playwright E2E，mock 现有 buyer/seller dashboard reads，断言真实 dashboard 内容仍可见且旧 footer claims/static beta 不再渲染。
 
-当前验收结论：RED E2E 已确认 fake promo claims 仍显示；GREEN targeted tip-card E2E 2/2；dashboard mock-removal regression E2E 12/12；`npm run typecheck` clean；`npm run lint` clean；full `npm test -- --reporter=dot` 96 files / 1271 tests 全绿；`npm run build` passing；final code/security/typescript review 无 CRITICAL/HIGH/MEDIUM。Security review 仅提示 unrelated untracked `.playwright-mcp/` 与截图需继续排除，不属于本 slice commit。
+当前验收结论：RED E2E 已确认 sidebar footer claims 仍显示；GREEN targeted sidebar footer E2E 2/2，review fixes 后 sidebar+topbar targeted E2E 4/4；dashboard mock-removal regression E2E 16/16；`npm run typecheck` clean；`npm run lint` clean；full `npm test -- --reporter=dot` 96 files / 1271 tests 全绿；`npm run build` passing；final code/security/typescript review 无 CRITICAL/HIGH/MEDIUM。继续排除 unrelated untracked `.playwright-mcp/` 与截图，不属于本 slice commit。
 
-上一 slice（同日已提交 `5da90f1`）：dashboard sidebar mock badge removal；再上一 slice（同日已提交 `9c0474d`）：buyer dashboard KPI real-data replacement；详见 `docs/progress/2026-05-20.md`。
+上一 slice（当前未提交）：dashboard topbar inert controls removal；上一已提交 slice（同日 `a59ca03`）：dashboard promotional tip-card mock removal；详见 `docs/progress/2026-05-20.md`。
 
 仍需保持的重要边界：标准 CLIProxy HTTP 不能钉账号，因此 supplier payout 不能回退到 request path 的预选账号；必须继续以 usage queue 的真实 `auth_index` 作为收益归属来源。
 

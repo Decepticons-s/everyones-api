@@ -113,15 +113,6 @@ export function Sidebar({ active, mode, onNavigate, onModeChange }: SidebarProps
         <Icon name="log-out" size={16} />
         <span>Log out</span>
       </div>
-
-      <div style={{ marginTop: 'auto', padding: '14px 10px 0', borderTop: '1px solid rgba(245,239,226,0.08)' }}>
-        <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, letterSpacing: '0.06em', color: 'rgba(245,239,226,0.45)', textTransform: 'uppercase', marginBottom: 6 }}>
-          v0.4 — beta
-        </div>
-        <div style={{ fontFamily: 'var(--font-body)', fontSize: 12, color: 'rgba(245,239,226,0.55)', lineHeight: 1.4 }}>
-          Trading hours: 24/7. Withdraws settle in 1–2 days.
-        </div>
-      </div>
     </aside>
   )
 }
