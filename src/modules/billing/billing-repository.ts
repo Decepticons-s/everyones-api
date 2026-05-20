@@ -40,10 +40,27 @@ export type AdminTopUpInput = Readonly<{
   amountUsdCents: number
 }>
 
+export type BuyerTransactionReason = 'admin_topup' | 'request_charge' | 'supplier_payout'
+
+export type BuyerTransactionRecord = Readonly<{
+  id: string
+  amountUsdCents: number
+  balanceAfterUsdCents: number
+  reason: BuyerTransactionReason
+  gatewayRequestId: string | null
+  createdAt: string
+}>
+
+export type BuyerTransactionsResult = Readonly<{
+  transactions: readonly BuyerTransactionRecord[]
+  spentLast7dUsdCents: number
+}>
+
 export type CreditSupplierShareForUsageResult = 'settled' | 'not_eligible'
 
 export type BillingRepository = Readonly<{
   getBuyerBalanceUsdCents: (buyerUserId: string) => Promise<number | null>
+  listBuyerTransactions: (buyerUserId: string) => Promise<BuyerTransactionsResult>
   getTierPricing: (tier: string) => Promise<TierPricing | null>
   getModelPricing: (modelName: string) => Promise<ModelPricing>
   chargeForRequest: (input: ChargeForRequestInput) => Promise<void>
@@ -68,6 +85,21 @@ type ModelPricingRow = Readonly<{
   output_ratio: string | number
 }>
 
+type BuyerTransactionRow = Readonly<{
+  id: string
+  amount_usd_cents: string | number
+  balance_after_usd_cents: string | number
+  reason: BuyerTransactionReason
+  gateway_request_id: string | null
+  created_at: string | Date
+}>
+
+type BuyerSpentSummaryRow = Readonly<{
+  spent_last_7d_usd_cents: string | number
+}>
+
+const BUYER_TRANSACTION_LIMIT = 20
+
 export function createBillingRepository(client: DatabaseClient): BillingRepository {
   return Object.freeze({
     getBuyerBalanceUsdCents: async (buyerUserId) => {
@@ -77,6 +109,7 @@ SELECT id, balance_usd_cents
 FROM wallets
 WHERE user_id = $1
   AND wallet_type = 'buyer_cash'
+  AND currency = 'USD'
   AND status = 'active'
 LIMIT 1
 `,
@@ -89,6 +122,51 @@ LIMIT 1
       }
 
       return toSafeInteger(row.balance_usd_cents)
+    },
+
+    listBuyerTransactions: async (buyerUserId) => {
+      const [transactionsResult, spentResult] = await Promise.all([
+        client.query<BuyerTransactionRow>(
+          `
+SELECT
+  wallet_transactions.id,
+  wallet_transactions.amount_usd_cents,
+  wallet_transactions.balance_after_usd_cents,
+  wallet_transactions.reason,
+  wallet_transactions.gateway_request_id,
+  wallet_transactions.created_at
+FROM wallet_transactions
+INNER JOIN wallets ON wallets.id = wallet_transactions.wallet_id
+WHERE wallets.user_id = $1
+  AND wallets.wallet_type = 'buyer_cash'
+  AND wallets.currency = 'USD'
+  AND wallets.status = 'active'
+ORDER BY wallet_transactions.created_at DESC, wallet_transactions.id DESC
+LIMIT $2
+`,
+          [buyerUserId, BUYER_TRANSACTION_LIMIT],
+        ),
+        client.query<BuyerSpentSummaryRow>(
+          `
+SELECT COALESCE(ABS(SUM(wallet_transactions.amount_usd_cents)), 0) AS spent_last_7d_usd_cents
+FROM wallet_transactions
+INNER JOIN wallets ON wallets.id = wallet_transactions.wallet_id
+WHERE wallets.user_id = $1
+  AND wallets.wallet_type = 'buyer_cash'
+  AND wallets.currency = 'USD'
+  AND wallets.status = 'active'
+  AND wallet_transactions.reason = 'request_charge'
+  AND wallet_transactions.amount_usd_cents < 0
+  AND wallet_transactions.created_at >= NOW() - INTERVAL '7 days'
+`,
+          [buyerUserId],
+        ),
+      ])
+
+      return Object.freeze({
+        transactions: Object.freeze(transactionsResult.rows.map(mapBuyerTransactionRow)),
+        spentLast7dUsdCents: toSafeInteger(spentResult.rows[0]?.spent_last_7d_usd_cents ?? 0),
+      })
     },
 
     getTierPricing: async (tier) => {
@@ -171,6 +249,7 @@ SET balance_usd_cents = balance_usd_cents - $1,
     updated_at = NOW()
 WHERE user_id = $2
   AND wallet_type = 'buyer_cash'
+  AND currency = 'USD'
   AND status = 'active'
   AND balance_usd_cents >= $1
 RETURNING id, balance_usd_cents
@@ -256,6 +335,7 @@ SET balance_usd_cents = balance_usd_cents + $1,
     updated_at = NOW()
 WHERE user_id = $2
   AND wallet_type = 'supplier_payable'
+  AND currency = 'USD'
   AND status = 'active'
 RETURNING id, balance_usd_cents
 `,
@@ -302,6 +382,7 @@ SET balance_usd_cents = balance_usd_cents + $1,
     updated_at = NOW()
 WHERE user_id = $2
   AND wallet_type = 'buyer_cash'
+  AND currency = 'USD'
   AND status = 'active'
 RETURNING id, balance_usd_cents
 `,
@@ -336,6 +417,17 @@ VALUES ($1, $2, $3, $4, 'admin_topup')
         throw error
       }
     },
+  })
+}
+
+function mapBuyerTransactionRow(row: BuyerTransactionRow): BuyerTransactionRecord {
+  return Object.freeze({
+    id: row.id,
+    amountUsdCents: toSafeInteger(row.amount_usd_cents),
+    balanceAfterUsdCents: toSafeInteger(row.balance_after_usd_cents),
+    reason: row.reason,
+    gatewayRequestId: row.gateway_request_id,
+    createdAt: toIsoString(row.created_at),
   })
 }
 
@@ -411,6 +503,17 @@ function toSafeInteger(value: string | number): number {
   }
 
   return n
+}
+
+function toIsoString(value: string | Date): string {
+  const date = value instanceof Date ? value : new Date(value)
+  const timestamp = date.getTime()
+
+  if (!Number.isFinite(timestamp)) {
+    throw new Error('billing_repository_invalid_date')
+  }
+
+  return date.toISOString()
 }
 
 function toSafeFloat(value: string | number): number {

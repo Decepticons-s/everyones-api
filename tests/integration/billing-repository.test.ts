@@ -109,6 +109,65 @@ describe('billing repository', () => {
 
       expect(balance).toBe(0)
     })
+
+    test('reads only the USD buyer wallet when another currency wallet exists', async () => {
+      const db = await createMigratedDatabase()
+      await seedWallets(db, 5000)
+      await db.query(
+        `INSERT INTO wallets (id, user_id, wallet_type, currency, status, balance_usd_cents)
+         VALUES ('bb000000-0000-0000-0000-000000000098', $1, 'buyer_cash', 'EUR', 'active', 9000)`,
+        [BUYER_USER_ID],
+      )
+      const repo = createBillingRepository(db as DatabaseClient)
+
+      const balance = await repo.getBuyerBalanceUsdCents(BUYER_USER_ID)
+
+      expect(balance).toBe(5000)
+    })
+  })
+
+  describe('listBuyerTransactions', () => {
+    test('lists buyer wallet transactions and seven-day spend summary', async () => {
+      const db = await createMigratedDatabase()
+      await seedWallets(db, 10000)
+      await seedGatewayRequestFixture(db)
+      await db.query(`UPDATE gateway_requests SET buyer_user_id = $1 WHERE id = $2`, [BUYER_USER_ID, GATEWAY_REQUEST_ID])
+      await db.query(
+        `INSERT INTO users (id, email, display_name, status) VALUES ('aa000000-0000-0000-0000-000000000099', 'other@test.com', 'Other', 'active')`,
+      )
+      await db.query(
+        `INSERT INTO wallets (id, user_id, wallet_type, currency, status, balance_usd_cents)
+         VALUES
+           ('bb000000-0000-0000-0000-000000000098', $1, 'buyer_cash', 'EUR', 'active', 7000),
+           ('bb000000-0000-0000-0000-000000000099', 'aa000000-0000-0000-0000-000000000099', 'buyer_cash', 'USD', 'active', 5000)`,
+        [BUYER_USER_ID],
+      )
+      await db.query(
+        `INSERT INTO wallet_transactions (id, wallet_id, amount_usd_cents, balance_after_usd_cents, reason, gateway_request_id, created_at)
+         VALUES
+           ('dd000000-0000-0000-0000-000000000001', $1, -17, 9983, 'request_charge', $2, NOW() - INTERVAL '1 day'),
+           ('dd000000-0000-0000-0000-000000000002', $1, 5000, 14983, 'admin_topup', NULL, NOW() - INTERVAL '2 days'),
+           ('dd000000-0000-0000-0000-000000000003', $1, -91, 9892, 'request_charge', NULL, NOW() - INTERVAL '8 days'),
+           ('dd000000-0000-0000-0000-000000000004', 'bb000000-0000-0000-0000-000000000099', -999, 4001, 'request_charge', NULL, NOW()),
+           ('dd000000-0000-0000-0000-000000000005', 'bb000000-0000-0000-0000-000000000098', -777, 6223, 'request_charge', NULL, NOW())`,
+        [BUYER_WALLET_ID, GATEWAY_REQUEST_ID],
+      )
+      const repo = createBillingRepository(db as DatabaseClient)
+
+      const result = await repo.listBuyerTransactions(BUYER_USER_ID)
+
+      expect(result.spentLast7dUsdCents).toBe(17)
+      expect(result.transactions).toEqual([
+        expect.objectContaining({ id: 'dd000000-0000-0000-0000-000000000001', amountUsdCents: -17, balanceAfterUsdCents: 9983, reason: 'request_charge', gatewayRequestId: GATEWAY_REQUEST_ID }),
+        expect.objectContaining({ id: 'dd000000-0000-0000-0000-000000000002', amountUsdCents: 5000, balanceAfterUsdCents: 14983, reason: 'admin_topup', gatewayRequestId: null }),
+        expect.objectContaining({ id: 'dd000000-0000-0000-0000-000000000003', amountUsdCents: -91, balanceAfterUsdCents: 9892, reason: 'request_charge', gatewayRequestId: null }),
+      ])
+      expect(result.transactions).toHaveLength(3)
+      expect(result.transactions.every((transaction) => typeof transaction.createdAt === 'string')).toBe(true)
+      expect(Object.isFrozen(result)).toBe(true)
+      expect(Object.isFrozen(result.transactions)).toBe(true)
+      expect(result.transactions.every((transaction) => Object.isFrozen(transaction))).toBe(true)
+    })
   })
 
   describe('getTierPricing', () => {
@@ -179,6 +238,11 @@ describe('billing repository', () => {
     test('debits buyer wallet and leaves supplier payout pending', async () => {
       const db = await createMigratedDatabase()
       await seedWallets(db, 1000)
+      await db.query(
+        `INSERT INTO wallets (id, user_id, wallet_type, currency, status, balance_usd_cents)
+         VALUES ('bb000000-0000-0000-0000-000000000098', $1, 'buyer_cash', 'EUR', 'active', 9000)`,
+        [BUYER_USER_ID],
+      )
       await seedGatewayRequestFixture(db)
       const repo = createBillingRepository(db as DatabaseClient)
 
@@ -191,8 +255,8 @@ describe('billing repository', () => {
         gatewayRequestId: GATEWAY_REQUEST_ID,
       })
 
-      const buyerResult = await db.query<{ balance_usd_cents: number }>(
-        `SELECT balance_usd_cents FROM wallets WHERE user_id = $1 AND wallet_type = 'buyer_cash'`,
+      const buyerResult = await db.query<{ currency: string; balance_usd_cents: number }>(
+        `SELECT currency, balance_usd_cents FROM wallets WHERE user_id = $1 AND wallet_type = 'buyer_cash' ORDER BY currency`,
         [BUYER_USER_ID],
       )
       const supplierResult = await db.query<{ balance_usd_cents: number }>(
@@ -204,7 +268,10 @@ describe('billing repository', () => {
         [GATEWAY_REQUEST_ID],
       )
 
-      expect(Number(buyerResult.rows[0]!.balance_usd_cents)).toBe(993)
+      expect(buyerResult.rows.map((row) => Object.freeze({ currency: row.currency, balance: Number(row.balance_usd_cents) }))).toEqual([
+        { currency: 'EUR', balance: 9000 },
+        { currency: 'USD', balance: 993 },
+      ])
       expect(Number(supplierResult.rows[0]!.balance_usd_cents)).toBe(0)
       expect(gatewayResult.rows[0]!.supplier_payout_state).toBe('pending')
     })
@@ -456,6 +523,11 @@ describe('billing repository', () => {
     test('does not double-credit supplier payout after request is settled', async () => {
       const db = await createMigratedDatabase()
       await seedWallets(db, 1000)
+      await db.query(
+        `INSERT INTO wallets (id, user_id, wallet_type, currency, status, balance_usd_cents)
+         VALUES ('bb000000-0000-0000-0000-000000000098', $1, 'supplier_payable', 'EUR', 'active', 9000)`,
+        [SUPPLIER_USER_ID],
+      )
       await seedGatewayRequestFixture(db)
       await db.query(`UPDATE gateway_requests SET status = 'completed', completed_at = NOW() WHERE id = $1`, [GATEWAY_REQUEST_ID])
       const repo = createBillingRepository(db as DatabaseClient)
@@ -479,8 +551,8 @@ describe('billing repository', () => {
       await repo.creditSupplierShareForUsage(payoutInput)
       await repo.creditSupplierShareForUsage(payoutInput)
 
-      const supplierResult = await db.query<{ balance_usd_cents: number }>(
-        `SELECT balance_usd_cents FROM wallets WHERE user_id = $1 AND wallet_type = 'supplier_payable'`,
+      const supplierResult = await db.query<{ currency: string; balance_usd_cents: number }>(
+        `SELECT currency, balance_usd_cents FROM wallets WHERE user_id = $1 AND wallet_type = 'supplier_payable' ORDER BY currency`,
         [SUPPLIER_USER_ID],
       )
       const txResult = await db.query<{ count: string }>(
@@ -488,7 +560,10 @@ describe('billing repository', () => {
         [GATEWAY_REQUEST_ID],
       )
 
-      expect(Number(supplierResult.rows[0]!.balance_usd_cents)).toBe(28)
+      expect(supplierResult.rows.map((row) => Object.freeze({ currency: row.currency, balance: Number(row.balance_usd_cents) }))).toEqual([
+        { currency: 'EUR', balance: 9000 },
+        { currency: 'USD', balance: 28 },
+      ])
       expect(txResult.rows[0]!.count).toBe('1')
     })
   })
@@ -497,17 +572,25 @@ describe('billing repository', () => {
     test('credits buyer wallet and returns new balance', async () => {
       const db = await createMigratedDatabase()
       await seedWallets(db, 100)
+      await db.query(
+        `INSERT INTO wallets (id, user_id, wallet_type, currency, status, balance_usd_cents)
+         VALUES ('bb000000-0000-0000-0000-000000000098', $1, 'buyer_cash', 'EUR', 'active', 9000)`,
+        [BUYER_USER_ID],
+      )
       const repo = createBillingRepository(db as DatabaseClient)
 
       const newBalance = await repo.adminTopUp({ buyerUserId: BUYER_USER_ID, amountUsdCents: 5000 })
 
       expect(newBalance).toBe(5100)
 
-      const walletResult = await db.query<{ balance_usd_cents: number }>(
-        `SELECT balance_usd_cents FROM wallets WHERE user_id = $1 AND wallet_type = 'buyer_cash'`,
+      const walletResult = await db.query<{ currency: string; balance_usd_cents: number }>(
+        `SELECT currency, balance_usd_cents FROM wallets WHERE user_id = $1 AND wallet_type = 'buyer_cash' ORDER BY currency`,
         [BUYER_USER_ID],
       )
-      expect(Number(walletResult.rows[0]!.balance_usd_cents)).toBe(5100)
+      expect(walletResult.rows.map((row) => Object.freeze({ currency: row.currency, balance: Number(row.balance_usd_cents) }))).toEqual([
+        { currency: 'EUR', balance: 9000 },
+        { currency: 'USD', balance: 5100 },
+      ])
     })
 
     test('inserts admin_topup wallet_transaction', async () => {

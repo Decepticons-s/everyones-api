@@ -76,6 +76,8 @@ ORDER BY indexname
         'idx_usage_events_gateway_event_occurred',
         'idx_usage_events_gateway_request_created',
         'idx_user_roles_role_id',
+        'idx_wallet_transactions_buyer_history',
+        'idx_wallet_transactions_buyer_request_charge_recent',
         'idx_wallet_transactions_gateway_reason_created',
         'idx_wallet_transactions_gateway_request',
         'idx_wallet_transactions_request_charge_once',
@@ -84,6 +86,27 @@ ORDER BY indexname
         'idx_wallets_user_id',
       ]),
     )
+  })
+
+  test('creates buyer transaction read indexes with expected definitions', async () => {
+    const database = await createMigratedDatabase()
+    const result = await database.query<{ indexname: string; indexdef: string }>(
+      `
+SELECT indexname, indexdef
+FROM pg_indexes
+WHERE schemaname = 'public'
+  AND indexname IN ('idx_wallet_transactions_buyer_history', 'idx_wallet_transactions_buyer_request_charge_recent')
+ORDER BY indexname
+`,
+    )
+
+    expect(result.rows).toHaveLength(2)
+    expect(result.rows[0]!.indexname).toBe('idx_wallet_transactions_buyer_history')
+    expect(result.rows[0]!.indexdef).toContain('wallet_id, created_at DESC, id DESC')
+    expect(result.rows[1]!.indexname).toBe('idx_wallet_transactions_buyer_request_charge_recent')
+    expect(result.rows[1]!.indexdef).toContain('wallet_id, created_at DESC, id DESC')
+    expect(result.rows[1]!.indexdef).toContain("reason = 'request_charge'")
+    expect(result.rows[1]!.indexdef).toContain('amount_usd_cents < 0')
   })
 
   test('seeds buyer supplier and admin roles idempotently', async () => {
@@ -336,6 +359,7 @@ VALUES (
       '0013_gateway_request_upstream_attribution',
       '0014_gateway_request_selected_tier',
       '0015_buyer_session_read_indexes',
+      '0016_buyer_transaction_read_indexes',
     ])
 
     await applyMigrations(database as DatabaseClient)

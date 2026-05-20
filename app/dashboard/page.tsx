@@ -47,6 +47,22 @@ interface BuyerSession {
   durationSeconds: number
 }
 
+type BuyerTransactionReason = 'admin_topup' | 'request_charge' | 'supplier_payout'
+
+interface BuyerTransaction {
+  id: string
+  amountUsdCents: number
+  balanceAfterUsdCents: number
+  reason: BuyerTransactionReason
+  gatewayRequestId: string | null
+  createdAt: string
+}
+
+interface BuyerTransactionsData {
+  transactions: readonly BuyerTransaction[]
+  spentLast7dUsdCents: number
+}
+
 // ─── Sample data ──────────────────────────────────────────────────────────────
 
 const SELLER_SESSIONS = [
@@ -82,6 +98,36 @@ function formatDuration(seconds: number): string {
   }
 
   return `${minutes}m ${remainingSeconds.toString().padStart(2, '0')}s`
+}
+
+function formatSignedUsdCents(cents: number): string {
+  if (cents < 0) {
+    return `− ${formatUsdCents(Math.abs(cents))}`
+  }
+
+  return `+ ${formatUsdCents(cents)}`
+}
+
+function formatTransactionReason(reason: BuyerTransactionReason): string {
+  if (reason === 'admin_topup') {
+    return 'Admin top-up'
+  }
+
+  if (reason === 'supplier_payout') {
+    return 'Supplier payout'
+  }
+
+  return 'Request charge'
+}
+
+function formatTransactionDate(value: string): string {
+  const date = new Date(value)
+
+  if (!Number.isFinite(date.getTime())) {
+    return '—'
+  }
+
+  return date.toLocaleDateString('en-US', Object.freeze({ month: 'short', day: 'numeric' }))
 }
 
 function isBuyerWalletResponse(value: unknown): value is Readonly<{ success: true; data: BuyerWallet }> {
@@ -144,6 +190,36 @@ function isBuyerSessionsResponse(value: unknown): value is Readonly<{ success: t
   return body.success === true && Array.isArray(body.data) && body.data.every(isBuyerSession)
 }
 
+function isBuyerTransaction(value: unknown): value is BuyerTransaction {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+
+  const transaction = value as Partial<BuyerTransaction>
+  return typeof transaction.id === 'string'
+    && Number.isSafeInteger(transaction.amountUsdCents)
+    && Number.isSafeInteger(transaction.balanceAfterUsdCents)
+    && (transaction.reason === 'admin_topup' || transaction.reason === 'request_charge' || transaction.reason === 'supplier_payout')
+    && (typeof transaction.gatewayRequestId === 'string' || transaction.gatewayRequestId === null)
+    && typeof transaction.createdAt === 'string'
+}
+
+function isBuyerTransactionsResponse(value: unknown): value is Readonly<{ success: true; data: BuyerTransactionsData }> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+
+  const body = value as { success?: unknown; data?: unknown }
+  if (body.success !== true || typeof body.data !== 'object' || body.data === null || Array.isArray(body.data)) {
+    return false
+  }
+
+  const data = body.data as { transactions?: unknown; spentLast7dUsdCents?: unknown }
+  return Array.isArray(data.transactions)
+    && data.transactions.every(isBuyerTransaction)
+    && Number.isSafeInteger(data.spentLast7dUsdCents)
+}
+
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export default function DashboardPage() {
@@ -162,6 +238,10 @@ export default function DashboardPage() {
   const [buyerSessions, setBuyerSessions] = useState<BuyerSession[]>([])
   const [buyerSessionsLoaded, setBuyerSessionsLoaded] = useState(false)
   const [buyerSessionsError, setBuyerSessionsError] = useState<string | null>(null)
+  const [buyerTransactions, setBuyerTransactions] = useState<BuyerTransaction[]>([])
+  const [buyerSpentLast7dUsdCents, setBuyerSpentLast7dUsdCents] = useState(0)
+  const [buyerTransactionsLoaded, setBuyerTransactionsLoaded] = useState(false)
+  const [buyerTransactionsError, setBuyerTransactionsError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!toast) return
@@ -272,6 +352,37 @@ export default function DashboardPage() {
     }
   }
 
+  async function loadBuyerTransactions() {
+    await Promise.resolve()
+    setBuyerTransactionsLoaded(false)
+    setBuyerTransactionsError(null)
+
+    try {
+      const response = await fetch('/api/buyer/transactions', {
+        headers: Object.freeze({ Accept: 'application/json' }),
+        cache: 'no-store',
+      })
+      const data: unknown = await response.json().catch(() => null)
+
+      if (!response.ok || !isBuyerTransactionsResponse(data)) {
+        setBuyerTransactions([])
+        setBuyerSpentLast7dUsdCents(0)
+        setBuyerTransactionsError('Could not load wallet activity.')
+        return
+      }
+
+      setBuyerTransactionsError(null)
+      setBuyerTransactions([...data.data.transactions])
+      setBuyerSpentLast7dUsdCents(data.data.spentLast7dUsdCents)
+    } catch {
+      setBuyerTransactions([])
+      setBuyerSpentLast7dUsdCents(0)
+      setBuyerTransactionsError('Could not load wallet activity.')
+    } finally {
+      setBuyerTransactionsLoaded(true)
+    }
+  }
+
   useEffect(() => {
     if (mode === 'seller') {
       // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -285,6 +396,7 @@ export default function DashboardPage() {
       void loadBuyerWallet()
       void loadBuyerPools()
       void loadBuyerSessions()
+      void loadBuyerTransactions()
     }
   }, [mode])
 
@@ -305,6 +417,9 @@ export default function DashboardPage() {
   const openBuyerPools = buyerPools.filter((pool) => pool.status === 'active')
   const buyerAveragePoolPrice = openBuyerPools.length > 0
     ? formatUsdCents(Math.round(openBuyerPools.reduce((total, pool) => total + pool.outputUsdCentsPer1k, 0) / openBuyerPools.length))
+    : '—'
+  const buyerSpentLast7d = buyerTransactionsLoaded && !buyerTransactionsError
+    ? formatUsdCents(buyerSpentLast7dUsdCents)
     : '—'
   const topbarTitle = isConsole ? 'API console' : isSeller ? 'Selling' : 'Browse'
 
@@ -375,7 +490,7 @@ export default function DashboardPage() {
             ) : (
               <>
                 <StatCard eyebrow="Wallet"             value={buyerWalletBalance}   accent="moon" delta={buyerWalletError ? 'unavailable' : ''} />
-                <StatCard eyebrow="Spent · 7d"         prefix="¥" value="11.40"                 delta="− 18.0%" deltaKind="down" sparkline={[0.6, 0.4, 0.3, 0.5, 0.2, 0.3, 0.15]} />
+                <StatCard eyebrow="Spent · 7d"         value={buyerSpentLast7d}                  delta={buyerTransactionsError ? 'unavailable' : ''} />
                 <StatCard eyebrow="Sessions started"   value="14" suffix="this week"             delta="+ 4"     deltaKind="up" />
                 <StatCard eyebrow="Avg. price · 1k"    prefix="¥" value="0.19"                  delta="− 5.2%"  deltaKind="down" />
               </>
@@ -482,6 +597,38 @@ export default function DashboardPage() {
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 13, color: 'var(--fg-2)' }}>
                       <span>Selected tier</span>
                       <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--fg-1)' }}>{buyerWallet?.selectedTier ?? '—'}</span>
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {!isSeller && (
+                <section className="card" aria-label="Wallet transactions">
+                  <div className="eyebrow" style={{ marginBottom: 8 }}>Wallet activity</div>
+                  <h3 style={{ margin: '0 0 12px', fontFamily: 'var(--font-display)', fontSize: 18, color: 'var(--fg-1)' }}>
+                    Recent wallet activity
+                  </h3>
+                  {buyerTransactionsError ? (
+                    <div role="alert" style={{ color: 'var(--ember-500)', fontSize: 13 }}>Could not load wallet activity.</div>
+                  ) : buyerTransactions.length > 0 ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                      {buyerTransactions.map((transaction) => (
+                        <div key={transaction.id} style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 12, paddingBottom: 10, borderBottom: '1px solid var(--border-soft)' }}>
+                          <div>
+                            <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--fg-1)' }}>{formatTransactionReason(transaction.reason)}</div>
+                            <div style={{ fontSize: 12, color: 'var(--fg-2)', marginTop: 2 }}>
+                              {formatTransactionDate(transaction.createdAt)} · Balance {formatUsdCents(transaction.balanceAfterUsdCents)}
+                            </div>
+                          </div>
+                          <div style={{ fontFamily: 'var(--font-mono)', fontSize: 13, color: transaction.amountUsdCents < 0 ? 'var(--ember-500)' : 'var(--money-positive)' }}>
+                            {formatSignedUsdCents(transaction.amountUsdCents)}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 13, color: 'var(--fg-2)' }}>
+                      {buyerTransactionsLoaded ? 'No wallet activity yet' : 'Loading wallet activity…'}
                     </div>
                   )}
                 </section>

@@ -607,4 +607,19 @@ DROP INDEX IF EXISTS idx_usage_events_gateway_event_occurred;
 DROP INDEX IF EXISTS idx_gateway_requests_buyer_started;
 `,
   },
+  {
+    id: '0016_buyer_transaction_read_indexes',
+    up: `
+CREATE INDEX IF NOT EXISTS idx_wallet_transactions_buyer_history
+  ON wallet_transactions (wallet_id, created_at DESC, id DESC);
+
+CREATE INDEX IF NOT EXISTS idx_wallet_transactions_buyer_request_charge_recent
+  ON wallet_transactions (wallet_id, created_at DESC, id DESC)
+  WHERE reason = 'request_charge' AND amount_usd_cents < 0;
+`,
+    down: `
+DROP INDEX IF EXISTS idx_wallet_transactions_buyer_request_charge_recent;
+DROP INDEX IF EXISTS idx_wallet_transactions_buyer_history;
+`,
+  },
 ])
