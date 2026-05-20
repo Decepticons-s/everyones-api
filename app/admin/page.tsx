@@ -4,6 +4,7 @@ import type { CSSProperties, FormEvent } from 'react'
 import { useEffect, useState } from 'react'
 
 import { WorkspaceHeader } from '../components/WorkspaceHeader'
+import { AdminReadinessDetailsCard } from './components/AdminReadinessDetailsCard'
 import StatusProbes from '../status-probes'
 import '../workspace.css'
 
@@ -487,6 +488,8 @@ export default function AdminPage() {
             </div>
           )}
         </section>
+
+        <AdminReadinessDetailsCard />
 
         <section className="ws-card" aria-label="Supplier account visibility">
           <div className="ws-section-header">

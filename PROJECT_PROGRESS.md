@@ -151,20 +151,20 @@
 
 当前真实最新完成 slice（2026-05-20）：
 
-**Admin overview summary real-data visibility**（本 session 完成，见 `docs/progress/2026-05-20.md`）：
-1. **Admin overview API** — 新增 `GET /api/admin/overview`，仅 signed admin session 可读，Redis session limiter 在 DB 前 fail closed，响应 `private, no-store` + `Vary: Cookie`，错误 envelope 只返回 safe codes。
-2. **Safe aggregate projection** — 新增 `createAdminOverviewRepository().getAdminOverviewSummary()`，只返回 active/healthy/degraded supplier counts、buyer cash balance、supplier payable balance、24h gateway request count、24h audit log count；不返回 row-level user email、audit metadata、credentials、tokens、connector refs、`kms://` refs 或 raw upstream errors。
-3. **Aggregate hardening** — strict integer-string parsing 避免 `parseInt` 静默截断；新增 migration `0021_admin_overview_aggregate_indexes`：`idx_gateway_requests_started_at`、`idx_wallets_admin_overview_active_usd_type`，覆盖 global 24h gateway count 与 active USD wallet aggregate filters。
-4. **Admin UI** — `/admin` 新增 “Platform overview” real-data stat card section，保留 loading/safe error states、runtime JSON narrowing 与 abort cleanup。
-5. **Tests** — 新增 admin overview route integration、repository coverage、admin Playwright E2E；扩展 migration coverage，覆盖 limiter dependency failure、safe aggregate non-leakage、empty zeros、malformed aggregate-number fail-closed 和 index definitions。
+**Admin operator readiness details real-data visibility**（本 session 完成，见 `docs/progress/2026-05-20.md`）：
+1. **Admin readiness details API** — 新增 `GET /api/admin/readiness-details`，仅 signed admin session 可读；per-session in-memory sliding-window limiter 在 readiness checks 前 fail closed，limiter key 使用 validated session cookie value hash；响应 `private, no-store` + `Vary: Cookie`。
+2. **Safe readiness projection** — 新增 `toAdminReadinessDetails()`，只返回 readiness status、dependency name/status/sanitized message、supplier connector sidecar readiness；known safe messages (`database_unavailable`/`redis_unavailable`) 原样保留，其他 raw dependency messages 统一映射为 `dependency_unavailable`。
+3. **Admin UI** — `/admin` 新增 “Operator readiness details” real-data section，并抽出 `AdminReadinessDetailsCard`，保留 loading/safe error states、runtime JSON narrowing、abort cleanup、shared response types/constants 与 future-compatible dependency-name parsing。
+4. **Accessibility** — readiness section 使用 `aria-labelledby`、persistent hidden `role="status"` async updates、`role="alert"` errors、table caption、column scopes、dependency row headers；E2E 覆盖 accessible table contract。
+5. **Tests** — 新增 unit mapper、route integration、admin Playwright E2E；覆盖 authz、rate limit before readiness checks、safe upstream error、private headers、sanitized logging、browser leak guards。
 
-当前验收结论：RED targeted integration/E2E 已确认缺 route/repository/UI；GREEN targeted integration 3 files / 21 tests；admin overview + admin reads E2E regression 8/8；`npm run typecheck` clean；`npm run lint` clean；full `npm test -- --reporter=dot` 94 files / 1263 tests 全绿；`npm run build` passing；final code/security/typescript/database review 无 CRITICAL/HIGH/MEDIUM。
+当前验收结论：RED targeted tests/E2E 已确认缺 mapper/route/UI；GREEN targeted unit+integration 2 files / 8 tests；admin readiness E2E 2/2；admin reads E2E regression 10/10；`npm run typecheck` clean；`npm run lint` clean；full `npm test -- --reporter=dot` 96 files / 1271 tests 全绿；`npm run build` passing；final code/security/typescript/accessibility review 无 CRITICAL/HIGH/MEDIUM。
 
-上一 slice（同日已提交 `afc1e39`）：admin audit log real-data visibility；再上一 slice（同日已提交 `93da02b`）：admin wallet real-data visibility；详见 `docs/progress/2026-05-20.md`。
+上一 slice（同日已提交 `e5b29af`）：admin overview summary real-data visibility；再上一 slice（同日已提交 `afc1e39`）：admin audit log real-data visibility；详见 `docs/progress/2026-05-20.md`。
 
 仍需保持的重要边界：标准 CLIProxy HTTP 不能钉账号，因此 supplier payout 不能回退到 request path 的预选账号；必须继续以 usage queue 的真实 `auth_index` 作为收益归属来源。
 
-下一步建议：继续 frontend real-data adaptation 的剩余 admin/operator reads，优先选择下一个最短可验收链路（例如 readiness/health operator details 中的一条安全 read path）。
+下一步建议：继续 frontend real-data adaptation 的剩余 admin/operator reads 或转向下一个 progress 中未完成的最短可验收 real-data slice。
 
 ---
 
