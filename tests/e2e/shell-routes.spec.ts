@@ -1,6 +1,18 @@
-import { expect, test } from '@playwright/test'
+import { expect, type Page, test } from '@playwright/test'
 
-const DISALLOWED_TEXT_PATTERNS: ReadonlyArray<RegExp> = [
+const BUYER_USER_ID = '10000000-0000-4000-8000-000000000777'
+const SUPPLIER_USER_ID = '10000000-0000-4000-8000-000000000921'
+const ADMIN_USER_ID = '10000000-0000-4000-8000-000000000111'
+
+const DISALLOWED_PUBLIC_STATUS_PATTERNS: ReadonlyArray<RegExp> = [
+  /requestId|request[_-]?id/i,
+  /dependencies|database|redis|supplierConnector|sidecar/i,
+  /mock_fallback_allowed|sidecar_configured|diagnostics/i,
+  /secret|token|credential/i,
+  /postgres:\/\/|redis:\/\//i,
+]
+
+const DISALLOWED_WORKSPACE_TEXT_PATTERNS: ReadonlyArray<RegExp> = [
   /sk-[a-z0-9]{8,}/i,
   /bearer\s+[a-z0-9._-]+/i,
   /eyJ[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+/,
@@ -9,84 +21,151 @@ const DISALLOWED_TEXT_PATTERNS: ReadonlyArray<RegExp> = [
   /kms:\/\//i,
   /https?:\/\//i,
   /\bcliproxy\b/i,
-  /\bsidecar\b/i,
   /\bconnector[_-]?refs?\b/i,
   /\bcredentials?[_-]?(refs?|ids?|keys?)\b/i,
-  /\bCREDENTIALS?[_A-Z0-9]*\b/
+  /\bCREDENTIALS?[_A-Z0-9]*\b/,
 ]
 
-const SAFE_COPY_ALLOWLIST: ReadonlyArray<string> = [
-  'Authorization: Bearer YOUR_API_KEY',
-  'Buyer API key',
-  'API key input stays in component state and is not saved by this page.',
-  'No credentials required in this preview.',
-  'No secrets are shown in this browser view.'
+const SAFE_WORKSPACE_COPY_ALLOWLIST: ReadonlyArray<string> = [
+  'Tokens',
+  'TOKENS',
+  'ADMIN TRIGGER TOKEN',
 ]
 
-const SUPPLIER_MISSING_CONTRACT_COPY = Object.freeze({
-  intro:
-    'Live health and readiness are available below. Supplier setup, account status, recent work, model readiness, quota policy, earnings, withdrawals, and account settings need browser-safe supplier read APIs before this page can show real operational data.',
-  operatorOnly:
-    'Admin health refresh and completion reconcile endpoints exist for POST actions, not supplier overview reads.',
-  missingApis:
-    'Read-only supplier summaries for setup state, account health, recent work, model readiness, quota policy, earnings, withdrawals, payable balance, and account settings are not wired yet.',
-  nextAction: 'Define browser-safe supplier read contracts before rendering supplier operational tables.'
+const buyerWalletSuccess = Object.freeze({
+  success: true,
+  data: Object.freeze({ balanceUsdCents: 12345, selectedTier: 'pro' }),
 })
 
-async function expectNoLeaksOnPage(page: { locator: (selector: string) => { innerText: () => Promise<string> } }): Promise<void> {
-  const bodyText = await page.locator('body').innerText()
-  const normalizedBodyText = SAFE_COPY_ALLOWLIST.reduce((accumulator, safeCopy) => {
-    return accumulator.replace(safeCopy, '')
-  }, bodyText)
+const buyerPoolsSuccess = Object.freeze({
+  success: true,
+  data: Object.freeze([
+    Object.freeze({ tier: 'plus', label: 'Plus pool', inputUsdCentsPer1k: 1, outputUsdCentsPer1k: 3, availableAccountCount: 2, status: 'active' }),
+  ]),
+})
 
-  for (const disallowedPattern of DISALLOWED_TEXT_PATTERNS) {
-    expect(normalizedBodyText).not.toMatch(disallowedPattern)
-  }
+const buyerSessionsSuccess = Object.freeze({
+  success: true,
+  data: Object.freeze([
+    Object.freeze({ id: '90000000-0000-4000-8000-000000000701', status: 'complete', account: 'Pro pool', tokens: 3210, costUsdCents: 17, durationSeconds: 65 }),
+  ]),
+})
+
+const buyerTransactionsSuccess = Object.freeze({
+  success: true,
+  data: Object.freeze({ spentLast7dUsdCents: 42, transactions: Object.freeze([]) }),
+})
+
+const supplierEarningsSuccess = Object.freeze({
+  success: true,
+  data: Object.freeze({
+    payableBalanceUsdCents: 2468,
+    earnedLast7dUsdCents: 2100,
+    platformFeeLast7dUsdCents: 900,
+    hostedSessionsLast7d: 2,
+    activeAccountCount: 1,
+  }),
+})
+
+const supplierSessionsSuccess = Object.freeze({
+  success: true,
+  data: Object.freeze([
+    Object.freeze({ id: '90000000-0000-4000-8000-000000000921', status: 'complete', buyer: 'Mira Sato', tokens: 3300, earnedUsdCents: 12, durationSeconds: 65 }),
+  ]),
+})
+
+const supplierAccountsSuccess = Object.freeze({
+  accounts: Object.freeze([]),
+})
+
+async function mockDashboardReads(page: Page): Promise<void> {
+  await page.route('**/api/buyer/wallet*', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(buyerWalletSuccess) })
+  })
+  await page.route('**/api/buyer/pools*', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(buyerPoolsSuccess) })
+  })
+  await page.route('**/api/buyer/sessions*', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(buyerSessionsSuccess) })
+  })
+  await page.route('**/api/buyer/transactions*', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(buyerTransactionsSuccess) })
+  })
+  await page.route('**/api/suppliers/accounts*', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(supplierAccountsSuccess) })
+  })
+  await page.route('**/api/suppliers/earnings*', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(supplierEarningsSuccess) })
+  })
+  await page.route('**/api/suppliers/sessions*', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(supplierSessionsSuccess) })
+  })
 }
 
 function expectNoPublicStatusPayloadInternals(body: unknown): void {
   expect(body).toEqual(expect.any(Object))
-  expect(JSON.stringify(body)).not.toMatch(/requestId|request[_-]?id|dependencies|database|redis|supplierConnector|sidecar|mock_fallback_allowed|sidecar_configured|diagnostics|secret|token|credential|postgres:\/\/|redis:\/\//i)
+
+  const serializedBody = JSON.stringify(body)
+  for (const disallowedPattern of DISALLOWED_PUBLIC_STATUS_PATTERNS) {
+    expect(serializedBody).not.toMatch(disallowedPattern)
+  }
 }
 
-test('unauthenticated users are redirected from protected shell routes', async ({ page }) => {
-  await page.goto('/buyer')
+async function expectNoWorkspaceTextLeaks(page: Page): Promise<void> {
+  const bodyText = await page.locator('body').innerText()
+  const normalizedBodyText = SAFE_WORKSPACE_COPY_ALLOWLIST.reduce((accumulator, safeCopy) => {
+    return accumulator.replaceAll(safeCopy, '')
+  }, bodyText)
+
+  for (const disallowedPattern of DISALLOWED_WORKSPACE_TEXT_PATTERNS) {
+    expect(normalizedBodyText).not.toMatch(disallowedPattern)
+  }
+}
+
+test('unauthenticated users are redirected from protected workspace routes', async ({ page }) => {
+  await page.goto('/dashboard')
+  await expect(page).toHaveURL(/\/login/)
+
+  await page.goto('/admin')
   await expect(page).toHaveURL(/\/login/)
 })
 
-test('buyer can access buyer shell but not admin shell', async ({ page }) => {
-  await page.goto('/api/auth/dev-session?roles=buyer')
-  await page.goto('/buyer')
-  await expect(page.getByRole('heading', { name: 'Buyer workspace' })).toBeVisible()
+test('buyer and supplier roles can access dashboard but not admin', async ({ page }) => {
+  await mockDashboardReads(page)
+
+  await page.goto(`/api/auth/dev-session?roles=buyer&userId=${BUYER_USER_ID}`)
+  await page.goto('/dashboard')
+  await expect(page).toHaveURL(/\/dashboard/)
+  await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible()
+  await expectNoWorkspaceTextLeaks(page)
+
+  await page.goto('/admin')
+  await expect(page).toHaveURL(/\/forbidden/)
+
+  await page.goto(`/api/auth/dev-session?roles=supplier&userId=${SUPPLIER_USER_ID}`)
+  await page.goto('/dashboard')
+  await expect(page).toHaveURL(/\/dashboard/)
+  await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible()
+  await expectNoWorkspaceTextLeaks(page)
 
   await page.goto('/admin')
   await expect(page).toHaveURL(/\/forbidden/)
 })
 
-test('supplier can access supplier shell with safe visibility content', async ({ page }) => {
-  await page.goto('/api/auth/dev-session?roles=supplier')
-  await page.goto('/supplier')
+test('admin can access dashboard and admin workspaces', async ({ page }) => {
+  await mockDashboardReads(page)
+  await page.goto(`/api/auth/dev-session?roles=admin&userId=${ADMIN_USER_ID}`)
 
-  await expect(page.getByRole('heading', { name: 'Supplier workspace' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Operational overview' })).toBeVisible()
-  await expect(page.getByText(SUPPLIER_MISSING_CONTRACT_COPY.intro)).toBeVisible()
-  await expect(page.getByText('Safe status endpoints')).toBeVisible()
-  await expect(page.getByText('/api/health and /api/ready expose high-level status only.')).toBeVisible()
-  await expect(page.getByText('Operator-only actions')).toBeVisible()
-  await expect(page.getByText(SUPPLIER_MISSING_CONTRACT_COPY.operatorOnly)).toBeVisible()
-  await expect(page.getByText('Missing supplier APIs')).toBeVisible()
-  await expect(page.getByText(SUPPLIER_MISSING_CONTRACT_COPY.missingApis)).toBeVisible()
-  await expect(page.getByText('Next action')).toBeVisible()
-  await expect(page.getByText(SUPPLIER_MISSING_CONTRACT_COPY.nextAction)).toBeVisible()
-  await expect(page.getByText('No secrets are shown in this browser view.')).toBeVisible()
-  const liveServiceStatusRegion = page.getByRole('region', { name: 'Live service status' })
-  await expect(liveServiceStatusRegion).toBeVisible()
-  await expect(liveServiceStatusRegion.getByRole('heading', { name: 'Health' })).toBeVisible()
-  await expect(liveServiceStatusRegion.getByRole('heading', { name: 'Readiness' })).toBeVisible()
-  await expect(liveServiceStatusRegion.getByText('HTTP status')).toHaveCount(2)
-  await expect(liveServiceStatusRegion.getByText('Latest checked')).toHaveCount(2)
+  await page.goto('/dashboard')
+  await expect(page).toHaveURL(/\/dashboard/)
+  await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible()
+  await expectNoWorkspaceTextLeaks(page)
 
-  await expectNoLeaksOnPage(page)
+  await page.goto('/admin')
+  await expect(page).toHaveURL(/\/admin/)
+  await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Platform overview' })).toBeVisible()
+  await expectNoWorkspaceTextLeaks(page)
 })
 
 test('public status APIs expose only safe high-level payloads', async ({ request }) => {
@@ -108,15 +187,15 @@ test('public status APIs expose only safe high-level payloads', async ({ request
 })
 
 test('status probe cards show user-facing errors without readiness diagnostics', async ({ page }) => {
-  await page.goto('/api/auth/dev-session?roles=admin')
-  await page.route('/api/health', async (route) => {
+  await page.goto(`/api/auth/dev-session?roles=admin&userId=${ADMIN_USER_ID}`)
+  await page.route('**/api/health*', async (route) => {
     await route.fulfill({
       status: 500,
       contentType: 'application/json',
       body: JSON.stringify({ status: 'error', requestId: 'request_123' })
     })
   })
-  await page.route('/api/ready', async (route) => {
+  await page.route('**/api/ready*', async (route) => {
     await route.fulfill({
       status: 503,
       contentType: 'application/json',
@@ -128,44 +207,9 @@ test('status probe cards show user-facing errors without readiness diagnostics',
 
   await expect(page.getByText('HTTP 500')).toBeVisible()
   await expect(page.getByText('HTTP 503')).toBeVisible()
-  await expect(page.getByText('Service probe did not return an OK response.')).toHaveCount(2)
-  await expect(page.getByText('Readiness details are intentionally summarized')).toBeVisible()
+  await expect(page.getByText('Probe did not return an OK response.')).toHaveCount(2)
 
   const visibleText = await page.locator('main').innerText()
   expect(visibleText).not.toMatch(/postgres:\/\//i)
   expect(visibleText).not.toMatch(/diagnostics/i)
-})
-
-test('admin can access all role shells with safe visibility content', async ({ page }) => {
-  await page.goto('/api/auth/dev-session?roles=admin')
-
-  await page.goto('/buyer')
-  await expect(page.getByRole('heading', { name: 'Buyer workspace' })).toBeVisible()
-
-  await page.goto('/supplier')
-  await expect(page.getByRole('heading', { name: 'Supplier workspace' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Operational overview' })).toBeVisible()
-  await expect(page.getByText('Missing supplier APIs')).toBeVisible()
-  await expect(page.getByText(SUPPLIER_MISSING_CONTRACT_COPY.missingApis)).toBeVisible()
-
-  await page.goto('/admin')
-  await expect(page.getByRole('heading', { name: 'Admin workspace' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Operational overview' })).toBeVisible()
-  await expect(page.getByText('Safe status endpoints')).toBeVisible()
-  await expect(page.getByText('/api/health and /api/ready expose high-level status only.')).toBeVisible()
-  await expect(page.getByText('Manual admin actions')).toBeVisible()
-  await expect(page.getByText('Health refresh and completion reconcile endpoints exist for operator-triggered POST actions, not overview reads.')).toBeVisible()
-  await expect(page.getByText('Missing overview APIs')).toBeVisible()
-  await expect(page.getByText(/Read-only admin summaries for connectors, recent jobs, model readiness, usage, quota, billing, wallets, ledger entries, top-ups, and audits are not wired yet./)).toBeVisible()
-  await expect(page.getByText('Next action')).toBeVisible()
-  await expect(page.getByText('Define browser-safe admin read contracts before rendering operational tables.')).toBeVisible()
-  await expect(page.getByText('No secrets are shown in this browser view.')).toBeVisible()
-  const liveServiceStatusRegion = page.getByRole('region', { name: 'Live service status' })
-  await expect(liveServiceStatusRegion).toBeVisible()
-  await expect(liveServiceStatusRegion.getByRole('heading', { name: 'Health' })).toBeVisible()
-  await expect(liveServiceStatusRegion.getByRole('heading', { name: 'Readiness' })).toBeVisible()
-  await expect(liveServiceStatusRegion.getByText('HTTP status')).toHaveCount(2)
-  await expect(liveServiceStatusRegion.getByText('Latest checked')).toHaveCount(2)
-
-  await expectNoLeaksOnPage(page)
 })

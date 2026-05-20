@@ -151,14 +151,14 @@
 
 当前真实最新完成 slice（2026-05-20）：
 
-**Homepage hero fixed earnings mock removal**（本 session 完成，见 `docs/progress/2026-05-20.md`）：
-1. **Hero metric cleanup** — 移除 public homepage hero illustration 的固定收益 mock 数值 `¥ 84.20` 与 `+ 12.4%`；无真实 public aggregate/source 前不展示具体业绩数字。
-2. **Visual preservation** — 保留 hero illustration 结构，用非数值 usage-based label 继续表达 seller earnings 概念；stat strip 等其它 public marketing mocks 留给后续更小切片。
-3. **Tests** — 新增 homepage hero Playwright E2E，seed English language preference 后断言首页 hero 仍渲染 replacement copy 且旧固定收益数值不再出现。
+**Shell routes E2E current-route alignment**（本 session 完成，见 `docs/progress/2026-05-20.md`）：
+1. **Route policy alignment** — `tests/e2e/shell-routes.spec.ts` 不再断言已不存在的 `/buyer` 与 `/supplier` shell pages，改为覆盖当前 `/dashboard` 与 `/admin` protected workspace policy。
+2. **Role coverage** — unauthenticated `/dashboard`/`/admin` 重定向 `/login`；buyer/supplier 可访问 `/dashboard` 但 `/admin` 进入 `/forbidden`；admin 可访问 `/dashboard` 与 `/admin`。
+3. **Current UI/status copy** — admin 断言对齐当前 `Control Plane` / `Platform overview`，status probe 错误文案对齐 `Probe did not return an OK response.`，并保留 public health/ready payload 安全断言。
 
-当前验收结论：RED E2E 已确认 fixed hero earnings 仍显示；GREEN targeted homepage E2E 1/1；`npm run typecheck` clean；`npm run lint` clean；full `npm test -- --reporter=dot` 96 files / 1271 tests 全绿；`npm run build` passing；final code/security/typescript review 无 CRITICAL/HIGH/MEDIUM。继续排除 unrelated untracked `.playwright-mcp/` 与截图，不属于本 slice commit。
+当前验收结论：RED E2E 已确认旧 `/buyer`/`/supplier` route 与旧 admin/status-probe copy 预期失效；GREEN targeted shell-routes E2E 5/5；`npm run typecheck` clean；`npm run lint` clean；full `npm test -- --reporter=dot` 96 files / 1272 tests 全绿；`npm run build` passing；final code/security/typescript review 无 CRITICAL/HIGH/MEDIUM。继续排除 unrelated untracked `.playwright-mcp/` 与截图，不属于本 slice commit。
 
-上一 slice（已提交 `fb72872`）：dashboard topbar inert controls + sidebar footer claim removal；再上一 slice（同日 `a59ca03`）：dashboard promotional tip-card mock removal；详见 `docs/progress/2026-05-20.md`。
+上一 slice（已提交 `6e21ee5`）：homepage hero fixed earnings mock removal；再上一 slice（已提交 `fb72872`）：dashboard topbar inert controls + sidebar footer claim removal；详见 `docs/progress/2026-05-20.md`。
 
 仍需保持的重要边界：标准 CLIProxy HTTP 不能钉账号，因此 supplier payout 不能回退到 request path 的预选账号；必须继续以 usage queue 的真实 `auth_index` 作为收益归属来源。
 
