@@ -34,6 +34,30 @@ test('homepage Chinese seller card does not show unsupported typical earnings ra
   await expect(sellerCard).not.toContainText(/¥\s*38\s*–\s*84/)
 })
 
+test('homepage buyer card does not show unsupported fixed average pricing claims', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('lang', 'en'))
+
+  await page.goto('/')
+
+  const buyerCard = page.getByTestId('homepage-buyer-card')
+  await expect(buyerCard).toBeVisible()
+  await expect(buyerCard).toContainText('Tier-based pool pricing is shown before each request.')
+  await expect(buyerCard).not.toContainText(/¥\s*0\.19\s*\/\s*1k/)
+  await expect(buyerCard).not.toContainText('half the cost of a monthly plan')
+})
+
+test('homepage Chinese buyer card does not show unsupported fixed average pricing claims', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('lang', 'zh'))
+
+  await page.goto('/')
+
+  const buyerCard = page.getByTestId('homepage-buyer-card')
+  await expect(buyerCard).toBeVisible()
+  await expect(buyerCard).toContainText('号池价格按档位展示，请求前可见。')
+  await expect(buyerCard).not.toContainText(/¥\s*0\.19\s*\/\s*千\s*Token/)
+  await expect(buyerCard).not.toContainText('轻度用户成本不及月费一半')
+})
+
 test('homepage stat strip does not show unsupported fixed platform aggregates', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('lang', 'en'))
 

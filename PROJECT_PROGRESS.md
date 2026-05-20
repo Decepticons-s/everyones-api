@@ -56,6 +56,7 @@
 
 ## 最近完成切片
 
+- Homepage buyer fixed average-price mock removal — public homepage buyer card 移除固定 `¥0.19 / 1k` 与“half the cost”/中文半价对比，改为非数值 tier-based pricing copy；中英文 E2E/typecheck/lint/full tests/build/review 通过。
 - Homepage stat-strip fixed aggregate mock removal — public homepage stat strip 移除固定 `4,820` / `¥ 1.2M` / `42k` / `¥ 0.19` 平台聚合数据，改为非数值 live/usage/session/tier descriptors；中英文 E2E/typecheck/lint/full tests/build/review 通过。
 - Admin seed password hash compatibility — `seed:admin` 改为复用 runtime canonical `scrypt$v1$...` password hash；`.env.local` admin 已重新 seed，本地登录服务验证通过；targeted test/typecheck/lint/review 通过。
 - Homepage seller typical earnings mock removal — public homepage seller card 移除固定 `¥ 38 – 84` 典型收益区间，改为非数值 usage-based copy；中英文 E2E/typecheck/lint/full tests/build/review 通过。
@@ -156,14 +157,14 @@
 
 当前真实最新完成 slice（2026-05-21）：
 
-**Homepage stat-strip fixed aggregate mock removal**（本 session 完成，见 `docs/progress/2026-05-21.md`）：
-1. **Stat-strip cleanup** — public homepage stat strip 不再展示固定 `4,820` / `¥ 1.2M` / `42k` / `¥ 0.19` 平台聚合数据；中英文均改为非数值 live/usage/session/tier descriptors。
-2. **Stable E2E target** — stat strip 增加 `homepage-stat-strip` 与 `homepage-stat-value` test ids，避免 E2E 依赖英文 accessible name 或 presentational CSS class。
-3. **Regression coverage** — `tests/e2e/homepage-hero-mock-stats.spec.ts` 覆盖英文和中文 stat strip；断言 stat strip 可见、所有当前 stat value 非空、旧固定聚合值不再出现，同时保留 hero 与 seller card mock-removal 覆盖。
+**Homepage buyer fixed average-price mock removal**（本 session 完成，见 `docs/progress/2026-05-21.md`）：
+1. **Buyer card cleanup** — public homepage buyer card 不再展示固定 `¥0.19 / 1k`、英文 half-cost comparison 或中文“轻度用户成本不及月费一半”；中英文均改为非数值 tier-based pricing copy。
+2. **Stable E2E target** — buyer card 增加 `homepage-buyer-card` test id，避免 E2E 依赖 presentational card structure。
+3. **Regression coverage** — `tests/e2e/homepage-hero-mock-stats.spec.ts` 覆盖英文和中文 buyer card；断言 replacement copy 可见且旧固定均价 claim 不再出现，同时保留 hero/seller/stat mock-removal 覆盖。
 
-当前验收结论：targeted homepage E2E 5/5 passing；`npm run typecheck` clean；`npm run lint` clean；`npm test -- --reporter=dot --maxWorkers=2` 96 files / 1272 tests passing；`npm run build` clean；code/security/typescript review 对变更文件无 CRITICAL/HIGH/MEDIUM。默认 worker full test 曾触发 PGlite-backed integration timeout，代表性失败文件 standalone passing，limited-worker full run passing。继续排除 untracked `.playwright-mcp/` 与截图。
+当前验收结论：targeted homepage E2E 7/7 passing；浏览器 MCP snapshot 确认英文 buyer card 展示 tier-based pricing copy；`npm run typecheck` clean；`npm run lint` clean；`npm test -- --reporter=dot --maxWorkers=2` 96 files / 1272 tests passing；`npm run build` clean；TDD/code/security/typescript review 对变更文件无 CRITICAL/HIGH/MEDIUM。继续排除 untracked `.playwright-mcp/` 与截图。
 
-上一 slice：Admin seed password hash compatibility；再上一 slice：Homepage seller typical earnings mock removal；详见 `docs/progress/2026-05-21.md`。
+上一 slice：Homepage stat-strip fixed aggregate mock removal；再上一 slice：Admin seed password hash compatibility；详见 `docs/progress/2026-05-21.md`。
 
 仍需保持的重要边界：标准 CLIProxy HTTP 不能钉账号，因此 supplier payout 不能回退到 request path 的预选账号；必须继续以 usage queue 的真实 `auth_index` 作为收益归属来源。
 

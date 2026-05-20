@@ -190,7 +190,7 @@ export function LandingPage() {
               </div>
 
               {/* Buyer card — dark */}
-              <div className="lp-path-card lp-path-card-dark">
+              <div className="lp-path-card lp-path-card-dark" data-testid="homepage-buyer-card">
                 <div className="lp-path-card-crescent" aria-hidden>
                   <svg width="200" height="200" viewBox="0 0 400 400" fill="none">
                     <circle cx="180" cy="200" r="160" fill="currentColor" />

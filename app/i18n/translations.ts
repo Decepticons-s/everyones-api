@@ -45,7 +45,7 @@ const en = {
       desc:     'Pay only for the tokens you use. No subscription, no auto-renewal, no "you forgot to cancel."',
       items: [
         'Top up once, use across Claude · GPT · Gemini · Perplexity.',
-        'Average price ¥0.19 / 1k — half the cost of a monthly plan.',
+        'Tier-based pool pricing is shown before each request.',
         'Session ends, balance stays. No expiration.',
       ],
       cta: 'Open dashboard',
@@ -176,7 +176,7 @@ const zh = {
       desc:     '只为实际使用的 Token 付费。无订阅、不自动续费、不会忘记取消。',
       items: [
         '充值一次，覆盖 Claude · GPT · Gemini · Perplexity。',
-        '均价 ¥0.19 / 千 Token——轻度用户成本不及月费一半。',
+        '号池价格按档位展示，请求前可见。',
         '会话结束，余额保留。永不过期。',
       ],
       cta: '打开控制台',
