@@ -151,20 +151,19 @@
 
 当前真实最新完成 slice（2026-05-20）：
 
-**Admin operator readiness details real-data visibility**（本 session 完成，见 `docs/progress/2026-05-20.md`）：
-1. **Admin readiness details API** — 新增 `GET /api/admin/readiness-details`，仅 signed admin session 可读；per-session in-memory sliding-window limiter 在 readiness checks 前 fail closed，limiter key 使用 validated session cookie value hash；响应 `private, no-store` + `Vary: Cookie`。
-2. **Safe readiness projection** — 新增 `toAdminReadinessDetails()`，只返回 readiness status、dependency name/status/sanitized message、supplier connector sidecar readiness；known safe messages (`database_unavailable`/`redis_unavailable`) 原样保留，其他 raw dependency messages 统一映射为 `dependency_unavailable`。
-3. **Admin UI** — `/admin` 新增 “Operator readiness details” real-data section，并抽出 `AdminReadinessDetailsCard`，保留 loading/safe error states、runtime JSON narrowing、abort cleanup、shared response types/constants 与 future-compatible dependency-name parsing。
-4. **Accessibility** — readiness section 使用 `aria-labelledby`、persistent hidden `role="status"` async updates、`role="alert"` errors、table caption、column scopes、dependency row headers；E2E 覆盖 accessible table contract。
-5. **Tests** — 新增 unit mapper、route integration、admin Playwright E2E；覆盖 authz、rate limit before readiness checks、safe upstream error、private headers、sanitized logging、browser leak guards。
+**Buyer dashboard KPI real-data replacement**（本 session 完成，见 `docs/progress/2026-05-20.md`）：
+1. **Sessions KPI** — buyer dashboard “Sessions started” StatCard 从 `/api/buyer/sessions` 已加载的 recent sessions 数量派生，不再显示硬编码 `14` / `+ 4` mock。
+2. **Average price KPI** — buyer dashboard “Avg. price · 1k” StatCard 复用 `/api/buyer/pools` active pool 平均 output price，并用 USD 格式显示，不再显示硬编码 `¥0.19` / `− 5.2%` mock。
+3. **Safe UI states** — sessions/pools 未加载或出错时保持 `—` / `unavailable`，不新增 backend route，也不改变 usage-queue `auth_index` payout attribution 边界。
+4. **Tests** — 新增 buyer KPI Playwright E2E，query-tolerant stub wallet/pools/sessions/transactions APIs，并显式断言旧 mock KPI 文案和值不再出现在对应卡片。
 
-当前验收结论：RED targeted tests/E2E 已确认缺 mapper/route/UI；GREEN targeted unit+integration 2 files / 8 tests；admin readiness E2E 2/2；admin reads E2E regression 10/10；`npm run typecheck` clean；`npm run lint` clean；full `npm test -- --reporter=dot` 96 files / 1271 tests 全绿；`npm run build` passing；final code/security/typescript/accessibility review 无 CRITICAL/HIGH/MEDIUM。
+当前验收结论：RED E2E 已确认旧硬编码 KPI；GREEN targeted buyer KPI E2E 1/1；buyer dashboard E2E regression 14/14；`npm run typecheck` clean；`npm run lint` clean；`npm run build` passing；full `npm test -- --reporter=dot` 96 files / 1271 tests 全绿；final code/security/typescript review 无 CRITICAL/HIGH/MEDIUM。
 
-上一 slice（同日已提交 `e5b29af`）：admin overview summary real-data visibility；再上一 slice（同日已提交 `afc1e39`）：admin audit log real-data visibility；详见 `docs/progress/2026-05-20.md`。
+上一 slice（同日待本次前已提交 `5535f2a`）：admin operator readiness details real-data visibility；再上一 slice（同日已提交 `e5b29af`）：admin overview summary real-data visibility；详见 `docs/progress/2026-05-20.md`。
 
 仍需保持的重要边界：标准 CLIProxy HTTP 不能钉账号，因此 supplier payout 不能回退到 request path 的预选账号；必须继续以 usage queue 的真实 `auth_index` 作为收益归属来源。
 
-下一步建议：继续 frontend real-data adaptation 的剩余 admin/operator reads 或转向下一个 progress 中未完成的最短可验收 real-data slice。
+下一步建议：继续 frontend real-data adaptation 中剩余的最短可验收 mock-removal / real-data slice；每个 slice 继续 RED→GREEN、浏览器/E2E 验收、review、更新进度并提交。
 
 ---
 

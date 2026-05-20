@@ -542,6 +542,8 @@ export default function DashboardPage() {
   const buyerSpentLast7d = buyerTransactionsLoaded && !buyerTransactionsError
     ? formatUsdCents(buyerSpentLast7dUsdCents)
     : '—'
+  const buyerStartedSessions = buyerSessionsLoaded && !buyerSessionsError ? String(buyerSessions.length) : '—'
+  const buyerAveragePrice = buyerPoolsLoaded && !buyerPoolsError ? buyerAveragePoolPrice : '—'
   const topbarTitle = isConsole ? 'API console' : isSeller ? 'Selling' : 'Browse'
 
   function handleModeChange(next: Mode) {
@@ -616,8 +618,8 @@ export default function DashboardPage() {
               <>
                 <StatCard eyebrow="Wallet"             value={buyerWalletBalance}   accent="moon" delta={buyerWalletError ? 'unavailable' : ''} />
                 <StatCard eyebrow="Spent · 7d"         value={buyerSpentLast7d}                  delta={buyerTransactionsError ? 'unavailable' : ''} />
-                <StatCard eyebrow="Sessions started"   value="14" suffix="this week"             delta="+ 4"     deltaKind="up" />
-                <StatCard eyebrow="Avg. price · 1k"    prefix="¥" value="0.19"                  delta="− 5.2%"  deltaKind="down" />
+                <StatCard eyebrow="Sessions started"   value={buyerStartedSessions} suffix="recent" delta={buyerSessionsError ? 'unavailable' : ''} />
+                <StatCard eyebrow="Avg. price · 1k"    value={buyerAveragePrice}                 delta={buyerPoolsError ? 'unavailable' : ''} />
               </>
             )}
           </div>
