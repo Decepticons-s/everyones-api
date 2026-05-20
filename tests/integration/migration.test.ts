@@ -63,6 +63,7 @@ ORDER BY indexname
         'idx_buyer_api_keys_user_created',
         'idx_gateway_requests_buyer_started',
         'idx_gateway_requests_buyer_user',
+        'idx_gateway_requests_started_at',
         'idx_gateway_requests_supplier_started',
         'idx_gateway_requests_supplier_user_created',
         'idx_route_attempts_gateway_request_created',
@@ -86,6 +87,7 @@ ORDER BY indexname
         'idx_wallet_transactions_supplier_payout_once',
         'idx_wallet_transactions_supplier_payout_recent',
         'idx_wallet_transactions_wallet_created',
+        'idx_wallets_admin_overview_active_usd_type',
         'idx_wallets_admin_updated',
         'idx_wallets_user_id',
       ]),
@@ -182,6 +184,27 @@ WHERE schemaname = 'public'
     expect(result.rows).toHaveLength(1)
     expect(result.rows[0]!.indexdef).toContain('updated_at DESC, id DESC')
     expect(result.rows[0]!.indexdef).toContain("currency = 'USD'")
+  })
+
+  test('creates admin overview aggregate indexes with expected definitions', async () => {
+    const database = await createMigratedDatabase()
+    const result = await database.query<{ indexname: string; indexdef: string }>(
+      `
+SELECT indexname, indexdef
+FROM pg_indexes
+WHERE schemaname = 'public'
+  AND indexname IN ('idx_gateway_requests_started_at', 'idx_wallets_admin_overview_active_usd_type')
+ORDER BY indexname
+`,
+    )
+
+    expect(result.rows).toHaveLength(2)
+    expect(result.rows[0]!.indexname).toBe('idx_gateway_requests_started_at')
+    expect(result.rows[0]!.indexdef).toContain('started_at DESC')
+    expect(result.rows[1]!.indexname).toBe('idx_wallets_admin_overview_active_usd_type')
+    expect(result.rows[1]!.indexdef).toContain('wallet_type')
+    expect(result.rows[1]!.indexdef).toContain("currency = 'USD'")
+    expect(result.rows[1]!.indexdef).toContain("status = 'active'")
   })
 
   test('seeds buyer supplier and admin roles idempotently', async () => {
@@ -439,6 +462,7 @@ VALUES (
       '0018_supplier_session_read_indexes',
       '0019_admin_supplier_account_visibility_indexes',
       '0020_admin_wallet_visibility_indexes',
+      '0021_admin_overview_aggregate_indexes',
     ])
 
     await applyMigrations(database as DatabaseClient)

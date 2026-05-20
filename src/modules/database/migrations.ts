@@ -672,4 +672,19 @@ CREATE INDEX IF NOT EXISTS idx_wallets_admin_updated
 DROP INDEX IF EXISTS idx_wallets_admin_updated;
 `,
   },
+  {
+    id: '0021_admin_overview_aggregate_indexes',
+    up: `
+CREATE INDEX IF NOT EXISTS idx_gateway_requests_started_at
+  ON gateway_requests (started_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_wallets_admin_overview_active_usd_type
+  ON wallets (wallet_type)
+  WHERE currency = 'USD' AND status = 'active';
+`,
+    down: `
+DROP INDEX IF EXISTS idx_wallets_admin_overview_active_usd_type;
+DROP INDEX IF EXISTS idx_gateway_requests_started_at;
+`,
+  },
 ])

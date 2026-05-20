@@ -39,6 +39,16 @@ interface AdminAuditLogView {
   createdAt: string
 }
 
+interface AdminOverviewSummary {
+  activeSupplierAccounts: number
+  healthySupplierAccounts: number
+  degradedSupplierAccounts: number
+  buyerWalletBalanceUsdCents: number
+  supplierPayableBalanceUsdCents: number
+  gatewayRequestsLast24h: number
+  auditLogsLast24h: number
+}
+
 interface SupplierAccountView {
   id: string
   supplierUserId: string
@@ -62,6 +72,10 @@ function formatUsdCents(cents: number): string {
   return `$${(cents / 100).toLocaleString('en-US', Object.freeze({ minimumFractionDigits: 2, maximumFractionDigits: 2 }))}`
 }
 
+function formatCount(value: number): string {
+  return value.toLocaleString('en-US')
+}
+
 function isTopUpSuccessResponse(value: unknown): value is TopUpSuccessResponse {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return false
@@ -78,6 +92,34 @@ function isTopUpSuccessResponse(value: unknown): value is TopUpSuccessResponse {
 
 function isNullableString(value: unknown): value is string | null {
   return typeof value === 'string' || value === null
+}
+
+function isNonNegativeSafeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function isAdminOverviewSummary(value: unknown): value is AdminOverviewSummary {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+
+  const summary = value as Partial<AdminOverviewSummary>
+  return isNonNegativeSafeInteger(summary.activeSupplierAccounts)
+    && isNonNegativeSafeInteger(summary.healthySupplierAccounts)
+    && isNonNegativeSafeInteger(summary.degradedSupplierAccounts)
+    && Number.isSafeInteger(summary.buyerWalletBalanceUsdCents)
+    && Number.isSafeInteger(summary.supplierPayableBalanceUsdCents)
+    && isNonNegativeSafeInteger(summary.gatewayRequestsLast24h)
+    && isNonNegativeSafeInteger(summary.auditLogsLast24h)
+}
+
+function isAdminOverviewResponse(value: unknown): value is Readonly<{ success: true; data: AdminOverviewSummary }> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+
+  const body = value as { success?: unknown; data?: unknown }
+  return body.success === true && isAdminOverviewSummary(body.data)
 }
 
 function isAdminWalletType(value: unknown): value is AdminWalletType {
@@ -181,6 +223,9 @@ export default function AdminPage() {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [status, setStatus] = useState<string | null>(null)
+  const [overview, setOverview] = useState<AdminOverviewSummary | null>(null)
+  const [overviewLoaded, setOverviewLoaded] = useState(false)
+  const [overviewError, setOverviewError] = useState<string | null>(null)
   const [wallets, setWallets] = useState<readonly AdminWalletView[]>([])
   const [walletsLoaded, setWalletsLoaded] = useState(false)
   const [walletsError, setWalletsError] = useState<string | null>(null)
@@ -190,6 +235,43 @@ export default function AdminPage() {
   const [supplierAccounts, setSupplierAccounts] = useState<readonly SupplierAccountView[]>([])
   const [supplierAccountsLoaded, setSupplierAccountsLoaded] = useState(false)
   const [supplierAccountsError, setSupplierAccountsError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+
+    void fetch('/api/admin/overview', {
+      headers: Object.freeze({ Accept: 'application/json' }),
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        const body: unknown = await response.json().catch(() => null)
+
+        if (!response.ok || !isAdminOverviewResponse(body)) {
+          return Object.freeze({ overview: null, error: 'Could not load platform overview.' })
+        }
+
+        return Object.freeze({ overview: body.data, error: null })
+      })
+      .catch((fetchError: unknown) => {
+        if (fetchError instanceof DOMException && fetchError.name === 'AbortError') {
+          return null
+        }
+
+        return Object.freeze({ overview: null, error: 'Could not load platform overview.' })
+      })
+      .then((result) => {
+        if (result === null || controller.signal.aborted) {
+          return
+        }
+
+        setOverview(result.overview)
+        setOverviewError(result.error)
+        setOverviewLoaded(true)
+      })
+
+    return () => controller.abort()
+  }, [])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -359,6 +441,52 @@ export default function AdminPage() {
 
       <div className="ws-body">
         <StatusProbes />
+
+        <section className="ws-card" aria-label="Platform overview">
+          <div className="ws-section-header">
+            <h2 className="ws-section-title">Platform overview</h2>
+            <span className="ws-badge-soon">Live read</span>
+          </div>
+
+          {overviewError ? (
+            <div className="ws-alert ws-alert-error" role="alert">Could not load platform overview.</div>
+          ) : overview ? (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+              <div style={{ border: '1px solid var(--border-soft)', borderRadius: 14, padding: 14 }}>
+                <div style={{ color: 'var(--fg-2)', fontSize: 12 }}>Active suppliers</div>
+                <div style={{ color: 'var(--fg-1)', fontSize: 24, fontWeight: 700 }}>{formatCount(overview.activeSupplierAccounts)}</div>
+              </div>
+              <div style={{ border: '1px solid var(--border-soft)', borderRadius: 14, padding: 14 }}>
+                <div style={{ color: 'var(--fg-2)', fontSize: 12 }}>Healthy suppliers</div>
+                <div style={{ color: 'var(--fg-1)', fontSize: 24, fontWeight: 700 }}>{formatCount(overview.healthySupplierAccounts)}</div>
+              </div>
+              <div style={{ border: '1px solid var(--border-soft)', borderRadius: 14, padding: 14 }}>
+                <div style={{ color: 'var(--fg-2)', fontSize: 12 }}>Degraded suppliers</div>
+                <div style={{ color: 'var(--fg-1)', fontSize: 24, fontWeight: 700 }}>{formatCount(overview.degradedSupplierAccounts)}</div>
+              </div>
+              <div style={{ border: '1px solid var(--border-soft)', borderRadius: 14, padding: 14 }}>
+                <div style={{ color: 'var(--fg-2)', fontSize: 12 }}>Buyer wallet balance</div>
+                <div style={{ color: 'var(--fg-1)', fontSize: 24, fontWeight: 700 }}>{formatUsdCents(overview.buyerWalletBalanceUsdCents)}</div>
+              </div>
+              <div style={{ border: '1px solid var(--border-soft)', borderRadius: 14, padding: 14 }}>
+                <div style={{ color: 'var(--fg-2)', fontSize: 12 }}>Supplier payable</div>
+                <div style={{ color: 'var(--fg-1)', fontSize: 24, fontWeight: 700 }}>{formatUsdCents(overview.supplierPayableBalanceUsdCents)}</div>
+              </div>
+              <div style={{ border: '1px solid var(--border-soft)', borderRadius: 14, padding: 14 }}>
+                <div style={{ color: 'var(--fg-2)', fontSize: 12 }}>Gateway requests · 24h</div>
+                <div style={{ color: 'var(--fg-1)', fontSize: 24, fontWeight: 700 }}>{formatCount(overview.gatewayRequestsLast24h)}</div>
+              </div>
+              <div style={{ border: '1px solid var(--border-soft)', borderRadius: 14, padding: 14 }}>
+                <div style={{ color: 'var(--fg-2)', fontSize: 12 }}>Audit logs · 24h</div>
+                <div style={{ color: 'var(--fg-1)', fontSize: 24, fontWeight: 700 }}>{formatCount(overview.auditLogsLast24h)}</div>
+              </div>
+            </div>
+          ) : (
+            <div style={{ color: 'var(--fg-2)', fontSize: 13 }}>
+              {overviewLoaded ? 'No platform overview data found.' : 'Loading platform overview…'}
+            </div>
+          )}
+        </section>
 
         <section className="ws-card" aria-label="Supplier account visibility">
           <div className="ws-section-header">

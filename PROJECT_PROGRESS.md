@@ -151,20 +151,20 @@
 
 当前真实最新完成 slice（2026-05-20）：
 
-**Admin audit log real-data visibility**（本 session 完成，见 `docs/progress/2026-05-20.md`）：
-1. **Admin audit logs API** — 新增 `GET /api/admin/audit-logs`，仅 signed admin session 可读，Redis session limiter 在 DB 前 fail closed，响应 `private, no-store` + `Vary: Cookie`，错误 envelope 只返回 safe codes。
-2. **Safe projection** — 新增 `createAdminAuditLogRepository().listAdminAuditLogs()`（50 rows，`created_at DESC, id DESC`），只返回 id、actor user id、safe actor display name、action、target type/id、createdAt；不暴露 audit metadata、user email、credentials、tokens、`kms://` refs 或 raw upstream errors。
-3. **PII guard** — email-like actor display names 统一 redacted 为 `User`；本 slice 不新增 audit index/migration，复用 foundation `idx_audit_logs_created_at`，避免 non-concurrent index rollout 风险。
-4. **Admin UI** — `/admin` 新增 “Audit log visibility” real-data section，显示 actor/action/target/created，并保留 loading/empty/safe error states 与 abort cleanup。
-5. **Tests** — 新增 admin audit route integration、repository coverage、admin Playwright E2E；覆盖 limiter dependency failure、metadata/email redaction 和 50-row cap。
+**Admin overview summary real-data visibility**（本 session 完成，见 `docs/progress/2026-05-20.md`）：
+1. **Admin overview API** — 新增 `GET /api/admin/overview`，仅 signed admin session 可读，Redis session limiter 在 DB 前 fail closed，响应 `private, no-store` + `Vary: Cookie`，错误 envelope 只返回 safe codes。
+2. **Safe aggregate projection** — 新增 `createAdminOverviewRepository().getAdminOverviewSummary()`，只返回 active/healthy/degraded supplier counts、buyer cash balance、supplier payable balance、24h gateway request count、24h audit log count；不返回 row-level user email、audit metadata、credentials、tokens、connector refs、`kms://` refs 或 raw upstream errors。
+3. **Aggregate hardening** — strict integer-string parsing 避免 `parseInt` 静默截断；新增 migration `0021_admin_overview_aggregate_indexes`：`idx_gateway_requests_started_at`、`idx_wallets_admin_overview_active_usd_type`，覆盖 global 24h gateway count 与 active USD wallet aggregate filters。
+4. **Admin UI** — `/admin` 新增 “Platform overview” real-data stat card section，保留 loading/safe error states、runtime JSON narrowing 与 abort cleanup。
+5. **Tests** — 新增 admin overview route integration、repository coverage、admin Playwright E2E；扩展 migration coverage，覆盖 limiter dependency failure、safe aggregate non-leakage、empty zeros、malformed aggregate-number fail-closed 和 index definitions。
 
-当前验收结论：RED targeted integration/E2E 已确认缺 route/repository/UI；GREEN targeted integration 3 files / 19 tests；admin audit E2E 2/2；`npm run typecheck` clean；`npm run lint` clean；full `npm test -- --reporter=dot` 92 files / 1253 tests 全绿；`npm run build` passing；final code/security/typescript/database review 无 CRITICAL/HIGH/MEDIUM。
+当前验收结论：RED targeted integration/E2E 已确认缺 route/repository/UI；GREEN targeted integration 3 files / 21 tests；admin overview + admin reads E2E regression 8/8；`npm run typecheck` clean；`npm run lint` clean；full `npm test -- --reporter=dot` 94 files / 1263 tests 全绿；`npm run build` passing；final code/security/typescript/database review 无 CRITICAL/HIGH/MEDIUM。
 
-上一 slice（同日已提交 `93da02b`）：admin wallet real-data visibility；再上一 slice（同日已提交 `3f106f7`）：B4/C4-lite admin supplier account real-data visibility；详见 `docs/progress/2026-05-20.md`。
+上一 slice（同日已提交 `afc1e39`）：admin audit log real-data visibility；再上一 slice（同日已提交 `93da02b`）：admin wallet real-data visibility；详见 `docs/progress/2026-05-20.md`。
 
 仍需保持的重要边界：标准 CLIProxy HTTP 不能钉账号，因此 supplier payout 不能回退到 request path 的预选账号；必须继续以 usage queue 的真实 `auth_index` 作为收益归属来源。
 
-下一步建议：继续 frontend real-data adaptation 的剩余 admin/operator reads，优先选择下一个最短可验收链路（例如 admin overview summary 或 readiness/health operator details 中的一条安全 read path）。
+下一步建议：继续 frontend real-data adaptation 的剩余 admin/operator reads，优先选择下一个最短可验收链路（例如 readiness/health operator details 中的一条安全 read path）。
 
 ---
 
