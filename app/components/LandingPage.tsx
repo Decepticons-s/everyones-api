@@ -5,9 +5,6 @@ import Link from 'next/link'
 import { useLanguage } from '../contexts/LanguageContext'
 import { LanguagePicker } from './LanguagePicker'
 
-const BAR_HEIGHTS = [0.30, 0.50, 0.40, 0.70, 0.55, 0.85, 1.00] as const
-const BAR_DAYS    = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'] as const
-
 const PROVIDER_DOTS: Record<string, string> = {
   'Claude Pro':  'var(--void-300)',
   'GPT Plus':    'var(--sage-500)',
@@ -39,26 +36,13 @@ function HeroIllustration() {
           <span>Live usage based</span>
         </div>
 
-        {/* Mini bar chart */}
-        <div className="lp-illus-bars">
-          {BAR_HEIGHTS.map((h, i) => (
-            <div
-              key={i}
-              className={`lp-illus-bar${i === BAR_HEIGHTS.length - 1 ? ' lp-illus-bar-active' : ''}`}
-              style={{ height: `${h * 100}%` }}
-            />
-          ))}
-        </div>
-        <div className="lp-illus-bar-labels">
-          {BAR_DAYS.map((d) => <span key={d}>{d}</span>)}
-        </div>
+        <div className="lp-illus-usage-placeholder">Usage appears after sessions run</div>
 
-        {/* Connected account row */}
         <div className="lp-illus-account">
           <div className="lp-illus-account-avatar" />
           <div>
-            <div className="lp-illus-account-name">Claude Pro</div>
-            <div className="lp-illus-account-id">claude-pro-a8f1</div>
+            <div className="lp-illus-account-name">Connected account</div>
+            <div className="lp-illus-account-id">Details appear after connection</div>
           </div>
           <div className="lp-illus-account-pill">
             <div className="lp-illus-pill-dot" />
@@ -239,7 +223,7 @@ export function LandingPage() {
                   <span style={{ color: 'var(--fg-3)' }}>$ </span>
                   moondock connect --provider claude-pro<br />
                   <span style={{ color: 'var(--sage-500)' }}>✓</span>
-                  {' '}account <strong>claude-pro-a8f1</strong> active
+                  {' '}connected account active
                 </div>
               </div>
 

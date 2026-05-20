@@ -480,30 +480,14 @@
   color: var(--sage-300);
 }
 
-.lp-illus-bars {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  height: 56px;
+.lp-illus-usage-placeholder {
   margin-top: 24px;
-}
-
-.lp-illus-bar {
-  flex: 1;
-  border-radius: 4px;
-  background: rgba(245,198,107,.38);
-}
-
-.lp-illus-bar-active { background: var(--moonlight-300); }
-
-.lp-illus-bar-labels {
-  display: flex;
-  justify-content: space-between;
-  margin-top: 8px;
+  padding: 18px 16px;
+  border: 1px dashed rgba(245,239,226,.22);
+  border-radius: var(--radius-md);
+  color: rgba(245,239,226,.62);
   font-family: var(--font-mono);
-  font-size: 9px;
-  color: rgba(245,239,226,.40);
-  letter-spacing: 0.06em;
+  font-size: 12px;
 }
 
 .lp-illus-account {
