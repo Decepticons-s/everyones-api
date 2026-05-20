@@ -78,6 +78,8 @@ type SupplierDashboardSummaryRow = Readonly<{
   active_account_count: string | number
 }>
 
+const ADMIN_SUPPLIER_ACCOUNT_LIMIT = 50
+
 export type CreateConnectorSessionInput = Readonly<{
   id: string
   supplierUserId: string
@@ -201,6 +203,7 @@ export type SupplierRepository = Readonly<{
   finalizeConnection: (input: FinalizeConnectionInput) => Promise<SupplierAccountRecord>
   findSupplierAccountById: (id: string) => Promise<SupplierAccountRecord | null>
   listSupplierAccountsByUserId: (supplierUserId: string) => Promise<readonly SupplierAccountRecord[]>
+  listAdminSupplierAccounts: () => Promise<readonly SupplierAccountRecord[]>
   markSupplierHealthChecking: (id: string, expectedStatus: SupplierAccountStatus) => Promise<SupplierAccountRecord>
   updateSupplierHealth: (input: UpdateSupplierHealthInput) => Promise<SupplierAccountRecord>
   createGatewayRequest: (input: {
@@ -484,6 +487,38 @@ ORDER BY created_at, id
       )
 
       return result.rows.map((row) => mapSupplierAccountRow(row))
+    },
+    listAdminSupplierAccounts: async () => {
+      const result = await client.query<SupplierAccountRow>(
+        `
+SELECT
+  id,
+  connector_session_id,
+  supplier_user_id,
+  provider,
+  plan_tier,
+  account_label,
+  connector_type,
+  connector_account_ref,
+  encrypted_credential_ref,
+  status,
+  health_state,
+  last_health_check_at,
+  last_token_refresh_at,
+  cooldown_until,
+  failure_count_recent,
+  latency_ewma_ms,
+  created_at,
+  updated_at,
+  disabled_at
+FROM supplier_accounts
+ORDER BY updated_at DESC, id DESC
+LIMIT $1
+`,
+        [ADMIN_SUPPLIER_ACCOUNT_LIMIT],
+      )
+
+      return Object.freeze(result.rows.map((row) => mapSupplierAccountRow(row)))
     },
     markSupplierHealthChecking: async (id, expectedStatus) => {
       const result = await client.query<SupplierAccountRow>(

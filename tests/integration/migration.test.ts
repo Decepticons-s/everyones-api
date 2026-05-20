@@ -66,6 +66,7 @@ ORDER BY indexname
         'idx_gateway_requests_supplier_started',
         'idx_gateway_requests_supplier_user_created',
         'idx_route_attempts_gateway_request_created',
+        'idx_supplier_accounts_admin_updated',
         'idx_supplier_accounts_id_user_provider',
         'idx_supplier_accounts_status_health_provider',
         'idx_supplier_accounts_supplier_user_created',
@@ -149,6 +150,21 @@ WHERE schemaname = 'public'
 
     expect(result.rows).toHaveLength(1)
     expect(result.rows[0]!.indexdef).toContain('supplier_user_id, started_at DESC, id DESC')
+  })
+
+  test('creates admin supplier account visibility index with expected definition', async () => {
+    const database = await createMigratedDatabase()
+    const result = await database.query<{ indexname: string; indexdef: string }>(
+      `
+SELECT indexname, indexdef
+FROM pg_indexes
+WHERE schemaname = 'public'
+  AND indexname = 'idx_supplier_accounts_admin_updated'
+`,
+    )
+
+    expect(result.rows).toHaveLength(1)
+    expect(result.rows[0]!.indexdef).toContain('updated_at DESC, id DESC')
   })
 
   test('seeds buyer supplier and admin roles idempotently', async () => {
@@ -404,6 +420,7 @@ VALUES (
       '0016_buyer_transaction_read_indexes',
       '0017_supplier_earnings_read_hardening',
       '0018_supplier_session_read_indexes',
+      '0019_admin_supplier_account_visibility_indexes',
     ])
 
     await applyMigrations(database as DatabaseClient)

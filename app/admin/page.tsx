@@ -1,7 +1,7 @@
 'use client'
 
 import type { CSSProperties, FormEvent } from 'react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { WorkspaceHeader } from '../components/WorkspaceHeader'
 import StatusProbes from '../status-probes'
@@ -13,6 +13,25 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 interface TopUpSuccessResponse {
   success: true
   data: Readonly<{ balanceUsdCents: number }>
+}
+
+interface SupplierAccountView {
+  id: string
+  supplierUserId: string
+  provider: string
+  planTier: string | null
+  accountLabel: string
+  connectorType: string
+  status: string
+  healthState: string
+  lastHealthCheckAt: string | null
+  lastTokenRefreshAt: string | null
+  cooldownUntil: string | null
+  failureCountRecent: number
+  latencyEwmaMs: number | null
+  createdAt: string
+  updatedAt: string
+  disabledAt: string | null
 }
 
 function formatUsdCents(cents: number): string {
@@ -33,6 +52,47 @@ function isTopUpSuccessResponse(value: unknown): value is TopUpSuccessResponse {
   return Number.isSafeInteger(data.balanceUsdCents)
 }
 
+function isNullableString(value: unknown): value is string | null {
+  return typeof value === 'string' || value === null
+}
+
+function isSupplierAccountView(value: unknown): value is SupplierAccountView {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+
+  const account = value as Partial<SupplierAccountView>
+  return typeof account.id === 'string'
+    && typeof account.supplierUserId === 'string'
+    && typeof account.provider === 'string'
+    && isNullableString(account.planTier)
+    && typeof account.accountLabel === 'string'
+    && typeof account.connectorType === 'string'
+    && typeof account.status === 'string'
+    && typeof account.healthState === 'string'
+    && isNullableString(account.lastHealthCheckAt)
+    && isNullableString(account.lastTokenRefreshAt)
+    && isNullableString(account.cooldownUntil)
+    && Number.isSafeInteger(account.failureCountRecent)
+    && (Number.isSafeInteger(account.latencyEwmaMs) || account.latencyEwmaMs === null)
+    && typeof account.createdAt === 'string'
+    && typeof account.updatedAt === 'string'
+    && isNullableString(account.disabledAt)
+}
+
+function isSupplierAccountsResponse(value: unknown): value is Readonly<{ success: true; data: readonly SupplierAccountView[] }> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+
+  const body = value as { success?: unknown; data?: unknown }
+  return body.success === true && Array.isArray(body.data) && body.data.every(isSupplierAccountView)
+}
+
+function formatLatency(milliseconds: number | null): string {
+  return milliseconds === null ? '—' : `${milliseconds}ms`
+}
+
 export default function AdminPage() {
   const [buyerUserId, setBuyerUserId] = useState('')
   const [amountUsdCents, setAmountUsdCents] = useState('')
@@ -40,6 +100,46 @@ export default function AdminPage() {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [status, setStatus] = useState<string | null>(null)
+  const [supplierAccounts, setSupplierAccounts] = useState<readonly SupplierAccountView[]>([])
+  const [supplierAccountsLoaded, setSupplierAccountsLoaded] = useState(false)
+  const [supplierAccountsError, setSupplierAccountsError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+
+    void fetch('/api/admin/supplier-accounts', {
+      headers: Object.freeze({ Accept: 'application/json' }),
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        const body: unknown = await response.json().catch(() => null)
+
+        if (!response.ok || !isSupplierAccountsResponse(body)) {
+          return Object.freeze({ accounts: Object.freeze([]) as readonly SupplierAccountView[], error: 'Could not load supplier accounts.' })
+        }
+
+        return Object.freeze({ accounts: [...body.data] as readonly SupplierAccountView[], error: null })
+      })
+      .catch((fetchError: unknown) => {
+        if (fetchError instanceof DOMException && fetchError.name === 'AbortError') {
+          return null
+        }
+
+        return Object.freeze({ accounts: Object.freeze([]) as readonly SupplierAccountView[], error: 'Could not load supplier accounts.' })
+      })
+      .then((result) => {
+        if (result === null || controller.signal.aborted) {
+          return
+        }
+
+        setSupplierAccounts(result.accounts)
+        setSupplierAccountsError(result.error)
+        setSupplierAccountsLoaded(true)
+      })
+
+    return () => controller.abort()
+  }, [])
 
   async function submitTopUp(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault()
@@ -98,6 +198,46 @@ export default function AdminPage() {
 
       <div className="ws-body">
         <StatusProbes />
+
+        <section className="ws-card" aria-label="Supplier account visibility">
+          <div className="ws-section-header">
+            <h2 className="ws-section-title">Supplier account visibility</h2>
+            <span className="ws-badge-soon">Live read</span>
+          </div>
+
+          {supplierAccountsError ? (
+            <div className="ws-alert ws-alert-error" role="alert">Could not load supplier accounts.</div>
+          ) : supplierAccounts.length > 0 ? (
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                <thead>
+                  <tr style={{ color: 'var(--fg-2)', textAlign: 'left' }}>
+                    <th style={{ padding: '0 12px 10px 0', fontWeight: 600 }}>Account</th>
+                    <th style={{ padding: '0 12px 10px 0', fontWeight: 600 }}>Provider</th>
+                    <th style={{ padding: '0 12px 10px 0', fontWeight: 600 }}>Plan</th>
+                    <th style={{ padding: '0 12px 10px 0', fontWeight: 600 }}>State</th>
+                    <th style={{ padding: '0 0 10px 0', fontWeight: 600 }}>Latency</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {supplierAccounts.map((account) => (
+                    <tr key={account.id} style={{ borderTop: '1px solid var(--border-soft)' }}>
+                      <td style={{ padding: '12px 12px 12px 0', color: 'var(--fg-1)', fontWeight: 600 }}>{account.accountLabel}</td>
+                      <td style={{ padding: '12px 12px 12px 0', color: 'var(--fg-2)' }}>{account.provider}</td>
+                      <td style={{ padding: '12px 12px 12px 0', color: 'var(--fg-2)' }}>{account.planTier ?? '—'}</td>
+                      <td style={{ padding: '12px 12px 12px 0', color: 'var(--fg-2)' }}>{account.status} / {account.healthState}</td>
+                      <td style={{ padding: '12px 0', color: 'var(--fg-2)', fontFamily: 'var(--font-mono)' }}>{formatLatency(account.latencyEwmaMs)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div style={{ color: 'var(--fg-2)', fontSize: 13 }}>
+              {supplierAccountsLoaded ? 'No supplier accounts found.' : 'Loading supplier accounts…'}
+            </div>
+          )}
+        </section>
 
         <section className="ws-card" aria-label="Buyer wallet top-up">
           <div className="ws-section-header">

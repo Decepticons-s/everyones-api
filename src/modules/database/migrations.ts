@@ -651,4 +651,14 @@ CREATE INDEX IF NOT EXISTS idx_gateway_requests_supplier_started
 DROP INDEX IF EXISTS idx_gateway_requests_supplier_started;
 `,
   },
+  {
+    id: '0019_admin_supplier_account_visibility_indexes',
+    up: `
+CREATE INDEX IF NOT EXISTS idx_supplier_accounts_admin_updated
+  ON supplier_accounts (updated_at DESC, id DESC);
+`,
+    down: `
+DROP INDEX IF EXISTS idx_supplier_accounts_admin_updated;
+`,
+  },
 ])

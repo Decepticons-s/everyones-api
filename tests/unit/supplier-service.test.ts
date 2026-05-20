@@ -133,6 +133,7 @@ function createRepository(overrides: Partial<SupplierRepository> = Object.freeze
     finalizeConnection: async () => baseSupplierAccount,
     findSupplierAccountById: async () => baseSupplierAccount,
     listSupplierAccountsByUserId: async () => [baseSupplierAccount],
+    listAdminSupplierAccounts: async () => [baseSupplierAccount],
     markSupplierHealthChecking: async () => baseSupplierAccount,
     updateSupplierHealth: async () => baseSupplierAccount,
   }

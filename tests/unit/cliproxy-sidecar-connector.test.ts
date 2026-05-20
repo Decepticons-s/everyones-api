@@ -100,6 +100,7 @@ function createRepository(overrides: Partial<SupplierRepository> = Object.freeze
     },
     findSupplierAccountById: async () => null,
     listSupplierAccountsByUserId: async () => [],
+    listAdminSupplierAccounts: async () => [],
     markSupplierHealthChecking: async () => {
       throw new Error('not_used')
     },

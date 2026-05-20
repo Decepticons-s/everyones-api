@@ -151,18 +151,19 @@
 
 当前真实最新完成 slice（2026-05-20）：
 
-**C5-lite — dashboard Quick start button wiring**（本 session 完成，见 `docs/frontend-real-data-plan.md` Part C/C5 与 `docs/progress/2026-05-20.md`）：
-1. **Quick start CTA** — buyer overview 的 `Quick start` button 现在切到 dashboard `console` route，不再是 inert CTA。
-2. **Existing console reuse** — 复用已有 `ApiConsole`，提供 buyer key bootstrap、model loading、endpoint reference 和 non-streaming chat request flow。
-3. **Tests** — 新增 dashboard Quick start Playwright E2E，覆盖 buyer dashboard real-data shell 仍可见、点击 Quick start 后 API console 可见。
+**B4/C4-lite — admin supplier account real-data visibility**（本 session 完成，见 `docs/frontend-real-data-plan.md` Part B/B4、Part C/C4 与 `docs/progress/2026-05-20.md`）：
+1. **Admin supplier accounts API** — 新增 `GET /api/admin/supplier-accounts`，仅 signed admin session 可读，Redis session limiter 在 DB 前 fail closed，响应 `private, no-store` + `Vary: Cookie`。
+2. **Safe projection** — repository 新增 bounded `listAdminSupplierAccounts()`（50 rows，`updated_at DESC, id DESC`），migration `0019_admin_supplier_account_visibility_indexes` 支撑 top-N read；API 只返回 `SupplierAccountView`，不暴露 connector account ref / encrypted credential ref。
+3. **Admin UI** — `/admin` 新增 “Supplier account visibility” real-data section，显示 account label/provider/plan/status+health/latency，并保留 loading/empty/safe error states。
+4. **Tests** — 新增 route integration、repository integration、migration coverage、admin Playwright E2E，并更新 repository mocks。
 
-当前验收结论：RED E2E 已确认 Quick start inert；GREEN Quick start E2E 1/1；`npm run typecheck` clean；`npm run lint` clean；full `npm test -- --reporter=dot` 87 files / 1229 tests 全绿；`npm run build` passing；final code/security/typescript review 无 CRITICAL/HIGH/MEDIUM。
+当前验收结论：RED targeted integration/E2E 已确认缺 route/repository/migration/UI；GREEN targeted integration 3 files / 17 tests；admin E2E 2/2；`npm run typecheck` clean；`npm run lint` clean；full `npm test -- --reporter=dot` 89 files / 1237 tests 全绿；`npm run build` passing；final code/security/typescript/database review 无 CRITICAL/HIGH blockers。
 
-上一 slice（同日已提交 `f8dd5b1`）：C5-lite dashboard notifications mock removal；再上一 slice（同日已提交 `1cca1ae`）：B3/C2-lite seller recent sessions real-data UI；详见 `docs/progress/2026-05-20.md`。
+上一 slice（同日已提交 `6f65be8`）：C5-lite dashboard Quick start button wiring；再上一 slice（同日已提交 `f8dd5b1`）：dashboard notifications mock removal；详见 `docs/progress/2026-05-20.md`。
 
 仍需保持的重要边界：标准 CLIProxy HTTP 不能钉账号，因此 supplier payout 不能回退到 request path 的预选账号；必须继续以 usage queue 的真实 `auth_index` 作为收益归属来源。
 
-下一步建议：继续 frontend real-data adaptation 的剩余 mock replacement，优先 admin/operator real-data visibility 的最短可验收链路。
+下一步建议：继续 frontend real-data adaptation 的剩余 admin/operator reads，优先选择下一个最短可验收链路（例如 admin overview/wallets/audit logs 中的一条安全 read path）。
 
 ---
 
