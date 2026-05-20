@@ -151,15 +151,14 @@
 
 当前真实最新完成 slice（2026-05-20）：
 
-**Buyer dashboard KPI real-data replacement**（本 session 完成，见 `docs/progress/2026-05-20.md`）：
-1. **Sessions KPI** — buyer dashboard “Sessions started” StatCard 从 `/api/buyer/sessions` 已加载的 recent sessions 数量派生，不再显示硬编码 `14` / `+ 4` mock。
-2. **Average price KPI** — buyer dashboard “Avg. price · 1k” StatCard 复用 `/api/buyer/pools` active pool 平均 output price，并用 USD 格式显示，不再显示硬编码 `¥0.19` / `− 5.2%` mock。
-3. **Safe UI states** — sessions/pools 未加载或出错时保持 `—` / `unavailable`，不新增 backend route，也不改变 usage-queue `auth_index` payout attribution 边界。
-4. **Tests** — 新增 buyer KPI Playwright E2E，query-tolerant stub wallet/pools/sessions/transactions APIs，并显式断言旧 mock KPI 文案和值不再出现在对应卡片。
+**Dashboard sidebar mock badge removal**（本 session 完成，见 `docs/progress/2026-05-20.md`）：
+1. **Sidebar nav badges** — 移除 seller “My accounts” 的 `3`、seller “Logs” 的 `12`、buyer “My logs” 的 `4` 硬编码 mock badge；无真实 count source 前不展示假数字。
+2. **Sidebar model cleanup** — `Sidebar` nav item model 移除 unused `badge` 字段和渲染分支，保留 buyer/seller nav、mode switch、settings/logout 行为不变。
+3. **Tests** — 新增 dashboard sidebar Playwright E2E，mock 现有 buyer/seller dashboard reads，断言 nav item 仍可见且旧 mock badge 值不再渲染。
 
-当前验收结论：RED E2E 已确认旧硬编码 KPI；GREEN targeted buyer KPI E2E 1/1；buyer dashboard E2E regression 14/14；`npm run typecheck` clean；`npm run lint` clean；`npm run build` passing；full `npm test -- --reporter=dot` 96 files / 1271 tests 全绿；final code/security/typescript review 无 CRITICAL/HIGH/MEDIUM。
+当前验收结论：RED E2E 已确认 sidebar 仍显示 `4`/`3`/`12`；GREEN targeted sidebar E2E 2/2；dashboard real-data regression E2E 10/10；`npm run typecheck` clean；`npm run lint` clean；full `npm test -- --reporter=dot` 96 files / 1271 tests 全绿；`npm run build` passing；final code/security/typescript review 无 CRITICAL/HIGH/MEDIUM。
 
-上一 slice（同日待本次前已提交 `5535f2a`）：admin operator readiness details real-data visibility；再上一 slice（同日已提交 `e5b29af`）：admin overview summary real-data visibility；详见 `docs/progress/2026-05-20.md`。
+上一 slice（同日已提交 `9c0474d`）：buyer dashboard KPI real-data replacement；再上一 slice（同日已提交 `5535f2a`）：admin operator readiness details real-data visibility；详见 `docs/progress/2026-05-20.md`。
 
 仍需保持的重要边界：标准 CLIProxy HTTP 不能钉账号，因此 supplier payout 不能回退到 request path 的预选账号；必须继续以 usage queue 的真实 `auth_index` 作为收益归属来源。
 

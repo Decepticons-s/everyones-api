@@ -9,13 +9,12 @@ interface NavItem {
   id: NavRoute
   label: string
   icon: string
-  badge?: string
 }
 
 const SELLER_NAV: readonly NavItem[] = [
   { id: 'overview',  label: 'Overview',     icon: 'layout-dashboard' },
-  { id: 'accounts',  label: 'My accounts',  icon: 'rocket',          badge: '3' },
-  { id: 'sessions',  label: 'Logs',         icon: 'activity',        badge: '12' },
+  { id: 'accounts',  label: 'My accounts',  icon: 'rocket' },
+  { id: 'sessions',  label: 'Logs',         icon: 'activity' },
   { id: 'earnings',  label: 'Earnings',     icon: 'circle-dollar' },
 ]
 
@@ -23,7 +22,7 @@ const BUYER_NAV: readonly NavItem[] = [
   { id: 'overview',  label: 'Overview',  icon: 'layout-dashboard' },
   { id: 'browse',    label: 'Browse',    icon: 'compass' },
   { id: 'console',   label: 'Console',   icon: 'terminal' },
-  { id: 'sessions',  label: 'My logs',   icon: 'activity',  badge: '4' },
+  { id: 'sessions',  label: 'My logs',   icon: 'activity' },
   { id: 'wallet',    label: 'Wallet',    icon: 'wallet' },
 ]
 
@@ -90,7 +89,6 @@ export function Sidebar({ active, mode, onNavigate, onModeChange }: SidebarProps
         >
           <Icon name={item.icon} size={16} />
           <span>{item.label}</span>
-          {item.badge && <span className="nav-badge">{item.badge}</span>}
         </div>
       ))}
 
