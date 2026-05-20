@@ -34,11 +34,9 @@ function HeroIllustration() {
           <div className="lp-illus-dot" />
         </div>
 
-        {/* Earnings KPI */}
-        <div className="lp-illus-label">This week · earned</div>
+        <div className="lp-illus-label">Seller earnings</div>
         <div className="lp-illus-value">
-          <span>¥ 84.20</span>
-          <span className="lp-illus-delta">+ 12.4%</span>
+          <span>Live usage based</span>
         </div>
 
         {/* Mini bar chart */}
