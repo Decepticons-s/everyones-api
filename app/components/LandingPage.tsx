@@ -263,25 +263,25 @@ export function LandingPage() {
                 <div className="lp-step-num">03 · {t.howItWorks.s3.tag}</div>
                 <h4>{t.howItWorks.s3.title}</h4>
                 <p className="lp-step-body">{t.howItWorks.s3.body}</p>
-                <div className="lp-step-receipt" aria-label="Sample receipt">
+                <div className="lp-step-receipt" aria-label="Sample receipt" data-testid="homepage-sample-receipt">
                   <div className="lp-step-receipt-row">
                     <span className="lp-step-receipt-label">{t.howItWorks.receipt.tokens}</span>
-                    <span className="lp-step-receipt-val">12,480</span>
+                    <span className="lp-step-receipt-val">{t.howItWorks.receipt.tokensValue}</span>
                   </div>
                   <div className="lp-step-receipt-row">
                     <span className="lp-step-receipt-label">{t.howItWorks.receipt.buyerPaid}</span>
-                    <span className="lp-step-receipt-val">¥ 6.93</span>
+                    <span className="lp-step-receipt-val">{t.howItWorks.receipt.buyerPaidValue}</span>
                   </div>
                   <div className="lp-step-receipt-row">
                     <span className="lp-step-receipt-label">{t.howItWorks.receipt.fee}</span>
-                    <span className="lp-step-receipt-val-dim">− ¥ 0.69</span>
+                    <span className="lp-step-receipt-val-dim">{t.howItWorks.receipt.feeValue}</span>
                   </div>
                   <hr className="lp-step-receipt-hr" />
                   <div className="lp-step-receipt-row">
                     <span style={{ fontWeight: 600, color: 'var(--fg-1)' }}>
                       {t.howItWorks.receipt.youEarn}
                     </span>
-                    <span className="lp-step-receipt-val-pos">+ ¥ 6.24</span>
+                    <span className="lp-step-receipt-val-pos">{t.howItWorks.receipt.youEarnValue}</span>
                   </div>
                 </div>
               </div>

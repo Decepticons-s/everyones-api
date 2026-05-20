@@ -58,6 +58,36 @@ test('homepage Chinese buyer card does not show unsupported fixed average pricin
   await expect(buyerCard).not.toContainText('轻度用户成本不及月费一半')
 })
 
+test('homepage sample receipt does not show unsupported fixed settlement metrics', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('lang', 'en'))
+
+  await page.goto('/')
+
+  const receipt = page.getByTestId('homepage-sample-receipt')
+  await expect(receipt).toBeVisible()
+  await expect(receipt).toContainText('Measured after each request')
+  await expect(receipt).toContainText('Settled to seller wallet')
+  await expect(receipt).not.toContainText('12,480')
+  await expect(receipt).not.toContainText(/¥\s*6\.93/)
+  await expect(receipt).not.toContainText(/¥\s*0\.69/)
+  await expect(receipt).not.toContainText(/¥\s*6\.24/)
+})
+
+test('homepage Chinese sample receipt does not show unsupported fixed settlement metrics', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('lang', 'zh'))
+
+  await page.goto('/')
+
+  const receipt = page.getByTestId('homepage-sample-receipt')
+  await expect(receipt).toBeVisible()
+  await expect(receipt).toContainText('每次请求后统计')
+  await expect(receipt).toContainText('结算至卖家钱包')
+  await expect(receipt).not.toContainText('12,480')
+  await expect(receipt).not.toContainText(/¥\s*6\.93/)
+  await expect(receipt).not.toContainText(/¥\s*0\.69/)
+  await expect(receipt).not.toContainText(/¥\s*6\.24/)
+})
+
 test('homepage stat strip does not show unsupported fixed platform aggregates', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('lang', 'en'))
 
