@@ -88,6 +88,17 @@ test('homepage Chinese sample receipt does not show unsupported fixed settlement
   await expect(receipt).not.toContainText(/¥\s*6\.24/)
 })
 
+test('homepage Chinese local copy avoids outdated location and fee claims', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('lang', 'zh'))
+
+  await page.goto('/')
+
+  await expect(page.locator('.lp-hero-trust')).toContainText('Token 加密存储 · 随时提现')
+  await expect(page.locator('.lp-hero-trust')).not.toContainText('平台抽成 10%')
+  await expect(page.locator('.lp-footer-tagline')).toContainText('产品来自杭州')
+  await expect(page.locator('.lp-footer-tagline')).not.toContainText('产品来自深圳与柏林')
+})
+
 test('homepage stat strip does not show unsupported fixed platform aggregates', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('lang', 'en'))
 

@@ -148,7 +148,7 @@ const zh = {
     sub:        'MoonDock 将闲置的 Claude Pro、ChatGPT Plus、Gemini 配额转化为被动收入——同时让任何人按需付费使用 AI，无需整月订阅。',
     ctaBuyer:   '连接第一个账号',
     ctaSupplier:'浏览可用账号',
-    trustLine:  'Token 加密存储 · 随时提现 · 平台抽成 10%',
+    trustLine:  'Token 加密存储 · 随时提现',
   },
   stats: [
     { value: '实时', label: '账号可用性' },
@@ -224,7 +224,7 @@ const zh = {
     ghost:    '浏览可用账号',
   },
   footer: {
-    tagline: '共享你的 AI 订阅，只为使用量付费。产品来自深圳与柏林。',
+    tagline: '共享你的 AI 订阅，只为使用量付费。产品来自杭州。',
     copy:    '© 2026 MOONDOCK INC.',
     built:   '实时构建',
     cols: {

@@ -56,6 +56,7 @@
 
 ## 最近完成切片
 
+- Chinese homepage local copy adjustment — 中文首页 footer 改为“产品来自杭州。”，hero trust line 移除“平台抽成 10%”；E2E/typecheck/lint/full tests/build/review 通过。
 - Homepage sample receipt fixed-metrics mock removal — public homepage how-it-works receipt 移除固定 `12,480` / `¥ 6.93` / `¥ 0.69` / `¥ 6.24` 示例结算数值，改为非数值 request/wallet/settlement descriptors；中英文 E2E/typecheck/lint/full tests/build/review 通过。
 - Homepage buyer fixed average-price mock removal — public homepage buyer card 移除固定 `¥0.19 / 1k` 与“half the cost”/中文半价对比，改为非数值 tier-based pricing copy；中英文 E2E/typecheck/lint/full tests/build/review 通过。
 - Homepage stat-strip fixed aggregate mock removal — public homepage stat strip 移除固定 `4,820` / `¥ 1.2M` / `42k` / `¥ 0.19` 平台聚合数据，改为非数值 live/usage/session/tier descriptors；中英文 E2E/typecheck/lint/full tests/build/review 通过。
@@ -158,14 +159,14 @@
 
 当前真实最新完成 slice（2026-05-21）：
 
-**Homepage sample receipt fixed-metrics mock removal**（本 session 完成，见 `docs/progress/2026-05-21.md`）：
-1. **Receipt cleanup** — public homepage how-it-works receipt 不再展示固定 `12,480`、`¥ 6.93`、`¥ 0.69`、`¥ 6.24` 示例结算数值；中英文均改为非数值 request/wallet/settlement descriptors。
-2. **Stable E2E target** — receipt 增加 `homepage-sample-receipt` test id，避免 E2E 依赖 CSS class。
-3. **Regression coverage** — `tests/e2e/homepage-hero-mock-stats.spec.ts` 覆盖英文和中文 sample receipt；断言 replacement descriptors 可见且旧固定 metrics 不再出现，同时保留 hero/seller/buyer/stat mock-removal 覆盖。
+**Chinese homepage local copy adjustment**（本 session 完成，见 `docs/progress/2026-05-21.md`）：
+1. **Hero trust line** — 中文首页 `Token 加密存储 · 随时提现 · 平台抽成 10%` 改为 `Token 加密存储 · 随时提现`。
+2. **Footer location** — 中文 footer `产品来自深圳与柏林。` 改为 `产品来自杭州。`。
+3. **Regression coverage** — `tests/e2e/homepage-hero-mock-stats.spec.ts` 覆盖中文 hero trust line 与 footer tagline；断言新文案可见且旧 fee/location claims 不再出现。
 
-当前验收结论：targeted homepage E2E 9/9 passing；浏览器 MCP snapshot 确认中文 receipt 展示非数值结算 descriptors；`npm run typecheck` clean；`npm run lint` clean；`npm test -- --reporter=dot --maxWorkers=2` 96 files / 1272 tests passing；`npm run build` clean；code/security/typescript review 对变更文件无 CRITICAL/HIGH/MEDIUM。继续排除 untracked `.playwright-mcp/` 与截图。
+当前验收结论：targeted homepage E2E 10/10 passing；浏览器 MCP snapshot 确认中文首页两处文案已更新；`npm run typecheck` clean；`npm run lint` clean；`npm test -- --reporter=dot --maxWorkers=2` 96 files / 1272 tests passing；`npm run build` clean；code/security/typescript review 对 code/test 无 CRITICAL/HIGH/MEDIUM，未跟踪截图继续排除不 staging。
 
-上一 slice：Homepage buyer fixed average-price mock removal；再上一 slice：Homepage stat-strip fixed aggregate mock removal；详见 `docs/progress/2026-05-21.md`。
+上一 slice：Homepage sample receipt fixed-metrics mock removal；再上一 slice：Homepage buyer fixed average-price mock removal；详见 `docs/progress/2026-05-21.md`。
 
 仍需保持的重要边界：标准 CLIProxy HTTP 不能钉账号，因此 supplier payout 不能回退到 request path 的预选账号；必须继续以 usage queue 的真实 `auth_index` 作为收益归属来源。
 
