@@ -151,22 +151,18 @@
 
 当前真实最新完成 slice（2026-05-20）：
 
-**B3/C2-lite — seller recent sessions real-data UI**（本 session 完成，见 `docs/frontend-real-data-plan.md` Part B/C 与 `docs/progress/2026-05-20.md`）：
-1. **Supplier sessions read API** — 新增 `GET /api/suppliers/sessions`，仅支持 signed supplier session；返回 supplier-hosted recent gateway request rows 的 safe envelope。
-2. **Read-path hardening** — route 在 DB allocation 前用 Redis fixed-window session limiter；limiter dependency failure fail closed 为 429；auth/non-supplier fail closed 且不分配 DB。
-3. **Sensitive response hardening** — success/failure 都带 `Cache-Control: private, no-store` 与 `Vary: Cookie`；config/upstream/pool cleanup/limiter failure 都写 sanitized structured log，不返回 raw thrown message。
-4. **Supplier sessions repository** — 新增 `listRecentSupplierSessions()`；按 `gateway_requests.supplier_user_id` tenant scope 返回最近 10 条；tokens 来自 latest `usage_received`；earned amount 来自当前 supplier active USD `supplier_payable` wallet 的 positive `supplier_payout` transaction；buyer fallback 为非 PII 的 `Unknown buyer`；duration/status 与 buyer recent sessions 语义对齐。
-5. **Read index** — migration `0018_supplier_session_read_indexes` 新增 `idx_gateway_requests_supplier_started`，覆盖 supplier recent sessions 的 tenant filter + started_at/id sort。
-6. **Dashboard seller sessions** — seller Recent sessions table 改用 `/api/suppliers/sessions` 真实 USD 数据；渲染 buyer label、tokens、earned、duration、loading/empty/error state；移除覆盖路径中的 `SELLER_SESSIONS` hardcoded rows 和旧 yen amount。
-7. **Tests** — 新增 supplier session repository integration、supplier sessions route integration、migration assertion、seller sessions Playwright E2E，覆盖 real rows、empty、safe error、pre-DB rate limit、tenant isolation、non-PII buyer fallback 和 read index。
+**C5-lite — dashboard notifications mock removal**（本 session 完成，见 `docs/frontend-real-data-plan.md` Part C/C5 与 `docs/progress/2026-05-20.md`）：
+1. **No fake notifications** — dashboard overview 不再渲染 hardcoded `SELLER_SIGNALS` / `BUYER_SIGNALS`，避免在尚无 notifications backend 时展示虚假事件。
+2. **UI behavior** — buyer/seller overview 保留 wallet/account/pool/recent sessions/tip card 等已接 real-data 区块；仅隐藏 mock-backed Notifications panel。
+3. **Tests** — 新增 dashboard notifications Playwright E2E，分别覆盖 buyer/seller dashboard：真实 API-backed 内容仍可见，`Notifications` panel 和 fake event copy 不可见。
 
-当前验收结论：`npm run typecheck` clean；`npm run lint` clean；supplier sessions targeted integration/migration 3 files / 16 tests 全绿；seller sessions E2E 3/3；full `npm test -- --reporter=dot` 87 files / 1229 tests 全绿；`npm run build` passing；final code/security/typescript/database review 无 CRITICAL/HIGH/MEDIUM。
+当前验收结论：RED E2E 已确认 fake panel 可见；GREEN notifications E2E 2/2；`npm run typecheck` clean；`npm run lint` clean；full `npm test -- --reporter=dot` 87 files / 1229 tests 全绿；`npm run build` passing；final code/security/typescript review 无 CRITICAL/HIGH/MEDIUM。
 
-上一 slice（同日已提交 `37baeaf`）：B3/C2-lite seller earnings aggregate real-data UI；再上一 slice（同日已提交 `73d2d1e`）：B2/C2-lite buyer wallet transactions real-data UI；详见 `docs/progress/2026-05-20.md`。
+上一 slice（同日已提交 `1cca1ae`）：B3/C2-lite seller recent sessions real-data UI；再上一 slice（同日已提交 `37baeaf`）：B3/C2-lite seller earnings aggregate real-data UI；详见 `docs/progress/2026-05-20.md`。
 
 仍需保持的重要边界：标准 CLIProxy HTTP 不能钉账号，因此 supplier payout 不能回退到 request path 的预选账号；必须继续以 usage queue 的真实 `auth_index` 作为收益归属来源。
 
-下一步建议：继续 frontend real-data adaptation 的剩余 mock replacement，优先 seller notification feed real-data 或 admin/operator real-data visibility 的最短可验收链路。
+下一步建议：继续 frontend real-data adaptation 的剩余 mock replacement，优先 admin/operator real-data visibility 或 Quick start button wiring 的最短可验收链路。
 
 ---
 

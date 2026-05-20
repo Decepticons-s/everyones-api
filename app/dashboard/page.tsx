@@ -8,7 +8,6 @@ import { SupplierAccountCard, type SupplierAccount } from '../components/dashboa
 import { ApiConsole } from '../components/dashboard/ApiConsole'
 import { Icon } from '../components/dashboard/Icon'
 import { LogsTable } from '../components/dashboard/LogsTable'
-import { NotificationsPanel } from '../components/dashboard/NotificationsPanel'
 import { Sidebar } from '../components/dashboard/Sidebar'
 import { StatCard } from '../components/dashboard/StatCard'
 import { TopBar } from '../components/dashboard/TopBar'
@@ -79,20 +78,6 @@ interface SupplierSession {
   earnedUsdCents: number
   durationSeconds: number
 }
-
-// ─── Sample data ──────────────────────────────────────────────────────────────
-
-const SELLER_SIGNALS = [
-  { kind: 'success' as const, icon: 'check',          title: 'Account connected.',      body: 'gemini-adv-99e0 is live. Buyers can find it now.', time: '4m' },
-  { kind: 'money'   as const, icon: 'circle-dollar',  title: 'Payout settled.',         body: '¥124.40 transferred to your wallet.',              time: '2h' },
-  { kind: 'warn'    as const, icon: 'alert-triangle', title: 'gpt-plus-c2d4 paused.',   body: 'Token expired. Re-authorize from Settings.',        time: '6h' },
-  { kind: 'info'    as const, icon: 'sparkles',       title: 'Surge pricing tonight.',  body: 'Demand for Claude Pro is up 38%. Auto-priced.',     time: '1d' },
-]
-
-const BUYER_SIGNALS = [
-  { kind: 'success' as const, icon: 'check',     title: 'Session complete.',      body: '18,240 tokens used. Receipt mailed.',          time: '12m' },
-  { kind: 'info'    as const, icon: 'sparkles',  title: 'New account available.', body: 'A Claude Pro account joined at ¥0.20 / 1k.',  time: '3h' },
-]
 
 function formatUsdCents(cents: number): string {
   return `$${(cents / 100).toLocaleString('en-US', Object.freeze({ minimumFractionDigits: 2, maximumFractionDigits: 2 }))}`
@@ -543,7 +528,6 @@ export default function DashboardPage() {
     duration: formatDuration(session.durationSeconds),
   }))
   const sessions   = isSeller ? supplierLogSessions   : buyerLogSessions
-  const signals    = isSeller ? SELLER_SIGNALS    : BUYER_SIGNALS
   const buyerWalletBalance = buyerWallet ? formatUsdCents(buyerWallet.balanceUsdCents) : '—'
   const sellerBalance = supplierEarningsLoaded && supplierEarnings && !supplierEarningsError ? formatUsdCents(supplierEarnings.payableBalanceUsdCents) : '—'
   const sellerEarnedLast7d = supplierEarningsLoaded && supplierEarnings && !supplierEarningsError ? formatUsdCents(supplierEarnings.earnedLast7dUsdCents) : '—'
@@ -789,8 +773,6 @@ export default function DashboardPage() {
                   )}
                 </section>
               )}
-
-              <NotificationsPanel signals={signals} />
 
               {/* Tip card */}
               <div className="card" style={{ background: 'var(--surface-base-dark)', color: 'var(--cream-50)', borderColor: 'transparent', position: 'relative', overflow: 'hidden' }}>
