@@ -164,7 +164,7 @@ export function LandingPage() {
 
             <div className="lp-dual-grid">
               {/* Seller card — light */}
-              <div className="lp-path-card">
+              <div className="lp-path-card" data-testid="homepage-seller-card">
                 <div className="lp-role-tag lp-role-tag-seller">{t.dualPath.seller.tag}</div>
                 <h3>{t.dualPath.seller.headline}</h3>
                 <p className="lp-path-card-desc">{t.dualPath.seller.desc}</p>

@@ -1,6 +1,6 @@
 # 项目进度
 
-最后更新：2026-05-20
+最后更新：2026-05-21
 
 ## 文件组织
 
@@ -52,9 +52,11 @@
 - 2026-05-18：`docs/progress/2026-05-18.md`
 - 2026-05-19：`docs/progress/2026-05-19.md`
 - 2026-05-20：`docs/progress/2026-05-20.md`
+- 2026-05-21：`docs/progress/2026-05-21.md`
 
 ## 最近完成切片
 
+- Homepage seller typical earnings mock removal — public homepage seller card 移除固定 `¥ 38 – 84` 典型收益区间，改为非数值 usage-based copy；中英文 E2E/typecheck/lint/full tests/build/review 通过。
 - Register database-unavailable response hardening — `/api/auth/register` 非字符串字段 fail closed 为 400；数据库连接拒绝返回安全 `503 database_unavailable`，不再落到模糊 500；register route tests/typecheck/lint/review 通过。
 - 用量计费 Step 3 — migration 0011（wallet_transactions + pool_tier_pricing + buyer FK 列）；billing-repository（getBuyerBalance/chargeForRequest/adminTopUp）；402 pre-flight 拒绝 0 余额；supplier 70% 分成（chargeForRequest atomic BEGIN/COMMIT）；POST /api/admin/wallets/topup + GET /api/buyer/wallet；dev bootstrap 种 $1,000 buyer 钱包；unit + integration 测试 1143/1145（commit 94414a6）
 - 号池 Step 2a — migration 0009 新增 `model_catalog.pool_tier`，现有 OpenAI 模型 seed 进 `plus` 池；路由数据基础，无行为变更。
@@ -150,16 +152,16 @@
 
 ## Loop handoff
 
-当前真实最新完成 slice（2026-05-20）：
+当前真实最新完成 slice（2026-05-21）：
 
-**Shell routes E2E current-route alignment**（本 session 完成，见 `docs/progress/2026-05-20.md`）：
-1. **Route policy alignment** — `tests/e2e/shell-routes.spec.ts` 不再断言已不存在的 `/buyer` 与 `/supplier` shell pages，改为覆盖当前 `/dashboard` 与 `/admin` protected workspace policy。
-2. **Role coverage** — unauthenticated `/dashboard`/`/admin` 重定向 `/login`；buyer/supplier 可访问 `/dashboard` 但 `/admin` 进入 `/forbidden`；admin 可访问 `/dashboard` 与 `/admin`。
-3. **Current UI/status copy** — admin 断言对齐当前 `Control Plane` / `Platform overview`，status probe 错误文案对齐 `Probe did not return an OK response.`，并保留 public health/ready payload 安全断言。
+**Homepage seller typical earnings mock removal**（本 session 完成，见 `docs/progress/2026-05-21.md`）：
+1. **Seller card cleanup** — public homepage seller card 不再展示固定 `¥ 38 – 84` “typical earnings / 典型收益”区间；中英文均改为非数值 usage-based copy。
+2. **Stable E2E target** — seller card 增加 `homepage-seller-card` test id，避免 E2E 依赖 exact marketing heading 或 DOM parent traversal。
+3. **Tests** — 扩展 homepage Playwright E2E，覆盖英文和中文 seller card；断言 earnings value 非空，同时旧固定区间和典型收益标签不再出现。
 
-当前验收结论：RED E2E 已确认旧 `/buyer`/`/supplier` route 与旧 admin/status-probe copy 预期失效；GREEN targeted shell-routes E2E 5/5；`npm run typecheck` clean；`npm run lint` clean；full `npm test -- --reporter=dot` 96 files / 1272 tests 全绿；`npm run build` passing；final code/security/typescript review 无 CRITICAL/HIGH/MEDIUM。继续排除 unrelated untracked `.playwright-mcp/` 与截图，不属于本 slice commit。
+当前验收结论：RED E2E 已确认 seller card 仍显示 `¥ 38 – 84`；GREEN targeted homepage E2E 3/3；`npm run typecheck` clean；`npm run lint` clean；full `npm test -- --reporter=dot` 96 files / 1273 tests 全绿；`npm run build` passing；final code/security/typescript review 无 CRITICAL/HIGH/MEDIUM。继续排除 unrelated untracked `.playwright-mcp/` 与截图，不属于本 slice commit。
 
-上一 slice（已提交 `6e21ee5`）：homepage hero fixed earnings mock removal；再上一 slice（已提交 `fb72872`）：dashboard topbar inert controls + sidebar footer claim removal；详见 `docs/progress/2026-05-20.md`。
+上一 slice（已提交 `bbb7a5d`）：register database-unavailable response hardening；再上一 slice（已提交 `70c62ef`）：shell routes E2E current-route alignment；详见 `docs/progress/2026-05-20.md` 与 `docs/progress/2026-05-21.md`。
 
 仍需保持的重要边界：标准 CLIProxy HTTP 不能钉账号，因此 supplier payout 不能回退到 request path 的预选账号；必须继续以 usage queue 的真实 `auth_index` 作为收益归属来源。
 
