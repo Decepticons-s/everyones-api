@@ -1,17 +1,14 @@
-import { randomBytes, randomUUID, scrypt as scryptCallback } from 'node:crypto'
-import { promisify } from 'node:util'
+import { randomUUID } from 'node:crypto'
 
 import type { DatabaseClient } from '@/modules/database/postgres'
+
+import { hashPassword } from './password'
 
 export type AdminSeedInput = Readonly<{
   email: string
   password: string
   displayName: string
 }>
-
-const scrypt = promisify(scryptCallback)
-const PASSWORD_KEY_LENGTH = 64
-const PASSWORD_SALT_BYTES = 16
 
 export async function seedAdminUser(client: DatabaseClient, input: AdminSeedInput): Promise<void> {
   const userId = randomUUID()
@@ -59,11 +56,4 @@ ON CONFLICT (user_id, role_id) DO NOTHING
     await client.query('ROLLBACK')
     throw error
   }
-}
-
-export async function hashPassword(password: string): Promise<string> {
-  const salt = randomBytes(PASSWORD_SALT_BYTES).toString('base64url')
-  const derivedKey = (await scrypt(password, salt, PASSWORD_KEY_LENGTH)) as Buffer
-
-  return `scrypt$${salt}$${derivedKey.toString('base64url')}`
 }

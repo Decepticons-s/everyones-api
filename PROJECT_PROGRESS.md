@@ -56,6 +56,7 @@
 
 ## 最近完成切片
 
+- Admin seed password hash compatibility — `seed:admin` 改为复用 runtime canonical `scrypt$v1$...` password hash；`.env.local` admin 已重新 seed，本地登录服务验证通过；targeted test/typecheck/lint/review 通过。
 - Homepage seller typical earnings mock removal — public homepage seller card 移除固定 `¥ 38 – 84` 典型收益区间，改为非数值 usage-based copy；中英文 E2E/typecheck/lint/full tests/build/review 通过。
 - Register database-unavailable response hardening — `/api/auth/register` 非字符串字段 fail closed 为 400；数据库连接拒绝返回安全 `503 database_unavailable`，不再落到模糊 500；register route tests/typecheck/lint/review 通过。
 - 用量计费 Step 3 — migration 0011（wallet_transactions + pool_tier_pricing + buyer FK 列）；billing-repository（getBuyerBalance/chargeForRequest/adminTopUp）；402 pre-flight 拒绝 0 余额；supplier 70% 分成（chargeForRequest atomic BEGIN/COMMIT）；POST /api/admin/wallets/topup + GET /api/buyer/wallet；dev bootstrap 种 $1,000 buyer 钱包；unit + integration 测试 1143/1145（commit 94414a6）
@@ -154,14 +155,14 @@
 
 当前真实最新完成 slice（2026-05-21）：
 
-**Homepage seller typical earnings mock removal**（本 session 完成，见 `docs/progress/2026-05-21.md`）：
-1. **Seller card cleanup** — public homepage seller card 不再展示固定 `¥ 38 – 84` “typical earnings / 典型收益”区间；中英文均改为非数值 usage-based copy。
-2. **Stable E2E target** — seller card 增加 `homepage-seller-card` test id，避免 E2E 依赖 exact marketing heading 或 DOM parent traversal。
-3. **Tests** — 扩展 homepage Playwright E2E，覆盖英文和中文 seller card；断言 earnings value 非空，同时旧固定区间和典型收益标签不再出现。
+**Admin seed password hash compatibility**（本 session 完成，见 `docs/progress/2026-05-21.md`）：
+1. **Root cause** — `.env.local` admin 账号在目标库不存在；执行旧 `seed:admin` 后仍失败，因为 seed 写入旧 `scrypt$salt$key` hash，runtime login 只接受 canonical `scrypt$v1$N=16384,r=8,p=1,dkLen=64$...`。
+2. **Fix** — `src/modules/auth/admin-seed.ts` 删除重复 hash 实现，复用 `src/modules/auth/password.ts` 的 canonical `hashPassword`，避免 seed/login 格式漂移。
+3. **Regression coverage** — `tests/integration/admin-seed.test.ts` 断言 canonical hash 前缀，并用 `verifyPassword` 验证 seeded password 可被 runtime 校验；该 PGlite+scrypt 集成测试 timeout 放宽到 60s。
 
-当前验收结论：RED E2E 已确认 seller card 仍显示 `¥ 38 – 84`；GREEN targeted homepage E2E 3/3；`npm run typecheck` clean；`npm run lint` clean；full `npm test -- --reporter=dot` 96 files / 1273 tests 全绿；`npm run build` passing；final code/security/typescript review 无 CRITICAL/HIGH/MEDIUM。继续排除 unrelated untracked `.playwright-mcp/` 与截图，不属于本 slice commit。
+当前验收结论：`npx vitest run tests/integration/admin-seed.test.ts` passing；`npm run typecheck` clean；`npm run lint` clean；`npm run seed:admin` 后本地登录服务验证 `{ ok: true, hasAdminRole: true, roles: ["admin"] }`；code/security/typescript review 无 CRITICAL/HIGH。继续排除 unrelated existing frontend files、untracked `.playwright-mcp/` 与截图。
 
-上一 slice（已提交 `bbb7a5d`）：register database-unavailable response hardening；再上一 slice（已提交 `70c62ef`）：shell routes E2E current-route alignment；详见 `docs/progress/2026-05-20.md` 与 `docs/progress/2026-05-21.md`。
+上一 slice：Homepage seller typical earnings mock removal；再上一 slice（已提交 `bbb7a5d`）：register database-unavailable response hardening；详见 `docs/progress/2026-05-20.md` 与 `docs/progress/2026-05-21.md`。
 
 仍需保持的重要边界：标准 CLIProxy HTTP 不能钉账号，因此 supplier payout 不能回退到 request path 的预选账号；必须继续以 usage queue 的真实 `auth_index` 作为收益归属来源。
 

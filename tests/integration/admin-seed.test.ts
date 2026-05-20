@@ -1,7 +1,8 @@
 import { PGlite } from '@electric-sql/pglite'
 import { describe, expect, test } from 'vitest'
 
-import { hashPassword, seedAdminUser } from '@/modules/auth/admin-seed'
+import { seedAdminUser } from '@/modules/auth/admin-seed'
+import { verifyPassword } from '@/modules/auth/password'
 import { applyMigrations } from '@/modules/database/migration-runner'
 import type { DatabaseClient } from '@/modules/database/postgres'
 
@@ -36,16 +37,8 @@ WHERE users.email = $1
 
     expect(result.rows).toHaveLength(1)
     expect(result.rows[0]).toMatchObject({ email: 'admin@example.com', role_name: 'admin' })
-    expect(result.rows[0]?.password_hash).toMatch(/^scrypt\$/)
+    expect(result.rows[0]?.password_hash).toMatch(/^scrypt\$v1\$N=16384,r=8,p=1,dkLen=64\$/)
     expect(result.rows[0]?.password_hash).not.toContain(input.password)
-  })
-
-  test('hashes passwords with unique salts', async () => {
-    const firstHash = await hashPassword('same-password')
-    const secondHash = await hashPassword('same-password')
-
-    expect(firstHash).toMatch(/^scrypt\$/)
-    expect(secondHash).toMatch(/^scrypt\$/)
-    expect(firstHash).not.toBe(secondHash)
-  })
+    await expect(verifyPassword(input.password, result.rows[0]?.password_hash ?? '')).resolves.toBe(true)
+  }, 60_000)
 })
