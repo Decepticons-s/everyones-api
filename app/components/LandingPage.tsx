@@ -219,7 +219,7 @@ export function LandingPage() {
         </section>
 
         {/* ── How It Works ────────────────────────────────── */}
-        <section className="lp-how">
+        <section className="lp-how" data-testid="homepage-how-it-works">
           <div className="lp-shell">
             <div className="lp-how-lead-row">
               <div>

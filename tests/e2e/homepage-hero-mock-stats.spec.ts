@@ -99,6 +99,44 @@ test('homepage Chinese local copy avoids outdated location and fee claims', asyn
   await expect(page.locator('.lp-footer-tagline')).not.toContainText('产品来自深圳与柏林')
 })
 
+test('homepage does not show unsupported fixed platform fee claims', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('lang', 'en'))
+
+  await page.goto('/')
+
+  const howItWorks = page.getByTestId('homepage-how-it-works')
+  const receipt = page.getByTestId('homepage-sample-receipt')
+  await expect(page.locator('.lp-hero-trust')).toContainText('Tokens stored encrypted · Withdraw any time')
+  await expect(page.locator('.lp-hero-trust')).not.toContainText('10% platform fee')
+  await expect(howItWorks).toContainText('Platform fees are shown before settlement.')
+  await expect(howItWorks).not.toContainText('We take a flat 10% fee, nothing else.')
+  await expect(receipt).toContainText('Platform fee')
+  await expect(receipt).not.toContainText('Fee (10%)')
+})
+
+test('homepage default copy does not show unsupported fixed platform fee claims', async ({ page }) => {
+  await page.goto('/')
+
+  const howItWorks = page.getByTestId('homepage-how-it-works')
+  const receipt = page.getByTestId('homepage-sample-receipt')
+  await expect(page.locator('.lp-hero-trust')).not.toContainText('10% platform fee')
+  await expect(howItWorks).not.toContainText('We take a flat 10% fee, nothing else.')
+  await expect(receipt).not.toContainText('Fee (10%)')
+})
+
+test('homepage Chinese copy does not show unsupported fixed platform fee claims', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('lang', 'zh'))
+
+  await page.goto('/')
+
+  const howItWorks = page.getByTestId('homepage-how-it-works')
+  const receipt = page.getByTestId('homepage-sample-receipt')
+  await expect(howItWorks).toContainText('平台费用会在结算前展示。')
+  await expect(howItWorks).not.toContainText('平台收取固定 10% 手续费，别无其他。')
+  await expect(receipt).toContainText('平台手续费')
+  await expect(receipt).not.toContainText('手续费（10%）')
+})
+
 test('homepage stat strip does not show unsupported fixed platform aggregates', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('lang', 'en'))
 
