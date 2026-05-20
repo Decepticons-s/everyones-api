@@ -622,4 +622,23 @@ DROP INDEX IF EXISTS idx_wallet_transactions_buyer_request_charge_recent;
 DROP INDEX IF EXISTS idx_wallet_transactions_buyer_history;
 `,
   },
+  {
+    id: '0017_supplier_earnings_read_hardening',
+    up: `
+ALTER TABLE pool_tier_pricing
+  DROP CONSTRAINT IF EXISTS pool_tier_pricing_supplier_share_pct_range;
+
+ALTER TABLE pool_tier_pricing
+  ADD CONSTRAINT pool_tier_pricing_supplier_share_pct_range
+  CHECK (supplier_share_pct >= 0 AND supplier_share_pct < 100);
+
+CREATE INDEX IF NOT EXISTS idx_wallet_transactions_supplier_payout_recent
+  ON wallet_transactions (wallet_id, created_at DESC, id DESC)
+  WHERE reason = 'supplier_payout' AND amount_usd_cents > 0;
+`,
+    down: `
+DROP INDEX IF EXISTS idx_wallet_transactions_supplier_payout_recent;
+ALTER TABLE pool_tier_pricing DROP CONSTRAINT IF EXISTS pool_tier_pricing_supplier_share_pct_range;
+`,
+  },
 ])

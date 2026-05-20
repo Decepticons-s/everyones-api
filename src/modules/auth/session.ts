@@ -4,6 +4,8 @@ import type { Role } from './roles'
 import { normalizeRoles, parseRoles } from './roles'
 
 export const SESSION_COOKIE_NAME = 'everyones_api_session'
+export const SESSION_COOKIE_TTL_MS = 8 * 60 * 60 * 1000
+export const SESSION_COOKIE_MAX_AGE_SECONDS = SESSION_COOKIE_TTL_MS / 1000
 
 export type AuthSession = Readonly<{
   roles: readonly Role[]
@@ -12,6 +14,7 @@ export type AuthSession = Readonly<{
 
 type SessionPayload = Readonly<{
   roles: readonly Role[]
+  exp: number
   userId?: string
 }>
 
@@ -30,6 +33,7 @@ export function getSessionSecret(env: NodeJS.ProcessEnv = process.env): string |
 export function createSessionCookieValue(roles: readonly Role[], secret: string, userId?: string | null): string {
   const sessionPayload: SessionPayload = {
     roles: normalizeRoles(roles),
+    exp: Date.now() + SESSION_COOKIE_TTL_MS,
     ...(userId ? { userId } : {}),
   }
   const payload = Buffer.from(JSON.stringify(sessionPayload), 'utf8').toString('base64url')
@@ -51,6 +55,13 @@ export function readSessionCookie(value: string | undefined, secret: string | un
 
   try {
     const parsedPayload = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as Partial<SessionPayload>
+
+    const expiresAt = parsedPayload.exp
+
+    if (typeof expiresAt !== 'number' || !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) {
+      return emptySession
+    }
+
     const roles = Array.isArray(parsedPayload.roles) ? parseRoles(parsedPayload.roles.join(',')) : []
     const userId = typeof parsedPayload.userId === 'string' && parsedPayload.userId.length > 0 ? parsedPayload.userId : null
 

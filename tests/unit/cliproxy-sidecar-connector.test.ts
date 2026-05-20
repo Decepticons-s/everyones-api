@@ -87,6 +87,13 @@ function createRepository(overrides: Partial<SupplierRepository> = Object.freeze
     findSupplierAccountByConnectorAccountRef: async () => null,
     markGatewayRequestSupplierPayoutUnmatched: async () => undefined,
     listBuyerPoolAvailability: async () => [],
+    getSupplierDashboardSummary: async () => Object.freeze({
+      payableBalanceUsdCents: 0,
+      earnedLast7dUsdCents: 0,
+      platformFeeLast7dUsdCents: 0,
+      hostedSessionsLast7d: 0,
+      activeAccountCount: 0,
+    }),
     findOneRoutableSupplierAccountForTier: async () => null,
     finalizeConnection: async () => {
       throw new Error('not_used')

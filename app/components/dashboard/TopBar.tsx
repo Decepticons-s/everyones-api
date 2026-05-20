@@ -30,7 +30,7 @@ export function TopBar({ title, balance, mode }: TopBarProps) {
 
       <div className="topbar-balance">
         <span className="topbar-balance-label">{mode === 'seller' ? 'Balance' : 'Wallet'}</span>
-        <span className="topbar-balance-value">¥ {balance}</span>
+        <span className="topbar-balance-value">{balance}</span>
       </div>
 
       <div className="avatar" title="Lin Wei">LW</div>

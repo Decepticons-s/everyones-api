@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 
 import { parseRoles } from '@/modules/auth/roles'
-import { createSessionCookieValue, getSessionSecret, SESSION_COOKIE_NAME } from '@/modules/auth/session'
+import { createSessionCookieValue, getSessionSecret, SESSION_COOKIE_MAX_AGE_SECONDS, SESSION_COOKIE_NAME } from '@/modules/auth/session'
 
 export function GET(request: NextRequest) {
   if (process.env.NODE_ENV !== 'development' && process.env.NODE_ENV !== 'test') {
@@ -23,6 +23,7 @@ export function GET(request: NextRequest) {
     sameSite: 'lax',
     secure: false,
     path: '/',
+    maxAge: SESSION_COOKIE_MAX_AGE_SECONDS,
   })
 
   return response

@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 
 import { loadConfig } from '@/config/env'
 import { createUserAuthService } from '@/modules/auth/user-auth-service'
-import { createSessionCookieValue, SESSION_COOKIE_NAME } from '@/modules/auth/session'
+import { createSessionCookieValue, SESSION_COOKIE_MAX_AGE_SECONDS, SESSION_COOKIE_NAME } from '@/modules/auth/session'
 import { createDatabasePool, withDatabaseClient } from '@/modules/database/postgres'
 import { createStructuredLog } from '@/modules/observability/logger'
 import type { Role } from '@/modules/auth/roles'
@@ -53,6 +53,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       sameSite: 'lax',
       secure: config.nodeEnv === 'production',
       path: '/',
+      maxAge: SESSION_COOKIE_MAX_AGE_SECONDS,
     })
 
     return response

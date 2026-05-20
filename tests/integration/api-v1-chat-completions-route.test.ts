@@ -174,6 +174,13 @@ function createRepositoryMock(supplierAccount: SupplierAccountLookup): Pick<Supp
     findSupplierAccountByConnectorAccountRef: vi.fn(async () => null),
     markGatewayRequestSupplierPayoutUnmatched: vi.fn(async () => undefined),
     listBuyerPoolAvailability: vi.fn(async () => []),
+    getSupplierDashboardSummary: vi.fn(async () => Object.freeze({
+      payableBalanceUsdCents: 0,
+      earnedLast7dUsdCents: 0,
+      platformFeeLast7dUsdCents: 0,
+      hostedSessionsLast7d: 0,
+      activeAccountCount: 0,
+    })),
     findOneRoutableSupplierAccountForTier: vi.fn(async () => null),
   })
 }

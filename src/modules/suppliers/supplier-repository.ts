@@ -70,6 +70,14 @@ type BuyerPoolAvailabilityRow = Readonly<{
   available_account_count: string | number
 }>
 
+type SupplierDashboardSummaryRow = Readonly<{
+  payable_balance_usd_cents: string | number
+  earned_last_7d_usd_cents: string | number
+  platform_fee_last_7d_usd_cents: string | number
+  hosted_sessions_last_7d: string | number
+  active_account_count: string | number
+}>
+
 export type CreateConnectorSessionInput = Readonly<{
   id: string
   supplierUserId: string
@@ -152,6 +160,14 @@ export type BuyerPoolAvailabilityRecord = Readonly<{
   status: 'active' | 'idle'
 }>
 
+export type SupplierDashboardSummary = Readonly<{
+  payableBalanceUsdCents: number
+  earnedLast7dUsdCents: number
+  platformFeeLast7dUsdCents: number
+  hostedSessionsLast7d: number
+  activeAccountCount: number
+}>
+
 export type GatewayRequestBillingAttributionRecord = Readonly<{
   id: string
   provider: SupportedSupplierProvider
@@ -225,6 +241,7 @@ export type SupplierRepository = Readonly<{
   findSupplierAccountByConnectorAccountRef: (connectorAccountRef: string) => Promise<SupplierUsageAttributionAccount | null>
   markGatewayRequestSupplierPayoutUnmatched: (gatewayRequestId: string) => Promise<void>
   listBuyerPoolAvailability: () => Promise<readonly BuyerPoolAvailabilityRecord[]>
+  getSupplierDashboardSummary: (supplierUserId: string, now?: string) => Promise<SupplierDashboardSummary>
   findOneRoutableSupplierAccountForTier: (tier: string) => Promise<RoutableSupplierAccount | null>
 }>
 
@@ -841,6 +858,62 @@ ORDER BY
 
       return Object.freeze(result.rows.map(mapBuyerPoolAvailabilityRow))
     },
+    getSupplierDashboardSummary: async (supplierUserId, now = new Date().toISOString()) => {
+      const result = await client.query<SupplierDashboardSummaryRow>(
+        `
+WITH params AS (
+  SELECT $1::uuid AS supplier_user_id, $2::timestamptz AS now_at
+), wallet_summary AS (
+  SELECT COALESCE(SUM(wallets.balance_usd_cents), 0) AS payable_balance_usd_cents
+  FROM wallets
+  INNER JOIN params ON params.supplier_user_id = wallets.user_id
+  WHERE wallets.wallet_type = 'supplier_payable'
+    AND wallets.currency = 'USD'
+    AND wallets.status = 'active'
+), recent_payouts AS (
+  SELECT
+    wallet_transactions.gateway_request_id,
+    wallet_transactions.amount_usd_cents,
+    COALESCE(NULLIF(pool_tier_pricing.supplier_share_pct, 0), 70.00) AS supplier_share_pct
+  FROM wallet_transactions
+  INNER JOIN wallets ON wallets.id = wallet_transactions.wallet_id
+  INNER JOIN params ON params.supplier_user_id = wallets.user_id
+  INNER JOIN gateway_requests ON gateway_requests.id = wallet_transactions.gateway_request_id
+    AND gateway_requests.supplier_user_id = params.supplier_user_id
+  LEFT JOIN pool_tier_pricing ON pool_tier_pricing.tier = gateway_requests.selected_tier
+  WHERE wallets.wallet_type = 'supplier_payable'
+    AND wallets.currency = 'USD'
+    AND wallet_transactions.reason = 'supplier_payout'
+    AND wallet_transactions.amount_usd_cents > 0
+    AND wallet_transactions.created_at >= params.now_at - INTERVAL '7 days'
+    AND wallet_transactions.created_at <= params.now_at
+), earnings_summary AS (
+  SELECT
+    COALESCE(SUM(amount_usd_cents), 0) AS earned_last_7d_usd_cents,
+    COALESCE(SUM(ROUND(amount_usd_cents * (100 - supplier_share_pct) / supplier_share_pct)), 0) AS platform_fee_last_7d_usd_cents,
+    COUNT(DISTINCT gateway_request_id) AS hosted_sessions_last_7d
+  FROM recent_payouts
+), account_summary AS (
+  SELECT COUNT(*) AS active_account_count
+  FROM supplier_accounts
+  INNER JOIN params ON params.supplier_user_id = supplier_accounts.supplier_user_id
+  WHERE supplier_accounts.status = 'active'
+)
+SELECT
+  wallet_summary.payable_balance_usd_cents,
+  earnings_summary.earned_last_7d_usd_cents,
+  earnings_summary.platform_fee_last_7d_usd_cents,
+  earnings_summary.hosted_sessions_last_7d,
+  account_summary.active_account_count
+FROM wallet_summary
+CROSS JOIN earnings_summary
+CROSS JOIN account_summary
+`,
+        [supplierUserId, now],
+      )
+
+      return mapSupplierDashboardSummaryRow(requireSingleRow(result.rows))
+    },
     findOneRoutableSupplierAccountForTier: async (tier) => {
       const result = await client.query<Readonly<{ supplier_user_id: string; supplier_account_id: string }>>(
         `
@@ -1049,6 +1122,16 @@ function mapBuyerPoolAvailabilityRow(row: BuyerPoolAvailabilityRow): BuyerPoolAv
     outputUsdCentsPer1k: toSafeInteger(row.output_usd_cents_per_1k),
     availableAccountCount,
     status: availableAccountCount > 0 ? 'active' : 'idle',
+  })
+}
+
+function mapSupplierDashboardSummaryRow(row: SupplierDashboardSummaryRow): SupplierDashboardSummary {
+  return Object.freeze({
+    payableBalanceUsdCents: toSafeInteger(row.payable_balance_usd_cents),
+    earnedLast7dUsdCents: toSafeInteger(row.earned_last_7d_usd_cents),
+    platformFeeLast7dUsdCents: toSafeInteger(row.platform_fee_last_7d_usd_cents),
+    hostedSessionsLast7d: toSafeInteger(row.hosted_sessions_last_7d),
+    activeAccountCount: toSafeInteger(row.active_account_count),
   })
 }
 

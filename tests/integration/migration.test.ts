@@ -82,6 +82,7 @@ ORDER BY indexname
         'idx_wallet_transactions_gateway_request',
         'idx_wallet_transactions_request_charge_once',
         'idx_wallet_transactions_supplier_payout_once',
+        'idx_wallet_transactions_supplier_payout_recent',
         'idx_wallet_transactions_wallet_created',
         'idx_wallets_user_id',
       ]),
@@ -107,6 +108,31 @@ ORDER BY indexname
     expect(result.rows[1]!.indexdef).toContain('wallet_id, created_at DESC, id DESC')
     expect(result.rows[1]!.indexdef).toContain("reason = 'request_charge'")
     expect(result.rows[1]!.indexdef).toContain('amount_usd_cents < 0')
+  })
+
+  test('hardens supplier earnings read indexes and share percentages', async () => {
+    const database = await createMigratedDatabase()
+    const indexResult = await database.query<{ indexname: string; indexdef: string }>(
+      `
+SELECT indexname, indexdef
+FROM pg_indexes
+WHERE schemaname = 'public'
+  AND indexname = 'idx_wallet_transactions_supplier_payout_recent'
+`,
+    )
+
+    expect(indexResult.rows).toHaveLength(1)
+    expect(indexResult.rows[0]!.indexdef).toContain('wallet_id, created_at DESC, id DESC')
+    expect(indexResult.rows[0]!.indexdef).toContain("reason = 'supplier_payout'")
+    expect(indexResult.rows[0]!.indexdef).toContain('amount_usd_cents > 0')
+
+    await database.query("UPDATE pool_tier_pricing SET supplier_share_pct = 0 WHERE tier = 'plus'")
+    await expect(
+      database.query("UPDATE pool_tier_pricing SET supplier_share_pct = -1 WHERE tier = 'plus'"),
+    ).rejects.toThrow()
+    await expect(
+      database.query("UPDATE pool_tier_pricing SET supplier_share_pct = 100 WHERE tier = 'plus'"),
+    ).rejects.toThrow()
   })
 
   test('seeds buyer supplier and admin roles idempotently', async () => {
@@ -360,6 +386,7 @@ VALUES (
       '0014_gateway_request_selected_tier',
       '0015_buyer_session_read_indexes',
       '0016_buyer_transaction_read_indexes',
+      '0017_supplier_earnings_read_hardening',
     ])
 
     await applyMigrations(database as DatabaseClient)

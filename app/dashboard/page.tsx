@@ -63,6 +63,14 @@ interface BuyerTransactionsData {
   spentLast7dUsdCents: number
 }
 
+interface SupplierEarnings {
+  payableBalanceUsdCents: number
+  earnedLast7dUsdCents: number
+  platformFeeLast7dUsdCents: number
+  hostedSessionsLast7d: number
+  activeAccountCount: number
+}
+
 // ─── Sample data ──────────────────────────────────────────────────────────────
 
 const SELLER_SESSIONS = [
@@ -220,6 +228,28 @@ function isBuyerTransactionsResponse(value: unknown): value is Readonly<{ succes
     && Number.isSafeInteger(data.spentLast7dUsdCents)
 }
 
+function isSupplierEarnings(value: unknown): value is SupplierEarnings {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+
+  const earnings = value as Partial<SupplierEarnings>
+  return Number.isSafeInteger(earnings.payableBalanceUsdCents)
+    && Number.isSafeInteger(earnings.earnedLast7dUsdCents)
+    && Number.isSafeInteger(earnings.platformFeeLast7dUsdCents)
+    && Number.isSafeInteger(earnings.hostedSessionsLast7d)
+    && Number.isSafeInteger(earnings.activeAccountCount)
+}
+
+function isSupplierEarningsResponse(value: unknown): value is Readonly<{ success: true; data: SupplierEarnings }> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+
+  const body = value as { success?: unknown; data?: unknown }
+  return body.success === true && isSupplierEarnings(body.data)
+}
+
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export default function DashboardPage() {
@@ -242,6 +272,9 @@ export default function DashboardPage() {
   const [buyerSpentLast7dUsdCents, setBuyerSpentLast7dUsdCents] = useState(0)
   const [buyerTransactionsLoaded, setBuyerTransactionsLoaded] = useState(false)
   const [buyerTransactionsError, setBuyerTransactionsError] = useState<string | null>(null)
+  const [supplierEarnings, setSupplierEarnings] = useState<SupplierEarnings | null>(null)
+  const [supplierEarningsLoaded, setSupplierEarningsLoaded] = useState(false)
+  const [supplierEarningsError, setSupplierEarningsError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!toast) return
@@ -262,6 +295,39 @@ export default function DashboardPage() {
       // Leave the list empty; the connect drawer surfaces actionable errors.
     } finally {
       setSupplierAccountsLoaded(true)
+    }
+  }
+
+  async function loadSupplierEarnings() {
+    setSupplierEarningsLoaded(false)
+    setSupplierEarningsError(null)
+
+    try {
+      const response = await fetch('/api/suppliers/earnings', {
+        headers: Object.freeze({ Accept: 'application/json' }),
+        cache: 'no-store',
+      })
+      const data: unknown = await response.json().catch(() => null)
+
+      if (!response.ok || !isSupplierEarningsResponse(data)) {
+        setSupplierEarnings(null)
+        setSupplierEarningsError('Seller earnings data is temporarily unavailable.')
+        return
+      }
+
+      setSupplierEarningsError(null)
+      setSupplierEarnings(Object.freeze({
+        payableBalanceUsdCents: data.data.payableBalanceUsdCents,
+        earnedLast7dUsdCents: data.data.earnedLast7dUsdCents,
+        platformFeeLast7dUsdCents: data.data.platformFeeLast7dUsdCents,
+        hostedSessionsLast7d: data.data.hostedSessionsLast7d,
+        activeAccountCount: data.data.activeAccountCount,
+      }))
+    } catch {
+      setSupplierEarnings(null)
+      setSupplierEarningsError('Seller earnings data is temporarily unavailable.')
+    } finally {
+      setSupplierEarningsLoaded(true)
     }
   }
 
@@ -387,6 +453,7 @@ export default function DashboardPage() {
     if (mode === 'seller') {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       void loadSupplierAccounts()
+      void loadSupplierEarnings()
     }
   }, [mode])
 
@@ -414,6 +481,12 @@ export default function DashboardPage() {
   const sessions   = isSeller ? SELLER_SESSIONS   : buyerLogSessions
   const signals    = isSeller ? SELLER_SIGNALS    : BUYER_SIGNALS
   const buyerWalletBalance = buyerWallet ? formatUsdCents(buyerWallet.balanceUsdCents) : '—'
+  const sellerBalance = supplierEarningsLoaded && supplierEarnings && !supplierEarningsError ? formatUsdCents(supplierEarnings.payableBalanceUsdCents) : '—'
+  const sellerEarnedLast7d = supplierEarningsLoaded && supplierEarnings && !supplierEarningsError ? formatUsdCents(supplierEarnings.earnedLast7dUsdCents) : '—'
+  const sellerPlatformFeeLast7d = supplierEarningsLoaded && supplierEarnings && !supplierEarningsError ? formatUsdCents(supplierEarnings.platformFeeLast7dUsdCents) : '—'
+  const sellerHostedSessionsLast7d = supplierEarningsLoaded && supplierEarnings && !supplierEarningsError ? String(supplierEarnings.hostedSessionsLast7d) : '—'
+  const sellerActiveAccountCount = supplierEarningsLoaded && supplierEarnings && !supplierEarningsError ? supplierEarnings.activeAccountCount : null
+  const sellerActiveAccountLabel = sellerActiveAccountCount === 1 ? '1 account active.' : `${sellerActiveAccountCount ?? '—'} accounts active.`
   const openBuyerPools = buyerPools.filter((pool) => pool.status === 'active')
   const buyerAveragePoolPrice = openBuyerPools.length > 0
     ? formatUsdCents(Math.round(openBuyerPools.reduce((total, pool) => total + pool.outputUsdCentsPer1k, 0) / openBuyerPools.length))
@@ -440,7 +513,7 @@ export default function DashboardPage() {
       <div className="app-main">
         <TopBar
           title={topbarTitle}
-          balance={isSeller ? '1,284.40' : buyerWalletBalance}
+          balance={isSeller ? sellerBalance : buyerWalletBalance}
           mode={mode}
         />
 
@@ -458,7 +531,11 @@ export default function DashboardPage() {
               </h1>
               <div style={{ fontFamily: 'var(--font-body)', fontSize: 15, color: 'var(--fg-2)', marginTop: 6 }}>
                 {isSeller ? (
-                  <>Three accounts active. <span style={{ color: 'var(--money-positive)', fontWeight: 500 }}>¥84.20</span> earned this week.</>
+                  supplierEarningsError ? (
+                    <>Seller earnings data is temporarily unavailable.</>
+                  ) : (
+                    <>{sellerActiveAccountLabel} <span style={{ color: 'var(--money-positive)', fontWeight: 500 }}>{sellerEarnedLast7d}</span> earned this week.</>
+                  )
                 ) : buyerPoolsError ? (
                   <>Available pool data is temporarily unavailable.</>
                 ) : (
@@ -482,10 +559,10 @@ export default function DashboardPage() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16, marginBottom: 28 }}>
             {isSeller ? (
               <>
-                <StatCard eyebrow="Balance"            prefix="¥" value="1,284.40" accent="sage" delta="+ 6.6%"  deltaKind="up"   sparkline={[0.3, 0.4, 0.5, 0.4, 0.6, 0.7, 0.65, 0.85, 0.9, 1, 0.95]} />
-                <StatCard eyebrow="Earned · 7d"        prefix="¥" value="84.20"    accent="sage" delta="+ 12.4%" deltaKind="up"   sparkline={[0.2, 0.5, 0.3, 0.4, 0.6, 0.55, 0.8]} />
-                <StatCard eyebrow="Sessions hosted"    value="42" suffix="/ 60 cap"              delta="+ 8"     deltaKind="up"   sparkline={[0.3, 0.4, 0.35, 0.5, 0.45, 0.6, 0.7]} />
-                <StatCard eyebrow="Platform fee · 7d"  prefix="¥" value="8.42"                  delta="− 0.8%"  deltaKind="down" />
+                <StatCard eyebrow="Balance"            value={sellerBalance} accent="sage" delta={supplierEarningsError ? 'unavailable' : ''} sparkline={[0.3, 0.4, 0.5, 0.4, 0.6, 0.7, 0.65, 0.85, 0.9, 1, 0.95]} />
+                <StatCard eyebrow="Earned · 7d"        value={sellerEarnedLast7d} accent="sage" delta={supplierEarningsError ? 'unavailable' : ''} sparkline={[0.2, 0.5, 0.3, 0.4, 0.6, 0.55, 0.8]} />
+                <StatCard eyebrow="Sessions hosted"    value={sellerHostedSessionsLast7d} delta={supplierEarningsError ? 'unavailable' : ''} sparkline={[0.3, 0.4, 0.35, 0.5, 0.45, 0.6, 0.7]} />
+                <StatCard eyebrow="Platform fee · 7d"  value={sellerPlatformFeeLast7d} delta={supplierEarningsError ? 'unavailable' : ''} />
               </>
             ) : (
               <>

@@ -1,8 +1,12 @@
-import { describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
-import { createSessionCookieValue, getSessionSecret, readSessionCookie, SESSION_COOKIE_NAME } from '@/modules/auth/session'
+import { createSessionCookieValue, getSessionSecret, readSessionCookie, SESSION_COOKIE_NAME, SESSION_COOKIE_TTL_MS } from '@/modules/auth/session'
 
 const sessionSecret = 'a'.repeat(32)
+
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 describe('session helpers', () => {
   test('uses the stable signed session cookie name', () => {
@@ -34,6 +38,16 @@ describe('session helpers', () => {
 
     expect(readSessionCookie(undefined, sessionSecret).roles).toEqual([])
     expect(readSessionCookie(cookieValue, undefined).roles).toEqual([])
+  })
+
+  test('rejects signed cookies after their expiry time', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-05-20T00:00:00.000Z'))
+    const cookieValue = createSessionCookieValue(['supplier'], sessionSecret, '10000000-0000-4000-8000-000000000811')
+
+    vi.setSystemTime(new Date(Date.now() + SESSION_COOKIE_TTL_MS + 1))
+
+    expect(readSessionCookie(cookieValue, sessionSecret).roles).toEqual([])
   })
 
   test('requires a minimum secret length', () => {
