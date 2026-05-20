@@ -27,7 +27,7 @@ const en = {
     lead:    'Sellers park their subscriptions and earn from idle quota. Buyers tap in for short sessions, no monthly commitment. Most people end up doing both.',
     seller: {
       tag:           'For sellers',
-      headline:      'Your $20/month, working harder.',
+      headline:      'Your subscription can work harder.',
       desc:          "You're already paying for it. Let your unused quota earn while you sleep — without sharing passwords or losing access.",
       items: [
         'Set your price; or let auto-pricing match demand.',
@@ -84,7 +84,7 @@ const en = {
   ctaBand: {
     eyebrow: 'Ready to connect?',
     headline: 'Your dashboard is waiting.',
-    sub:      'Five minutes to set up. No credit card to start. First ¥20 of earnings are fee-free.',
+    sub:      'Five minutes to set up. Wallet and settlement terms stay visible before you connect.',
     primary:  'Become a seller',
     ghost:    'Browse accounts',
   },
@@ -162,7 +162,7 @@ const zh = {
     lead:    '卖家将订阅账号挂载平台，从闲置配额中赚取收益。买家按需使用，无需月度承诺。大多数人最终两者都做。',
     seller: {
       tag:           '面向卖家',
-      headline:      '你的 ¥20/月，可以更努力地工作。',
+      headline:      '你的 AI 订阅，可以更努力地工作。',
       desc:          '订阅费每月照扣。让你闲置的配额在睡眠时赚钱——无需分享密码，不影响你自己使用。',
       items: [
         '自定义价格，或让平台自动定价匹配需求。',
@@ -219,7 +219,7 @@ const zh = {
   ctaBand: {
     eyebrow: '准备好了吗？',
     headline: '你的控制台已就绪。',
-    sub:      '五分钟完成配置，无需信用卡。前 ¥20 收益免手续费。',
+    sub:      '五分钟完成配置。连接前即可查看钱包与结算规则。',
     primary:  '成为卖家',
     ghost:    '浏览可用账号',
   },

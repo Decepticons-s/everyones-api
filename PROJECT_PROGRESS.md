@@ -56,6 +56,7 @@
 
 ## 最近完成切片
 
+- Homepage fixed promo/pricing claim removal — public homepage seller/CTA copy 移除 `$20/month`、`¥20/月`、no-credit-card 与 fee-free ¥20 claims，改为 subscription/wallet/settlement visibility copy；中英文 E2E/unit/typecheck/lint/full tests/build/review 通过。
 - Homepage illustrative account/chart mock removal — public homepage hero 移除 `claude-pro-a8f1` 与固定 weekly bar chart，改为 usage/account empty-state copy；E2E/unit/typecheck/lint/full tests/build/review 通过。
 - Dashboard hardcoded identity/header mock cleanup — dashboard topbar 移除 `Lin Wei` / `LW`，seller header 移除 `Good evening, Wei.` / `Wednesday · 28 May`，改为中性 account/workspace copy；E2E/unit/typecheck/lint/full tests/build/review 通过。
 - Homepage fixed platform-fee claim removal — public homepage 移除固定 `10% platform fee` / `Fee (10%)` / `固定 10% 手续费` claims，改为 fee visibility copy；英文/default/中文 E2E/typecheck/lint/full tests/build/review 通过。
@@ -162,18 +163,18 @@
 
 当前真实最新完成 slice（2026-05-21）：
 
-**Homepage illustrative account/chart mock removal**（本 session 完成，见 `docs/progress/2026-05-21.md`）：
-1. **Hero chart cleanup** — public homepage hero 移除 fixed `BAR_HEIGHTS` / `BAR_DAYS` weekly chart data 与 `.lp-illus-bar` DOM，改为 `Usage appears after sessions run` empty-state copy。
-2. **Sample account cleanup** — hero connected-account row 与 how-it-works CLI success line 不再渲染 `claude-pro-a8f1`，改为 generic connected-account wording。
-3. **Regression coverage** — `tests/e2e/homepage-hero-mock-stats.spec.ts` 覆盖 removed sample id、zero chart DOM 和 replacement copy；`tests/unit/homepage-hero-illustration.test.ts` 提供快速 SSR regression；obsolete chart CSS 已移除。
+**Homepage fixed promo/pricing claim removal**（本 session 完成，见 `docs/progress/2026-05-21.md`）：
+1. **Seller headline cleanup** — public homepage seller card 移除 `$20/month` / `¥20/月` monthly-plan framing，改为 neutral subscription copy。
+2. **CTA promo cleanup** — CTA band 移除 no-credit-card 与 fee-free ¥20 earnings promotion，改为 wallet/settlement terms visibility copy。
+3. **Regression coverage** — `tests/e2e/homepage-hero-mock-stats.spec.ts` 覆盖中英文 seller/CTA replacement and removal；`tests/unit/homepage-hero-illustration.test.ts` 提供快速 SSR regression。
 
-当前验收结论：targeted homepage E2E 14/14 passing；homepage hero unit 1/1 passing；浏览器 MCP snapshot 确认 generic usage/account placeholder 已渲染；`npm run typecheck` clean；`npm run lint` clean；`npm test -- --reporter=dot --maxWorkers=2` 98 files / 1275 tests passing；`npm run build` clean；code/security/typescript review 对 code/test 无 CRITICAL/HIGH/MEDIUM，未跟踪 `.playwright-mcp/` 与截图继续排除不 staging。
+当前验收结论：targeted homepage E2E 16/16 passing；homepage public-copy unit 2/2 passing；浏览器 MCP snapshot 确认中文 neutral seller/CTA copy 已渲染且旧 promo claims absent；`npm run typecheck` clean；`npm run lint` clean；`npm test -- --reporter=dot --maxWorkers=2` 98 files / 1276 tests passing；`npm run build` clean；code/security/typescript review 对 code/test 无 CRITICAL/HIGH/MEDIUM，TDD review 仅有非阻塞 hardening notes，未跟踪 `.playwright-mcp/` 与截图继续排除不 staging。
 
-上一 slice：Dashboard hardcoded identity/header mock cleanup；再上一 slice：Homepage fixed platform-fee claim removal；详见 `docs/progress/2026-05-21.md`。
+上一 slice：Homepage illustrative account/chart mock removal；再上一 slice：Dashboard hardcoded identity/header mock cleanup；详见 `docs/progress/2026-05-21.md`。
 
 仍需保持的重要边界：标准 CLIProxy HTTP 不能钉账号，因此 supplier payout 不能回退到 request path 的预选账号；必须继续以 usage queue 的真实 `auth_index` 作为收益归属来源。
 
-下一步建议：继续按已识别 backlog 逐项清理 frontend mock data，下一项处理 fixed promo/pricing claims（如 fee-free ¥20、monthly-plan framing、no-credit-card claim），不要只挑最小 copy slice；每个 slice 继续 RED→GREEN、浏览器/E2E 验收、review、更新进度并提交。
+下一步建议：继续按已识别 backlog 逐项清理 frontend mock data，下一项处理 homepage geography copy drift（English footer still references Shenzhen/Berlin while Chinese says Hangzhou），不要只挑最小 copy slice；每个 slice 继续 RED→GREEN、浏览器/E2E 验收、review、更新进度并提交。
 
 ---
 

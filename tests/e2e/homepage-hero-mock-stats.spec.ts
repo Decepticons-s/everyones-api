@@ -73,6 +73,34 @@ test('homepage Chinese buyer card does not show unsupported fixed average pricin
   await expect(buyerCard).not.toContainText('轻度用户成本不及月费一半')
 })
 
+test('homepage seller and CTA copy avoids fixed promo claims', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('lang', 'en'))
+
+  await page.goto('/')
+
+  const sellerCard = page.getByTestId('homepage-seller-card')
+  const ctaBand = page.locator('.lp-cta-band')
+  await expect(sellerCard).toContainText('Your subscription can work harder.')
+  await expect(sellerCard).not.toContainText('$20/month')
+  await expect(ctaBand).toContainText('Wallet and settlement terms stay visible before you connect.')
+  await expect(ctaBand).not.toContainText('No credit card to start')
+  await expect(ctaBand).not.toContainText('First ¥20 of earnings are fee-free')
+})
+
+test('homepage Chinese seller and CTA copy avoids fixed promo claims', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('lang', 'zh'))
+
+  await page.goto('/')
+
+  const sellerCard = page.getByTestId('homepage-seller-card')
+  const ctaBand = page.locator('.lp-cta-band')
+  await expect(sellerCard).toContainText('你的 AI 订阅，可以更努力地工作。')
+  await expect(sellerCard).not.toContainText('¥20/月')
+  await expect(ctaBand).toContainText('连接前即可查看钱包与结算规则。')
+  await expect(ctaBand).not.toContainText('无需信用卡')
+  await expect(ctaBand).not.toContainText('前 ¥20 收益免手续费')
+})
+
 test('homepage sample receipt does not show unsupported fixed settlement metrics', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('lang', 'en'))
 
