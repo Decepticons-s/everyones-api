@@ -89,7 +89,7 @@ const en = {
     ghost:    'Browse accounts',
   },
   footer: {
-    tagline: 'Share your AI subscriptions. Pay only for what you use. Built in Shenzhen and Berlin.',
+    tagline: 'Share your AI subscriptions. Pay only for what you use. Built in Hangzhou.',
     copy:    '© 2026 MOONDOCK INC.',
     built:   'BUILT LIVE',
     cols: {

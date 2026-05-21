@@ -131,6 +131,15 @@ test('homepage Chinese sample receipt does not show unsupported fixed settlement
   await expect(receipt).not.toContainText(/¥\s*6\.24/)
 })
 
+test('homepage English local copy avoids outdated location claims', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('lang', 'en'))
+
+  await page.goto('/')
+
+  await expect(page.locator('.lp-footer-tagline')).toContainText('Built in Hangzhou')
+  await expect(page.locator('.lp-footer-tagline')).not.toContainText('Built in Shenzhen and Berlin')
+})
+
 test('homepage Chinese local copy avoids outdated location and fee claims', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('lang', 'zh'))
 

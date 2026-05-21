@@ -25,4 +25,11 @@ describe('LandingPage public copy', () => {
     expect(markup).not.toContain('No credit card to start')
     expect(markup).not.toContain('First ¥20 of earnings are fee-free')
   })
+
+  test('renders Hangzhou footer copy instead of outdated geography', () => {
+    const markup = renderToStaticMarkup(createElement(LandingPage))
+
+    expect(markup).toContain('Built in Hangzhou')
+    expect(markup).not.toContain('Built in Shenzhen and Berlin')
+  })
 })

@@ -56,6 +56,7 @@
 
 ## 最近完成切片
 
+- Homepage English geography copy alignment — English footer 移除 `Built in Shenzhen and Berlin.`，对齐 Hangzhou 产品方向；E2E/unit/typecheck/lint/full tests/build/browser/review 通过。
 - Homepage fixed promo/pricing claim removal — public homepage seller/CTA copy 移除 `$20/month`、`¥20/月`、no-credit-card 与 fee-free ¥20 claims，改为 subscription/wallet/settlement visibility copy；中英文 E2E/unit/typecheck/lint/full tests/build/review 通过。
 - Homepage illustrative account/chart mock removal — public homepage hero 移除 `claude-pro-a8f1` 与固定 weekly bar chart，改为 usage/account empty-state copy；E2E/unit/typecheck/lint/full tests/build/review 通过。
 - Dashboard hardcoded identity/header mock cleanup — dashboard topbar 移除 `Lin Wei` / `LW`，seller header 移除 `Good evening, Wei.` / `Wednesday · 28 May`，改为中性 account/workspace copy；E2E/unit/typecheck/lint/full tests/build/review 通过。
@@ -163,18 +164,18 @@
 
 当前真实最新完成 slice（2026-05-21）：
 
-**Homepage fixed promo/pricing claim removal**（本 session 完成，见 `docs/progress/2026-05-21.md`）：
-1. **Seller headline cleanup** — public homepage seller card 移除 `$20/month` / `¥20/月` monthly-plan framing，改为 neutral subscription copy。
-2. **CTA promo cleanup** — CTA band 移除 no-credit-card 与 fee-free ¥20 earnings promotion，改为 wallet/settlement terms visibility copy。
-3. **Regression coverage** — `tests/e2e/homepage-hero-mock-stats.spec.ts` 覆盖中英文 seller/CTA replacement and removal；`tests/unit/homepage-hero-illustration.test.ts` 提供快速 SSR regression。
+**Homepage English geography copy alignment**（本 session 完成，见 `docs/progress/2026-05-21.md`）：
+1. **Footer geography alignment** — English homepage footer 移除 `Built in Shenzhen and Berlin.`，改为 `Built in Hangzhou.`，对齐中文 footer 的杭州方向。
+2. **Regression coverage** — `tests/e2e/homepage-hero-mock-stats.spec.ts` 覆盖 English footer replacement/absence；`tests/unit/homepage-hero-illustration.test.ts` 提供快速 SSR regression。
+3. **Browser acceptance** — Playwright MCP snapshot 确认 English footer rendered copy 为 `Share your AI subscriptions. Pay only for what you use. Built in Hangzhou.`。
 
-当前验收结论：targeted homepage E2E 16/16 passing；homepage public-copy unit 2/2 passing；浏览器 MCP snapshot 确认中文 neutral seller/CTA copy 已渲染且旧 promo claims absent；`npm run typecheck` clean；`npm run lint` clean；`npm test -- --reporter=dot --maxWorkers=2` 98 files / 1276 tests passing；`npm run build` clean；code/security/typescript review 对 code/test 无 CRITICAL/HIGH/MEDIUM，TDD review 仅有非阻塞 hardening notes，未跟踪 `.playwright-mcp/` 与截图继续排除不 staging。
+当前验收结论：homepage public-copy unit 3/3 passing；targeted homepage E2E 17/17 passing；浏览器 MCP snapshot 确认 English footer Hangzhou copy 已渲染；`npm run typecheck` clean；`npm run lint` clean；`npm test -- --reporter=dot --maxWorkers=2` 98 files / 1277 tests passing；`npm run build` clean；code/security/typescript/TDD review 对 code/test 无 CRITICAL/HIGH/MEDIUM，未跟踪 `.playwright-mcp/` 与截图继续排除不 staging。
 
-上一 slice：Homepage illustrative account/chart mock removal；再上一 slice：Dashboard hardcoded identity/header mock cleanup；详见 `docs/progress/2026-05-21.md`。
+上一 slice：Homepage fixed promo/pricing claim removal；再上一 slice：Homepage illustrative account/chart mock removal；详见 `docs/progress/2026-05-21.md`。
 
 仍需保持的重要边界：标准 CLIProxy HTTP 不能钉账号，因此 supplier payout 不能回退到 request path 的预选账号；必须继续以 usage queue 的真实 `auth_index` 作为收益归属来源。
 
-下一步建议：继续按已识别 backlog 逐项清理 frontend mock data，下一项处理 homepage geography copy drift（English footer still references Shenzhen/Berlin while Chinese says Hangzhou），不要只挑最小 copy slice；每个 slice 继续 RED→GREEN、浏览器/E2E 验收、review、更新进度并提交。
+下一步建议：继续扫描/清理剩余 frontend mock data backlog，优先处理仍在 UI 中可见的固定金额、固定账号、示例 usage、伪 live 指标或未接真实 API 的 dashboard/marketing 数据；不要只挑最小 copy slice；每个 slice 继续 RED→GREEN、浏览器/E2E 验收、review、更新进度并提交。
 
 ---
 
