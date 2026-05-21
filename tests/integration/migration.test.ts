@@ -70,6 +70,8 @@ ORDER BY indexname
         'idx_route_attempts_gateway_request_created',
         'idx_supplier_accounts_admin_updated',
         'idx_supplier_accounts_id_user_provider',
+        'idx_supplier_accounts_provider_auth_id_unique',
+        'idx_supplier_accounts_routable_tier_weight',
         'idx_supplier_accounts_status_health_provider',
         'idx_supplier_accounts_supplier_user_created',
         'idx_supplier_accounts_supplier_user_role',
@@ -274,6 +276,7 @@ INSERT INTO supplier_accounts (
   provider,
   account_label,
   connector_type,
+  auth_id,
   connector_account_ref,
   encrypted_credential_ref,
   status,
@@ -286,6 +289,7 @@ VALUES (
   'openai',
   'Supplier Account 413',
   'cliproxy_sidecar',
+  'cliproxy-account-413',
   'cliproxy-account-413',
   'kms://supplier-account-413',
   'active',
@@ -411,6 +415,7 @@ INSERT INTO supplier_accounts (
   provider,
   account_label,
   connector_type,
+  auth_id,
   connector_account_ref,
   encrypted_credential_ref,
   status,
@@ -423,6 +428,7 @@ VALUES (
   'openai',
   'Supplier Account 411',
   'cliproxy_sidecar',
+  'cliproxy-account-411',
   'cliproxy-account-411',
   'kms://supplier-account-411',
   'active',
@@ -481,6 +487,7 @@ VALUES (
       '0020_admin_wallet_visibility_indexes',
       '0021_admin_overview_aggregate_indexes',
       '0022_admin_buyer_usage_indexes',
+      '0023_supplier_account_router_authority',
     ])
 
     await applyMigrations(database as DatabaseClient)

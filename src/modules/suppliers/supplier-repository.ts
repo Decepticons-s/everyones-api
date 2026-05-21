@@ -13,8 +13,10 @@ type SupplierAccountRow = Readonly<{
   plan_tier: string | null
   account_label: string
   connector_type: 'cliproxy_sidecar'
+  auth_id: string
   connector_account_ref: string
   encrypted_credential_ref: string | null
+  route_weight: number
   status: SupplierAccountStatus
   health_state: 'unknown' | 'healthy' | 'degraded' | 'unhealthy' | 'cooldown'
   last_health_check_at: Date | string | null
@@ -97,8 +99,10 @@ export type CreateSupplierAccountInput = Readonly<{
   planTier: string | null
   accountLabel: string
   connectorType: 'cliproxy_sidecar'
+  authId: string
   connectorAccountRef: string
   encryptedCredentialRef: string | null
+  routeWeight?: number
   status: SupplierAccountStatus
 }>
 
@@ -499,8 +503,10 @@ SELECT
   plan_tier,
   account_label,
   connector_type,
+  auth_id,
   connector_account_ref,
   encrypted_credential_ref,
+  route_weight,
   status,
   health_state,
   last_health_check_at,
@@ -863,6 +869,7 @@ FROM pool_tier_pricing
 LEFT JOIN supplier_accounts ON supplier_accounts.plan_tier = pool_tier_pricing.tier
   AND supplier_accounts.status = 'active'
   AND supplier_accounts.health_state IN ('healthy', 'degraded')
+  AND supplier_accounts.route_weight > 0
   AND EXISTS (
     SELECT 1
     FROM users
@@ -959,6 +966,7 @@ FROM supplier_accounts
 WHERE supplier_accounts.plan_tier = $1
   AND supplier_accounts.status = 'active'
   AND supplier_accounts.health_state IN ('healthy', 'degraded')
+  AND supplier_accounts.route_weight > 0
   AND EXISTS (
     SELECT 1
     FROM users
@@ -977,6 +985,7 @@ ORDER BY
     WHEN 'degraded' THEN 1
     ELSE 999
   END,
+  supplier_accounts.route_weight DESC,
   supplier_accounts.created_at,
   supplier_accounts.id
 LIMIT 1
@@ -1043,12 +1052,14 @@ INSERT INTO supplier_accounts (
   plan_tier,
   account_label,
   connector_type,
+  auth_id,
   connector_account_ref,
   encrypted_credential_ref,
   status,
-  health_state
+  health_state,
+  route_weight
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'unknown')
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'unknown', $12)
 RETURNING *
 `,
     [
@@ -1059,9 +1070,11 @@ RETURNING *
       input.planTier,
       input.accountLabel,
       input.connectorType,
+      input.authId,
       input.connectorAccountRef,
       input.encryptedCredentialRef,
       input.status,
+      input.routeWeight ?? 100,
     ],
   )
 
@@ -1109,8 +1122,10 @@ function mapSupplierAccountRow(row: SupplierAccountRow): SupplierAccountRecord {
     planTier: row.plan_tier ?? null,
     accountLabel: row.account_label,
     connectorType: row.connector_type,
+    authId: row.auth_id,
     connectorAccountRef: row.connector_account_ref,
     encryptedCredentialRef: row.encrypted_credential_ref,
+    routeWeight: row.route_weight,
     status: row.status,
     healthState: row.health_state,
     lastHealthCheckAt: row.last_health_check_at ? toIsoString(row.last_health_check_at) : null,

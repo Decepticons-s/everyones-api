@@ -230,6 +230,7 @@ INSERT INTO supplier_accounts (
   plan_tier,
   account_label,
   connector_type,
+  auth_id,
   connector_account_ref,
   encrypted_credential_ref,
   status,
@@ -243,6 +244,7 @@ VALUES (
   $1,
   'Supplier Route Account',
   'cliproxy_sidecar',
+  'cliproxy-account-502',
   'cliproxy-account-502',
   'kms://supplier-account-502',
   'active',
@@ -304,12 +306,13 @@ INSERT INTO supplier_accounts (
   plan_tier,
   account_label,
   connector_type,
+  auth_id,
   connector_account_ref,
   encrypted_credential_ref,
   status,
   health_state
 )
-VALUES ($1, $2, $3, 'openai', $4, $5, 'cliproxy_sidecar', $6, $7, 'active', $8)
+VALUES ($1, $2, $3, 'openai', $4, $5, 'cliproxy_sidecar', $6, $6, $7, 'active', $8)
 `,
     [
       input.supplierAccountId,

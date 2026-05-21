@@ -55,8 +55,8 @@ VALUES ($1, $2, 'openai', 'mock', $3, 'http://localhost/connect', 'completed', '
 
   await database.query(
     `
-INSERT INTO supplier_accounts (id, connector_session_id, supplier_user_id, provider, plan_tier, account_label, connector_type, connector_account_ref, encrypted_credential_ref, status, health_state)
-VALUES ($1, $2, $3, 'openai', 'plus', 'Active account', 'cliproxy_sidecar', $4, 'kms://active', 'active', 'healthy')
+INSERT INTO supplier_accounts (id, connector_session_id, supplier_user_id, provider, plan_tier, account_label, connector_type, auth_id, connector_account_ref, encrypted_credential_ref, status, health_state)
+VALUES ($1, $2, $3, 'openai', 'plus', 'Active account', 'cliproxy_sidecar', $4, $4, 'kms://active', 'active', 'healthy')
 `,
     [input.activeAccountId, input.sessionId, input.userId, `active-${input.userId}`],
   )

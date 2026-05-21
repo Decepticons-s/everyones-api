@@ -125,8 +125,13 @@ describe('supplier connection service', () => {
       'SELECT status FROM supplier_connector_sessions WHERE connector_session_ref = $1',
       [started.connectorSessionRef],
     )
-    const accounts = await database.query<{ connector_account_ref: string; encrypted_credential_ref: string | null }>(
-      'SELECT connector_account_ref, encrypted_credential_ref FROM supplier_accounts WHERE id = $1',
+    const accounts = await database.query<{
+      auth_id: string
+      connector_account_ref: string
+      encrypted_credential_ref: string | null
+      route_weight: number
+    }>(
+      'SELECT auth_id, connector_account_ref, encrypted_credential_ref, route_weight FROM supplier_accounts WHERE id = $1',
       [completed.account.id],
     )
 
@@ -140,7 +145,12 @@ describe('supplier connection service', () => {
     })
     expect(JSON.stringify(completed.account)).not.toMatch(/encryptedCredentialRef|connectorAccountRef|kms:\/\//i)
     expect(sessions.rows[0]).toEqual({ status: 'completed' })
-    expect(accounts.rows[0]).toEqual({ connector_account_ref: 'sidecar-account-1', encrypted_credential_ref: 'kms://credential-ref-1' })
+    expect(accounts.rows[0]).toEqual({
+      auth_id: 'sidecar-account-1',
+      connector_account_ref: 'sidecar-account-1',
+      encrypted_credential_ref: 'kms://credential-ref-1',
+      route_weight: 100,
+    })
   })
 
   test('marks a reserved CLIProxy sidecar session failed and redacts explicit completion business failures', async () => {

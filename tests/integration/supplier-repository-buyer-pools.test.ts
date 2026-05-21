@@ -22,7 +22,10 @@ afterEach(async () => {
   )
 })
 
-async function seedSupplier(database: PGlite, input: Readonly<{ userId: string; sessionId: string; accountId: string; planTier: string; healthState: string }>): Promise<void> {
+async function seedSupplier(
+  database: PGlite,
+  input: Readonly<{ userId: string; sessionId: string; accountId: string; planTier: string; healthState: string; routeWeight?: number }>,
+): Promise<void> {
   await database.query(
     `
 INSERT INTO users (id, email, display_name, status)
@@ -67,14 +70,26 @@ INSERT INTO supplier_accounts (
   plan_tier,
   account_label,
   connector_type,
+  auth_id,
   connector_account_ref,
   encrypted_credential_ref,
   status,
-  health_state
+  health_state,
+  route_weight
 )
-VALUES ($1, $2, $3, 'openai', $4, $5, 'cliproxy_sidecar', $6, 'kms://test', 'active', $7)
+VALUES ($1, $2, $3, 'openai', $4, $5, 'cliproxy_sidecar', $6, $7, 'kms://test', 'active', $8, $9)
 `,
-    [input.accountId, input.sessionId, input.userId, input.planTier, `Account ${input.planTier}`, `cliproxy-${input.accountId}`, input.healthState],
+    [
+      input.accountId,
+      input.sessionId,
+      input.userId,
+      input.planTier,
+      `Account ${input.planTier}`,
+      `auth-${input.accountId}`,
+      `cliproxy-${input.accountId}`,
+      input.healthState,
+      input.routeWeight ?? 100,
+    ],
   )
 }
 
@@ -114,5 +129,34 @@ describe('supplier repository buyer pool availability', () => {
     ])
     expect(Object.isFrozen(pools)).toBe(true)
     expect(pools.every((pool) => Object.isFrozen(pool))).toBe(true)
+  })
+
+  test('prefers the highest route weight when selecting a routable account for a tier', async () => {
+    const database = await createMigratedDatabase()
+    const repository = createSupplierRepository(database as DatabaseClient)
+
+    await seedSupplier(database, {
+      userId: '10000000-0000-4000-8000-000000000704',
+      sessionId: '40000000-0000-4000-8000-000000000704',
+      accountId: '20000000-0000-4000-8000-000000000704',
+      planTier: 'plus',
+      healthState: 'healthy',
+      routeWeight: 100,
+    })
+    await seedSupplier(database, {
+      userId: '10000000-0000-4000-8000-000000000705',
+      sessionId: '40000000-0000-4000-8000-000000000705',
+      accountId: '20000000-0000-4000-8000-000000000705',
+      planTier: 'plus',
+      healthState: 'healthy',
+      routeWeight: 300,
+    })
+
+    const selected = await repository.findOneRoutableSupplierAccountForTier('plus')
+
+    expect(selected).toEqual({
+      supplierUserId: '10000000-0000-4000-8000-000000000705',
+      supplierAccountId: '20000000-0000-4000-8000-000000000705',
+    })
   })
 })

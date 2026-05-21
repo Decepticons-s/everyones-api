@@ -76,6 +76,7 @@ INSERT INTO supplier_accounts (
   plan_tier,
   account_label,
   connector_type,
+  auth_id,
   connector_account_ref,
   encrypted_credential_ref,
   status,
@@ -85,7 +86,7 @@ INSERT INTO supplier_accounts (
   last_health_check_at,
   updated_at
 )
-VALUES ($1, $2, $3, 'openai', $4, $5, 'cliproxy_sidecar', $6, 'kms://secret-ref', $7, $8, 2, 345, '2026-05-20T10:00:00.000Z', $9)
+VALUES ($1, $2, $3, 'openai', $4, $5, 'cliproxy_sidecar', $6, $6, 'kms://secret-ref', $7, $8, 2, 345, '2026-05-20T10:00:00.000Z', $9)
 `,
     [input.accountId, input.sessionId, input.userId, input.planTier, input.label, `cliproxy-${input.accountId}`, input.status, input.healthState, input.updatedAt],
   )

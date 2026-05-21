@@ -65,12 +65,13 @@ async function seedSupplierAccount(
        provider,
        account_label,
        connector_type,
+       auth_id,
        connector_account_ref,
        encrypted_credential_ref,
        status,
        health_state
      )
-     VALUES ($1, $2, $3, 'openai', $4, 'cliproxy_sidecar', $5, 'kms://secret-ref', $6, $7)`,
+     VALUES ($1, $2, $3, 'openai', $4, 'cliproxy_sidecar', $5, $5, 'kms://secret-ref', $6, $7)`,
     [input.accountId, input.sessionId, input.userId, input.label, `cliproxy-${input.accountId}`, input.status, input.healthState],
   )
 }

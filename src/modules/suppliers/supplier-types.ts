@@ -21,8 +21,10 @@ export type SupplierAccountRecord = Readonly<{
   planTier: string | null
   accountLabel: string
   connectorType: SupplierConnectorType
+  authId: string
   connectorAccountRef: string
   encryptedCredentialRef: string | null
+  routeWeight: number
   status: SupplierAccountStatus
   healthState: ConnectorHealthState
   lastHealthCheckAt: string | null

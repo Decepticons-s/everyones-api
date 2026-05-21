@@ -70,8 +70,8 @@ async function seedGatewayRequestFixture(db: PGlite): Promise<void> {
     [SUPPLIER_USER_ID],
   )
   await db.query(
-    `INSERT INTO supplier_accounts (id, connector_session_id, supplier_user_id, provider, account_label, connector_type, connector_account_ref, status, health_state)
-     VALUES ('ee000000-0000-0000-0000-000000000001', 'dd000000-0000-0000-0000-000000000001', $1, 'openai', 'Test Account', 'cliproxy_sidecar', 'ref-1', 'active', 'healthy')`,
+    `INSERT INTO supplier_accounts (id, connector_session_id, supplier_user_id, provider, account_label, connector_type, auth_id, connector_account_ref, status, health_state)
+     VALUES ('ee000000-0000-0000-0000-000000000001', 'dd000000-0000-0000-0000-000000000001', $1, 'openai', 'Test Account', 'cliproxy_sidecar', 'ref-1', 'ref-1', 'active', 'healthy')`,
     [SUPPLIER_USER_ID],
   )
   await db.query(

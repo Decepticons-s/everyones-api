@@ -45,10 +45,10 @@ VALUES
   ('dd100000-0000-0000-0000-000000000003', 'aa100000-0000-0000-0000-000000000003', 'openai', 'mock', 'sess-b', 'https://localhost/auth-b', 'pending', '2099-01-01T00:00:00Z')
 `)
   await db.query(`
-INSERT INTO supplier_accounts (id, connector_session_id, supplier_user_id, provider, plan_tier, account_label, connector_type, connector_account_ref, status, health_state)
+INSERT INTO supplier_accounts (id, connector_session_id, supplier_user_id, provider, plan_tier, account_label, connector_type, auth_id, connector_account_ref, status, health_state)
 VALUES
-  ('ee100000-0000-0000-0000-000000000002', 'dd100000-0000-0000-0000-000000000002', 'aa100000-0000-0000-0000-000000000002', 'openai', 'plus', 'Preselected Account A', 'cliproxy_sidecar', 'auth-file-a.json', 'active', 'healthy'),
-  ('ee100000-0000-0000-0000-000000000003', 'dd100000-0000-0000-0000-000000000003', 'aa100000-0000-0000-0000-000000000003', 'openai', 'plus', 'Actual Account B', 'cliproxy_sidecar', 'auth-file-b.json', 'active', 'healthy')
+  ('ee100000-0000-0000-0000-000000000002', 'dd100000-0000-0000-0000-000000000002', 'aa100000-0000-0000-0000-000000000002', 'openai', 'plus', 'Preselected Account A', 'cliproxy_sidecar', 'auth-file-a.json', 'auth-file-a.json', 'active', 'healthy'),
+  ('ee100000-0000-0000-0000-000000000003', 'dd100000-0000-0000-0000-000000000003', 'aa100000-0000-0000-0000-000000000003', 'openai', 'plus', 'Actual Account B', 'cliproxy_sidecar', 'auth-file-b.json', 'auth-file-b.json', 'active', 'healthy')
 `)
   await db.query(`
 INSERT INTO gateway_requests (

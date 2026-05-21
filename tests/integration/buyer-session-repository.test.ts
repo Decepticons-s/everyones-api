@@ -58,12 +58,13 @@ INSERT INTO supplier_accounts (
   plan_tier,
   account_label,
   connector_type,
+  auth_id,
   connector_account_ref,
   encrypted_credential_ref,
   status,
   health_state
 )
-VALUES ($1, '50000000-0000-4000-8000-000000000701', $2, 'openai', 'pro', $3, 'cliproxy_sidecar', $4, NULL, 'active', 'healthy')
+VALUES ($1, '50000000-0000-4000-8000-000000000701', $2, 'openai', 'pro', $3, 'cliproxy_sidecar', $4, $4, NULL, 'active', 'healthy')
 `,
     [supplierAccountId, supplierUserId, accountLabel, `connector-${supplierAccountId}`],
   )

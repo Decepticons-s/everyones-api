@@ -98,6 +98,7 @@ services/cpa-router/             # 本项目内置 CPA 服务
 
 ## 最近完成切片
 
+- Embedded CPA router supplier account/tier persistence — migration `0023_supplier_account_router_authority` 将 `supplier_accounts.auth_id` 与 `route_weight` 纳入 DB 权威数据，保留 `plan_tier/status/health` 路由约束；repository create/list/routable selection、supplier completion、dev bootstrap 与 fixtures 已对齐，targeted/full integration、affected unit、typecheck/lint 与 code/TypeScript/security/database review 通过；`SupplierAccountView` 继续不暴露 auth/credential refs。
 - Embedded CPA router supplier OAuth wrapper seam — `services/cpa-router` 新增 supplier start/complete/refresh-health endpoint contract、`ConnectionManager`/`OAuthBackend` seam、opaque connector session refs、pending/completed TTL pruning、provider-scoped health refresh，以及 vendored CLIProxyAPI SDK auth-file mapping seam；Go tests/coverage/build 与 code/security review 通过，默认 router 仍 fail closed，真实 backend/account ownership/authz 留给后续 slice。
 - Embedded CPA router vendor boundary and skeleton — `vendor/cliproxyapi` 引入 CLIProxyAPI upstream snapshot（commit `21fad9dbb447a2ab70d51d0ac3e3d032525a6054`）并记录 `UPSTREAM.md` sync/patch/prod-safety policy；新增 Dockerized `services/cpa-router` Go health service，Compose internal-only `cpa-router` + `cpa_auth_files` volume + container hardening；Go coverage 85.7%、Compose config、Docker build/container smoke、diff check 与 code/security review 通过。
 - API Console formal buyer key integration — 买家自助 key 管理从 Settings 移入 dashboard API Console；Console 移除 dev/MVP bootstrap UI，改用正式 `/api/buyer/api-keys` 流；Settings 保持独立 account placeholder；pasted gateway key 仅保留在 browser state，支持 Clear key 与 5 分钟 activity-based idle clear，并清除 prompt/response；chat raw JSON 改为白名单输出避免敏感 metadata 泄露；targeted E2E/typecheck/lint/full tests/build 通过，最终本地 diff/security checks clean（subagent review 受本地 inference gateway `auth_unavailable` 阻塞）。
@@ -210,20 +211,20 @@ services/cpa-router/             # 本项目内置 CPA 服务
 
 当前真实最新完成 slice（2026-05-21）：
 
-**Embedded CPA router supplier OAuth wrapper seam**（本 session 完成，见 `docs/progress/2026-05-21.md`）：
-1. **Supplier endpoint contract** — `services/cpa-router` 新增并挂载 `/supplier-connections/start`、`/supplier-connections/complete`、`/supplier-accounts/refresh-health`，保持现有 TypeScript sidecar connector response shape；POST JSON validation、unknown-field rejection、safe error envelopes 均已覆盖。
-2. **Connection manager seam** — 新增 `ConnectionManager`/`OAuthBackend`，start 记录 known auth files，complete 检查 upstream OAuth status 并选择 newly connected provider-matching auth file，refresh-health 返回 health/models/last refresh。
-3. **Security/correctness guards** — connector session ref 改为本服务 opaque handle，不暴露 upstream OAuth state；pending/completed sessions 均按 TTL prune；refresh-health 至少要求 connector ref + provider match；default router 无 manager 时继续 fail closed 为 `supplier_connector_not_configured`。
-4. **CLIProxyAPI SDK boundary** — 新增 `internal/upstream` 将 vendored CLIProxyAPI SDK `coreauth.Auth` 映射到本地 `supplier.AuthFile`，`go.mod` 使用 local `replace github.com/router-for-me/CLIProxyAPI/v7 => ../../vendor/cliproxyapi`。
-5. **Scope boundary** — 本 slice 不启用真实 backend，不做 DB supplier-account ownership/authz，也不改 buyer gateway/billing；这些进入后续 slice。
+**Embedded CPA router supplier account/tier persistence**（本 session 完成，见 `docs/progress/2026-05-21.md`）：
+1. **DB authority facts** — migration `0023_supplier_account_router_authority` 新增 `supplier_accounts.auth_id` 与 `route_weight`，从 `connector_account_ref` 回填 `auth_id`，并加非空白/正权重约束、`(provider, auth_id)` 唯一索引和 routable tier/weight 部分索引。
+2. **Repository routing seam** — `SupplierAccountRecord` 与 repository row mapping 纳入 `authId`/`routeWeight`；create flow 写入 auth facts；buyer pool availability 与 `findOneRoutableSupplierAccountForTier` 只选择 active + healthy/degraded + positive weight，并优先更高 `route_weight`。
+3. **Connector completion persistence** — supplier connection complete 将 sidecar `connectorAccountRef` 保存为当前过渡期 `authId`，dev bootstrap 与所有 direct DB fixtures 对齐新 NOT NULL 字段；user-facing/admin `SupplierAccountView` 仍不暴露 auth id、connector ref、credential ref 或 route weight。
+4. **Verification/review** — targeted Slice 4 integration tests、full integration suite、affected supplier unit tests、`npm run typecheck`、`npm run lint` 均通过；code/TypeScript/security/database review 无 CRITICAL/HIGH blocker。
+5. **Follow-up guardrails** — 过渡期仍需防止 `auth_id` 与 `connector_account_ref` authority drift；usage attribution 暂仍按 connector ref 查找，后续 selector/pinning slice 应迁到明确 auth authority 或加临时 equality invariant。
 
-当前验收结论：RED `go test ./internal/supplier` 先失败；GREEN `cd services/cpa-router && go test ./...` passing；`go test ./... -coverprofile=/tmp/cpa-router-slice3.cover` passing（supplier package coverage 82.3%）；`go build ./cmd/server` passing；code/security review 无剩余 CRITICAL/HIGH blocker。
+当前验收结论：RED targeted tests 先因缺少 `auth_id` column/fixtures 失败；GREEN `npm test -- --run tests/integration/supplier-schema.test.ts tests/integration/supplier-repository-buyer-pools.test.ts tests/integration/supplier-connection-service.test.ts tests/integration/migration.test.ts` 4 files / 50 tests passing；GREEN `npm test -- --run tests/integration` 49 files / 483 tests passing；GREEN affected supplier unit tests 3 files / 318 tests passing；`npm run typecheck` 与 `npm run lint` passing。
 
-上一 slice：Embedded CPA router vendor boundary and skeleton；再上一 slice：API Console formal buyer key integration；详见 `docs/progress/2026-05-21.md`。
+上一 slice：Embedded CPA router supplier OAuth wrapper seam；再上一 slice：Embedded CPA router vendor boundary and skeleton；详见 `docs/progress/2026-05-21.md`。
 
-仍需保持的重要边界：标准 CLIProxy HTTP 不能钉账号，因此 supplier payout 不能回退到 request path 的预选账号；必须继续以 usage queue 的真实 `auth_index` 作为收益归属来源。启用真实 `cpa-router` backend 前必须补 route authn/authz、DB-backed supplier-account ownership、明确 provider/account metadata matching。
+仍需保持的重要边界：标准 CLIProxy HTTP 不能钉账号，因此 supplier payout 不能回退到 request path 的预选账号；必须继续以 usage queue 的真实 `auth_index` 作为收益归属来源，或在后续内置 `cpa-router` pinning/selector slice 明确把真实 selected auth 写回权威归属链。启用真实 `cpa-router` backend 前必须补 route authn/authz、DB-backed supplier-account ownership、明确 provider/account metadata matching。
 
-下一步建议：继续 Embedded CPA Router Slice 4（Supplier account/tier persistence），把 supplier account 与 auth_id/plan_tier/status/health/ownership 的权威状态落到 DB，再接真实 manager；暂不改 buyer gateway 或 billing；每个 slice 继续 RED→GREEN、验收、review、更新进度。
+下一步建议：继续 Embedded CPA Router Slice 5（Tier pool selector），基于 DB 权威 `auth_id/plan_tier/status/health/route_weight` 实现按 buyer tier/provider/model eligibility 的 fail-closed selector；暂不改 public buyer gateway 或 billing；每个 slice 继续 RED→GREEN、验收、review、更新进度。
 
 ---
 

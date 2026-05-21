@@ -698,4 +698,39 @@ CREATE INDEX IF NOT EXISTS idx_gateway_requests_buyer_api_key_started
 DROP INDEX IF EXISTS idx_gateway_requests_buyer_api_key_started;
 `,
   },
+  {
+    id: '0023_supplier_account_router_authority',
+    up: `
+ALTER TABLE supplier_accounts ADD COLUMN IF NOT EXISTS auth_id TEXT;
+UPDATE supplier_accounts SET auth_id = connector_account_ref WHERE auth_id IS NULL;
+ALTER TABLE supplier_accounts ALTER COLUMN auth_id SET NOT NULL;
+
+ALTER TABLE supplier_accounts ADD COLUMN IF NOT EXISTS route_weight INTEGER NOT NULL DEFAULT 100;
+
+ALTER TABLE supplier_accounts DROP CONSTRAINT IF EXISTS supplier_accounts_auth_id_not_blank;
+ALTER TABLE supplier_accounts
+  ADD CONSTRAINT supplier_accounts_auth_id_not_blank
+  CHECK (char_length(trim(auth_id)) > 0);
+
+ALTER TABLE supplier_accounts DROP CONSTRAINT IF EXISTS supplier_accounts_route_weight_positive;
+ALTER TABLE supplier_accounts
+  ADD CONSTRAINT supplier_accounts_route_weight_positive
+  CHECK (route_weight > 0);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_supplier_accounts_provider_auth_id_unique
+  ON supplier_accounts (provider, auth_id);
+
+CREATE INDEX IF NOT EXISTS idx_supplier_accounts_routable_tier_weight
+  ON supplier_accounts (plan_tier, route_weight DESC, created_at, id)
+  WHERE status = 'active' AND health_state IN ('healthy', 'degraded');
+`,
+    down: `
+DROP INDEX IF EXISTS idx_supplier_accounts_routable_tier_weight;
+DROP INDEX IF EXISTS idx_supplier_accounts_provider_auth_id_unique;
+ALTER TABLE supplier_accounts DROP CONSTRAINT IF EXISTS supplier_accounts_route_weight_positive;
+ALTER TABLE supplier_accounts DROP CONSTRAINT IF EXISTS supplier_accounts_auth_id_not_blank;
+ALTER TABLE supplier_accounts DROP COLUMN IF EXISTS route_weight;
+ALTER TABLE supplier_accounts DROP COLUMN IF EXISTS auth_id;
+`,
+  },
 ])

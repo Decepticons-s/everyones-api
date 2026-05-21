@@ -303,6 +303,7 @@ async function completeReservedConnection(
         planTier: result.planTier ?? null,
         accountLabel: result.accountLabel,
         connectorType: result.connectorType,
+        authId: result.connectorAccountRef,
         connectorAccountRef: result.connectorAccountRef,
         encryptedCredentialRef: result.encryptedCredentialRef,
         status: 'connected',

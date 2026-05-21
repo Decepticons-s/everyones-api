@@ -60,10 +60,12 @@ INSERT INTO supplier_accounts (
   provider,
   account_label,
   connector_type,
+  auth_id,
   connector_account_ref,
   encrypted_credential_ref,
   status,
-  health_state
+  health_state,
+  route_weight
 )
 VALUES (
   '20000000-0000-0000-0000-000000000201',
@@ -73,9 +75,11 @@ VALUES (
   'Supplier Test Account',
   'cliproxy_sidecar',
   'cliproxy-account-201',
+  'cliproxy-account-201',
   'kms://supplier-account-201',
   'pending_connection',
-  'unknown'
+  'unknown',
+  100
 )
 `,
   )
@@ -96,6 +100,31 @@ ORDER BY table_name
     )
 
     expect(result.rows.map((row) => row.table_name)).toEqual(['supplier_accounts', 'supplier_connector_sessions', 'supplier_quota_policies'])
+  })
+
+  test('requires supplier account router authority facts', async () => {
+    const database = await createMigratedDatabase()
+    await createSupplierAccount(database)
+
+    const result = await database.query<{ auth_id: string; route_weight: number }>(
+      `
+SELECT auth_id, route_weight
+FROM supplier_accounts
+WHERE id = '20000000-0000-0000-0000-000000000201'
+`,
+    )
+
+    expect(result.rows[0]).toEqual({ auth_id: 'cliproxy-account-201', route_weight: 100 })
+    await expect(
+      database.query(
+        `UPDATE supplier_accounts SET auth_id = '' WHERE id = '20000000-0000-0000-0000-000000000201'`,
+      ),
+    ).rejects.toThrow()
+    await expect(
+      database.query(
+        `UPDATE supplier_accounts SET route_weight = 0 WHERE id = '20000000-0000-0000-0000-000000000201'`,
+      ),
+    ).rejects.toThrow()
   })
 
   test('requires supplier role membership for connector sessions', async () => {
