@@ -49,6 +49,32 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
+  # ── Embedded CPA router ───────────────────────────────────────────────────────
+  # Internal-only service for the future embedded CPA data plane.
+  cpa-router:
+    build:
+      context: ./services/cpa-router
+    restart: unless-stopped
+    expose:
+      - "8080"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+    environment:
+      CPA_ROUTER_PORT: "8080"
+      CPA_AUTH_FILES_DIR: /var/lib/everyones-cpa/auth
+    volumes:
+      - cpa_auth_files:/var/lib/everyones-cpa/auth
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health >/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   # ── One-shot DB migration ─────────────────────────────────────────────────────
   # Runs `migrate up` and exits. The app service waits for this to complete.
   db-migrate:
@@ -110,3 +136,4 @@ services:
 volumes:
   postgres_data:
   redis_data:
+  cpa_auth_files:
