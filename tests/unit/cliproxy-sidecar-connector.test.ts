@@ -644,6 +644,8 @@ describe('CLIProxy sidecar connector', () => {
       connector.executeStreamingRequest({
         supplierAccountId: 'supplier-account-1',
         connectorAccountRef: 'connector-account-1',
+        authId: 'auth-id',
+        executionSessionId: 'execution-session-id',
         provider: 'openai',
         model: 'gpt-5.5',
         messages: [{ role: 'user', content: 'hello' }],
@@ -699,6 +701,8 @@ describe('CLIProxy sidecar connector', () => {
       .executeStreamingRequest({
         supplierAccountId: 'supplier-account-1',
         connectorAccountRef: 'connector-account-1',
+        authId: 'auth-id',
+        executionSessionId: 'execution-session-id',
         provider: 'openai',
         model: 'gpt-5.5',
         messages: [{ role: 'user', content: 'hello' }],
@@ -743,6 +747,8 @@ describe('CLIProxy sidecar connector', () => {
       connector.executeStreamingRequest({
         supplierAccountId: 'supplier-account-1',
         connectorAccountRef: 'connector-account-1',
+        authId: 'auth-id',
+        executionSessionId: 'execution-session-id',
         provider: 'openai',
         model: 'gpt-5.5',
         messages: [{ role: 'user', content: 'hello' }],
@@ -771,6 +777,8 @@ describe('CLIProxy sidecar connector', () => {
     const request = Object.freeze({
       supplierAccountId: 'supplier-account-1',
       connectorAccountRef: 'connector-account-1',
+      authId: 'auth-id',
+      executionSessionId: 'execution-session-id',
       provider: 'openai' as const,
       model: 'gpt-5.5',
       messages: nestedMessages,
@@ -789,6 +797,8 @@ describe('CLIProxy sidecar connector', () => {
     expect(sentBody).toEqual({
       supplierAccountId: 'supplier-account-1',
       connectorAccountRef: 'connector-account-1',
+      authId: 'auth-id',
+      executionSessionId: 'execution-session-id',
       provider: 'openai',
       model: 'gpt-5.5',
       messages: [
@@ -803,6 +813,8 @@ describe('CLIProxy sidecar connector', () => {
     expect(request).toEqual({
       supplierAccountId: 'supplier-account-1',
       connectorAccountRef: 'connector-account-1',
+      authId: 'auth-id',
+      executionSessionId: 'execution-session-id',
       provider: 'openai',
       model: 'gpt-5.5',
       messages: [
@@ -836,6 +848,8 @@ describe('CLIProxy sidecar connector', () => {
       connector.executeStreamingRequest({
         supplierAccountId: 'supplier-account-1',
         connectorAccountRef: 'connector-account-1',
+        authId: 'auth-id',
+        executionSessionId: 'execution-session-id',
         provider: 'openai',
         model: 'gpt-5.5',
         messages: [],
@@ -884,6 +898,8 @@ describe('CLIProxy sidecar connector', () => {
       connector.executeStreamingRequest({
         supplierAccountId: 'supplier-account-1',
         connectorAccountRef: 'connector-account-1',
+        authId: 'auth-id',
+        executionSessionId: 'execution-session-id',
         provider: 'openai',
         model: 'gpt-5.5',
         messages: [{ role: 'user', content: 'hello' }],

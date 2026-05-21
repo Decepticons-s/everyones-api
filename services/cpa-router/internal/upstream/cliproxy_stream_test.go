@@ -1,0 +1,146 @@
+package upstream
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/everyones-api/cpa-router/internal/supplier"
+)
+
+func TestCLIProxyStreamingBackendMapsPinnedStreamToConnectorEvents(t *testing.T) {
+	now := time.Date(2026, 5, 21, 12, 0, 0, 0, time.UTC)
+	captured := struct {
+		handlerType string
+		model       string
+		rawJSON     []byte
+		alt         string
+	}{}
+	executor := func(_ context.Context, handlerType string, model string, rawJSON []byte, alt string) (<-chan []byte, <-chan error) {
+		captured.handlerType = handlerType
+		captured.model = model
+		captured.rawJSON = append([]byte(nil), rawJSON...)
+		captured.alt = alt
+		data := make(chan []byte, 3)
+		data <- []byte("data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n")
+		data <- []byte("data: {\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2,\"total_tokens\":5}}\n\n")
+		data <- []byte("data: [DONE]\n\n")
+		close(data)
+		errs := make(chan error)
+		close(errs)
+		return data, errs
+	}
+	backend := NewCLIProxyStreamingBackend(executor, CLIProxyStreamingBackendOptions{Now: func() time.Time { return now }})
+
+	eventChan, err := backend.StreamChatCompletions(context.Background(), supplier.StreamChatCompletionsRequest{
+		SupplierAccountID:   "supplier-account-1",
+		ConnectorAccountRef: "connector-account-1",
+		AuthID:              "auth-pinned-1",
+		ExecutionSessionID:  "execution-session-1",
+		Provider:            supplier.ProviderOpenAI,
+		Model:               "gpt-5.5",
+		Messages:            []supplier.ChatMessage{{Role: "user", Content: "hello"}},
+	})
+	if err != nil {
+		t.Fatalf("StreamChatCompletions returned error: %v", err)
+	}
+
+	events := collectStreamEvents(eventChan)
+	if got := eventTypes(events); strings.Join(got, ",") != "first_token,chunk,usage_received,completed" {
+		t.Fatalf("unexpected event types: %v", got)
+	}
+	if events[1].Delta != "hello" {
+		t.Fatalf("unexpected delta: %#v", events[1])
+	}
+	if events[2].Usage == nil || events[2].Usage.InputTokens != 3 || events[2].Usage.OutputTokens != 2 || events[2].Usage.BillableUnits != 5 {
+		t.Fatalf("unexpected usage event: %#v", events[2])
+	}
+	if captured.handlerType != "openai" || captured.model != "gpt-5.5" || captured.alt != "" {
+		t.Fatalf("unexpected executor call: %#v", captured)
+	}
+
+	var forwardedBody map[string]any
+	if errDecode := json.Unmarshal(captured.rawJSON, &forwardedBody); errDecode != nil {
+		t.Fatalf("decode forwarded body: %v", errDecode)
+	}
+	if forwardedBody["model"] != "gpt-5.5" || forwardedBody["stream"] != true {
+		t.Fatalf("unexpected forwarded body: %#v", forwardedBody)
+	}
+	serializedBody := string(captured.rawJSON)
+	if strings.Contains(serializedBody, "auth-pinned-1") || strings.Contains(serializedBody, "execution-session-1") || strings.Contains(serializedBody, "connector-account-1") {
+		t.Fatalf("forwarded upstream body leaked internal identifiers: %s", serializedBody)
+	}
+}
+
+func TestCLIProxyStreamingBackendFailsClosedOnMalformedStreamPayload(t *testing.T) {
+	now := time.Date(2026, 5, 21, 12, 0, 0, 0, time.UTC)
+	executor := func(context.Context, string, string, []byte, string) (<-chan []byte, <-chan error) {
+		data := make(chan []byte, 1)
+		data <- []byte("data: this-is-not-json\n\n")
+		close(data)
+		errs := make(chan error)
+		close(errs)
+		return data, errs
+	}
+	backend := NewCLIProxyStreamingBackend(executor, CLIProxyStreamingBackendOptions{Now: func() time.Time { return now }})
+
+	eventChan, err := backend.StreamChatCompletions(context.Background(), supplier.StreamChatCompletionsRequest{
+		AuthID:             "auth-pinned-1",
+		ExecutionSessionID: "execution-session-1",
+		Model:              "gpt-5.5",
+		Messages:           []supplier.ChatMessage{{Role: "user", Content: "hello"}},
+	})
+	if err != nil {
+		t.Fatalf("StreamChatCompletions returned error: %v", err)
+	}
+
+	events := collectStreamEvents(eventChan)
+	if len(events) != 1 || events[0].Type != "upstream_failed" {
+		t.Fatalf("expected one upstream_failed event, got %#v", events)
+	}
+	if events[0].SafeMessage != "Upstream stream failed." || events[0].FailureCode != "upstream_stream_failed" {
+		t.Fatalf("unexpected safe failure event: %#v", events[0])
+	}
+}
+
+func TestSelectedAuthGuardFailsClosedOnSelectedAuthMismatch(t *testing.T) {
+	guard := newSelectedAuthGuard("auth-pinned-1")
+
+	guard.callback("other-auth")
+
+	select {
+	case <-guard.mismatchSignal():
+	default:
+		t.Fatal("expected selected auth mismatch signal")
+	}
+}
+
+func TestSelectedAuthGuardAllowsMatchingSelectedAuth(t *testing.T) {
+	guard := newSelectedAuthGuard("auth-pinned-1")
+
+	guard.callback("auth-pinned-1")
+
+	select {
+	case <-guard.mismatchSignal():
+		t.Fatal("did not expect selected auth mismatch signal")
+	default:
+	}
+}
+
+func collectStreamEvents(eventChan <-chan supplier.StreamEvent) []supplier.StreamEvent {
+	events := []supplier.StreamEvent{}
+	for event := range eventChan {
+		events = append(events, event)
+	}
+	return events
+}
+
+func eventTypes(events []supplier.StreamEvent) []string {
+	types := make([]string, 0, len(events))
+	for _, event := range events {
+		types = append(types, event.Type)
+	}
+	return types
+}

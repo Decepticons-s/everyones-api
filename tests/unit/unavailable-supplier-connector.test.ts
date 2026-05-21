@@ -113,6 +113,8 @@ describe('createUnavailableSupplierConnector parity and safety', () => {
     const request = {
       supplierAccountId: 'supplier-account-secret-δ',
       connectorAccountRef: 'connector-account-secret-δ',
+      authId: 'auth-id-secret-δ',
+      executionSessionId: 'execution-session-secret-δ',
       provider: 'openai' as const,
       model: 'gpt-5.5',
       messages: [{ role: 'user' as const, content: 'token=raw-secret 🚫' }],

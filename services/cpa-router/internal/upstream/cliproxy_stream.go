@@ -1,0 +1,306 @@
+package upstream
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/everyones-api/cpa-router/internal/supplier"
+	cliphandlers "github.com/router-for-me/CLIProxyAPI/v7/sdk/api/handlers"
+)
+
+type CLIProxyStreamExecutor func(context.Context, string, string, []byte, string) (<-chan []byte, <-chan error)
+
+type CLIProxyStreamingBackendOptions struct {
+	Now func() time.Time
+}
+
+type CLIProxyStreamingBackend struct {
+	executor CLIProxyStreamExecutor
+	now      func() time.Time
+}
+
+type selectedAuthGuard struct {
+	expectedAuthID string
+	mismatch       chan struct{}
+	once           sync.Once
+}
+
+func newSelectedAuthGuard(expectedAuthID string) *selectedAuthGuard {
+	return &selectedAuthGuard{expectedAuthID: strings.TrimSpace(expectedAuthID), mismatch: make(chan struct{})}
+}
+
+func (guard *selectedAuthGuard) callback(selectedAuthID string) {
+	if guard == nil || strings.TrimSpace(selectedAuthID) == guard.expectedAuthID {
+		return
+	}
+	guard.once.Do(func() { close(guard.mismatch) })
+}
+
+func (guard *selectedAuthGuard) mismatchSignal() <-chan struct{} {
+	if guard == nil {
+		return nil
+	}
+	return guard.mismatch
+}
+
+func NewCLIProxyStreamingBackend(executor CLIProxyStreamExecutor, options CLIProxyStreamingBackendOptions) *CLIProxyStreamingBackend {
+	now := options.Now
+	if now == nil {
+		now = func() time.Time { return time.Now().UTC() }
+	}
+	return &CLIProxyStreamingBackend{executor: executor, now: now}
+}
+
+func BaseHandlerStreamExecutor(handler *cliphandlers.BaseAPIHandler) CLIProxyStreamExecutor {
+	if handler == nil {
+		return nil
+	}
+	return func(ctx context.Context, handlerType string, modelName string, rawJSON []byte, alt string) (<-chan []byte, <-chan error) {
+		dataChan, _, errChan := handler.ExecuteStreamWithAuthManager(ctx, handlerType, modelName, rawJSON, alt)
+		errorChan := make(chan error, 1)
+		go func() {
+			defer close(errorChan)
+			for errorMessage := range errChan {
+				if errorMessage == nil || errorMessage.Error == nil {
+					continue
+				}
+				errorChan <- errorMessage.Error
+			}
+		}()
+		return dataChan, errorChan
+	}
+}
+
+func (backend *CLIProxyStreamingBackend) StreamChatCompletions(ctx context.Context, request supplier.StreamChatCompletionsRequest) (<-chan supplier.StreamEvent, error) {
+	if backend == nil || backend.executor == nil {
+		return nil, supplier.ErrConnectorUnavailable
+	}
+
+	rawJSON, err := json.Marshal(openAIChatCompletionsRequest{
+		Model:    request.Model,
+		Messages: copyMessages(request.Messages),
+		Stream:   true,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	selectedAuthGuard := newSelectedAuthGuard(request.AuthID)
+	streamCtx := cliphandlers.WithPinnedAuthID(ctx, request.AuthID)
+	streamCtx = cliphandlers.WithSelectedAuthIDCallback(streamCtx, selectedAuthGuard.callback)
+	streamCtx = cliphandlers.WithExecutionSessionID(streamCtx, request.ExecutionSessionID)
+	dataChan, errChan := backend.executor(streamCtx, "openai", request.Model, rawJSON, "")
+	if dataChan == nil && errChan == nil {
+		return nil, supplier.ErrConnectorUnavailable
+	}
+
+	events := make(chan supplier.StreamEvent)
+	go backend.forwardStreamEvents(streamCtx, dataChan, errChan, selectedAuthGuard.mismatchSignal(), events)
+	return events, nil
+}
+
+func (backend *CLIProxyStreamingBackend) forwardStreamEvents(ctx context.Context, dataChan <-chan []byte, errChan <-chan error, selectedAuthMismatch <-chan struct{}, events chan<- supplier.StreamEvent) {
+	defer close(events)
+	afterFirstToken := false
+	completed := false
+
+	emit := func(event supplier.StreamEvent) bool {
+		select {
+		case <-ctx.Done():
+			return false
+		case events <- event:
+			return true
+		}
+	}
+
+	for dataChan != nil || errChan != nil {
+		select {
+		case <-ctx.Done():
+			return
+		case <-selectedAuthMismatch:
+			_ = emit(backend.upstreamFailedEvent(afterFirstToken))
+			return
+		default:
+		}
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-selectedAuthMismatch:
+			_ = emit(backend.upstreamFailedEvent(afterFirstToken))
+			return
+		case chunk, ok := <-dataChan:
+			if !ok {
+				dataChan = nil
+				continue
+			}
+			streamEvents, failed := backend.eventsFromChunk(chunk, afterFirstToken)
+			for _, event := range streamEvents {
+				if event.Type == "first_token" {
+					afterFirstToken = true
+				}
+				if event.Type == "completed" {
+					completed = true
+				}
+				if !emit(event) {
+					return
+				}
+			}
+			if failed {
+				return
+			}
+		case errValue, ok := <-errChan:
+			if !ok {
+				errChan = nil
+				continue
+			}
+			if errValue == nil {
+				continue
+			}
+			_ = emit(backend.upstreamFailedEvent(afterFirstToken))
+			return
+		}
+	}
+
+	if !completed {
+		_ = emit(supplier.StreamEvent{Type: "completed", OccurredAt: backend.now()})
+	}
+}
+
+func (backend *CLIProxyStreamingBackend) eventsFromChunk(chunk []byte, afterFirstToken bool) ([]supplier.StreamEvent, bool) {
+	payloads := parseSSEPayloads(chunk)
+	if len(payloads) == 0 && len(strings.TrimSpace(string(chunk))) > 0 {
+		return []supplier.StreamEvent{backend.upstreamFailedEvent(afterFirstToken)}, true
+	}
+
+	events := make([]supplier.StreamEvent, 0, len(payloads)+1)
+	firstTokenEmitted := afterFirstToken
+	for _, payload := range payloads {
+		if payload == "[DONE]" {
+			events = append(events, supplier.StreamEvent{Type: "completed", OccurredAt: backend.now()})
+			continue
+		}
+
+		delta, usage, err := parseOpenAIStreamPayload(payload)
+		if err != nil {
+			return []supplier.StreamEvent{backend.upstreamFailedEvent(firstTokenEmitted)}, true
+		}
+		if delta != "" {
+			if !firstTokenEmitted {
+				events = append(events, supplier.StreamEvent{Type: "first_token", OccurredAt: backend.now(), UpstreamRequestID: "cliproxy-stream"})
+				firstTokenEmitted = true
+			}
+			events = append(events, supplier.StreamEvent{Type: "chunk", OccurredAt: backend.now(), Delta: delta})
+		}
+		if usage != nil {
+			events = append(events, supplier.StreamEvent{Type: "usage_received", OccurredAt: backend.now(), Usage: usage})
+		}
+	}
+
+	return events, false
+}
+
+func (backend *CLIProxyStreamingBackend) upstreamFailedEvent(afterFirstToken bool) supplier.StreamEvent {
+	return supplier.StreamEvent{
+		Type:            "upstream_failed",
+		OccurredAt:      backend.now(),
+		Retryable:       !afterFirstToken,
+		AfterFirstToken: afterFirstToken,
+		FailureCode:     "upstream_stream_failed",
+		SafeMessage:     "Upstream stream failed.",
+	}
+}
+
+type openAIChatCompletionsRequest struct {
+	Model    string              `json:"model"`
+	Messages []openAIChatMessage `json:"messages"`
+	Stream   bool                `json:"stream"`
+}
+
+type openAIChatMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+type openAIStreamPayload struct {
+	Type    string `json:"type"`
+	Delta   string `json:"delta"`
+	Choices []struct {
+		Delta struct {
+			Content string `json:"content"`
+		} `json:"delta"`
+		Text string `json:"text"`
+	} `json:"choices"`
+	Usage *struct {
+		PromptTokens     int `json:"prompt_tokens"`
+		CompletionTokens int `json:"completion_tokens"`
+		TotalTokens      int `json:"total_tokens"`
+		InputTokens      int `json:"input_tokens"`
+		OutputTokens     int `json:"output_tokens"`
+	} `json:"usage"`
+}
+
+func copyMessages(messages []supplier.ChatMessage) []openAIChatMessage {
+	copied := make([]openAIChatMessage, 0, len(messages))
+	for _, message := range messages {
+		copied = append(copied, openAIChatMessage{Role: message.Role, Content: message.Content})
+	}
+	return copied
+}
+
+func parseSSEPayloads(chunk []byte) []string {
+	lines := strings.Split(string(chunk), "\n")
+	payloads := make([]string, 0, len(lines))
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "data:") {
+			continue
+		}
+		payload := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
+		if payload != "" {
+			payloads = append(payloads, payload)
+		}
+	}
+	return payloads
+}
+
+func parseOpenAIStreamPayload(payload string) (string, *supplier.StreamUsage, error) {
+	var parsed openAIStreamPayload
+	if err := json.Unmarshal([]byte(payload), &parsed); err != nil {
+		return "", nil, err
+	}
+
+	delta := parsed.Delta
+	if len(parsed.Choices) > 0 {
+		choice := parsed.Choices[0]
+		if choice.Delta.Content != "" {
+			delta = choice.Delta.Content
+		} else if choice.Text != "" {
+			delta = choice.Text
+		}
+	}
+
+	if parsed.Usage == nil {
+		return delta, nil, nil
+	}
+	inputTokens := parsed.Usage.PromptTokens
+	if inputTokens == 0 {
+		inputTokens = parsed.Usage.InputTokens
+	}
+	outputTokens := parsed.Usage.CompletionTokens
+	if outputTokens == 0 {
+		outputTokens = parsed.Usage.OutputTokens
+	}
+	billableUnits := parsed.Usage.TotalTokens
+	if billableUnits == 0 {
+		billableUnits = inputTokens + outputTokens
+	}
+	if inputTokens < 0 || outputTokens < 0 || billableUnits < 0 {
+		return "", nil, errors.New("negative usage")
+	}
+	return delta, &supplier.StreamUsage{InputTokens: inputTokens, OutputTokens: outputTokens, BillableUnits: billableUnits}, nil
+}

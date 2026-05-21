@@ -45,11 +45,13 @@ type SupplierRouteResolutionInput = Readonly<{
 type SupplierRouteResolutionResult = Readonly<{
   supplierUserId: string
   supplierAccountId: string
+  authId: string
 }>
 
 type SupplierRouteShape = Readonly<{
   supplierUserId: unknown
   supplierAccountId: unknown
+  authId: unknown
 }>
 
 type SupplierRouteResolver = (input: SupplierRouteResolutionInput) => Promise<unknown>
@@ -61,6 +63,8 @@ type GatewayHandlerInput = Readonly<{
   selectedTier: string
   supplierUserId: string
   supplierAccountId: string
+  authId: string
+  executionSessionId: string
 }>
 
 type GatewayResponseDeltaFrame = Readonly<{
@@ -325,7 +329,7 @@ function createDefaultGatewayHandler(client: DatabaseClient, config: ReturnType<
     const repository = createSupplierRepository(client)
     const supplierAccount = await repository.findSupplierAccountById(input.supplierAccountId)
 
-    if (!supplierAccount || supplierAccount.supplierUserId !== input.supplierUserId) {
+    if (!supplierAccount || supplierAccount.supplierUserId !== input.supplierUserId || supplierAccount.authId !== input.authId) {
       throw new Error('upstream_unavailable')
     }
 
@@ -361,6 +365,8 @@ function createDefaultGatewayHandler(client: DatabaseClient, config: ReturnType<
         rawBody: input.rawBody,
         supplierUserId: input.supplierUserId,
         supplierAccountId: input.supplierAccountId,
+        authId: input.authId,
+        executionSessionId: input.executionSessionId,
         buyerUserId: input.buyerUserId,
         buyerApiKeyId: input.buyerApiKeyId,
         selectedTier: input.selectedTier,
@@ -431,7 +437,7 @@ function isSupplierRouteResolutionResult(value: unknown): value is SupplierRoute
   }
 
   const candidate = value as SupplierRouteShape
-  return isValidInternalId(candidate.supplierUserId) && isValidInternalId(candidate.supplierAccountId)
+  return isValidInternalId(candidate.supplierUserId) && isValidInternalId(candidate.supplierAccountId) && isValidInternalId(candidate.authId)
 }
 
 function assertTestEnvironment(): void {
@@ -690,6 +696,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       }
 
       const gatewayHandler = getActiveGatewayHandler(client, config)
+      const executionSessionId = randomUUID()
 
       try {
         const gatewayResult = await gatewayHandler(
@@ -700,6 +707,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
             selectedTier: authResult.selectedTier,
             supplierUserId: supplierRoute.supplierUserId,
             supplierAccountId: supplierRoute.supplierAccountId,
+            authId: supplierRoute.authId,
+            executionSessionId,
           }),
         )
 

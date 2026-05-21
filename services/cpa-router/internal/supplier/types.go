@@ -78,6 +78,39 @@ type RefreshHealthResult struct {
 	SafeMessage        string
 }
 
+type ChatMessage struct {
+	Role    string
+	Content string
+}
+
+type StreamChatCompletionsRequest struct {
+	SupplierAccountID   string
+	ConnectorAccountRef string
+	AuthID              string
+	ExecutionSessionID  string
+	Provider            Provider
+	Model               string
+	Messages            []ChatMessage
+}
+
+type StreamUsage struct {
+	InputTokens   int
+	OutputTokens  int
+	BillableUnits int
+}
+
+type StreamEvent struct {
+	Type              string
+	OccurredAt        time.Time
+	UpstreamRequestID string
+	Delta             string
+	Usage             *StreamUsage
+	Retryable         bool
+	AfterFirstToken   bool
+	FailureCode       string
+	SafeMessage       string
+}
+
 type AuthURL struct {
 	URL   string
 	State string

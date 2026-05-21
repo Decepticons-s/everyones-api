@@ -223,6 +223,8 @@ export type SupplierRepository = Readonly<{
     buyerUserId: string | null
     buyerApiKeyId: string | null
     selectedTier: string
+    selectedAuthId: string
+    executionSessionId: string
     provider: SupportedSupplierProvider
     model: string
     startedAt: string
@@ -576,12 +578,14 @@ INSERT INTO gateway_requests (
   buyer_user_id,
   buyer_api_key_id,
   selected_tier,
+  selected_auth_id,
+  execution_session_id,
   provider,
   model,
   status,
   started_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'started', $9)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'started', $11)
 `,
         [
           input.id,
@@ -590,6 +594,8 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'started', $9)
           input.buyerUserId,
           input.buyerApiKeyId,
           input.selectedTier,
+          input.selectedAuthId,
+          input.executionSessionId,
           input.provider,
           input.model,
           input.startedAt,

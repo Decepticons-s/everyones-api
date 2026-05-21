@@ -139,6 +139,75 @@ func TestHandlerRefreshesHealth(t *testing.T) {
 	}
 }
 
+func TestHandlerStreamsChatCompletions(t *testing.T) {
+	manager := &fakeConnectionManager{
+		streamEvents: []StreamEvent{
+			{Type: "first_token", OccurredAt: time.Date(2026, 5, 21, 12, 0, 0, 0, time.UTC), UpstreamRequestID: "upstream-1"},
+			{Type: "chunk", OccurredAt: time.Date(2026, 5, 21, 12, 0, 1, 0, time.UTC), Delta: "hello"},
+			{Type: "usage_received", OccurredAt: time.Date(2026, 5, 21, 12, 0, 2, 0, time.UTC), Usage: &StreamUsage{InputTokens: 3, OutputTokens: 2, BillableUnits: 5}},
+			{Type: "completed", OccurredAt: time.Date(2026, 5, 21, 12, 0, 3, 0, time.UTC)},
+		},
+	}
+	handler := NewHandler(manager)
+	response := postJSON(handler, "/supplier-chat/completions/stream", `{"supplierAccountId":"supplier-account-1","connectorAccountRef":"codex-user-plus.json","authId":"auth-pinned-1","executionSessionId":"execution-session-1","provider":"openai","model":"gpt-5.5","messages":[{"role":"user","content":"hello"}],"stream":true}`)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected status %d, got %d with body %s", http.StatusOK, response.Code, response.Body.String())
+	}
+	if contentType := response.Header().Get("Content-Type"); contentType != "application/x-ndjson" {
+		t.Fatalf("expected ndjson content type, got %q", contentType)
+	}
+	if manager.streamRequest.AuthID != "auth-pinned-1" || manager.streamRequest.ExecutionSessionID != "execution-session-1" || manager.streamRequest.Model != "gpt-5.5" {
+		t.Fatalf("unexpected stream request: %#v", manager.streamRequest)
+	}
+	if len(manager.streamRequest.Messages) != 1 || manager.streamRequest.Messages[0].Content != "hello" {
+		t.Fatalf("unexpected stream messages: %#v", manager.streamRequest.Messages)
+	}
+
+	lines := strings.Split(strings.TrimSpace(response.Body.String()), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("expected 4 ndjson lines, got %d: %s", len(lines), response.Body.String())
+	}
+
+	var firstEvent map[string]any
+	if err := json.Unmarshal([]byte(lines[0]), &firstEvent); err != nil {
+		t.Fatalf("decode first event: %v", err)
+	}
+	if firstEvent["type"] != "first_token" || firstEvent["upstreamRequestId"] != "upstream-1" {
+		t.Fatalf("unexpected first event: %#v", firstEvent)
+	}
+
+	serialized := response.Body.String()
+	if strings.Contains(serialized, "auth-pinned-1") || strings.Contains(serialized, "execution-session-1") || strings.Contains(serialized, "codex-user-plus.json") {
+		t.Fatalf("stream response leaked internal identifiers: %s", serialized)
+	}
+}
+
+func TestHandlerRejectsInvalidStreamChatCompletionsRequest(t *testing.T) {
+	manager := &fakeConnectionManager{}
+	handler := NewHandler(manager)
+	response := postJSON(handler, "/supplier-chat/completions/stream", `{"supplierAccountId":"supplier-account-1","connectorAccountRef":"codex-user-plus.json","executionSessionId":"execution-session-1","provider":"openai","model":"gpt-5.5","messages":[{"role":"user","content":"hello"}],"stream":true}`)
+
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("expected status %d, got %d", http.StatusBadRequest, response.Code)
+	}
+	if manager.streamCalled {
+		t.Fatal("stream manager should not be called for invalid request")
+	}
+}
+
+func TestHandlerMapsStreamManagerErrorsSafely(t *testing.T) {
+	handler := NewHandler(&fakeConnectionManager{streamError: ErrConnectorUnavailable})
+	response := postJSON(handler, "/supplier-chat/completions/stream", `{"supplierAccountId":"supplier-account-1","connectorAccountRef":"codex-user-plus.json","authId":"auth-pinned-1","executionSessionId":"execution-session-1","provider":"openai","model":"gpt-5.5","messages":[{"role":"user","content":"hello"}],"stream":true}`)
+
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected status %d, got %d", http.StatusServiceUnavailable, response.Code)
+	}
+	if strings.Contains(response.Body.String(), "auth-pinned-1") || strings.Contains(response.Body.String(), "codex-user-plus.json") {
+		t.Fatalf("stream error leaked internal identifiers: %s", response.Body.String())
+	}
+}
+
 func TestHandlerValidatesRequests(t *testing.T) {
 	handler := NewHandler(&fakeConnectionManager{})
 
@@ -225,6 +294,10 @@ type fakeConnectionManager struct {
 	refreshRequest  RefreshHealthRequest
 	refreshResult   RefreshHealthResult
 	refreshError    error
+	streamRequest   StreamChatCompletionsRequest
+	streamEvents    []StreamEvent
+	streamError     error
+	streamCalled    bool
 }
 
 func (manager *fakeConnectionManager) StartConnection(_ context.Context, request StartConnectionRequest) (StartConnectionResult, error) {
@@ -249,6 +322,20 @@ func (manager *fakeConnectionManager) RefreshHealth(_ context.Context, request R
 		return RefreshHealthResult{}, manager.refreshError
 	}
 	return manager.refreshResult, nil
+}
+
+func (manager *fakeConnectionManager) StreamChatCompletions(_ context.Context, request StreamChatCompletionsRequest) (<-chan StreamEvent, error) {
+	manager.streamCalled = true
+	manager.streamRequest = request
+	if manager.streamError != nil {
+		return nil, manager.streamError
+	}
+	events := make(chan StreamEvent, len(manager.streamEvents))
+	for _, event := range manager.streamEvents {
+		events <- event
+	}
+	close(events)
+	return events, nil
 }
 
 func TestFakeErrorsAreUsed(t *testing.T) {

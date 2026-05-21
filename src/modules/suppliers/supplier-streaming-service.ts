@@ -12,6 +12,8 @@ import type { SupplierRepository } from './supplier-repository'
 export type SupplierStreamingRequest = Readonly<{
   supplierUserId: string
   supplierAccountId: string
+  authId: string
+  executionSessionId: string
   model: string
   messages: readonly ConnectorChatMessage[]
 }>
@@ -51,17 +53,21 @@ export function createSupplierStreamingService(dependencies: SupplierStreamingSe
       assertValidStreamingRequest(request)
 
       const modelSnapshot = request.model
+      const authIdSnapshot = request.authId
+      const executionSessionIdSnapshot = request.executionSessionId
       const messagesSnapshot = snapshotMessages(request.messages)
 
       const account = await dependencies.repository.findSupplierAccountById(request.supplierAccountId)
 
-      if (!account || account.supplierUserId !== request.supplierUserId) {
+      if (!account || account.supplierUserId !== request.supplierUserId || account.authId !== authIdSnapshot) {
         throw new Error(INVALID_REQUEST_ERROR)
       }
 
       const connectorRequest: ExecuteStreamingRequest = Object.freeze({
         supplierAccountId: account.id,
         connectorAccountRef: account.connectorAccountRef,
+        authId: authIdSnapshot,
+        executionSessionId: executionSessionIdSnapshot,
         provider: account.provider,
         model: modelSnapshot,
         messages: messagesSnapshot,
@@ -87,6 +93,14 @@ function assertValidStreamingRequest(request: SupplierStreamingRequest): void {
   }
 
   if (!isValidNonBlankString(request.supplierAccountId, MAX_ID_LENGTH)) {
+    throw new Error(INVALID_REQUEST_ERROR)
+  }
+
+  if (!isValidNonBlankString(request.authId, MAX_ID_LENGTH)) {
+    throw new Error(INVALID_REQUEST_ERROR)
+  }
+
+  if (!isValidNonBlankString(request.executionSessionId, MAX_ID_LENGTH)) {
     throw new Error(INVALID_REQUEST_ERROR)
   }
 

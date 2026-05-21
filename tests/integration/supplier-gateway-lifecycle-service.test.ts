@@ -154,6 +154,8 @@ describe('supplier gateway lifecycle service', () => {
       lifecycleService.executeInternalStreamingRequest({
         supplierUserId: '10000000-0000-0000-0000-000000000401',
         supplierAccountId: '20000000-0000-0000-0000-000000000401',
+        authId: 'cliproxy-account-401',
+        executionSessionId: 'execution-session-410',
         model: 'gpt-5.5',
         messages: Object.freeze([{ role: 'user', content: 'hello' }]),
       }),
@@ -189,6 +191,8 @@ describe('supplier gateway lifecycle service', () => {
       lifecycleService.executeInternalStreamingRequest({
         supplierUserId: '10000000-0000-0000-0000-000000000401',
         supplierAccountId: '20000000-0000-0000-0000-000000000401',
+        authId: 'cliproxy-account-401',
+        executionSessionId: 'execution-session-410',
         model: 'gpt-5.5',
         messages: Object.freeze([{ role: 'user', content: 'hello' }]),
       }),
@@ -270,6 +274,8 @@ ORDER BY
       },
       supplierUserId: '10000000-0000-0000-0000-000000000401',
       supplierAccountId: '20000000-0000-0000-0000-000000000401',
+      authId: 'cliproxy-account-401',
+      executionSessionId: 'execution-session-410',
     })
 
     expect(gatewayResult.ok).toBe(true)
@@ -285,9 +291,15 @@ ORDER BY
     expect(frames.map((frame) => frame.type)).toEqual(['delta', 'delta', 'usage', 'done'])
     expect(frames.filter((frame) => frame.type === 'delta').map((frame) => frame.delta ?? '')).toEqual(['hello', ' world'])
 
-    const gateway = await database.query<{ id: string; status: string }>('SELECT id, status FROM gateway_requests')
+    const gateway = await database.query<{ id: string; status: string; selected_auth_id: string | null; execution_session_id: string | null }>(
+      'SELECT id, status, selected_auth_id, execution_session_id FROM gateway_requests',
+    )
     expect(gateway.rows).toHaveLength(1)
-    expect(gateway.rows[0]?.status).toBe('completed')
+    expect(gateway.rows[0]).toMatchObject({
+      status: 'completed',
+      selected_auth_id: 'cliproxy-account-401',
+      execution_session_id: 'execution-session-410',
+    })
 
     const gatewayRequestId = gateway.rows[0]?.id
     expect(gatewayRequestId).toBeTruthy()
@@ -334,6 +346,8 @@ ORDER BY
       },
       supplierUserId: '10000000-0000-0000-0000-000000000401',
       supplierAccountId: '20000000-0000-0000-0000-000000000401',
+      authId: 'cliproxy-account-401',
+      executionSessionId: 'execution-session-410',
       presentedKey: 'eak_test_presented_key',
       storedHash: 'stored_hash_not_used_by_stub',
       buyerApiKeyStatus: 'active',
@@ -412,6 +426,8 @@ ORDER BY
       },
       supplierUserId: '10000000-0000-0000-0000-000000000401',
       supplierAccountId: '20000000-0000-0000-0000-000000000401',
+      authId: 'cliproxy-account-401',
+      executionSessionId: 'execution-session-410',
       presentedKey: material.plaintextKey,
       storedHash: material.hash,
       buyerApiKeyStatus: 'active',
@@ -494,6 +510,8 @@ ORDER BY
       },
       supplierUserId: '10000000-0000-0000-0000-000000000401',
       supplierAccountId: '20000000-0000-0000-0000-000000000401',
+      authId: 'cliproxy-account-401',
+      executionSessionId: 'execution-session-410',
       presentedKey: `${material.plaintextKey}_wrong`,
       storedHash: material.hash,
       buyerApiKeyStatus: 'active',
@@ -547,6 +565,8 @@ ORDER BY
       },
       supplierUserId: '10000000-0000-0000-0000-000000000401',
       supplierAccountId: '20000000-0000-0000-0000-000000000401',
+      authId: 'cliproxy-account-401',
+      executionSessionId: 'execution-session-410',
       presentedKey: baitPresentedKey,
       storedHash: baitStoredHash,
       buyerApiKeyStatus: 'active',
@@ -583,6 +603,8 @@ ORDER BY
       buyerUserId: null,
       buyerApiKeyId: null,
       selectedTier: 'plus',
+      selectedAuthId: 'cliproxy-account-401',
+      executionSessionId: 'execution-session-431',
       provider: 'openai',
       model: 'gpt-5.5',
       startedAt: '2026-04-27T00:00:11.000Z',
@@ -674,6 +696,8 @@ ORDER BY created_at, id
       },
       supplierUserId: '10000000-0000-0000-0000-000000000401',
       supplierAccountId: '20000000-0000-0000-0000-000000000401',
+      authId: 'cliproxy-account-401',
+      executionSessionId: 'execution-session-410',
       presentedKey: baitPresentedKey,
       storedHash: baitStoredHash,
       buyerApiKeyStatus: 'active',
@@ -786,6 +810,8 @@ ORDER BY
       },
       supplierUserId: '10000000-0000-0000-0000-000000000401',
       supplierAccountId: '20000000-0000-0000-0000-000000000401',
+      authId: 'cliproxy-account-401',
+      executionSessionId: 'execution-session-410',
       presentedKey: baitPresentedKey,
       storedHash: baitStoredHash,
       buyerApiKeyStatus: 'active',
@@ -874,6 +900,8 @@ ORDER BY
       },
       supplierUserId: '10000000-0000-0000-0000-000000000401',
       supplierAccountId: '20000000-0000-0000-0000-000000000401',
+      authId: 'cliproxy-account-401',
+      executionSessionId: 'execution-session-410',
       presentedKey: 'eak_test_presented_key',
       storedHash: 'stored_hash_not_used_by_stub',
       buyerApiKeyStatus: 'active',
@@ -929,6 +957,8 @@ ORDER BY
       },
       supplierUserId: '10000000-0000-0000-0000-000000000401',
       supplierAccountId: '20000000-0000-0000-0000-000000000401',
+      authId: 'cliproxy-account-401',
+      executionSessionId: 'execution-session-410',
       presentedKey: baitPresentedKey,
       storedHash: baitStoredHash,
       buyerApiKeyStatus: 'active',
@@ -973,6 +1003,8 @@ ORDER BY
       },
       supplierUserId: '10000000-0000-0000-0000-000000000401',
       supplierAccountId: '20000000-0000-0000-0000-000000000401',
+      authId: 'cliproxy-account-401',
+      executionSessionId: 'execution-session-410',
     })
 
     expect(invalidResult).toEqual({ ok: false, errorCode: 'gateway_chat_completions_model_blank' })
@@ -1001,6 +1033,8 @@ ORDER BY
       rawBody: null,
       supplierUserId: '10000000-0000-0000-0000-000000000401',
       supplierAccountId: '20000000-0000-0000-0000-000000000401',
+      authId: 'cliproxy-account-401',
+      executionSessionId: 'execution-session-410',
     })
 
     expect(invalidResult).toEqual({ ok: false, errorCode: 'gateway_chat_completions_body_not_object' })
@@ -1041,6 +1075,8 @@ ORDER BY
       lifecycleService.executeInternalStreamingRequest({
         supplierUserId: '10000000-0000-0000-0000-000000000401',
         supplierAccountId: '20000000-0000-0000-0000-000000000401',
+        authId: 'cliproxy-account-401',
+        executionSessionId: 'execution-session-410',
         model: 'gpt-5.5',
         messages: Object.freeze([{ role: 'user', content: 'hello' }]),
       }),
@@ -1102,6 +1138,8 @@ ORDER BY
       lifecycleService.executeInternalStreamingRequest({
         supplierUserId: '10000000-0000-0000-0000-000000000401',
         supplierAccountId: '20000000-0000-0000-0000-000000000401',
+        authId: 'cliproxy-account-401',
+        executionSessionId: 'execution-session-410',
         model: 'gpt-5.5',
         messages: Object.freeze([{ role: 'user', content: 'hello' }]),
       }),
@@ -1145,6 +1183,8 @@ ORDER BY
       lifecycleService.executeInternalStreamingRequest({
         supplierUserId: '10000000-0000-0000-0000-000000000401',
         supplierAccountId: '20000000-0000-0000-0000-000000000401',
+        authId: 'cliproxy-account-401',
+        executionSessionId: 'execution-session-410',
         model: 'gpt-5.5',
         messages: Object.freeze([{ role: 'user', content: 'hello' }]),
       }),
@@ -1188,6 +1228,8 @@ ORDER BY
       lifecycleService.executeInternalStreamingRequest({
         supplierUserId: '10000000-0000-0000-0000-000000000401',
         supplierAccountId: '20000000-0000-0000-0000-000000000401',
+        authId: 'cliproxy-account-401',
+        executionSessionId: 'execution-session-410',
         model: 'gpt-5.5',
         messages: Object.freeze([{ role: 'user', content: 'hello' }]),
       }),
@@ -1249,6 +1291,8 @@ ORDER BY
       lifecycleService.executeInternalStreamingRequest({
         supplierUserId: '10000000-0000-0000-0000-000000000401',
         supplierAccountId: '20000000-0000-0000-0000-000000000401',
+        authId: 'cliproxy-account-401',
+        executionSessionId: 'execution-session-410',
         model: 'gpt-5.5',
         messages: Object.freeze([{ role: 'user', content: 'hello' }]),
       }),
@@ -1310,6 +1354,8 @@ ORDER BY
       lifecycleService.executeInternalStreamingRequest({
         supplierUserId: '10000000-0000-0000-0000-000000000401',
         supplierAccountId: '20000000-0000-0000-0000-000000000401',
+        authId: 'cliproxy-account-401',
+        executionSessionId: 'execution-session-410',
         model: 'gpt-5.5',
         messages: Object.freeze([{ role: 'user', content: 'hello' }]),
       }),
@@ -1370,6 +1416,8 @@ ORDER BY
     for await (const event of lifecycleService.executeInternalStreamingRequest({
       supplierUserId: '10000000-0000-0000-0000-000000000401',
       supplierAccountId: '20000000-0000-0000-0000-000000000401',
+      authId: 'cliproxy-account-401',
+      executionSessionId: 'execution-session-410',
       model: 'gpt-5.5',
       messages: Object.freeze([{ role: 'user', content: 'hello' }]),
     })) {
@@ -1420,6 +1468,8 @@ ORDER BY
       lifecycleService.executeInternalStreamingRequest({
         supplierUserId: '10000000-0000-0000-0000-000000000401',
         supplierAccountId: '20000000-0000-0000-0000-000000000401',
+        authId: 'cliproxy-account-401',
+        executionSessionId: 'execution-session-410',
         model: 'gpt-5.5',
         messages: Object.freeze([{ role: 'user', content: 'hello' }]),
       }),
@@ -1470,6 +1520,8 @@ ORDER BY
         for await (const event of lifecycleService.executeInternalStreamingRequest({
           supplierUserId: '10000000-0000-0000-0000-000000000401',
           supplierAccountId: '20000000-0000-0000-0000-000000000401',
+          authId: 'cliproxy-account-401',
+          executionSessionId: 'execution-session-410',
           model: 'gpt-5.5',
           messages: Object.freeze([{ role: 'user', content: 'hello' }]),
         })) {

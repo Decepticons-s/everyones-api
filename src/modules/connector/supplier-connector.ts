@@ -77,6 +77,8 @@ export type ConnectorChatMessage = Readonly<{
 export type ExecuteStreamingRequest = Readonly<{
   supplierAccountId: string
   connectorAccountRef: string
+  authId: string
+  executionSessionId: string
   provider: SupportedSupplierProvider
   model: string
   messages: readonly ConnectorChatMessage[]

@@ -35,6 +35,8 @@ describe('supplier connector boundary', () => {
     for await (const event of connector.executeStreamingRequest({
       supplierAccountId: 'supplier-account-1',
       connectorAccountRef: 'account-1',
+      authId: 'auth-id-1',
+      executionSessionId: 'execution-session-1',
       provider: 'openai',
       model: 'gpt-4o-mini',
       messages: [{ role: 'user', content: 'hello' }],

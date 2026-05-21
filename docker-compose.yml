@@ -67,6 +67,7 @@ services:
     environment:
       CPA_ROUTER_PORT: "8080"
       CPA_AUTH_FILES_DIR: /var/lib/everyones-cpa/auth
+      CPA_ROUTER_INTERNAL_BEARER_TOKEN: ${SIDECAR_BEARER_TOKEN}
     volumes:
       - cpa_auth_files:/var/lib/everyones-cpa/auth
     healthcheck:

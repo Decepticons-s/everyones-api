@@ -178,6 +178,8 @@ describe('mock supplier connector contract', () => {
       connector.executeStreamingRequest({
         supplierAccountId: 'supplier-account-1',
         connectorAccountRef: 'mock-account-1',
+        authId: 'auth-id-1',
+        executionSessionId: 'execution-session-1',
         provider: 'openai',
         model: 'gpt-5.5',
         messages: [{ role: 'user', content: 'Hello' }],
@@ -208,6 +210,8 @@ describe('mock supplier connector contract', () => {
     const request = Object.freeze({
       supplierAccountId: 'supplier-account-sensitive-1',
       connectorAccountRef: 'connector-account-sensitive-1',
+      authId: 'auth-id-sensitive-1',
+      executionSessionId: 'execution-session-sensitive-1',
       provider: 'openai' as const,
       model: 'gpt-5.5',
       messages: Object.freeze([{ role: 'user' as const, content: 'Top secret prompt payload' }]),
@@ -289,6 +293,8 @@ describe('mock supplier connector contract', () => {
     const request = {
       supplierAccountId: 'supplier-account-1',
       connectorAccountRef: 'mock-account-1',
+      authId: 'auth-id-1',
+      executionSessionId: 'execution-session-1',
       provider: 'openai' as const,
       model: 'gpt-5.5',
       messages: [{ role: 'user' as const, content: 'Hello' }],
@@ -351,6 +357,8 @@ describe('mock supplier connector contract', () => {
       connector.executeStreamingRequest({
         supplierAccountId: 'supplier-account-1',
         connectorAccountRef: 'mock-account-1',
+        authId: 'auth-id-1',
+        executionSessionId: 'execution-session-1',
         provider: 'openai',
         model: 'gpt-5.5',
         messages: [{ role: 'user', content: 'Hello' }],

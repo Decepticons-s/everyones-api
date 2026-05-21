@@ -22,6 +22,8 @@ type SidecarStreamRequest = Readonly<{
   model?: unknown
   supplierAccountId?: unknown
   connectorAccountRef?: unknown
+  authId?: unknown
+  executionSessionId?: unknown
   provider?: unknown
 }>
 
@@ -96,6 +98,8 @@ export async function createSidecarFixtureServer(): Promise<SidecarFixtureServer
       || typeof parsedRequest.model !== 'string'
       || typeof parsedRequest.supplierAccountId !== 'string'
       || typeof parsedRequest.connectorAccountRef !== 'string'
+      || typeof parsedRequest.authId !== 'string'
+      || typeof parsedRequest.executionSessionId !== 'string'
       || parsedRequest.provider !== 'openai'
     ) {
       writeInvalidPayload(response)

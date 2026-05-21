@@ -870,6 +870,8 @@ describe.sequential('CLIProxy sidecar real smoke', () => {
         for await (const event of connector.executeStreamingRequest({
           supplierAccountId: env.supplierAccountId,
           connectorAccountRef: env.connectorAccountRef,
+          authId: env.connectorAccountRef,
+          executionSessionId: randomUUID(),
           provider: env.provider,
           model: env.streamModel,
           messages: Object.freeze([

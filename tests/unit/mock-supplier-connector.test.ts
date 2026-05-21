@@ -161,6 +161,8 @@ describe('createMockSupplierConnector account-operation parity', () => {
     for await (const event of connector.executeStreamingRequest({
       supplierAccountId: 'supplier-account-1',
       connectorAccountRef: 'connector-account-1',
+      authId: 'auth-id-1',
+      executionSessionId: 'execution-session-1',
       provider: 'openai',
       model: 'gpt-5.5',
       messages: Object.freeze([{ role: 'user' as const, content: 'hi' }]),
@@ -205,6 +207,8 @@ describe('createMockSupplierConnector account-operation parity', () => {
     for await (const event of connector.executeStreamingRequest({
       supplierAccountId: 'supplier-account-1',
       connectorAccountRef: 'connector-account-1',
+      authId: 'auth-id-1',
+      executionSessionId: 'execution-session-1',
       provider: 'openai',
       model: 'gpt-5.5',
       messages: Object.freeze([{ role: 'user' as const, content: 'hi' }]),

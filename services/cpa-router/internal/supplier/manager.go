@@ -23,10 +23,15 @@ type OAuthBackend interface {
 	ListInferenceModels(context.Context) ([]string, error)
 }
 
+type StreamingBackend interface {
+	StreamChatCompletions(context.Context, StreamChatCompletionsRequest) (<-chan StreamEvent, error)
+}
+
 type ConnectionManager interface {
 	StartConnection(context.Context, StartConnectionRequest) (StartConnectionResult, error)
 	CompleteConnection(context.Context, CompleteConnectionRequest) (CompleteConnectionResult, error)
 	RefreshHealth(context.Context, RefreshHealthRequest) (RefreshHealthResult, error)
+	StreamChatCompletions(context.Context, StreamChatCompletionsRequest) (<-chan StreamEvent, error)
 }
 
 type ConnectionManagerOptions struct {
@@ -234,6 +239,14 @@ func (manager *connectionManager) RefreshHealth(ctx context.Context, request Ref
 	}, nil
 }
 
+func (manager *connectionManager) StreamChatCompletions(ctx context.Context, request StreamChatCompletionsRequest) (<-chan StreamEvent, error) {
+	backend, ok := manager.backend.(StreamingBackend)
+	if !ok || backend == nil {
+		return nil, ErrConnectorUnavailable
+	}
+	return backend.StreamChatCompletions(ctx, request)
+}
+
 func (manager *connectionManager) pruneExpiredSessionsLocked(now time.Time) {
 	for state, session := range manager.sessions {
 		if now.Sub(session.createdAt) > manager.ttl {
@@ -349,4 +362,8 @@ func (unavailableManager) CompleteConnection(context.Context, CompleteConnection
 
 func (unavailableManager) RefreshHealth(context.Context, RefreshHealthRequest) (RefreshHealthResult, error) {
 	return RefreshHealthResult{}, ErrConnectorUnavailable
+}
+
+func (unavailableManager) StreamChatCompletions(context.Context, StreamChatCompletionsRequest) (<-chan StreamEvent, error) {
+	return nil, ErrConnectorUnavailable
 }

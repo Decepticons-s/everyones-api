@@ -139,6 +139,8 @@ describe('supplier repository gateway telemetry read seam', () => {
       buyerUserId: null,
       buyerApiKeyId: null,
       selectedTier: 'plus',
+      selectedAuthId: 'auth-501',
+      executionSessionId: 'execution-session-501',
       provider: 'openai',
       model: 'gpt-5.5',
       startedAt: '2026-04-28T00:00:00.000Z',
@@ -164,11 +166,17 @@ describe('supplier repository gateway telemetry read seam', () => {
       }),
     )
 
-    const gatewayRows = await database.query<{ upstream_request_id: string | null }>(
-      `SELECT upstream_request_id FROM gateway_requests WHERE id = $1`,
+    const gatewayRows = await database.query<{
+      upstream_request_id: string | null
+      selected_auth_id: string | null
+      execution_session_id: string | null
+    }>(
+      `SELECT upstream_request_id, selected_auth_id, execution_session_id FROM gateway_requests WHERE id = $1`,
       [gatewayRequestId],
     )
-    expect(gatewayRows.rows).toEqual([{ upstream_request_id: 'upstream-owned-account' }])
+    expect(gatewayRows.rows).toEqual([
+      { upstream_request_id: 'upstream-owned-account', selected_auth_id: 'auth-501', execution_session_id: 'execution-session-501' },
+    ])
   })
 
   test('lists only route attempts for gateway A with frozen deterministic telemetry records and no private fields', async () => {
@@ -189,6 +197,8 @@ describe('supplier repository gateway telemetry read seam', () => {
       buyerUserId: null,
       buyerApiKeyId: null,
       selectedTier: 'plus',
+      selectedAuthId: 'auth-501',
+      executionSessionId: 'execution-session-501',
       provider: 'openai',
       model: 'gpt-5.5',
       startedAt: '2026-04-28T00:00:00.000Z',
@@ -200,6 +210,8 @@ describe('supplier repository gateway telemetry read seam', () => {
       buyerUserId: null,
       buyerApiKeyId: null,
       selectedTier: 'plus',
+      selectedAuthId: 'auth-501',
+      executionSessionId: 'execution-session-501',
       provider: 'openai',
       model: 'gpt-5.5',
       startedAt: '2026-04-28T00:00:00.001Z',
@@ -255,6 +267,8 @@ describe('supplier repository gateway telemetry read seam', () => {
       buyerUserId: null,
       buyerApiKeyId: null,
       selectedTier: 'plus',
+      selectedAuthId: 'auth-501',
+      executionSessionId: 'execution-session-501',
       provider: 'openai',
       model: 'gpt-5.5',
       startedAt: '2026-04-28T00:00:01.000Z',
@@ -266,6 +280,8 @@ describe('supplier repository gateway telemetry read seam', () => {
       buyerUserId: null,
       buyerApiKeyId: null,
       selectedTier: 'plus',
+      selectedAuthId: 'auth-501',
+      executionSessionId: 'execution-session-501',
       provider: 'openai',
       model: 'gpt-5.5',
       startedAt: '2026-04-28T00:00:01.001Z',
@@ -372,6 +388,8 @@ describe('supplier repository gateway telemetry read seam', () => {
       buyerUserId: null,
       buyerApiKeyId: null,
       selectedTier: 'plus',
+      selectedAuthId: 'auth-501',
+      executionSessionId: 'execution-session-501',
       provider: 'openai',
       model: 'gpt-5.5',
       startedAt: '2026-04-28T00:00:03.000Z',
@@ -469,6 +487,8 @@ WHERE gateway_request_id = $1
       buyerUserId: null,
       buyerApiKeyId: null,
       selectedTier: 'plus',
+      selectedAuthId: 'auth-501',
+      executionSessionId: 'execution-session-501',
       provider: 'openai',
       model: 'gpt-5.5',
       startedAt: '2026-04-28T00:00:02.000Z',
@@ -480,6 +500,8 @@ WHERE gateway_request_id = $1
       buyerUserId: null,
       buyerApiKeyId: null,
       selectedTier: 'plus',
+      selectedAuthId: 'auth-501',
+      executionSessionId: 'execution-session-501',
       provider: 'openai',
       model: 'gpt-5.5',
       startedAt: '2026-04-28T00:00:02.001Z',

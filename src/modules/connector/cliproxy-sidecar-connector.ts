@@ -302,6 +302,8 @@ async function* executeStreamingRequest(
       body: JSON.stringify({
         supplierAccountId: request.supplierAccountId,
         connectorAccountRef: request.connectorAccountRef,
+        authId: request.authId,
+        executionSessionId: request.executionSessionId,
         provider: request.provider,
         model: request.model,
         messages: request.messages.map((message) => Object.freeze({ role: message.role, content: message.content })),

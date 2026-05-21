@@ -750,4 +750,37 @@ DROP INDEX IF EXISTS idx_supplier_accounts_availability_tier_cooldown;
 DROP INDEX IF EXISTS idx_supplier_accounts_selector_tier_provider_weight;
 `,
   },
+  {
+    id: '0025_gateway_request_auth_session_attribution',
+    up: `
+ALTER TABLE gateway_requests ADD COLUMN IF NOT EXISTS selected_auth_id TEXT;
+ALTER TABLE gateway_requests ADD COLUMN IF NOT EXISTS execution_session_id TEXT;
+
+ALTER TABLE gateway_requests DROP CONSTRAINT IF EXISTS gateway_requests_selected_auth_id_not_blank;
+ALTER TABLE gateway_requests
+  ADD CONSTRAINT gateway_requests_selected_auth_id_not_blank
+  CHECK (selected_auth_id IS NULL OR char_length(trim(selected_auth_id)) > 0);
+
+ALTER TABLE gateway_requests DROP CONSTRAINT IF EXISTS gateway_requests_execution_session_id_not_blank;
+ALTER TABLE gateway_requests
+  ADD CONSTRAINT gateway_requests_execution_session_id_not_blank
+  CHECK (execution_session_id IS NULL OR char_length(trim(execution_session_id)) > 0);
+
+CREATE INDEX IF NOT EXISTS idx_gateway_requests_execution_session_id
+  ON gateway_requests (execution_session_id)
+  WHERE execution_session_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_gateway_requests_selected_auth_id_started
+  ON gateway_requests (selected_auth_id, started_at DESC, id DESC)
+  WHERE selected_auth_id IS NOT NULL;
+`,
+    down: `
+DROP INDEX IF EXISTS idx_gateway_requests_selected_auth_id_started;
+DROP INDEX IF EXISTS idx_gateway_requests_execution_session_id;
+ALTER TABLE gateway_requests DROP CONSTRAINT IF EXISTS gateway_requests_execution_session_id_not_blank;
+ALTER TABLE gateway_requests DROP CONSTRAINT IF EXISTS gateway_requests_selected_auth_id_not_blank;
+ALTER TABLE gateway_requests DROP COLUMN IF EXISTS execution_session_id;
+ALTER TABLE gateway_requests DROP COLUMN IF EXISTS selected_auth_id;
+`,
+  },
 ])

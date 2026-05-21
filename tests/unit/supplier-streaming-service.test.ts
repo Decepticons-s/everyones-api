@@ -134,6 +134,8 @@ describe('supplier streaming service', () => {
       service.executeStreamingRequest({
         supplierUserId: 'supplier-user-1',
         supplierAccountId: 'supplier-account-1',
+        authId: 'cliproxy-internal-account-1',
+        executionSessionId: 'execution-session-1',
         model: 'gpt-5.5',
         messages: Object.freeze([{ role: 'user', content: 'hello' }]),
       }),
@@ -142,6 +144,8 @@ describe('supplier streaming service', () => {
     expect(executeStreamingRequest).toHaveBeenCalledWith({
       supplierAccountId: 'supplier-account-1',
       connectorAccountRef: 'cliproxy-internal-account-1',
+      authId: 'cliproxy-internal-account-1',
+      executionSessionId: 'execution-session-1',
       provider: 'openai',
       model: 'gpt-5.5',
       messages: [{ role: 'user', content: 'hello' }],
@@ -219,6 +223,8 @@ describe('supplier streaming service', () => {
         service.executeStreamingRequest({
           supplierUserId: 'supplier-user-1',
           supplierAccountId: 'supplier-account-1',
+          authId: 'cliproxy-internal-account-1',
+          executionSessionId: 'execution-session-1',
           model: 'gpt-5.5',
           messages: [{ role: 'user', content: 'hello' }],
         }),
@@ -252,6 +258,37 @@ describe('supplier streaming service', () => {
         service.executeStreamingRequest({
           supplierUserId: 'supplier-user-1',
           supplierAccountId: 'supplier-account-1',
+          authId: 'cliproxy-internal-account-1',
+          executionSessionId: 'execution-session-1',
+          model: 'gpt-5.5',
+          messages: [{ role: 'user', content: 'hello' }],
+        }),
+      ),
+    ).rejects.toThrow('supplier_account_not_found')
+
+    expect(executeStreamingRequest).not.toHaveBeenCalled()
+  })
+
+  test('fails closed when selected auth does not match the supplier account authId', async () => {
+    const executeStreamingRequest = vi.fn(async function* () {
+      yield Object.freeze({
+        type: 'completed',
+        occurredAt: '2026-04-27T00:00:00.030Z',
+      })
+    })
+
+    const service = createSupplierStreamingService({
+      repository: createRepository(),
+      connector: createConnector({ executeStreamingRequest }),
+    })
+
+    await expect(
+      collectEvents(
+        service.executeStreamingRequest({
+          supplierUserId: 'supplier-user-1',
+          supplierAccountId: 'supplier-account-1',
+          authId: 'other-auth-id',
+          executionSessionId: 'execution-session-1',
           model: 'gpt-5.5',
           messages: [{ role: 'user', content: 'hello' }],
         }),
@@ -277,6 +314,8 @@ describe('supplier streaming service', () => {
         service.executeStreamingRequest({
           supplierUserId: 'supplier-user-1',
           supplierAccountId: 'supplier-account-1',
+          authId: 'cliproxy-internal-account-1',
+          executionSessionId: 'execution-session-1',
           model: '   ',
           messages: [{ role: 'user', content: 'hello' }],
         }),
@@ -321,6 +360,8 @@ describe('supplier streaming service', () => {
       service.executeStreamingRequest({
         supplierUserId: 'supplier-user-1',
         supplierAccountId: 'supplier-account-1',
+        authId: 'cliproxy-internal-account-1',
+        executionSessionId: 'execution-session-1',
         model: 'gpt-5.5',
         messages: mutableMessages,
       }),
@@ -369,6 +410,8 @@ describe('supplier streaming service', () => {
       service.executeStreamingRequest({
         supplierUserId: 'supplier-user-1',
         supplierAccountId: 'supplier-account-1',
+        authId: 'cliproxy-internal-account-1',
+        executionSessionId: 'execution-session-1',
         model: 'gpt-5.5',
         messages: [{ role: 'user', content: 'hello' }],
       }),
@@ -417,6 +460,8 @@ describe('supplier streaming service', () => {
       service.executeStreamingRequest({
         supplierUserId: 'supplier-user-1',
         supplierAccountId: 'supplier-account-1',
+        authId: 'cliproxy-internal-account-1',
+        executionSessionId: 'execution-session-1',
         model: 'gpt-5.5',
         messages: [{ role: 'user', content: 'hello' }],
       }),
@@ -453,6 +498,8 @@ describe('supplier streaming service', () => {
       service.executeStreamingRequest({
         supplierUserId: 'supplier-user-1',
         supplierAccountId: 'supplier-account-1',
+        authId: 'cliproxy-internal-account-1',
+        executionSessionId: 'execution-session-1',
         model: 'gpt-5.5',
         messages: [{ role: 'user', content: 'hello' }],
       }),
@@ -490,6 +537,8 @@ describe('supplier streaming service', () => {
         service.executeStreamingRequest({
           supplierUserId: 'supplier-user-1',
           supplierAccountId: 'supplier-account-1',
+          authId: 'cliproxy-internal-account-1',
+          executionSessionId: 'execution-session-1',
           model: 'gpt-5.5',
           messages: [{ role: 'user', content: 'hello' }],
         }),
@@ -520,6 +569,8 @@ describe('supplier streaming service', () => {
         service.executeStreamingRequest({
           supplierUserId: 'supplier-user-1',
           supplierAccountId: 'supplier-account-1',
+          authId: 'cliproxy-internal-account-1',
+          executionSessionId: 'execution-session-1',
           model: 'gpt-5.5',
           messages: [{ role: 'user', content: 'hello' }],
         }),
@@ -554,6 +605,8 @@ describe('supplier streaming service', () => {
         service.executeStreamingRequest({
           supplierUserId: 'supplier-user-1',
           supplierAccountId: 'supplier-account-1',
+          authId: 'cliproxy-internal-account-1',
+          executionSessionId: 'execution-session-1',
           model: 'gpt-5.5',
           messages: [{ role: 'user', content: 'hello' }],
         }),
@@ -587,6 +640,8 @@ describe('supplier streaming service', () => {
         service.executeStreamingRequest({
           supplierUserId: 'supplier-user-1',
           supplierAccountId: 'supplier-account-1',
+          authId: 'cliproxy-internal-account-1',
+          executionSessionId: 'execution-session-1',
           model: 'gpt-5.5',
           messages: [{ role: 'user', content: 'hello' }],
         }),
@@ -620,6 +675,8 @@ describe('supplier streaming service', () => {
       service.executeStreamingRequest({
         supplierUserId: 'supplier-user-1',
         supplierAccountId: 'supplier-account-1',
+        authId: 'cliproxy-internal-account-1',
+        executionSessionId: 'execution-session-1',
         model: 'gpt-5.5',
         messages: [{ role: 'user', content: 'hello' }],
       }),
@@ -670,6 +727,8 @@ describe('supplier streaming service', () => {
         service.executeStreamingRequest({
           supplierUserId: 'supplier-user-1',
           supplierAccountId: 'supplier-account-1',
+          authId: 'cliproxy-internal-account-1',
+          executionSessionId: 'execution-session-1',
           model: 'gpt-5.5',
           messages: [{ role: 'user', content: 'hello' }],
         }),
@@ -707,6 +766,8 @@ describe('supplier streaming service', () => {
         service.executeStreamingRequest({
           supplierUserId: 'supplier-user-1',
           supplierAccountId: 'supplier-account-1',
+          authId: 'cliproxy-internal-account-1',
+          executionSessionId: 'execution-session-1',
           model: 'gpt-5.5',
           messages: [{ role: 'user', content: 'hello' }],
         }),
@@ -732,6 +793,8 @@ describe('supplier streaming service', () => {
         service.executeStreamingRequest({
           supplierUserId: 'supplier-user-1',
           supplierAccountId: 'supplier-account-1',
+          authId: 'cliproxy-internal-account-1',
+          executionSessionId: 'execution-session-1',
           model: 'gpt-5.5',
           messages: [{ role: 'user', content: 'hello' }],
         }),
@@ -774,6 +837,8 @@ describe('supplier streaming service', () => {
     const stream = service.executeStreamingRequest({
       supplierUserId: 'supplier-user-1',
       supplierAccountId: 'supplier-account-1',
+      authId: 'cliproxy-internal-account-1',
+      executionSessionId: 'execution-session-1',
       model: 'gpt-5.5',
       messages: [{ role: 'user', content: 'hello' }],
     })

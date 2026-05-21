@@ -8,6 +8,8 @@ import type { SupplierStreamingService } from './supplier-streaming-service'
 export type InternalGatewayStreamingRequest = Readonly<{
   supplierUserId: string
   supplierAccountId: string
+  authId: string
+  executionSessionId: string
   buyerUserId?: string
   buyerApiKeyId?: string
   selectedTier?: string
@@ -66,7 +68,7 @@ export function createSupplierGatewayLifecycleService(dependencies: SupplierGate
     executeInternalStreamingRequest: async function* (request: InternalGatewayStreamingRequest): AsyncIterable<ConnectorStreamEvent> {
       const account = await dependencies.repository.findSupplierAccountById(request.supplierAccountId)
 
-      if (!account || account.supplierUserId !== request.supplierUserId) {
+      if (!account || account.supplierUserId !== request.supplierUserId || account.authId !== request.authId) {
         throw new Error(INVALID_REQUEST_ERROR)
       }
 
@@ -81,6 +83,8 @@ export function createSupplierGatewayLifecycleService(dependencies: SupplierGate
         buyerUserId: request.buyerUserId ?? null,
         buyerApiKeyId: request.buyerApiKeyId ?? null,
         selectedTier: request.selectedTier ?? 'plus',
+        selectedAuthId: request.authId,
+        executionSessionId: request.executionSessionId,
         provider: account.provider,
         model: request.model,
         startedAt,

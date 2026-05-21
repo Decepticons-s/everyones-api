@@ -64,6 +64,8 @@ ORDER BY indexname
         'idx_gateway_requests_buyer_api_key_started',
         'idx_gateway_requests_buyer_started',
         'idx_gateway_requests_buyer_user',
+        'idx_gateway_requests_execution_session_id',
+        'idx_gateway_requests_selected_auth_id_started',
         'idx_gateway_requests_started_at',
         'idx_gateway_requests_supplier_started',
         'idx_gateway_requests_supplier_user_created',
@@ -142,6 +144,27 @@ ORDER BY indexname
     expect(result.rows[1]!.indexdef).toContain('auth_id')
     expect(result.rows[1]!.indexdef).toContain('cooldown_until')
     expect(result.rows[1]!.indexdef).toContain("health_state = ANY")
+  })
+
+  test('creates gateway request auth session attribution indexes with expected definitions', async () => {
+    const database = await createMigratedDatabase()
+    const result = await database.query<{ indexname: string; indexdef: string }>(
+      `
+SELECT indexname, indexdef
+FROM pg_indexes
+WHERE schemaname = 'public'
+  AND indexname IN ('idx_gateway_requests_execution_session_id', 'idx_gateway_requests_selected_auth_id_started')
+ORDER BY indexname
+`,
+    )
+
+    expect(result.rows).toHaveLength(2)
+    expect(result.rows[0]!.indexname).toBe('idx_gateway_requests_execution_session_id')
+    expect(result.rows[0]!.indexdef).toContain('execution_session_id')
+    expect(result.rows[0]!.indexdef).toContain('execution_session_id IS NOT NULL')
+    expect(result.rows[1]!.indexname).toBe('idx_gateway_requests_selected_auth_id_started')
+    expect(result.rows[1]!.indexdef).toContain('selected_auth_id, started_at DESC, id DESC')
+    expect(result.rows[1]!.indexdef).toContain('selected_auth_id IS NOT NULL')
   })
 
   test('hardens supplier earnings read indexes and share percentages', async () => {
@@ -331,7 +354,9 @@ INSERT INTO gateway_requests (
   model,
   status,
   started_at,
-  upstream_request_id
+  upstream_request_id,
+  selected_auth_id,
+  execution_session_id
 )
 VALUES (
   '50000000-0000-0000-0000-000000000413',
@@ -341,7 +366,9 @@ VALUES (
   'gpt-5.5',
   'started',
   '2026-04-27T00:00:00.000Z',
-  'upstream-413'
+  'upstream-413',
+  'cliproxy-account-413',
+  'execution-session-413'
 )
 `)
     await database.query(`
@@ -370,10 +397,22 @@ VALUES ('90000000-0000-0000-0000-000000000416', '80000000-0000-0000-0000-0000000
 `),
     ).rejects.toThrow()
 
-    const gatewayRows = await database.query<{ upstream_request_id: string; supplier_payout_state: string }>(
-      `SELECT upstream_request_id, supplier_payout_state FROM gateway_requests WHERE id = '50000000-0000-0000-0000-000000000413'`,
+    const gatewayRows = await database.query<{
+      upstream_request_id: string
+      supplier_payout_state: string
+      selected_auth_id: string | null
+      execution_session_id: string | null
+    }>(
+      `SELECT upstream_request_id, supplier_payout_state, selected_auth_id, execution_session_id FROM gateway_requests WHERE id = '50000000-0000-0000-0000-000000000413'`,
     )
-    expect(gatewayRows.rows).toEqual([{ upstream_request_id: 'upstream-413', supplier_payout_state: 'pending' }])
+    expect(gatewayRows.rows).toEqual([
+      {
+        upstream_request_id: 'upstream-413',
+        supplier_payout_state: 'pending',
+        selected_auth_id: 'cliproxy-account-413',
+        execution_session_id: 'execution-session-413',
+      },
+    ])
 
     await database.query(
       `UPDATE gateway_requests SET supplier_payout_state = 'settled' WHERE id = '50000000-0000-0000-0000-000000000413'`,
@@ -389,6 +428,16 @@ VALUES ('90000000-0000-0000-0000-000000000416', '80000000-0000-0000-0000-0000000
     await expect(
       database.query(
         `UPDATE gateway_requests SET selected_tier = 'invalid-tier' WHERE id = '50000000-0000-0000-0000-000000000413'`,
+      ),
+    ).rejects.toThrow()
+    await expect(
+      database.query(
+        `UPDATE gateway_requests SET selected_auth_id = '   ' WHERE id = '50000000-0000-0000-0000-000000000413'`,
+      ),
+    ).rejects.toThrow()
+    await expect(
+      database.query(
+        `UPDATE gateway_requests SET execution_session_id = '' WHERE id = '50000000-0000-0000-0000-000000000413'`,
       ),
     ).rejects.toThrow()
   })
@@ -515,6 +564,7 @@ VALUES (
       '0022_admin_buyer_usage_indexes',
       '0023_supplier_account_router_authority',
       '0024_supplier_account_selector_indexes',
+      '0025_gateway_request_auth_session_attribution',
     ])
 
     await applyMigrations(database as DatabaseClient)

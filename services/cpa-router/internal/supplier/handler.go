@@ -29,6 +29,8 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		handler.handleComplete(response, request)
 	case "/supplier-accounts/refresh-health":
 		handler.handleRefreshHealth(response, request)
+	case "/supplier-chat/completions/stream":
+		handler.handleStreamChatCompletions(response, request)
 	default:
 		http.NotFound(response, request)
 	}
@@ -135,6 +137,49 @@ func (handler *Handler) handleRefreshHealth(response http.ResponseWriter, reques
 	writeJSON(response, http.StatusOK, responseBody)
 }
 
+func (handler *Handler) handleStreamChatCompletions(response http.ResponseWriter, request *http.Request) {
+	if !validatePostJSON(response, request) {
+		return
+	}
+
+	var body streamChatCompletionsBody
+	if !decodeJSONBody(response, request, &body) {
+		return
+	}
+	provider, ok := ParseProvider(body.Provider)
+	if !ok || provider != ProviderOpenAI || !body.Stream || !isNonBlank(body.SupplierAccountID) || !isNonBlank(body.ConnectorAccountRef) || !isNonBlank(body.AuthID) || !isNonBlank(body.ExecutionSessionID) || !isNonBlank(body.Model) || !hasValidMessages(body.Messages) {
+		writeError(response, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	events, err := handler.manager.StreamChatCompletions(request.Context(), StreamChatCompletionsRequest{
+		SupplierAccountID:   body.SupplierAccountID,
+		ConnectorAccountRef: body.ConnectorAccountRef,
+		AuthID:              body.AuthID,
+		ExecutionSessionID:  body.ExecutionSessionID,
+		Provider:            provider,
+		Model:               body.Model,
+		Messages:            copyChatMessages(body.Messages),
+	})
+	if err != nil {
+		writeManagerError(response, err)
+		return
+	}
+
+	response.Header().Set("Content-Type", "application/x-ndjson")
+	response.WriteHeader(http.StatusOK)
+	encoder := json.NewEncoder(response)
+	flusher, _ := response.(http.Flusher)
+	for event := range events {
+		if errEncode := encoder.Encode(streamEventToResponse(event)); errEncode != nil {
+			return
+		}
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+}
+
 func validatePostJSON(response http.ResponseWriter, request *http.Request) bool {
 	if request.Method != http.MethodPost {
 		response.Header().Set("Allow", http.MethodPost)
@@ -201,6 +246,70 @@ func formatOptionalTime(value *time.Time) *string {
 	return &formatted
 }
 
+func isNonBlank(value string) bool {
+	return strings.TrimSpace(value) != "" && value == strings.TrimSpace(value)
+}
+
+func hasValidMessages(messages []chatMessageBody) bool {
+	if len(messages) == 0 {
+		return false
+	}
+	for _, message := range messages {
+		if !isValidMessageRole(message.Role) {
+			return false
+		}
+		if message.Content != strings.TrimSpace(message.Content) {
+			return false
+		}
+	}
+	return true
+}
+
+func isValidMessageRole(role string) bool {
+	switch role {
+	case "system", "user", "assistant", "tool":
+		return true
+	default:
+		return false
+	}
+}
+
+func copyChatMessages(messages []chatMessageBody) []ChatMessage {
+	copied := make([]ChatMessage, 0, len(messages))
+	for _, message := range messages {
+		copied = append(copied, ChatMessage{Role: message.Role, Content: message.Content})
+	}
+	return copied
+}
+
+func streamEventToResponse(event StreamEvent) streamEventResponse {
+	response := streamEventResponse{Type: event.Type, OccurredAt: formatTime(event.OccurredAt)}
+	switch event.Type {
+	case "first_token":
+		response.UpstreamRequestID = stringValuePtr(event.UpstreamRequestID)
+	case "chunk":
+		response.Delta = stringValuePtr(event.Delta)
+	case "usage_received":
+		if event.Usage != nil {
+			response.Usage = &streamUsageResponse{InputTokens: event.Usage.InputTokens, OutputTokens: event.Usage.OutputTokens, BillableUnits: event.Usage.BillableUnits}
+		}
+	case "upstream_failed":
+		response.Retryable = boolPtr(event.Retryable)
+		response.AfterFirstToken = boolPtr(event.AfterFirstToken)
+		response.FailureCode = stringValuePtr(event.FailureCode)
+		response.SafeMessage = stringValuePtr(event.SafeMessage)
+	}
+	return response
+}
+
+func boolPtr(value bool) *bool {
+	return &value
+}
+
+func stringValuePtr(value string) *string {
+	return &value
+}
+
 type startConnectionBody struct {
 	SupplierUserID string `json:"supplierUserId"`
 	Provider       string `json:"provider"`
@@ -216,6 +325,22 @@ type refreshHealthBody struct {
 	SupplierAccountID   string `json:"supplierAccountId"`
 	Provider            string `json:"provider"`
 	ConnectorAccountRef string `json:"connectorAccountRef"`
+}
+
+type streamChatCompletionsBody struct {
+	SupplierAccountID   string            `json:"supplierAccountId"`
+	ConnectorAccountRef string            `json:"connectorAccountRef"`
+	AuthID              string            `json:"authId"`
+	ExecutionSessionID  string            `json:"executionSessionId"`
+	Provider            string            `json:"provider"`
+	Model               string            `json:"model"`
+	Messages            []chatMessageBody `json:"messages"`
+	Stream              bool              `json:"stream"`
+}
+
+type chatMessageBody struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
 }
 
 type startConnectionResponse struct {
@@ -245,6 +370,24 @@ type refreshHealthResponse struct {
 	LastTokenRefreshAt *string  `json:"lastTokenRefreshAt"`
 	CooldownUntil      *string  `json:"cooldownUntil"`
 	SafeMessage        string   `json:"safeMessage,omitempty"`
+}
+
+type streamEventResponse struct {
+	Type              string               `json:"type"`
+	OccurredAt        string               `json:"occurredAt"`
+	UpstreamRequestID *string              `json:"upstreamRequestId,omitempty"`
+	Delta             *string              `json:"delta,omitempty"`
+	Usage             *streamUsageResponse `json:"usage,omitempty"`
+	Retryable         *bool                `json:"retryable,omitempty"`
+	AfterFirstToken   *bool                `json:"afterFirstToken,omitempty"`
+	FailureCode       *string              `json:"failureCode,omitempty"`
+	SafeMessage       *string              `json:"safeMessage,omitempty"`
+}
+
+type streamUsageResponse struct {
+	InputTokens   int `json:"inputTokens"`
+	OutputTokens  int `json:"outputTokens"`
+	BillableUnits int `json:"billableUnits"`
 }
 
 type errorResponse struct {

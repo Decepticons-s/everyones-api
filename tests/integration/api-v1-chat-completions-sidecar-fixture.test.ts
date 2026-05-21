@@ -86,7 +86,7 @@ function createSupplierAccount(connectorType: SupplierConnectorType): NonNullabl
     planTier: null,
     accountLabel: 'fixture-account',
     connectorType,
-    authId: 'fixture-connector-account-ref',
+    authId: 'auth-id',
     connectorAccountRef: 'fixture-connector-account-ref',
     encryptedCredentialRef: null,
     routeWeight: 100,
@@ -229,6 +229,7 @@ describe('api v1 chat completions sidecar fixture integration', () => {
       Object.freeze({
         supplierUserId: 'supplier-user-id',
         supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
       }),
     )
   })

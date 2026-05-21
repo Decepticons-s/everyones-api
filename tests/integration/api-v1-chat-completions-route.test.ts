@@ -105,7 +105,7 @@ function createSupplierAccount(connectorType: SupplierConnectorType): NonNullabl
     planTier: null,
     accountLabel: 'test-account',
     connectorType,
-    authId: 'connector-account-ref',
+    authId: 'auth-id',
     connectorAccountRef: 'connector-account-ref',
     encryptedCredentialRef: null,
     routeWeight: 100,
@@ -347,7 +347,7 @@ describe('api v1 chat completions route', () => {
     expect(mocks.createDatabasePool).not.toHaveBeenCalled()
   })
 
-  test('passes selected tier and authenticated model to the supplier route resolver', async () => {
+  test('passes selected tier, authenticated model, authId, and execution session through internal routing', async () => {
     mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
       Object.freeze({
         authenticate: vi.fn(async () =>
@@ -371,12 +371,13 @@ describe('api v1 chat completions route', () => {
     )
     setV1ChatCompletionsSupplierRouteResolverForTests(supplierRouteResolver)
 
-    setV1ChatCompletionsGatewayHandlerForTests(async () =>
+    const gatewayHandler = vi.fn<InjectedGatewayHandler>(async () =>
       Object.freeze({
         success: true,
         data: Object.freeze({ frames: Object.freeze([Object.freeze({ type: 'done' })]) }),
       }),
     )
+    setV1ChatCompletionsGatewayHandlerForTests(gatewayHandler)
 
     const rawBody = Object.freeze({ model: 'gpt-5.5', messages: Object.freeze([Object.freeze({ role: 'user', content: 'hi' })]) })
     const request = new NextRequest('http://localhost/api/v1/chat/completions', {
@@ -390,6 +391,7 @@ describe('api v1 chat completions route', () => {
     })
 
     const response = await POST(request)
+    const body = await response.json()
 
     expect(response.status).toBe(200)
     expect(supplierRouteResolver).toHaveBeenCalledWith(
@@ -401,6 +403,68 @@ describe('api v1 chat completions route', () => {
         buyerUserId: 'buyer-user-id',
       }),
     )
+    expect(gatewayHandler).toHaveBeenCalledWith(
+      expect.objectContaining({
+        rawBody,
+        buyerApiKeyId: 'buyer-key-id',
+        buyerUserId: 'buyer-user-id',
+        selectedTier: 'pro',
+        supplierUserId: 'supplier-user-id',
+        supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
+        executionSessionId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      }),
+    )
+    expect(JSON.stringify(body)).not.toContain('auth-id')
+  })
+
+  test('returns 503 when supplier route omits authId and does not call gateway handler', async () => {
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+      Object.freeze({
+        authenticate: vi.fn(async () =>
+          Object.freeze({
+            ok: true,
+            model: 'gpt-5.5',
+            buyerApiKeyId: 'buyer-key-id',
+            buyerUserId: 'buyer-user-id',
+            selectedTier: 'pro',
+          }),
+        ),
+      }),
+    )
+
+    setV1ChatCompletionsSupplierRouteResolverForTests(async () =>
+      Object.freeze({
+        supplierUserId: 'supplier-user-id',
+        supplierAccountId: 'supplier-account-id',
+      }),
+    )
+
+    const gatewayHandler = vi.fn<InjectedGatewayHandler>(async () =>
+      Object.freeze({
+        success: true,
+        data: Object.freeze({ frames: Object.freeze([Object.freeze({ type: 'done' })]) }),
+      }),
+    )
+    setV1ChatCompletionsGatewayHandlerForTests(gatewayHandler)
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: Object.freeze({
+        authorization: 'Bearer eak_valid',
+        'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
+      }),
+      body: JSON.stringify(Object.freeze({ model: 'gpt-5.5', messages: Object.freeze([Object.freeze({ role: 'user', content: 'hi' })]) })),
+    })
+
+    const response = await POST(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(503)
+    expect(body).toEqual({ success: false, data: null, error: 'upstream_unavailable' })
+    expect(gatewayHandler).not.toHaveBeenCalled()
+    expect(JSON.stringify(body)).not.toContain('supplier-account-id')
   })
 
   test('partitions chat limiter by bearer key and returns 429 on 21st authenticated request before downstream gateway handler', async () => {
@@ -430,6 +494,7 @@ describe('api v1 chat completions route', () => {
       Object.freeze({
         supplierUserId: 'supplier-user-id',
         supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
       }),
     )
 
@@ -507,6 +572,7 @@ describe('api v1 chat completions route', () => {
       Object.freeze({
         supplierUserId: 'supplier-user-id',
         supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
       }),
     )
 
@@ -648,6 +714,7 @@ describe('api v1 chat completions route', () => {
       Object.freeze({
         supplierUserId: 'supplier-user-id',
         supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
       }),
     )
 
@@ -952,6 +1019,7 @@ describe('api v1 chat completions route', () => {
       Object.freeze({
         supplierUserId: 'supplier-user-id',
         supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
       }),
     )
 
@@ -1515,6 +1583,7 @@ describe('api v1 chat completions route', () => {
       Object.freeze({
         supplierUserId: 'supplier-user-id',
         supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
       }),
     )
 
@@ -1895,6 +1964,7 @@ describe('api v1 chat completions route', () => {
       Object.freeze({
         supplierUserId: 'supplier-user-id',
         supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
       }),
     )
 
@@ -1954,6 +2024,7 @@ describe('api v1 chat completions route', () => {
       Object.freeze({
         supplierUserId: 'supplier-user-id',
         supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
       }),
     )
 
@@ -2024,6 +2095,7 @@ describe('api v1 chat completions route', () => {
       Object.freeze({
         supplierUserId: 'supplier-user-id',
         supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
       }),
     )
 
@@ -2069,6 +2141,7 @@ describe('api v1 chat completions route', () => {
       Object.freeze({
         supplierUserId: 'supplier-user-id',
         supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
       }),
     )
 
@@ -2137,6 +2210,7 @@ describe('api v1 chat completions route', () => {
       Object.freeze({
         supplierUserId: 'supplier-user-id',
         supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
       }),
     )
 
@@ -2221,6 +2295,7 @@ describe('api v1 chat completions route', () => {
       Object.freeze({
         supplierUserId: 'supplier-user-id',
         supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
       }),
     )
 
@@ -2253,13 +2328,15 @@ describe('api v1 chat completions route', () => {
     expect(body.object).toBe('chat.completion')
     expect(injectedGatewayHandler).toHaveBeenCalledTimes(1)
     expect(injectedGatewayHandler).toHaveBeenCalledWith(
-      Object.freeze({
+      expect.objectContaining({
         rawBody,
         buyerApiKeyId: 'buyer-key-id',
         buyerUserId: 'buyer-user-id',
         selectedTier: 'plus',
         supplierUserId: 'supplier-user-id',
         supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
+        executionSessionId: expect.stringMatching(/^[0-9a-f-]{36}$/),
       }),
     )
     expect(JSON.stringify(body)).not.toContain('eak_valid')
@@ -2285,6 +2362,7 @@ describe('api v1 chat completions route', () => {
       Object.freeze({
         supplierUserId: 'supplier-user-id',
         supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
       }),
     )
 
@@ -2333,6 +2411,7 @@ describe('api v1 chat completions route', () => {
       Object.freeze({
         supplierUserId: 'supplier-user-id',
         supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
       }),
     )
 
@@ -2418,6 +2497,7 @@ describe('api v1 chat completions route', () => {
       Object.freeze({
         supplierUserId: 'supplier-user-id',
         supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
       }),
     )
 
@@ -2460,6 +2540,7 @@ describe('api v1 chat completions route', () => {
       Object.freeze({
         supplierUserId: 'supplier-user-id',
         supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
       }),
     )
 
@@ -2815,6 +2896,7 @@ describe('api v1 chat completions route', () => {
       Object.freeze({
         supplierUserId: '   ',
         supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
       }),
     )
 
@@ -2862,6 +2944,7 @@ describe('api v1 chat completions route', () => {
       Object.freeze({
         supplierUserId: 'supplier-user-id',
         supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
       }),
     )
 

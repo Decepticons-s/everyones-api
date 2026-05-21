@@ -57,6 +57,8 @@ describe('gateway chat completions service', () => {
       rawBody: null,
       supplierUserId: 'user-1',
       supplierAccountId: 'account-1',
+      authId: 'auth-id',
+      executionSessionId: 'execution-session-id',
     })
 
     expect(result).toEqual({
@@ -82,6 +84,8 @@ describe('gateway chat completions service', () => {
       },
       supplierUserId: '   ',
       supplierAccountId: 'account-1',
+      authId: 'auth-id',
+      executionSessionId: 'execution-session-id',
     })
 
     expect(result).toEqual({
@@ -107,6 +111,8 @@ describe('gateway chat completions service', () => {
       },
       supplierUserId: 'user-1',
       supplierAccountId: ' account-1 ',
+      authId: 'auth-id',
+      executionSessionId: 'execution-session-id',
     })
 
     expect(result).toEqual({
@@ -132,6 +138,8 @@ describe('gateway chat completions service', () => {
       },
       supplierUserId: 'user 1',
       supplierAccountId: 'account-1',
+      authId: 'auth-id',
+      executionSessionId: 'execution-session-id',
     })
 
     expect(result).toEqual({
@@ -162,6 +170,8 @@ describe('gateway chat completions service', () => {
       },
       supplierUserId: 'user-2',
       supplierAccountId: 'account-2',
+      authId: 'auth-id',
+      executionSessionId: 'execution-session-id',
     })
 
     expect(result.ok).toBe(true)
@@ -192,6 +202,8 @@ describe('gateway chat completions service', () => {
       },
       supplierUserId: 'user-sync-err',
       supplierAccountId: 'account-sync-err',
+      authId: 'auth-id',
+      executionSessionId: 'execution-session-id',
     })
 
     expect(result).toEqual({ ok: false, errorCode: 'gateway_upstream_failed' })
@@ -232,6 +244,8 @@ describe('gateway chat completions service', () => {
       },
       supplierUserId: 'user-2',
       supplierAccountId: 'account-2',
+      authId: 'auth-2',
+      executionSessionId: 'execution-session-2',
     })
 
     expect(result.ok).toBe(true)
@@ -243,6 +257,8 @@ describe('gateway chat completions service', () => {
     expect(executeInternalStreamingRequest).toHaveBeenCalledWith({
       supplierUserId: 'user-2',
       supplierAccountId: 'account-2',
+      authId: 'auth-2',
+      executionSessionId: 'execution-session-2',
       model: 'gpt-5.5',
       messages: [
         { role: 'user', content: 'hi' },
@@ -293,6 +309,8 @@ describe('gateway chat completions service', () => {
       },
       supplierUserId: 'user-4',
       supplierAccountId: 'account-4',
+      authId: 'auth-id',
+      executionSessionId: 'execution-session-id',
     })
 
     expect(result.ok).toBe(true)
@@ -339,6 +357,8 @@ describe('gateway chat completions service', () => {
       },
       supplierUserId: 'user-5',
       supplierAccountId: 'account-5',
+      authId: 'auth-id',
+      executionSessionId: 'execution-session-id',
     })
 
     expect(result.ok).toBe(true)
@@ -377,6 +397,8 @@ describe('gateway chat completions service', () => {
       },
       supplierUserId: 'user-iterator-err',
       supplierAccountId: 'account-iterator-err',
+      authId: 'auth-id',
+      executionSessionId: 'execution-session-id',
     })
 
     expect(result.ok).toBe(true)
@@ -428,6 +450,8 @@ describe('gateway chat completions service', () => {
       },
       supplierUserId: 'user-5a',
       supplierAccountId: 'account-5a',
+      authId: 'auth-id',
+      executionSessionId: 'execution-session-id',
     })
 
     expect(result.ok).toBe(true)
@@ -464,6 +488,8 @@ describe('gateway chat completions service', () => {
       },
       supplierUserId: 'user-6',
       supplierAccountId: 'account-6',
+      authId: 'auth-id',
+      executionSessionId: 'execution-session-id',
     })
 
     expect(result.ok).toBe(true)
@@ -507,6 +533,8 @@ describe('gateway chat completions service', () => {
       },
       supplierUserId: 'user-auth-disallowed-model',
       supplierAccountId: 'account-auth-disallowed-model',
+      authId: 'auth-id',
+      executionSessionId: 'execution-session-id',
       presentedKey: 'ek_test_123',
       storedHash: 'hash_123',
       buyerApiKeyStatus: 'active',
@@ -549,6 +577,8 @@ describe('gateway chat completions service', () => {
       },
       supplierUserId: 'user-auth-ok',
       supplierAccountId: 'account-auth-ok',
+      authId: 'auth-id',
+      executionSessionId: 'execution-session-id',
       presentedKey: 'ek_test_123',
       storedHash: 'hash_123',
       buyerApiKeyStatus: 'active',
@@ -590,6 +620,8 @@ describe('gateway chat completions service', () => {
       },
       supplierUserId: 'user-auth-disallowed-returned-model',
       supplierAccountId: 'account-auth-disallowed-returned-model',
+      authId: 'auth-id',
+      executionSessionId: 'execution-session-id',
       presentedKey: 'ek_test_123',
       storedHash: 'hash_123',
       buyerApiKeyStatus: 'active',
@@ -635,6 +667,8 @@ describe('gateway chat completions service', () => {
       },
       supplierUserId: 'user-auth-canonical-model',
       supplierAccountId: 'account-auth-canonical-model',
+      authId: 'auth-id',
+      executionSessionId: 'execution-session-id',
       presentedKey: 'ek_test_123',
       storedHash: 'hash_123',
       buyerApiKeyStatus: 'active',
@@ -651,6 +685,8 @@ describe('gateway chat completions service', () => {
     expect(executeInternalStreamingRequest).toHaveBeenCalledWith({
       supplierUserId: 'user-auth-canonical-model',
       supplierAccountId: 'account-auth-canonical-model',
+      authId: 'auth-id',
+      executionSessionId: 'execution-session-id',
       model: 'gpt-5.3-codex',
       messages: [{ role: 'user', content: 'hello' }],
     })
@@ -676,6 +712,8 @@ describe('gateway chat completions service', () => {
       },
       supplierUserId: 'user-auth-reject',
       supplierAccountId: 'account-auth-reject',
+      authId: 'auth-id',
+      executionSessionId: 'execution-session-id',
       presentedKey: 'ek_test_123',
       storedHash: 'hash_123',
       buyerApiKeyStatus: 'inactive',
@@ -708,6 +746,8 @@ describe('gateway chat completions service', () => {
       },
       supplierUserId: 'user-auth-throw',
       supplierAccountId: 'account-auth-throw',
+      authId: 'auth-id',
+      executionSessionId: 'execution-session-id',
       presentedKey: 'ek_test_123',
       storedHash: 'hash_123',
       buyerApiKeyStatus: 'active',
@@ -746,6 +786,8 @@ describe('gateway chat completions service', () => {
       },
       supplierUserId: 'user-auth-lifecycle-throw',
       supplierAccountId: 'account-auth-lifecycle-throw',
+      authId: 'auth-id',
+      executionSessionId: 'execution-session-id',
       presentedKey: 'ek_test_123',
       storedHash: 'hash_123',
       buyerApiKeyStatus: 'active',
@@ -792,6 +834,8 @@ describe('gateway chat completions service', () => {
       },
       supplierUserId: 'user-auth-stream-throw',
       supplierAccountId: 'account-auth-stream-throw',
+      authId: 'auth-id',
+      executionSessionId: 'execution-session-id',
       presentedKey: 'ek_test_123',
       storedHash: 'hash_123',
       buyerApiKeyStatus: 'active',
@@ -853,6 +897,8 @@ describe('gateway chat completions service', () => {
       },
       supplierUserId: 'user-auth-stream-limit',
       supplierAccountId: 'account-auth-stream-limit',
+      authId: 'auth-id',
+      executionSessionId: 'execution-session-id',
       presentedKey: 'ek_test_123',
       storedHash: 'hash_123',
       buyerApiKeyStatus: 'active',
@@ -901,6 +947,8 @@ describe('gateway chat completions service', () => {
       rawBody,
       supplierUserId: 'user-3',
       supplierAccountId: 'account-3',
+      authId: 'auth-id',
+      executionSessionId: 'execution-session-id',
     })
 
     rawBody.messages[0].content = 'mutated'
@@ -910,6 +958,8 @@ describe('gateway chat completions service', () => {
     expect(executeInternalStreamingRequest).toHaveBeenCalledWith({
       supplierUserId: 'user-3',
       supplierAccountId: 'account-3',
+      authId: 'auth-id',
+      executionSessionId: 'execution-session-id',
       model: 'gpt-5.5',
       messages: [{ role: 'user', content: 'original' }],
     })

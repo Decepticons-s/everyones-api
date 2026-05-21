@@ -14,6 +14,8 @@ export type HandleGatewayInternalRequestInput = Readonly<{
   rawBody: unknown
   supplierUserId: string
   supplierAccountId: string
+  authId: string
+  executionSessionId: string
   buyerUserId?: string
   buyerApiKeyId?: string
   selectedTier?: string
@@ -93,7 +95,11 @@ type GatewayChatCompletionsServiceDependencies = Readonly<{
 const INTERNAL_ID_PATTERN = /^[A-Za-z0-9_-]+$/
 const MAX_RAW_LIFECYCLE_STREAM_EVENTS = 10_000
 
-function isValidInternalId(value: string): boolean {
+function isValidInternalId(value: unknown): value is string {
+  if (typeof value !== 'string') {
+    return false
+  }
+
   if (value.length === 0) {
     return false
   }
@@ -157,6 +163,8 @@ export function createGatewayChatCompletionsService(
       const rawStream = dependencies.lifecycleService.executeInternalStreamingRequest({
         supplierUserId: input.supplierUserId,
         supplierAccountId: input.supplierAccountId,
+        authId: input.authId,
+        executionSessionId: input.executionSessionId,
         buyerUserId: input.buyerUserId,
         buyerApiKeyId: input.buyerApiKeyId,
         selectedTier: input.selectedTier,
@@ -205,6 +213,13 @@ export function createGatewayChatCompletionsService(
         })
       }
 
+      if (!isValidInternalId(input.authId) || !isValidInternalId(input.executionSessionId)) {
+        return Object.freeze({
+          ok: false,
+          errorCode: 'gateway_upstream_failed',
+        })
+      }
+
       return runLifecycleRequest(input, parseResult.value.model, parseResult.value.messages)
     },
 
@@ -230,6 +245,13 @@ export function createGatewayChatCompletionsService(
         return Object.freeze({
           ok: false,
           errorCode: 'gateway_internal_invalid_supplier_account_id',
+        })
+      }
+
+      if (!isValidInternalId(input.authId) || !isValidInternalId(input.executionSessionId)) {
+        return Object.freeze({
+          ok: false,
+          errorCode: 'gateway_upstream_failed',
         })
       }
 
