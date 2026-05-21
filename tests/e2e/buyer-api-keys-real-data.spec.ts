@@ -66,7 +66,7 @@ async function routeDashboardShellApis(page: Page): Promise<void> {
   })
 }
 
-test('buyer settings can generate, copy, and revoke self-service API keys', async ({ page }) => {
+test('buyer API console can generate, copy, and revoke self-service API keys', async ({ page }) => {
   await routeDashboardShellApis(page)
 
   let keys: BuyerApiKeyFixture[] = [existingKey]
@@ -111,7 +111,11 @@ test('buyer settings can generate, copy, and revoke self-service API keys', asyn
   await page.goto(`/api/auth/dev-session?roles=buyer&userId=${BUYER_USER_ID}`)
   await page.goto('/dashboard')
   await page.getByRole('button', { name: 'Buyer' }).click()
-  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: 'Console' }).click()
+
+  await expect(page.getByRole('heading', { name: 'API console' })).toBeVisible()
+  await expect(page.getByText('Dev / MVP test key')).not.toBeVisible()
+  await expect(page.getByLabel('Bootstrap token')).not.toBeVisible()
 
   const region = page.getByRole('region', { name: 'API keys' })
   await expect(region.getByRole('heading', { name: 'API keys' })).toBeVisible()
@@ -134,7 +138,7 @@ test('buyer settings can generate, copy, and revoke self-service API keys', asyn
   await expect(page.locator('body')).not.toContainText('keyHash')
 })
 
-test('buyer settings show a safe error when key revocation returns malformed success', async ({ page }) => {
+test('buyer API console shows a safe error when key revocation returns malformed success', async ({ page }) => {
   await routeDashboardShellApis(page)
 
   await page.route('/api/buyer/api-keys', async (route) => {
@@ -148,7 +152,11 @@ test('buyer settings show a safe error when key revocation returns malformed suc
   await page.goto(`/api/auth/dev-session?roles=buyer&userId=${BUYER_USER_ID}`)
   await page.goto('/dashboard')
   await page.getByRole('button', { name: 'Buyer' }).click()
-  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: 'Console' }).click()
+
+  await expect(page.getByRole('heading', { name: 'API console' })).toBeVisible()
+  await expect(page.getByText('Dev / MVP test key')).not.toBeVisible()
+  await expect(page.getByLabel('Bootstrap token')).not.toBeVisible()
 
   const region = page.getByRole('region', { name: 'API keys' })
   const row = region.getByRole('row', { name: /Production app/ })
@@ -159,7 +167,7 @@ test('buyer settings show a safe error when key revocation returns malformed suc
   await expect(row).not.toContainText('revoked')
 })
 
-test('buyer settings show a safe error when key generation fails', async ({ page }) => {
+test('buyer API console shows a safe error when key generation fails', async ({ page }) => {
   await routeDashboardShellApis(page)
 
   await page.route('/api/buyer/api-keys', async (route) => {
@@ -178,7 +186,11 @@ test('buyer settings show a safe error when key generation fails', async ({ page
   await page.goto(`/api/auth/dev-session?roles=buyer&userId=${BUYER_USER_ID}`)
   await page.goto('/dashboard')
   await page.getByRole('button', { name: 'Buyer' }).click()
-  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: 'Console' }).click()
+
+  await expect(page.getByRole('heading', { name: 'API console' })).toBeVisible()
+  await expect(page.getByText('Dev / MVP test key')).not.toBeVisible()
+  await expect(page.getByLabel('Bootstrap token')).not.toBeVisible()
 
   const region = page.getByRole('region', { name: 'API keys' })
   await region.getByLabel('Key name').fill('Server integration')

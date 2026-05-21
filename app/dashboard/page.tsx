@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from 'react'
 
 import { AddAccountDrawer } from '../components/dashboard/AddAccountDrawer'
 import { AccountCard } from '../components/dashboard/AccountCard'
-import { BuyerApiKeysPanel } from '../components/dashboard/BuyerApiKeysPanel'
 import { BuyerWalletPanel, type BuyerTransaction } from '../components/dashboard/BuyerWalletPanel'
 import { SupplierAccountCard, type SupplierAccount } from '../components/dashboard/SupplierAccountCard'
 import { ApiConsole } from '../components/dashboard/ApiConsole'
@@ -467,7 +466,7 @@ export default function DashboardPage() {
 
   const isSeller   = mode === 'seller'
   const isConsole  = route === 'console'
-  const isBuyerSettings = !isSeller && route === 'settings'
+  const isSettings = route === 'settings'
   const buyerLogSessions = buyerSessions.map((session) => Object.freeze({
     id: session.id,
     status: session.status,
@@ -503,7 +502,7 @@ export default function DashboardPage() {
     : '—'
   const buyerStartedSessions = buyerSessionsLoaded && !buyerSessionsError ? String(buyerSessions.length) : '—'
   const buyerAveragePrice = buyerPoolsLoaded && !buyerPoolsError ? buyerAveragePoolPrice : '—'
-  const topbarTitle = isConsole ? 'API console' : isBuyerSettings ? 'API keys' : isSeller ? 'Selling' : 'Browse'
+  const topbarTitle = isConsole ? 'API console' : isSettings ? 'Settings' : isSeller ? 'Selling' : 'Browse'
   const dashboardEyebrow = isSeller ? 'Seller overview' : 'Find tokens · pay-as-you-go'
   const dashboardHeading = isSeller ? 'Seller workspace' : 'What are you launching today?'
 
@@ -562,7 +561,17 @@ export default function DashboardPage() {
         />
 
         <div className="app-content">
-          {isConsole ? <ApiConsole /> : isBuyerSettings ? <BuyerApiKeysPanel /> : (
+          {isConsole ? <ApiConsole /> : isSettings ? (
+            <section className="card" aria-labelledby="account-settings-heading" style={{ maxWidth: 760 }}>
+              <div className="eyebrow" style={{ marginBottom: 8 }}>Account</div>
+              <h1 id="account-settings-heading" style={{ margin: '0 0 8px', fontFamily: 'var(--font-display)', fontSize: 32, color: 'var(--fg-1)' }}>
+                Account settings
+              </h1>
+              <p style={{ margin: 0, color: 'var(--fg-2)', fontSize: 14 }}>
+                Profile and account preferences will be managed here. API keys live in API Console.
+              </p>
+            </section>
+          ) : (
           <>
           <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', marginBottom: 24, gap: 24 }}>
             <div>

@@ -93,7 +93,11 @@ function formatDateTime(value: string | null): string {
   return date.toLocaleString('en-US', Object.freeze({ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))
 }
 
-export function BuyerApiKeysPanel() {
+interface BuyerApiKeysPanelProps {
+  onActivity?: () => void
+}
+
+export function BuyerApiKeysPanel({ onActivity }: BuyerApiKeysPanelProps = {}) {
   const [keys, setKeys] = useState<readonly BuyerApiKey[]>([])
   const [keyName, setKeyName] = useState('')
   const [createdPlaintextKey, setCreatedPlaintextKey] = useState<string | null>(null)
@@ -149,6 +153,7 @@ export function BuyerApiKeysPanel() {
   }, [])
 
   async function handleCreateKey(): Promise<void> {
+    onActivity?.()
     setError(null)
     setStatus(null)
     setCreatedPlaintextKey(null)
@@ -179,6 +184,7 @@ export function BuyerApiKeysPanel() {
   }
 
   async function handleRevokeKey(keyId: string): Promise<void> {
+    onActivity?.()
     setError(null)
     setStatus(null)
     setRevokingKeyId(keyId)
@@ -207,6 +213,7 @@ export function BuyerApiKeysPanel() {
   }
 
   async function copyCreatedKey(): Promise<void> {
+    onActivity?.()
     if (!createdPlaintextKey) {
       return
     }
@@ -232,7 +239,10 @@ export function BuyerApiKeysPanel() {
           Key name
           <input
             value={keyName}
-            onChange={(event) => setKeyName(event.target.value)}
+            onChange={(event) => {
+              setKeyName(event.target.value)
+              onActivity?.()
+            }}
             maxLength={80}
             placeholder="Server integration"
             style={{ border: '1px solid var(--border-soft)', borderRadius: 10, padding: '10px 12px', color: 'var(--fg-1)' }}

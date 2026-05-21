@@ -1,7 +1,8 @@
 'use client'
 
-import { type FormEvent, useState } from 'react'
+import { type FormEvent, useEffect, useState } from 'react'
 
+import { BuyerApiKeysPanel } from './BuyerApiKeysPanel'
 import { Icon } from './Icon'
 
 type ModelOption = Readonly<{ id: string }>
@@ -16,17 +17,13 @@ type ChatResult = Readonly<{
   rawJson: unknown
 }>
 
-type DevBuyerBootstrapResult = Readonly<{
-  buyerApiKey: string
-  model: string
-}>
-
 type SafeErrorFieldName = 'error' | 'message' | 'type' | 'code' | 'param'
 type SafeErrorDetail = Readonly<Partial<Record<SafeErrorFieldName, string>>>
 
 const MODELS_ENDPOINT = '/api/v1/models'
 const CHAT_COMPLETIONS_ENDPOINT = '/api/v1/chat/completions'
-const DEV_BUYER_BOOTSTRAP_ENDPOINT = '/api/auth/dev-buyer-bootstrap'
+const CHAT_USAGE_FIELDS = Object.freeze(['prompt_tokens', 'completion_tokens', 'total_tokens', 'input_tokens', 'output_tokens'] as const)
+const API_KEY_IDLE_CLEAR_MS = 5 * 60 * 1000
 
 function getErrorMessage(error: unknown): string {
   if (error instanceof Error) return error.message
@@ -107,12 +104,48 @@ function readAssistantContent(value: unknown): string {
   return typeof content === 'string' ? content : ''
 }
 
-function readDevBuyerBootstrapResult(value: unknown): DevBuyerBootstrapResult | null {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
-  const buyerApiKey = (value as { buyerApiKey?: unknown }).buyerApiKey
-  const model = (value as { model?: unknown }).model
-  if (typeof buyerApiKey !== 'string' || typeof model !== 'string') return null
-  return Object.freeze({ buyerApiKey, model })
+function readDisplayString(value: unknown): string | undefined {
+  return typeof value === 'string' && isSafeErrorValue(value) ? value : undefined
+}
+
+function createDefinedRecord(record: Readonly<Record<string, unknown | undefined>>): Readonly<Record<string, unknown>> {
+  return Object.freeze(Object.fromEntries(Object.entries(record).filter(([, value]) => value !== undefined)))
+}
+
+function sanitizeChatUsage(value: unknown): Readonly<Record<string, number>> | undefined {
+  if (!isPlainRecord(value)) return undefined
+  const entries = CHAT_USAGE_FIELDS
+    .filter((field) => Number.isFinite(value[field]))
+    .map((field) => [field, value[field] as number] as const)
+  return entries.length > 0 ? Object.freeze(Object.fromEntries(entries)) : undefined
+}
+
+function sanitizeChatMessage(value: unknown): Readonly<Record<string, unknown>> | undefined {
+  if (!isPlainRecord(value)) return undefined
+  return createDefinedRecord({
+    role: readDisplayString(value.role),
+    content: typeof value.content === 'string' ? value.content : undefined,
+  })
+}
+
+function sanitizeChatChoice(value: unknown): Readonly<Record<string, unknown>> {
+  if (!isPlainRecord(value)) return Object.freeze({})
+  return createDefinedRecord({
+    index: Number.isSafeInteger(value.index) ? value.index : undefined,
+    finish_reason: readDisplayString(value.finish_reason),
+    message: sanitizeChatMessage(value.message),
+  })
+}
+
+function sanitizeChatSuccessResponse(value: unknown): Readonly<Record<string, unknown>> {
+  if (!isPlainRecord(value)) return Object.freeze({})
+  return createDefinedRecord({
+    id: readDisplayString(value.id),
+    object: readDisplayString(value.object),
+    model: readDisplayString(value.model),
+    choices: Array.isArray(value.choices) ? Object.freeze(value.choices.map(sanitizeChatChoice)) : undefined,
+    usage: sanitizeChatUsage(value.usage),
+  })
 }
 
 async function readJsonResponse(response: Response): Promise<unknown> {
@@ -134,18 +167,6 @@ function createMalformedSuccessError(message: string, body: unknown): ConsoleErr
   return Object.freeze({ message, detail: createSafeErrorDetail(body) })
 }
 
-function createMissingBootstrapTokenError(): ConsoleError {
-  return Object.freeze({
-    message: 'Dev key bootstrap needs the local DEV_BUYER_BOOTSTRAP_TOKEN. Ask the environment owner for the token or paste an existing buyer key.',
-  })
-}
-
-function createDisabledBootstrapError(): ConsoleError {
-  return Object.freeze({
-    message: 'Dev key bootstrap is not enabled for this environment or the token was rejected. Enable DEV_BUYER_BOOTSTRAP_ENABLED=true with DEV_BUYER_BOOTSTRAP_TOKEN locally, or paste a buyer key manually.',
-  })
-}
-
 function AlertError({ error }: { error: ConsoleError }) {
   return (
     <div className="ds-alert ds-alert-error" role="alert">
@@ -160,52 +181,46 @@ export function ApiConsole() {
   const [models, setModels] = useState<readonly ModelOption[]>([])
   const [selectedModel, setSelectedModel] = useState('')
   const [prompt, setPrompt] = useState('')
-  const [devBootstrapToken, setDevBootstrapToken] = useState('')
   const [isLoadingModels, setIsLoadingModels] = useState(false)
-  const [isBootstrappingKey, setIsBootstrappingKey] = useState(false)
   const [isSubmittingPrompt, setIsSubmittingPrompt] = useState(false)
   const [modelError, setModelError] = useState<ConsoleError | null>(null)
-  const [bootstrapError, setBootstrapError] = useState<ConsoleError | null>(null)
-  const [bootstrapMessage, setBootstrapMessage] = useState('')
   const [chatError, setChatError] = useState<ConsoleError | null>(null)
   const [chatResult, setChatResult] = useState<ChatResult | null>(null)
+  const [lastActivityAt, setLastActivityAt] = useState(() => Date.now())
 
-  async function handleBootstrapDevBuyerKey(): Promise<void> {
-    const trimmedDevBootstrapToken = devBootstrapToken.trim()
-    if (!trimmedDevBootstrapToken) {
-      setBootstrapError(createMissingBootstrapTokenError())
-      setBootstrapMessage('')
-      return
-    }
-    setIsBootstrappingKey(true)
-    setBootstrapError(null)
-    setBootstrapMessage('')
+  useEffect(() => {
+    if (!apiKey.trim()) return
+
+    const remainingMs = Math.max(0, API_KEY_IDLE_CLEAR_MS - (Date.now() - lastActivityAt))
+    const timer = window.setTimeout(() => {
+      setApiKey('')
+      setModels([])
+      setSelectedModel('')
+      setPrompt('')
+      setModelError(null)
+      setChatError(null)
+      setChatResult(null)
+    }, remainingMs)
+
+    return () => window.clearTimeout(timer)
+  }, [apiKey, lastActivityAt])
+
+  function handleClearApiKey(): void {
+    setApiKey('')
+    setModels([])
+    setSelectedModel('')
+    setPrompt('')
     setModelError(null)
-    try {
-      const response = await fetch(DEV_BUYER_BOOTSTRAP_ENDPOINT, {
-        method: 'POST',
-        headers: Object.freeze({ Accept: 'application/json', 'x-dev-buyer-bootstrap-token': trimmedDevBootstrapToken }),
-      })
-      const body = await readJsonResponse(response)
-      if (response.status === 404) { setBootstrapError(createDisabledBootstrapError()); return }
-      if (!response.ok) { setBootstrapError(createHttpError(response, body, 'Dev key bootstrap failed.')); return }
-      const result = readDevBuyerBootstrapResult(body)
-      if (result === null) {
-        setBootstrapError(createMalformedSuccessError('Dev key bootstrap response did not include a buyer key.', body))
-        return
-      }
-      setApiKey(result.buyerApiKey)
-      setModels(Object.freeze([Object.freeze({ id: result.model })]))
-      setSelectedModel(result.model)
-      setBootstrapMessage('Dev/MVP test key loaded. Use Load to verify available models.')
-    } catch (error: unknown) {
-      setBootstrapError(Object.freeze({ message: `Dev key bootstrap failed. ${getErrorMessage(error)}` }))
-    } finally {
-      setIsBootstrappingKey(false)
-    }
+    setChatError(null)
+    setChatResult(null)
+  }
+
+  function noteConsoleActivity(): void {
+    setLastActivityAt(Date.now())
   }
 
   async function handleLoadModels(): Promise<void> {
+    noteConsoleActivity()
     const trimmedApiKey = apiKey.trim()
     if (!trimmedApiKey) {
       setModelError(Object.freeze({ message: 'Enter an API key before loading models.' }))
@@ -255,6 +270,7 @@ export function ApiConsole() {
 
   async function handleSubmitPrompt(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault()
+    noteConsoleActivity()
     const trimmedApiKey = apiKey.trim()
     const trimmedPrompt = prompt.trim()
     if (!trimmedApiKey) { setChatError(Object.freeze({ message: 'Enter an API key before sending a message.' })); return }
@@ -275,7 +291,7 @@ export function ApiConsole() {
       })
       const body = await readJsonResponse(response)
       if (!response.ok) { setChatError(createHttpError(response, body, 'Chat completion failed.')); return }
-      setChatResult(Object.freeze({ content: readAssistantContent(body), rawJson: body }))
+      setChatResult(Object.freeze({ content: readAssistantContent(body), rawJson: sanitizeChatSuccessResponse(body) }))
     } catch (error: unknown) {
       setChatError(Object.freeze({ message: `Chat completion failed. ${getErrorMessage(error)}` }))
     } finally {
@@ -292,8 +308,12 @@ export function ApiConsole() {
           API console
         </h1>
         <div style={{ fontFamily: 'var(--font-body)', fontSize: 15, color: 'var(--fg-2)', marginTop: 6 }}>
-          Test the gateway with a buyer key. Keys stay in browser state — nothing is persisted.
+          Generate production keys and test the gateway with a buyer key.
         </div>
+      </div>
+
+      <div style={{ marginBottom: 24 }}>
+        <BuyerApiKeysPanel onActivity={noteConsoleActivity} />
       </div>
 
       <div className="console-grid">
@@ -303,34 +323,6 @@ export function ApiConsole() {
           <section className="card" aria-labelledby="console-cred">
             <h2 className="card-title" id="console-cred">Credentials</h2>
 
-            {/* Dev bootstrap */}
-            <div style={{ background: 'var(--tide-50)', border: '1px solid var(--tide-100)', borderRadius: 12, padding: 14, marginBottom: 16 }}>
-              <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--tide-700)' }}>Dev / MVP test key</div>
-              <div style={{ fontSize: 12, color: 'var(--fg-2)', marginTop: 2, marginBottom: 10 }}>
-                Local development only. Key stays in component state.
-              </div>
-              <div className="field">
-                <label htmlFor="dev-bootstrap-token">Bootstrap token</label>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <input
-                    id="dev-bootstrap-token"
-                    type="password"
-                    autoComplete="off"
-                    value={devBootstrapToken}
-                    onChange={(e) => setDevBootstrapToken(e.target.value)}
-                    placeholder="Paste dev token"
-                    style={{ flex: 1, minWidth: 0 }}
-                  />
-                  <button className="btn btn-secondary btn-sm" type="button" onClick={handleBootstrapDevBuyerKey} disabled={isBootstrappingKey}>
-                    {isBootstrappingKey ? '…' : 'Bootstrap'}
-                  </button>
-                </div>
-              </div>
-              {bootstrapMessage ? (
-                <p role="status" style={{ margin: '8px 0 0', fontSize: 12, color: 'var(--sage-700)' }}>{bootstrapMessage}</p>
-              ) : null}
-              {bootstrapError ? <div style={{ marginTop: 10 }}><AlertError error={bootstrapError} /></div> : null}
-            </div>
 
             {/* API key */}
             <div className="field">
@@ -341,12 +333,18 @@ export function ApiConsole() {
                   type="password"
                   autoComplete="off"
                   value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
+                  onChange={(e) => {
+                    setApiKey(e.target.value)
+                    noteConsoleActivity()
+                  }}
                   placeholder="Paste a buyer key"
                   style={{ flex: 1, minWidth: 0 }}
                 />
                 <button className="btn btn-primary btn-sm" type="button" onClick={handleLoadModels} disabled={isLoadingModels}>
                   {isLoadingModels ? '…' : 'Load'}
+                </button>
+                <button className="btn btn-secondary btn-sm" type="button" onClick={handleClearApiKey} disabled={!apiKey.trim() && models.length === 0}>
+                  Clear key
                 </button>
               </div>
               {modelError ? <div style={{ marginTop: 8 }}><AlertError error={modelError} /></div> : null}
@@ -361,7 +359,10 @@ export function ApiConsole() {
               <select
                 id="buyer-model"
                 value={selectedModel}
-                onChange={(e) => setSelectedModel(e.target.value)}
+                onChange={(e) => {
+                  setSelectedModel(e.target.value)
+                  noteConsoleActivity()
+                }}
                 disabled={models.length === 0}
               >
                 {models.length === 0 ? <option value="">Load models first</option> : null}
@@ -388,7 +389,7 @@ export function ApiConsole() {
               <code className="console-endpoint-value">Authorization: Bearer KEY</code>
             </div>
             <p style={{ margin: '14px 0 0', fontSize: 12, color: 'var(--fg-3)' }}>
-              Non-streaming chat completions only. Key stays in browser state.
+              Non-streaming chat completions only. Key stays in browser state until cleared or the page is left idle.
             </p>
           </section>
         </div>
@@ -403,7 +404,10 @@ export function ApiConsole() {
                 id="buyer-prompt"
                 rows={8}
                 value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
+                onChange={(e) => {
+                  setPrompt(e.target.value)
+                  noteConsoleActivity()
+                }}
                 placeholder="Ask the selected model something…"
               />
             </div>

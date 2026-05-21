@@ -56,7 +56,8 @@
 
 ## 最近完成切片
 
-- Buyer API key self-service + admin usage visibility — dashboard Settings 新增买家 key 生成/复制/撤销；buyer key API 增加 session auth、same-origin write guard、fail-closed rate limit、只在创建响应返回 plaintext；admin 新增 Buyer usage 面板/API/aggregation + migration 0022 index；integration/E2E/typecheck/lint/full tests/build/review 通过。
+- API Console formal buyer key integration — 买家自助 key 管理从 Settings 移入 dashboard API Console；Console 移除 dev/MVP bootstrap UI，改用正式 `/api/buyer/api-keys` 流；Settings 保持独立 account placeholder；pasted gateway key 仅保留在 browser state，支持 Clear key 与 5 分钟 activity-based idle clear，并清除 prompt/response；chat raw JSON 改为白名单输出避免敏感 metadata 泄露；targeted E2E/typecheck/lint/full tests/build 通过，最终本地 diff/security checks clean（subagent review 受本地 inference gateway `auth_unavailable` 阻塞）。
+- Buyer API key self-service + admin usage visibility — 新增买家 key 生成/复制/撤销 API 与 UI 基础能力；buyer key API 增加 session auth、same-origin write guard、fail-closed rate limit、只在创建响应返回 plaintext；admin 新增 Buyer usage 面板/API/aggregation + migration 0022 index；integration/E2E/typecheck/lint/full tests/build/review 通过。
 - Homepage English geography copy alignment — English footer 移除 `Built in Shenzhen and Berlin.`，对齐 Hangzhou 产品方向；E2E/unit/typecheck/lint/full tests/build/browser/review 通过。
 - Homepage fixed promo/pricing claim removal — public homepage seller/CTA copy 移除 `$20/month`、`¥20/月`、no-credit-card 与 fee-free ¥20 claims，改为 subscription/wallet/settlement visibility copy；中英文 E2E/unit/typecheck/lint/full tests/build/review 通过。
 - Homepage illustrative account/chart mock removal — public homepage hero 移除 `claude-pro-a8f1` 与固定 weekly bar chart，改为 usage/account empty-state copy；E2E/unit/typecheck/lint/full tests/build/review 通过。
@@ -165,16 +166,16 @@
 
 当前真实最新完成 slice（2026-05-21）：
 
-**Buyer API key self-service + admin usage visibility**（本 session 完成，见 `docs/progress/2026-05-21.md`）：
-1. **Buyer self-service keys** — dashboard Settings 新增 API keys panel；买家可 list/create/copy/revoke key，plaintext 只在创建响应显示一次，UI 对 create/revoke/list failure 均显示安全错误。
-2. **Buyer key APIs** — 新增 `GET/POST /api/buyer/api-keys` 与 `POST /api/buyer/api-keys/revoke`，使用 buyer session auth、same-origin write guard、fail-closed Redis fixed-window rate limit、private no-store headers、safe error envelope。
-3. **Admin usage visibility** — 新增 `GET /api/admin/buyer-usage` 与 admin Buyer usage panel，按 buyer key 展示 buyer/name/prefix/status/tier/request count/spend/last used，并返回 limit metadata 避免静默截断。
-4. **Repository + DB hardening** — buyer key list/revoke repository 不返回 `key_hash`；admin usage aggregation 新增 `ADMIN_BUYER_USAGE_LIMIT` 与 migration `0022_admin_buyer_usage_indexes`（`idx_gateway_requests_buyer_api_key_started`）支撑 join path。
-5. **Regression coverage** — 新增 buyer key route/repository/E2E、admin usage route/repository/E2E、migration index coverage；覆盖 rate limit fail-closed、origin rejection、malformed revoke response、安全错误和 secret leak guards。
+**API Console formal buyer key integration**（本 session 完成，见 `docs/progress/2026-05-21.md`）：
+1. **Key management placement** — 买家自助 API keys panel 从 dashboard Settings 移入 API Console；Settings 改为独立 Account settings placeholder，不再承载 key 管理。
+2. **Production console behavior** — dashboard API Console 移除 `Dev / MVP test key` / `Bootstrap token` / dev bootstrap handler，不再依赖 `/api/auth/dev-buyer-bootstrap`；Console 直接使用正式 `/api/buyer/api-keys` 生成/复制/撤销 key。
+3. **Browser key privacy** — pasted gateway key 仍仅存在 React/browser state；新增 Clear key，清除 key/model/prompt/chat response；5 分钟 activity-based idle clear 会随 key 输入、prompt/model/load/send 以及嵌入的 key 管理交互重置。
+4. **Response redaction** — chat success Raw JSON 改为白名单输出 `id/object/model/choices/usage`，避免 request id、diagnostics、URLs、credential refs 等上游敏感 metadata 渲染到浏览器。
+5. **Regression coverage** — dashboard/API-console E2E 覆盖 Console 入口、无 bootstrap、Settings 分离、key create/copy/revoke、安全错误、Clear key、idle clear 活动重置、key 管理面板活动重置、chat Raw JSON redaction。
 
-当前验收结论：targeted buyer/admin integration 16/16 passing；migration integration 13/13 passing；billing/admin targeted integration 33/33 passing；targeted buyer/admin E2E 5/5 passing；`npm run typecheck` clean；`npm run lint` clean；`npm run build` clean；`npm test -- --reporter=dot` 101 files / 1301 tests passing；code/security/typescript/database review 最终无 CRITICAL/HIGH/MEDIUM。
+当前验收结论：`PLAYWRIGHT_BASE_URL=http://localhost:3000 npm run test:e2e -- tests/e2e/dashboard-quick-start.spec.ts tests/e2e/buyer-api-keys-real-data.spec.ts` 9/9 passing；`npm run typecheck` clean；`npm run lint` clean；`npm run build` clean；`npm test -- --reporter=dot` 101 files / 1301 tests passing；`git diff --check` clean；changed-file `console.log`/browser credential persistence grep clean；最终本地 diff/security review clean（subagent review 受本地 inference gateway `auth_unavailable` 阻塞，未误报为通过）。
 
-上一 slice：Homepage English geography copy alignment；再上一 slice：Homepage fixed promo/pricing claim removal；详见 `docs/progress/2026-05-21.md`。
+上一 slice：Buyer API key self-service + admin usage visibility；再上一 slice：Homepage English geography copy alignment；详见 `docs/progress/2026-05-21.md`。
 
 仍需保持的重要边界：标准 CLIProxy HTTP 不能钉账号，因此 supplier payout 不能回退到 request path 的预选账号；必须继续以 usage queue 的真实 `auth_index` 作为收益归属来源。
 
