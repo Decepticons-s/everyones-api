@@ -43,6 +43,7 @@ export type AdminTopUpInput = Readonly<{
 export type BuyerTransactionReason = 'admin_topup' | 'request_charge' | 'supplier_payout'
 export type AdminWalletType = 'buyer_cash' | 'supplier_payable' | 'platform_revenue'
 export type AdminWalletStatus = 'active' | 'frozen' | 'closed'
+export type AdminBuyerKeyStatus = 'active' | 'revoked' | 'disabled'
 
 export type AdminWalletView = Readonly<{
   id: string
@@ -64,6 +65,20 @@ export type BuyerTransactionRecord = Readonly<{
   createdAt: string
 }>
 
+export type AdminBuyerUsageView = Readonly<{
+  buyerUserId: string
+  buyerDisplayName: string
+  keyId: string
+  keyPrefix: string
+  keyName: string | null
+  keyStatus: AdminBuyerKeyStatus
+  selectedTier: string
+  requestCount: number
+  spentUsdCents: number
+  lastRequestAt: string | null
+  lastUsedAt: string | null
+}>
+
 export type BuyerTransactionsResult = Readonly<{
   transactions: readonly BuyerTransactionRecord[]
   spentLast7dUsdCents: number
@@ -74,6 +89,7 @@ export type CreditSupplierShareForUsageResult = 'settled' | 'not_eligible'
 export type BillingRepository = Readonly<{
   getBuyerBalanceUsdCents: (buyerUserId: string) => Promise<number | null>
   listAdminWallets: () => Promise<readonly AdminWalletView[]>
+  listAdminBuyerUsage: () => Promise<readonly AdminBuyerUsageView[]>
   listBuyerTransactions: (buyerUserId: string) => Promise<BuyerTransactionsResult>
   getTierPricing: (tier: string) => Promise<TierPricing | null>
   getModelPricing: (modelName: string) => Promise<ModelPricing>
@@ -119,11 +135,26 @@ type BuyerTransactionRow = Readonly<{
   created_at: string | Date
 }>
 
+type AdminBuyerUsageRow = Readonly<{
+  buyer_user_id: string
+  buyer_display_name: string
+  key_id: string
+  key_prefix: string
+  key_name: string | null
+  key_status: AdminBuyerKeyStatus
+  selected_tier: string
+  request_count: string | number
+  spent_usd_cents: string | number
+  last_request_at: string | Date | null
+  last_used_at: string | Date | null
+}>
+
 type BuyerSpentSummaryRow = Readonly<{
   spent_last_7d_usd_cents: string | number
 }>
 
 const ADMIN_WALLET_LIMIT = 50
+export const ADMIN_BUYER_USAGE_LIMIT = 100
 const BUYER_TRANSACTION_LIMIT = 20
 
 export function createBillingRepository(client: DatabaseClient): BillingRepository {
@@ -172,6 +203,52 @@ LIMIT $1
       )
 
       return Object.freeze(result.rows.map(mapAdminWalletRow))
+    },
+
+    listAdminBuyerUsage: async () => {
+      const result = await client.query<AdminBuyerUsageRow>(
+        `
+SELECT
+  buyer_api_keys.buyer_user_id,
+  users.display_name AS buyer_display_name,
+  buyer_api_keys.id AS key_id,
+  buyer_api_keys.key_prefix,
+  buyer_api_keys.name AS key_name,
+  buyer_api_keys.status AS key_status,
+  buyer_api_keys.selected_tier,
+  COUNT(gateway_requests.id) AS request_count,
+  COALESCE(ABS(SUM(CASE
+    WHEN wallet_transactions.reason = 'request_charge' AND wallet_transactions.amount_usd_cents < 0
+      THEN wallet_transactions.amount_usd_cents
+    ELSE 0
+  END)), 0) AS spent_usd_cents,
+  MAX(gateway_requests.started_at) AS last_request_at,
+  buyer_api_keys.last_used_at
+FROM buyer_api_keys
+INNER JOIN users ON users.id = buyer_api_keys.buyer_user_id
+  AND users.status = 'active'
+INNER JOIN user_roles ON user_roles.user_id = buyer_api_keys.buyer_user_id
+  AND user_roles.role_id = '00000000-0000-0000-0000-000000000001'
+LEFT JOIN gateway_requests ON gateway_requests.buyer_api_key_id = buyer_api_keys.id
+LEFT JOIN wallet_transactions ON wallet_transactions.gateway_request_id = gateway_requests.id
+  AND wallet_transactions.reason = 'request_charge'
+GROUP BY
+  buyer_api_keys.buyer_user_id,
+  users.display_name,
+  buyer_api_keys.id,
+  buyer_api_keys.key_prefix,
+  buyer_api_keys.name,
+  buyer_api_keys.status,
+  buyer_api_keys.selected_tier,
+  buyer_api_keys.last_used_at,
+  buyer_api_keys.created_at
+ORDER BY spent_usd_cents DESC, last_request_at DESC NULLS LAST, buyer_api_keys.created_at DESC, buyer_api_keys.id DESC
+LIMIT $1
+`,
+        [ADMIN_BUYER_USAGE_LIMIT],
+      )
+
+      return Object.freeze(result.rows.map(mapAdminBuyerUsageRow))
     },
 
     listBuyerTransactions: async (buyerUserId) => {
@@ -480,6 +557,22 @@ function mapAdminWalletRow(row: AdminWalletRow): AdminWalletView {
     status: row.status,
     balanceUsdCents: toSafeInteger(row.balance_usd_cents),
     updatedAt: toIsoString(row.updated_at),
+  })
+}
+
+function mapAdminBuyerUsageRow(row: AdminBuyerUsageRow): AdminBuyerUsageView {
+  return Object.freeze({
+    buyerUserId: row.buyer_user_id,
+    buyerDisplayName: row.buyer_display_name,
+    keyId: row.key_id,
+    keyPrefix: row.key_prefix,
+    keyName: row.key_name,
+    keyStatus: row.key_status,
+    selectedTier: row.selected_tier,
+    requestCount: toSafeInteger(row.request_count),
+    spentUsdCents: toSafeInteger(row.spent_usd_cents),
+    lastRequestAt: row.last_request_at ? toIsoString(row.last_request_at) : null,
+    lastUsedAt: row.last_used_at ? toIsoString(row.last_used_at) : null,
   })
 }
 

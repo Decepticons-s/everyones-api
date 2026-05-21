@@ -56,6 +56,7 @@
 
 ## 最近完成切片
 
+- Buyer API key self-service + admin usage visibility — dashboard Settings 新增买家 key 生成/复制/撤销；buyer key API 增加 session auth、same-origin write guard、fail-closed rate limit、只在创建响应返回 plaintext；admin 新增 Buyer usage 面板/API/aggregation + migration 0022 index；integration/E2E/typecheck/lint/full tests/build/review 通过。
 - Homepage English geography copy alignment — English footer 移除 `Built in Shenzhen and Berlin.`，对齐 Hangzhou 产品方向；E2E/unit/typecheck/lint/full tests/build/browser/review 通过。
 - Homepage fixed promo/pricing claim removal — public homepage seller/CTA copy 移除 `$20/month`、`¥20/月`、no-credit-card 与 fee-free ¥20 claims，改为 subscription/wallet/settlement visibility copy；中英文 E2E/unit/typecheck/lint/full tests/build/review 通过。
 - Homepage illustrative account/chart mock removal — public homepage hero 移除 `claude-pro-a8f1` 与固定 weekly bar chart，改为 usage/account empty-state copy；E2E/unit/typecheck/lint/full tests/build/review 通过。
@@ -164,18 +165,20 @@
 
 当前真实最新完成 slice（2026-05-21）：
 
-**Homepage English geography copy alignment**（本 session 完成，见 `docs/progress/2026-05-21.md`）：
-1. **Footer geography alignment** — English homepage footer 移除 `Built in Shenzhen and Berlin.`，改为 `Built in Hangzhou.`，对齐中文 footer 的杭州方向。
-2. **Regression coverage** — `tests/e2e/homepage-hero-mock-stats.spec.ts` 覆盖 English footer replacement/absence；`tests/unit/homepage-hero-illustration.test.ts` 提供快速 SSR regression。
-3. **Browser acceptance** — Playwright MCP snapshot 确认 English footer rendered copy 为 `Share your AI subscriptions. Pay only for what you use. Built in Hangzhou.`。
+**Buyer API key self-service + admin usage visibility**（本 session 完成，见 `docs/progress/2026-05-21.md`）：
+1. **Buyer self-service keys** — dashboard Settings 新增 API keys panel；买家可 list/create/copy/revoke key，plaintext 只在创建响应显示一次，UI 对 create/revoke/list failure 均显示安全错误。
+2. **Buyer key APIs** — 新增 `GET/POST /api/buyer/api-keys` 与 `POST /api/buyer/api-keys/revoke`，使用 buyer session auth、same-origin write guard、fail-closed Redis fixed-window rate limit、private no-store headers、safe error envelope。
+3. **Admin usage visibility** — 新增 `GET /api/admin/buyer-usage` 与 admin Buyer usage panel，按 buyer key 展示 buyer/name/prefix/status/tier/request count/spend/last used，并返回 limit metadata 避免静默截断。
+4. **Repository + DB hardening** — buyer key list/revoke repository 不返回 `key_hash`；admin usage aggregation 新增 `ADMIN_BUYER_USAGE_LIMIT` 与 migration `0022_admin_buyer_usage_indexes`（`idx_gateway_requests_buyer_api_key_started`）支撑 join path。
+5. **Regression coverage** — 新增 buyer key route/repository/E2E、admin usage route/repository/E2E、migration index coverage；覆盖 rate limit fail-closed、origin rejection、malformed revoke response、安全错误和 secret leak guards。
 
-当前验收结论：homepage public-copy unit 3/3 passing；targeted homepage E2E 17/17 passing；浏览器 MCP snapshot 确认 English footer Hangzhou copy 已渲染；`npm run typecheck` clean；`npm run lint` clean；`npm test -- --reporter=dot --maxWorkers=2` 98 files / 1277 tests passing；`npm run build` clean；code/security/typescript/TDD review 对 code/test 无 CRITICAL/HIGH/MEDIUM，未跟踪 `.playwright-mcp/` 与截图继续排除不 staging。
+当前验收结论：targeted buyer/admin integration 16/16 passing；migration integration 13/13 passing；billing/admin targeted integration 33/33 passing；targeted buyer/admin E2E 5/5 passing；`npm run typecheck` clean；`npm run lint` clean；`npm run build` clean；`npm test -- --reporter=dot` 101 files / 1301 tests passing；code/security/typescript/database review 最终无 CRITICAL/HIGH/MEDIUM。
 
-上一 slice：Homepage fixed promo/pricing claim removal；再上一 slice：Homepage illustrative account/chart mock removal；详见 `docs/progress/2026-05-21.md`。
+上一 slice：Homepage English geography copy alignment；再上一 slice：Homepage fixed promo/pricing claim removal；详见 `docs/progress/2026-05-21.md`。
 
 仍需保持的重要边界：标准 CLIProxy HTTP 不能钉账号，因此 supplier payout 不能回退到 request path 的预选账号；必须继续以 usage queue 的真实 `auth_index` 作为收益归属来源。
 
-下一步建议：继续扫描/清理剩余 frontend mock data backlog，优先处理仍在 UI 中可见的固定金额、固定账号、示例 usage、伪 live 指标或未接真实 API 的 dashboard/marketing 数据；不要只挑最小 copy slice；每个 slice 继续 RED→GREEN、浏览器/E2E 验收、review、更新进度并提交。
+下一步建议：继续补 Buyer 钱包/预付款正式产品流与 admin top-up 操作验收，随后回到剩余 frontend mock data backlog；每个 slice 继续 RED→GREEN、浏览器/E2E 验收、review、更新进度。
 
 ---
 

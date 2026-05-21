@@ -687,4 +687,15 @@ DROP INDEX IF EXISTS idx_wallets_admin_overview_active_usd_type;
 DROP INDEX IF EXISTS idx_gateway_requests_started_at;
 `,
   },
+  {
+    id: '0022_admin_buyer_usage_indexes',
+    up: `
+CREATE INDEX IF NOT EXISTS idx_gateway_requests_buyer_api_key_started
+  ON gateway_requests (buyer_api_key_id, started_at DESC, id DESC)
+  WHERE buyer_api_key_id IS NOT NULL;
+`,
+    down: `
+DROP INDEX IF EXISTS idx_gateway_requests_buyer_api_key_started;
+`,
+  },
 ])

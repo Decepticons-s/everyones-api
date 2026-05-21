@@ -61,6 +61,7 @@ ORDER BY indexname
         'idx_buyer_api_keys_prefix_status',
         'idx_buyer_api_keys_active_prefix_unique',
         'idx_buyer_api_keys_user_created',
+        'idx_gateway_requests_buyer_api_key_started',
         'idx_gateway_requests_buyer_started',
         'idx_gateway_requests_buyer_user',
         'idx_gateway_requests_started_at',
@@ -205,6 +206,22 @@ ORDER BY indexname
     expect(result.rows[1]!.indexdef).toContain('wallet_type')
     expect(result.rows[1]!.indexdef).toContain("currency = 'USD'")
     expect(result.rows[1]!.indexdef).toContain("status = 'active'")
+  })
+
+  test('creates admin buyer usage join index with expected definition', async () => {
+    const database = await createMigratedDatabase()
+    const result = await database.query<{ indexname: string; indexdef: string }>(
+      `
+SELECT indexname, indexdef
+FROM pg_indexes
+WHERE schemaname = 'public'
+  AND indexname = 'idx_gateway_requests_buyer_api_key_started'
+`,
+    )
+
+    expect(result.rows).toHaveLength(1)
+    expect(result.rows[0]!.indexdef).toContain('buyer_api_key_id, started_at DESC, id DESC')
+    expect(result.rows[0]!.indexdef).toContain('buyer_api_key_id IS NOT NULL')
   })
 
   test('seeds buyer supplier and admin roles idempotently', async () => {
@@ -463,6 +480,7 @@ VALUES (
       '0019_admin_supplier_account_visibility_indexes',
       '0020_admin_wallet_visibility_indexes',
       '0021_admin_overview_aggregate_indexes',
+      '0022_admin_buyer_usage_indexes',
     ])
 
     await applyMigrations(database as DatabaseClient)

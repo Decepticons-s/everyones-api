@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { AddAccountDrawer } from '../components/dashboard/AddAccountDrawer'
 import { AccountCard } from '../components/dashboard/AccountCard'
+import { BuyerApiKeysPanel } from '../components/dashboard/BuyerApiKeysPanel'
 import { BuyerWalletPanel, type BuyerTransaction } from '../components/dashboard/BuyerWalletPanel'
 import { SupplierAccountCard, type SupplierAccount } from '../components/dashboard/SupplierAccountCard'
 import { ApiConsole } from '../components/dashboard/ApiConsole'
@@ -466,6 +467,7 @@ export default function DashboardPage() {
 
   const isSeller   = mode === 'seller'
   const isConsole  = route === 'console'
+  const isBuyerSettings = !isSeller && route === 'settings'
   const buyerLogSessions = buyerSessions.map((session) => Object.freeze({
     id: session.id,
     status: session.status,
@@ -501,7 +503,7 @@ export default function DashboardPage() {
     : '—'
   const buyerStartedSessions = buyerSessionsLoaded && !buyerSessionsError ? String(buyerSessions.length) : '—'
   const buyerAveragePrice = buyerPoolsLoaded && !buyerPoolsError ? buyerAveragePoolPrice : '—'
-  const topbarTitle = isConsole ? 'API console' : isSeller ? 'Selling' : 'Browse'
+  const topbarTitle = isConsole ? 'API console' : isBuyerSettings ? 'API keys' : isSeller ? 'Selling' : 'Browse'
   const dashboardEyebrow = isSeller ? 'Seller overview' : 'Find tokens · pay-as-you-go'
   const dashboardHeading = isSeller ? 'Seller workspace' : 'What are you launching today?'
 
@@ -560,7 +562,7 @@ export default function DashboardPage() {
         />
 
         <div className="app-content">
-          {isConsole ? <ApiConsole /> : (
+          {isConsole ? <ApiConsole /> : isBuyerSettings ? <BuyerApiKeysPanel /> : (
           <>
           <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', marginBottom: 24, gap: 24 }}>
             <div>

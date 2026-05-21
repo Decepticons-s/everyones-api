@@ -10,6 +10,8 @@ const SUPPLIER_USER_ID = 'aa000000-0000-0000-0000-000000000002'
 const BUYER_WALLET_ID = 'bb000000-0000-0000-0000-000000000001'
 const SUPPLIER_WALLET_ID = 'bb000000-0000-0000-0000-000000000002'
 const GATEWAY_REQUEST_ID = 'cc000000-0000-0000-0000-000000000001'
+const VALID_BUYER_KEY_HASH =
+  'scrypt$v1$N=16384,r=8,p=1,dkLen=64$saltFFFFFFFFFFFFFFFFFFFFFF$hashffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff'
 
 async function createMigratedDatabase(): Promise<PGlite> {
   const database = new PGlite()
@@ -199,6 +201,69 @@ describe('billing repository', () => {
       expect(wallets).toHaveLength(50)
       expect(wallets[0]!.id).toBe('bb000000-0000-0000-0000-000000000051')
       expect(wallets.at(-1)!.id).toBe('bb000000-0000-0000-0000-000000000002')
+    })
+  })
+
+  describe('listAdminBuyerUsage', () => {
+    test('aggregates buyer spend and request counts by API key without exposing secrets', async () => {
+      const db = await createMigratedDatabase()
+      await seedWallets(db, 10000)
+      await db.query(
+        `INSERT INTO user_roles (user_id, role_id) VALUES ($1, '00000000-0000-0000-0000-000000000001')`,
+        [BUYER_USER_ID],
+      )
+      await seedGatewayRequestFixture(db)
+      await db.query(
+        `INSERT INTO buyer_api_keys (id, buyer_user_id, key_prefix, key_hash, status, name, selected_tier, last_used_at, created_at)
+         VALUES ($1, $2, 'eak_adminu01', $3, 'active', 'Production app', 'pro', '2026-05-20T12:30:00.000Z', '2026-05-19T10:00:00.000Z')`,
+        ['70000000-0000-0000-0000-000000000811', BUYER_USER_ID, VALID_BUYER_KEY_HASH],
+      )
+      await db.query(
+        `UPDATE gateway_requests
+         SET buyer_user_id = $1,
+             buyer_api_key_id = $2,
+             selected_tier = 'pro',
+             status = 'completed',
+             started_at = '2026-05-20T12:00:00.000Z',
+             completed_at = '2026-05-20T12:00:01.000Z'
+         WHERE id = $3`,
+        [BUYER_USER_ID, '70000000-0000-0000-0000-000000000811', GATEWAY_REQUEST_ID],
+      )
+      await db.query(
+        `INSERT INTO gateway_requests (id, supplier_user_id, supplier_account_id, provider, model, status, started_at, completed_at, buyer_user_id, buyer_api_key_id, selected_tier)
+         VALUES ('cc000000-0000-0000-0000-000000000002', $1, 'ee000000-0000-0000-0000-000000000001', 'openai', 'gpt-5.5', 'completed', '2026-05-20T12:20:00.000Z', '2026-05-20T12:20:02.000Z', $2, $3, 'pro')`,
+        [SUPPLIER_USER_ID, BUYER_USER_ID, '70000000-0000-0000-0000-000000000811'],
+      )
+      await db.query(
+        `INSERT INTO wallet_transactions (id, wallet_id, amount_usd_cents, balance_after_usd_cents, reason, gateway_request_id, created_at)
+         VALUES
+           ('dd000000-0000-0000-0000-000000000811', $1, -17, 9983, 'request_charge', $2, '2026-05-20T12:00:02.000Z'),
+           ('dd000000-0000-0000-0000-000000000812', $1, -25, 9958, 'request_charge', 'cc000000-0000-0000-0000-000000000002', '2026-05-20T12:20:03.000Z')`,
+        [BUYER_WALLET_ID, GATEWAY_REQUEST_ID],
+      )
+      const repo = createBillingRepository(db as DatabaseClient)
+
+      const usage = await repo.listAdminBuyerUsage()
+
+      expect(usage).toEqual([
+        expect.objectContaining({
+          buyerUserId: BUYER_USER_ID,
+          buyerDisplayName: 'Buyer',
+          keyId: '70000000-0000-0000-0000-000000000811',
+          keyPrefix: 'eak_adminu01',
+          keyName: 'Production app',
+          keyStatus: 'active',
+          selectedTier: 'pro',
+          requestCount: 2,
+          spentUsdCents: 42,
+          lastRequestAt: '2026-05-20T12:20:00.000Z',
+          lastUsedAt: '2026-05-20T12:30:00.000Z',
+        }),
+      ])
+      expect(JSON.stringify(usage)).not.toContain('buyer@test.com')
+      expect(JSON.stringify(usage)).not.toContain('scrypt$v1')
+      expect(Object.isFrozen(usage)).toBe(true)
+      expect(usage.every((row) => Object.isFrozen(row))).toBe(true)
     })
   })
 

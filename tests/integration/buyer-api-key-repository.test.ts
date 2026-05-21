@@ -87,6 +87,107 @@ describe('buyer api key repository', () => {
     expect(Object.isFrozen(found)).toBe(true)
   })
 
+  test('lists a buyer own keys without leaking hashes or plaintext keys', async () => {
+    const database = await createMigratedDatabase()
+    const buyerUserId = '10000000-0000-0000-0000-000000000621'
+    const otherBuyerUserId = '10000000-0000-0000-0000-000000000622'
+    await createBuyerUserWithRole(database, buyerUserId)
+    await createBuyerUserWithRole(database, otherBuyerUserId)
+
+    const repository = createBuyerApiKeyRepository(database as DatabaseClient)
+
+    await repository.createBuyerApiKey({
+      id: '70000000-0000-0000-0000-000000000621',
+      buyerUserId,
+      keyPrefix: 'eak_listown1',
+      keyHash: VALID_HASH_1,
+      status: 'active',
+      name: 'Production app',
+    })
+    await repository.createBuyerApiKey({
+      id: '70000000-0000-0000-0000-000000000622',
+      buyerUserId,
+      keyPrefix: 'eak_listown2',
+      keyHash: VALID_HASH_2,
+      status: 'revoked',
+      name: 'Old key',
+      revokedAt: '2026-04-28T00:00:00.000Z',
+    })
+    await repository.createBuyerApiKey({
+      id: '70000000-0000-0000-0000-000000000623',
+      buyerUserId: otherBuyerUserId,
+      keyPrefix: 'eak_listoth1',
+      keyHash: VALID_HASH_3,
+      status: 'active',
+      name: 'Other buyer key',
+    })
+
+    const keys = await repository.listByBuyerUserId(buyerUserId)
+
+    expect(keys).toEqual([
+      expect.objectContaining({
+        id: '70000000-0000-0000-0000-000000000622',
+        buyerUserId,
+        keyPrefix: 'eak_listown2',
+        name: 'Old key',
+        status: 'revoked',
+      }),
+      expect.objectContaining({
+        id: '70000000-0000-0000-0000-000000000621',
+        buyerUserId,
+        keyPrefix: 'eak_listown1',
+        name: 'Production app',
+        status: 'active',
+      }),
+    ])
+    expect(JSON.stringify(keys)).not.toContain('scrypt$v1')
+    expect(JSON.stringify(keys)).not.toContain('plaintext')
+    expect(Object.isFrozen(keys)).toBe(true)
+    expect(keys.every((key) => Object.isFrozen(key))).toBe(true)
+  })
+
+  test('revokes only the matching buyer own key', async () => {
+    const database = await createMigratedDatabase()
+    const buyerUserId = '10000000-0000-0000-0000-000000000623'
+    const otherBuyerUserId = '10000000-0000-0000-0000-000000000624'
+    await createBuyerUserWithRole(database, buyerUserId)
+    await createBuyerUserWithRole(database, otherBuyerUserId)
+
+    const repository = createBuyerApiKeyRepository(database as DatabaseClient)
+
+    await repository.createBuyerApiKey({
+      id: '70000000-0000-0000-0000-000000000624',
+      buyerUserId,
+      keyPrefix: 'eak_revoke01',
+      keyHash: VALID_HASH_1,
+      status: 'active',
+      name: 'Owned key',
+    })
+    await repository.createBuyerApiKey({
+      id: '70000000-0000-0000-0000-000000000625',
+      buyerUserId: otherBuyerUserId,
+      keyPrefix: 'eak_revoke02',
+      keyHash: VALID_HASH_2,
+      status: 'active',
+      name: 'Other key',
+    })
+
+    await expect(repository.revokeForBuyer(Object.freeze({ buyerUserId, keyId: '70000000-0000-0000-0000-000000000625' }))).resolves.toBe(false)
+    await expect(repository.revokeForBuyer(Object.freeze({ buyerUserId, keyId: '70000000-0000-0000-0000-000000000624' }))).resolves.toBe(true)
+
+    const keys = await repository.listByBuyerUserId(buyerUserId)
+
+    expect(keys).toEqual([
+      expect.objectContaining({
+        id: '70000000-0000-0000-0000-000000000624',
+        status: 'revoked',
+        revokedAt: expect.any(String),
+      }),
+    ])
+    await expect(repository.findActiveForVerificationByPrefix('eak_revoke01')).resolves.toBeNull()
+    await expect(repository.findActiveForVerificationByPrefix('eak_revoke02')).resolves.toEqual(expect.objectContaining({ buyerUserId: otherBuyerUserId }))
+  })
+
   test('returns null for revoked disabled and missing prefix', async () => {
     const database = await createMigratedDatabase()
     const buyerUserId = '10000000-0000-0000-0000-000000000602'
