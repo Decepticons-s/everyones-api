@@ -733,4 +733,21 @@ ALTER TABLE supplier_accounts DROP COLUMN IF EXISTS route_weight;
 ALTER TABLE supplier_accounts DROP COLUMN IF EXISTS auth_id;
 `,
   },
+  {
+    id: '0024_supplier_account_selector_indexes',
+    up: `
+CREATE INDEX IF NOT EXISTS idx_supplier_accounts_selector_tier_provider_weight
+  ON supplier_accounts (plan_tier, provider, route_weight DESC, created_at, id)
+  INCLUDE (auth_id, supplier_user_id, cooldown_until)
+  WHERE status = 'active' AND health_state IN ('healthy', 'degraded') AND route_weight > 0;
+
+CREATE INDEX IF NOT EXISTS idx_supplier_accounts_availability_tier_cooldown
+  ON supplier_accounts (plan_tier, cooldown_until)
+  WHERE status = 'active' AND health_state IN ('healthy', 'degraded') AND route_weight > 0;
+`,
+    down: `
+DROP INDEX IF EXISTS idx_supplier_accounts_availability_tier_cooldown;
+DROP INDEX IF EXISTS idx_supplier_accounts_selector_tier_provider_weight;
+`,
+  },
 ])

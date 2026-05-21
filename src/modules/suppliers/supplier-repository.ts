@@ -156,6 +156,12 @@ export type SupplierUsageEventTelemetryRecord = Readonly<{
 export type RoutableSupplierAccount = Readonly<{
   supplierUserId: string
   supplierAccountId: string
+  authId: string
+}>
+
+export type FindRoutableSupplierAccountInput = Readonly<{
+  tier: string
+  model: string
 }>
 
 export type BuyerPoolAvailabilityRecord = Readonly<{
@@ -249,7 +255,7 @@ export type SupplierRepository = Readonly<{
   markGatewayRequestSupplierPayoutUnmatched: (gatewayRequestId: string) => Promise<void>
   listBuyerPoolAvailability: () => Promise<readonly BuyerPoolAvailabilityRecord[]>
   getSupplierDashboardSummary: (supplierUserId: string, now?: string) => Promise<SupplierDashboardSummary>
-  findOneRoutableSupplierAccountForTier: (tier: string) => Promise<RoutableSupplierAccount | null>
+  findOneRoutableSupplierAccountForTier: (input: FindRoutableSupplierAccountInput) => Promise<RoutableSupplierAccount | null>
 }>
 
 export function createSupplierRepository(client: DatabaseClient): SupplierRepository {
@@ -870,6 +876,7 @@ LEFT JOIN supplier_accounts ON supplier_accounts.plan_tier = pool_tier_pricing.t
   AND supplier_accounts.status = 'active'
   AND supplier_accounts.health_state IN ('healthy', 'degraded')
   AND supplier_accounts.route_weight > 0
+  AND (supplier_accounts.cooldown_until IS NULL OR supplier_accounts.cooldown_until <= NOW())
   AND EXISTS (
     SELECT 1
     FROM users
@@ -956,17 +963,22 @@ CROSS JOIN account_summary
 
       return mapSupplierDashboardSummaryRow(requireSingleRow(result.rows))
     },
-    findOneRoutableSupplierAccountForTier: async (tier) => {
-      const result = await client.query<Readonly<{ supplier_user_id: string; supplier_account_id: string }>>(
+    findOneRoutableSupplierAccountForTier: async (input) => {
+      const result = await client.query<Readonly<{ supplier_user_id: string; supplier_account_id: string; auth_id: string }>>(
         `
 SELECT
   supplier_accounts.supplier_user_id,
-  supplier_accounts.id AS supplier_account_id
+  supplier_accounts.id AS supplier_account_id,
+  supplier_accounts.auth_id
 FROM supplier_accounts
+INNER JOIN model_catalog ON model_catalog.model_name = $2
+  AND model_catalog.provider = supplier_accounts.provider
+  AND model_catalog.status = 'active'
 WHERE supplier_accounts.plan_tier = $1
   AND supplier_accounts.status = 'active'
   AND supplier_accounts.health_state IN ('healthy', 'degraded')
   AND supplier_accounts.route_weight > 0
+  AND (supplier_accounts.cooldown_until IS NULL OR supplier_accounts.cooldown_until <= NOW())
   AND EXISTS (
     SELECT 1
     FROM users
@@ -990,7 +1002,7 @@ ORDER BY
   supplier_accounts.id
 LIMIT 1
 `,
-        [tier],
+        [input.tier, input.model],
       )
       const row = result.rows[0]
 
@@ -1001,6 +1013,7 @@ LIMIT 1
       return Object.freeze({
         supplierUserId: row.supplier_user_id,
         supplierAccountId: row.supplier_account_id,
+        authId: row.auth_id,
       })
     },
   })

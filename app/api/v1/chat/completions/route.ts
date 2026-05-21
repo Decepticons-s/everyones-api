@@ -36,6 +36,7 @@ type BuyerAuthSuccess = Readonly<{
 
 type SupplierRouteResolutionInput = Readonly<{
   tier: string
+  model: string
   rawBody: Record<string, unknown>
   buyerApiKeyId: string
   buyerUserId: string
@@ -234,7 +235,7 @@ function isAcceptHeaderCompatible(acceptHeader: string | null, shouldStream: boo
 
 function createDefaultSupplierRouteResolver(client: DatabaseClient): SupplierRouteResolver {
   return async (input) => {
-    return await resolveDefaultSupplierRoute(client, Object.freeze({ tier: input.tier }))
+    return await resolveDefaultSupplierRoute(client, Object.freeze({ tier: input.tier, model: input.model }))
   }
 }
 
@@ -674,6 +675,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         supplierRoute = await resolver(
           Object.freeze({
             tier: authResult.selectedTier,
+            model: authResult.model,
             rawBody: parsedBody,
             buyerApiKeyId: authResult.buyerApiKeyId,
             buyerUserId: authResult.buyerUserId,

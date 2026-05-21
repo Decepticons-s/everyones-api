@@ -1,6 +1,7 @@
 import { PGlite } from '@electric-sql/pglite'
 import { afterEach, describe, expect, test } from 'vitest'
 
+import type { SupportedSupplierProvider } from '@/modules/connector/supplier-connector'
 import type { DatabaseClient } from '@/modules/database/postgres'
 import { applyMigrations } from '@/modules/database/migration-runner'
 import { createSupplierRepository } from '@/modules/suppliers/supplier-repository'
@@ -24,8 +25,19 @@ afterEach(async () => {
 
 async function seedSupplier(
   database: PGlite,
-  input: Readonly<{ userId: string; sessionId: string; accountId: string; planTier: string; healthState: string; routeWeight?: number }>,
+  input: Readonly<{
+    userId: string
+    sessionId: string
+    accountId: string
+    planTier: string
+    healthState: string
+    provider?: SupportedSupplierProvider
+    routeWeight?: number
+    cooldownUntil?: string | null
+  }>,
 ): Promise<void> {
+  const provider = input.provider ?? 'openai'
+
   await database.query(
     `
 INSERT INTO users (id, email, display_name, status)
@@ -55,9 +67,9 @@ INSERT INTO supplier_connector_sessions (
   expires_at,
   completed_at
 )
-VALUES ($1, $2, 'openai', 'mock', $3, 'http://localhost/connect', 'completed', '2099-01-01T00:00:00.000Z', NOW())
+VALUES ($1, $2, $3, 'mock', $4, 'http://localhost/connect', 'completed', '2099-01-01T00:00:00.000Z', NOW())
 `,
-    [input.sessionId, input.userId, `session-${input.accountId}`],
+    [input.sessionId, input.userId, provider, `session-${input.accountId}`],
   )
 
   await database.query(
@@ -75,19 +87,22 @@ INSERT INTO supplier_accounts (
   encrypted_credential_ref,
   status,
   health_state,
+  cooldown_until,
   route_weight
 )
-VALUES ($1, $2, $3, 'openai', $4, $5, 'cliproxy_sidecar', $6, $7, 'kms://test', 'active', $8, $9)
+VALUES ($1, $2, $3, $4, $5, $6, 'cliproxy_sidecar', $7, $8, 'kms://test', 'active', $9, $10, $11)
 `,
     [
       input.accountId,
       input.sessionId,
       input.userId,
+      provider,
       input.planTier,
       `Account ${input.planTier}`,
       `auth-${input.accountId}`,
       `cliproxy-${input.accountId}`,
       input.healthState,
+      input.cooldownUntil ?? null,
       input.routeWeight ?? 100,
     ],
   )
@@ -131,7 +146,7 @@ describe('supplier repository buyer pool availability', () => {
     expect(pools.every((pool) => Object.isFrozen(pool))).toBe(true)
   })
 
-  test('prefers the highest route weight when selecting a routable account for a tier', async () => {
+  test('prefers the highest route weight when selecting a routable account for a tier and model', async () => {
     const database = await createMigratedDatabase()
     const repository = createSupplierRepository(database as DatabaseClient)
 
@@ -152,11 +167,81 @@ describe('supplier repository buyer pool availability', () => {
       routeWeight: 300,
     })
 
-    const selected = await repository.findOneRoutableSupplierAccountForTier('plus')
+    const selected = await repository.findOneRoutableSupplierAccountForTier(
+      Object.freeze({ tier: 'plus', model: 'gpt-5.5' }),
+    )
 
     expect(selected).toEqual({
       supplierUserId: '10000000-0000-4000-8000-000000000705',
       supplierAccountId: '20000000-0000-4000-8000-000000000705',
+      authId: 'auth-20000000-0000-4000-8000-000000000705',
+    })
+  })
+
+  test('fails closed without cross-tier fallback or active model support', async () => {
+    const database = await createMigratedDatabase()
+    const repository = createSupplierRepository(database as DatabaseClient)
+
+    await seedSupplier(database, {
+      userId: '10000000-0000-4000-8000-000000000706',
+      sessionId: '40000000-0000-4000-8000-000000000706',
+      accountId: '20000000-0000-4000-8000-000000000706',
+      planTier: 'plus',
+      healthState: 'healthy',
+    })
+
+    await seedSupplier(database, {
+      userId: '10000000-0000-4000-8000-000000000707',
+      sessionId: '40000000-0000-4000-8000-000000000707',
+      accountId: '20000000-0000-4000-8000-000000000707',
+      planTier: 'plus',
+      healthState: 'healthy',
+      provider: 'anthropic',
+      routeWeight: 500,
+    })
+
+    await expect(repository.findOneRoutableSupplierAccountForTier(Object.freeze({ tier: 'pro', model: 'gpt-5.5' }))).resolves.toBeNull()
+    await expect(repository.findOneRoutableSupplierAccountForTier(Object.freeze({ tier: 'plus', model: 'unknown-model' }))).resolves.toBeNull()
+  })
+
+  test('excludes cooldown accounts and prefers healthy accounts before weight', async () => {
+    const database = await createMigratedDatabase()
+    const repository = createSupplierRepository(database as DatabaseClient)
+
+    await seedSupplier(database, {
+      userId: '10000000-0000-4000-8000-000000000708',
+      sessionId: '40000000-0000-4000-8000-000000000708',
+      accountId: '20000000-0000-4000-8000-000000000708',
+      planTier: 'plus',
+      healthState: 'degraded',
+      routeWeight: 500,
+    })
+    await seedSupplier(database, {
+      userId: '10000000-0000-4000-8000-000000000709',
+      sessionId: '40000000-0000-4000-8000-000000000709',
+      accountId: '20000000-0000-4000-8000-000000000709',
+      planTier: 'plus',
+      healthState: 'healthy',
+      routeWeight: 100,
+    })
+    await seedSupplier(database, {
+      userId: '10000000-0000-4000-8000-000000000710',
+      sessionId: '40000000-0000-4000-8000-000000000710',
+      accountId: '20000000-0000-4000-8000-000000000710',
+      planTier: 'plus',
+      healthState: 'healthy',
+      routeWeight: 900,
+      cooldownUntil: '2099-01-01T00:00:00.000Z',
+    })
+
+    const selected = await repository.findOneRoutableSupplierAccountForTier(
+      Object.freeze({ tier: 'plus', model: 'gpt-5.5' }),
+    )
+
+    expect(selected).toEqual({
+      supplierUserId: '10000000-0000-4000-8000-000000000709',
+      supplierAccountId: '20000000-0000-4000-8000-000000000709',
+      authId: 'auth-20000000-0000-4000-8000-000000000709',
     })
   })
 })

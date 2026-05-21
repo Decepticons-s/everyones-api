@@ -4,6 +4,7 @@ import { createSupplierRepository, type RoutableSupplierAccount } from '@/module
 
 export type DefaultSupplierRouteResolverInput = Readonly<{
   tier: string
+  model: string
 }>
 
 export type DefaultSupplierRouteResolutionResult = RoutableSupplierAccount
@@ -14,5 +15,5 @@ export async function resolveDefaultSupplierRoute(
 ): Promise<DefaultSupplierRouteResolutionResult | null> {
   const supplierRepository = createSupplierRepository(client)
 
-  return await supplierRepository.findOneRoutableSupplierAccountForTier(input.tier)
+  return await supplierRepository.findOneRoutableSupplierAccountForTier(Object.freeze({ tier: input.tier, model: input.model }))
 }

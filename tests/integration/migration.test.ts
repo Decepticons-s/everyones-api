@@ -70,8 +70,10 @@ ORDER BY indexname
         'idx_route_attempts_gateway_request_created',
         'idx_supplier_accounts_admin_updated',
         'idx_supplier_accounts_id_user_provider',
+        'idx_supplier_accounts_availability_tier_cooldown',
         'idx_supplier_accounts_provider_auth_id_unique',
         'idx_supplier_accounts_routable_tier_weight',
+        'idx_supplier_accounts_selector_tier_provider_weight',
         'idx_supplier_accounts_status_health_provider',
         'idx_supplier_accounts_supplier_user_created',
         'idx_supplier_accounts_supplier_user_role',
@@ -116,6 +118,30 @@ ORDER BY indexname
     expect(result.rows[1]!.indexdef).toContain('wallet_id, created_at DESC, id DESC')
     expect(result.rows[1]!.indexdef).toContain("reason = 'request_charge'")
     expect(result.rows[1]!.indexdef).toContain('amount_usd_cents < 0')
+  })
+
+  test('creates supplier account selector indexes with expected definitions', async () => {
+    const database = await createMigratedDatabase()
+    const result = await database.query<{ indexname: string; indexdef: string }>(
+      `
+SELECT indexname, indexdef
+FROM pg_indexes
+WHERE schemaname = 'public'
+  AND indexname IN ('idx_supplier_accounts_selector_tier_provider_weight', 'idx_supplier_accounts_availability_tier_cooldown')
+ORDER BY indexname
+`,
+    )
+
+    expect(result.rows).toHaveLength(2)
+    expect(result.rows[0]!.indexname).toBe('idx_supplier_accounts_availability_tier_cooldown')
+    expect(result.rows[0]!.indexdef).toContain('plan_tier, cooldown_until')
+    expect(result.rows[0]!.indexdef).toContain("status = 'active'")
+    expect(result.rows[0]!.indexdef).toContain('route_weight > 0')
+    expect(result.rows[1]!.indexname).toBe('idx_supplier_accounts_selector_tier_provider_weight')
+    expect(result.rows[1]!.indexdef).toContain('plan_tier, provider, route_weight DESC, created_at, id')
+    expect(result.rows[1]!.indexdef).toContain('auth_id')
+    expect(result.rows[1]!.indexdef).toContain('cooldown_until')
+    expect(result.rows[1]!.indexdef).toContain("health_state = ANY")
   })
 
   test('hardens supplier earnings read indexes and share percentages', async () => {
@@ -488,6 +514,7 @@ VALUES (
       '0021_admin_overview_aggregate_indexes',
       '0022_admin_buyer_usage_indexes',
       '0023_supplier_account_router_authority',
+      '0024_supplier_account_selector_indexes',
     ])
 
     await applyMigrations(database as DatabaseClient)

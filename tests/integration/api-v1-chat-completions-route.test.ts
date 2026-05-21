@@ -347,6 +347,62 @@ describe('api v1 chat completions route', () => {
     expect(mocks.createDatabasePool).not.toHaveBeenCalled()
   })
 
+  test('passes selected tier and authenticated model to the supplier route resolver', async () => {
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+      Object.freeze({
+        authenticate: vi.fn(async () =>
+          Object.freeze({
+            ok: true,
+            model: 'gpt-5.5',
+            buyerApiKeyId: 'buyer-key-id',
+            buyerUserId: 'buyer-user-id',
+            selectedTier: 'pro',
+          }),
+        ),
+      }),
+    )
+
+    const supplierRouteResolver = vi.fn(async () =>
+      Object.freeze({
+        supplierUserId: 'supplier-user-id',
+        supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
+      }),
+    )
+    setV1ChatCompletionsSupplierRouteResolverForTests(supplierRouteResolver)
+
+    setV1ChatCompletionsGatewayHandlerForTests(async () =>
+      Object.freeze({
+        success: true,
+        data: Object.freeze({ frames: Object.freeze([Object.freeze({ type: 'done' })]) }),
+      }),
+    )
+
+    const rawBody = Object.freeze({ model: 'gpt-5.5', messages: Object.freeze([Object.freeze({ role: 'user', content: 'hi' })]) })
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: Object.freeze({
+        authorization: 'Bearer eak_valid',
+        'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
+      }),
+      body: JSON.stringify(rawBody),
+    })
+
+    const response = await POST(request)
+
+    expect(response.status).toBe(200)
+    expect(supplierRouteResolver).toHaveBeenCalledWith(
+      Object.freeze({
+        tier: 'pro',
+        model: 'gpt-5.5',
+        rawBody,
+        buyerApiKeyId: 'buyer-key-id',
+        buyerUserId: 'buyer-user-id',
+      }),
+    )
+  })
+
   test('partitions chat limiter by bearer key and returns 429 on 21st authenticated request before downstream gateway handler', async () => {
     const sentinel = 'chat-rate-limited-handler-should-not-run'
     let gatewayInvocationCount = 0
