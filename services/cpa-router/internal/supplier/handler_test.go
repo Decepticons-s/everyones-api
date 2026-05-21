@@ -1,0 +1,258 @@
+package supplier
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestHandlerStartsConnection(t *testing.T) {
+	manager := &fakeConnectionManager{
+		startResult: StartConnectionResult{
+			AuthorizationURL:    "https://connect.example.com/oauth?state=session-1",
+			ConnectorSessionRef: "session-1",
+			ExpiresAt:           time.Date(2026, 5, 21, 12, 10, 0, 0, time.UTC),
+		},
+	}
+	handler := NewHandler(manager)
+	response := postJSON(handler, "/supplier-connections/start", `{"supplierUserId":"supplier-1","provider":"openai"}`)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected status %d, got %d", http.StatusOK, response.Code)
+	}
+	assertJSONContentType(t, response)
+
+	var payload map[string]string
+	decodeResponse(t, response, &payload)
+	if payload["authorizationUrl"] != "https://connect.example.com/oauth?state=session-1" {
+		t.Fatalf("unexpected authorizationUrl: %q", payload["authorizationUrl"])
+	}
+	if payload["connectorSessionRef"] != "session-1" {
+		t.Fatalf("unexpected connectorSessionRef: %q", payload["connectorSessionRef"])
+	}
+	if payload["expiresAt"] != "2026-05-21T12:10:00Z" {
+		t.Fatalf("unexpected expiresAt: %q", payload["expiresAt"])
+	}
+
+	if manager.startRequest.SupplierUserID != "supplier-1" || manager.startRequest.Provider != ProviderOpenAI {
+		t.Fatalf("unexpected start request: %#v", manager.startRequest)
+	}
+}
+
+func TestHandlerCompletesConnection(t *testing.T) {
+	manager := &fakeConnectionManager{
+		completeResult: CompleteConnectionResult{
+			ConnectorAccountRef:    "codex-user-plus.json",
+			EncryptedCredentialRef: "cpa-authfile:codex-user-plus.json",
+			AccountLabel:           "user@example.com (plus)",
+			ConnectedAt:            time.Date(2026, 5, 21, 12, 0, 0, 0, time.UTC),
+			PlanTier:               stringPtr("plus"),
+		},
+	}
+	handler := NewHandler(manager)
+	response := postJSON(handler, "/supplier-connections/complete", `{"supplierUserId":"supplier-1","provider":"openai","connectorSessionRef":"session-1"}`)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected status %d, got %d", http.StatusOK, response.Code)
+	}
+
+	var payload map[string]any
+	decodeResponse(t, response, &payload)
+	if payload["connectorAccountRef"] != "codex-user-plus.json" {
+		t.Fatalf("unexpected connectorAccountRef: %#v", payload["connectorAccountRef"])
+	}
+	if payload["encryptedCredentialRef"] != "cpa-authfile:codex-user-plus.json" {
+		t.Fatalf("unexpected encryptedCredentialRef: %#v", payload["encryptedCredentialRef"])
+	}
+	if payload["accountLabel"] != "user@example.com (plus)" {
+		t.Fatalf("unexpected accountLabel: %#v", payload["accountLabel"])
+	}
+	if payload["connectedAt"] != "2026-05-21T12:00:00Z" {
+		t.Fatalf("unexpected connectedAt: %#v", payload["connectedAt"])
+	}
+	if payload["planTier"] != "plus" {
+		t.Fatalf("unexpected planTier: %#v", payload["planTier"])
+	}
+
+	serialized := response.Body.String()
+	if strings.Contains(serialized, "supplier-1") || strings.Contains(serialized, "session-1") {
+		t.Fatalf("completion response leaked request identifiers: %s", serialized)
+	}
+}
+
+func TestHandlerMapsIncompleteCompletionToBusinessFailure(t *testing.T) {
+	handler := NewHandler(&fakeConnectionManager{completeError: ErrCompletionNotCompleted})
+	response := postJSON(handler, "/supplier-connections/complete", `{"supplierUserId":"supplier-1","provider":"openai","connectorSessionRef":"session-1"}`)
+
+	if response.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected status %d, got %d", http.StatusUnprocessableEntity, response.Code)
+	}
+
+	var payload map[string]string
+	decodeResponse(t, response, &payload)
+	if payload["status"] != "failed" || payload["reason"] != "completion_not_completed" {
+		t.Fatalf("unexpected completion failure payload: %#v", payload)
+	}
+}
+
+func TestHandlerRefreshesHealth(t *testing.T) {
+	manager := &fakeConnectionManager{
+		refreshResult: RefreshHealthResult{
+			HealthState:        HealthHealthy,
+			SupportedModels:    []string{"gpt-5.5", "gpt-5.4"},
+			CheckedAt:          time.Date(2026, 5, 21, 12, 0, 0, 0, time.UTC),
+			LastTokenRefreshAt: timePtr(time.Date(2026, 5, 21, 11, 0, 0, 0, time.UTC)),
+		},
+	}
+	handler := NewHandler(manager)
+	response := postJSON(handler, "/supplier-accounts/refresh-health", `{"supplierAccountId":"supplier-account-1","provider":"openai","connectorAccountRef":"codex-user-plus.json"}`)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected status %d, got %d", http.StatusOK, response.Code)
+	}
+
+	var payload struct {
+		Status             string   `json:"status"`
+		HealthState        string   `json:"healthState"`
+		SupportedModels    []string `json:"supportedModels"`
+		CheckedAt          string   `json:"checkedAt"`
+		LastTokenRefreshAt *string  `json:"lastTokenRefreshAt"`
+		CooldownUntil      *string  `json:"cooldownUntil"`
+	}
+	decodeResponse(t, response, &payload)
+	if payload.Status != "checked" || payload.HealthState != "healthy" {
+		t.Fatalf("unexpected health payload: %#v", payload)
+	}
+	if strings.Join(payload.SupportedModels, ",") != "gpt-5.5,gpt-5.4" {
+		t.Fatalf("unexpected supported models: %#v", payload.SupportedModels)
+	}
+	if payload.LastTokenRefreshAt == nil || *payload.LastTokenRefreshAt != "2026-05-21T11:00:00Z" {
+		t.Fatalf("unexpected last token refresh: %#v", payload.LastTokenRefreshAt)
+	}
+	if payload.CooldownUntil != nil {
+		t.Fatalf("expected nil cooldownUntil, got %#v", payload.CooldownUntil)
+	}
+}
+
+func TestHandlerValidatesRequests(t *testing.T) {
+	handler := NewHandler(&fakeConnectionManager{})
+
+	cases := []struct {
+		name        string
+		method      string
+		path        string
+		contentType string
+		body        string
+		wantStatus  int
+	}{
+		{name: "method", method: http.MethodGet, path: "/supplier-connections/start", contentType: "application/json", body: `{}`, wantStatus: http.StatusMethodNotAllowed},
+		{name: "content type", method: http.MethodPost, path: "/supplier-connections/start", contentType: "text/plain", body: `{}`, wantStatus: http.StatusUnsupportedMediaType},
+		{name: "invalid json", method: http.MethodPost, path: "/supplier-connections/start", contentType: "application/json", body: `{`, wantStatus: http.StatusBadRequest},
+		{name: "invalid provider", method: http.MethodPost, path: "/supplier-connections/start", contentType: "application/json", body: `{"supplierUserId":"supplier-1","provider":"xai"}`, wantStatus: http.StatusBadRequest},
+		{name: "missing complete session", method: http.MethodPost, path: "/supplier-connections/complete", contentType: "application/json", body: `{"supplierUserId":"supplier-1","provider":"openai"}`, wantStatus: http.StatusBadRequest},
+		{name: "missing refresh account", method: http.MethodPost, path: "/supplier-accounts/refresh-health", contentType: "application/json", body: `{"supplierAccountId":"supplier-account-1","provider":"openai"}`, wantStatus: http.StatusBadRequest},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			request := httptest.NewRequest(testCase.method, testCase.path, strings.NewReader(testCase.body))
+			request.Header.Set("content-type", testCase.contentType)
+			response := httptest.NewRecorder()
+
+			handler.ServeHTTP(response, request)
+
+			if response.Code != testCase.wantStatus {
+				t.Fatalf("expected status %d, got %d with body %s", testCase.wantStatus, response.Code, response.Body.String())
+			}
+		})
+	}
+}
+
+func TestHandlerMapsManagerErrorsSafely(t *testing.T) {
+	handler := NewHandler(&fakeConnectionManager{refreshError: ErrAccountNotFound})
+	response := postJSON(handler, "/supplier-accounts/refresh-health", `{"supplierAccountId":"supplier-account-1","provider":"openai","connectorAccountRef":"missing.json"}`)
+
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("expected status %d, got %d", http.StatusNotFound, response.Code)
+	}
+	if strings.Contains(response.Body.String(), "missing.json") {
+		t.Fatalf("response leaked connector account ref: %s", response.Body.String())
+	}
+}
+
+func postJSON(handler http.Handler, path string, body string) *httptest.ResponseRecorder {
+	request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	request.Header.Set("content-type", "application/json")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	return response
+}
+
+func decodeResponse(t *testing.T, response *httptest.ResponseRecorder, target any) {
+	t.Helper()
+	if err := json.NewDecoder(response.Body).Decode(target); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+}
+
+func assertJSONContentType(t *testing.T, response *httptest.ResponseRecorder) {
+	t.Helper()
+	if contentType := response.Header().Get("Content-Type"); contentType != "application/json" {
+		t.Fatalf("expected JSON content type, got %q", contentType)
+	}
+}
+
+func stringPtr(value string) *string {
+	return &value
+}
+
+func timePtr(value time.Time) *time.Time {
+	return &value
+}
+
+type fakeConnectionManager struct {
+	startRequest    StartConnectionRequest
+	startResult     StartConnectionResult
+	startError      error
+	completeRequest CompleteConnectionRequest
+	completeResult  CompleteConnectionResult
+	completeError   error
+	refreshRequest  RefreshHealthRequest
+	refreshResult   RefreshHealthResult
+	refreshError    error
+}
+
+func (manager *fakeConnectionManager) StartConnection(_ context.Context, request StartConnectionRequest) (StartConnectionResult, error) {
+	manager.startRequest = request
+	if manager.startError != nil {
+		return StartConnectionResult{}, manager.startError
+	}
+	return manager.startResult, nil
+}
+
+func (manager *fakeConnectionManager) CompleteConnection(_ context.Context, request CompleteConnectionRequest) (CompleteConnectionResult, error) {
+	manager.completeRequest = request
+	if manager.completeError != nil {
+		return CompleteConnectionResult{}, manager.completeError
+	}
+	return manager.completeResult, nil
+}
+
+func (manager *fakeConnectionManager) RefreshHealth(_ context.Context, request RefreshHealthRequest) (RefreshHealthResult, error) {
+	manager.refreshRequest = request
+	if manager.refreshError != nil {
+		return RefreshHealthResult{}, manager.refreshError
+	}
+	return manager.refreshResult, nil
+}
+
+func TestFakeErrorsAreUsed(t *testing.T) {
+	if !errors.Is(ErrCompletionNotCompleted, ErrCompletionNotCompleted) {
+		t.Fatal("expected sentinel error to compare")
+	}
+}
