@@ -29,7 +29,7 @@
 | 2 | Buyer 钱包 + 预付款 | 待开始 | 余额查询 API、管理员手动充值、Buyer 钱包页面展示余额 |
 | 3 | Supplier 自助 OAuth 入驻 | ✅ 完成 | 真实 CLIProxyAPI OAuth（Codex/Claude/Gemini），写入 supplier_accounts（commit 756944c）|
 | 4 | 号池模型 · 卖家入池 | ✅ 完成 | 连接账号按 plan_tier 自动入池、健康检查转 active（commit cde760e）|
-| 5 | 号池模型 · 买家路由 | ✅ 完成 | 2a migration 0009；2b migration 0010 + 买家 selected_tier + 路由改写（commit 待做）；2c 移除模型白名单 |
+| 5 | 号池模型 · 买家路由 | ✅ 完成 | 2a migration 0009（commit 8d892ba）；2b migration 0010 + 买家 selected_tier + 路由改写；2c 移除模型白名单（commit c1ba737） |
 | 6 | 用量计费 + 收益分配 + 动态定价 | ✅ 完成 | migration 0011 + billing-repository + 402 pre-flight + supplier 70% share（commit 94414a6）|
 
 号池模型完整设计见 `docs/pool-model-design.md`。

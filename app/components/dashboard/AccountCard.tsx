@@ -29,6 +29,7 @@ type Account = SellerAccount | BuyerAccount
 interface AccountCardProps {
   account: Account
   mode: Mode
+  isActionPending?: boolean
   onAction?: (type: 'reauth' | 'launch', account: Account) => void
 }
 
@@ -52,7 +53,7 @@ function isSellerAccount(account: Account, mode: Mode): account is SellerAccount
   return mode === 'seller'
 }
 
-export function AccountCard({ account, mode, onAction }: AccountCardProps) {
+export function AccountCard({ account, mode, isActionPending = false, onAction }: AccountCardProps) {
   const dotColor = PROVIDER_COLORS[account.provider] ?? 'var(--fg-3)'
   const statusClass = STATUS_CLASS[account.status] ?? 'pill pill-idle'
   const isSeller = isSellerAccount(account, mode)
@@ -79,7 +80,7 @@ export function AccountCard({ account, mode, onAction }: AccountCardProps) {
       {isSeller ? (
         <SellerBody account={account as SellerAccount} onAction={(type) => onAction?.(type, account)} />
       ) : (
-        <BuyerBody account={account as BuyerAccount} onAction={() => onAction?.('launch', account)} />
+        <BuyerBody account={account as BuyerAccount} isActionPending={isActionPending} onAction={() => onAction?.('launch', account)} />
       )}
     </div>
   )
@@ -119,10 +120,11 @@ function SellerBody({ account, onAction }: { account: SellerAccount; onAction: (
   )
 }
 
-function BuyerBody({ account, onAction }: { account: BuyerAccount; onAction: () => void }) {
+function BuyerBody({ account, isActionPending, onAction }: { account: BuyerAccount; isActionPending: boolean; onAction: () => void }) {
   const outputPrice = `$${(account.outputUsdCentsPer1k / 100).toLocaleString('en-US', Object.freeze({ minimumFractionDigits: 2, maximumFractionDigits: 2 }))}`
   const inputPrice = `$${(account.inputUsdCentsPer1k / 100).toLocaleString('en-US', Object.freeze({ minimumFractionDigits: 2, maximumFractionDigits: 2 }))}`
   const isLaunchable = account.availableAccountCount > 0
+  const isLaunchDisabled = !isLaunchable || isActionPending
   const availability = isLaunchable
     ? `${account.availableAccountCount} ${account.availableAccountCount === 1 ? 'account' : 'accounts'} available`
     : 'No healthy accounts'
@@ -143,8 +145,8 @@ function BuyerBody({ account, onAction }: { account: BuyerAccount; onAction: () 
         </span>
       </div>
       <div style={{ marginTop: 14 }}>
-        <button className="btn btn-primary btn-sm" style={{ width: '100%', justifyContent: 'center' }} onClick={onAction} disabled={!isLaunchable}>
-          <Icon name="zap" size={13} /> {isLaunchable ? 'Start session' : 'Unavailable'}
+        <button className="btn btn-primary btn-sm" style={{ width: '100%', justifyContent: 'center' }} onClick={onAction} disabled={isLaunchDisabled}>
+          <Icon name="zap" size={13} /> {isActionPending ? 'Selecting…' : isLaunchable ? 'Start session' : 'Unavailable'}
         </button>
       </div>
     </>

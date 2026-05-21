@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server'
 
+import { readSessionCookie, getSessionSecret, SESSION_COOKIE_NAME } from '@/modules/auth/session'
 import { createBuyerApiKeyDisplayPrefix } from '@/modules/buyer-keys/buyer-api-key-primitives'
-import { createBuyerApiKeyRepository } from '@/modules/buyer-keys/buyer-api-key-repository'
+import { createBuyerApiKeyRepository, type BuyerApiKeyRepository } from '@/modules/buyer-keys/buyer-api-key-repository'
 import { createDatabasePool, withDatabaseClient } from '@/modules/database/postgres'
 import { loadConfig } from '@/config/env'
 import { verifyGatewayBuyerApiKey } from '@/modules/gateway/gateway-buyer-api-key-verifier'
@@ -58,10 +59,34 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null
 }
 
+async function resolveBearerBuyerApiKeyId(repository: BuyerApiKeyRepository, presentedKey: string): Promise<string | null> {
+  let keyPrefix: string
+  try {
+    keyPrefix = createBuyerApiKeyDisplayPrefix(presentedKey)
+  } catch {
+    return null
+  }
+
+  const verificationRecord = await repository.findActiveForVerificationByPrefix(keyPrefix)
+
+  if (!verificationRecord) {
+    return null
+  }
+
+  const keyVerificationResult = await verifyGatewayBuyerApiKey({
+    presentedKey,
+    storedHash: verificationRecord.keyHash,
+  })
+
+  return keyVerificationResult.ok ? verificationRecord.id : null
+}
+
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const presentedKey = parseBearerToken(request.headers.get('authorization'))
+  const session = readSessionCookie(request.cookies.get(SESSION_COOKIE_NAME)?.value, getSessionSecret())
+  const sessionBuyerUserId = session.userId && session.roles.includes('buyer') ? session.userId : null
 
-  if (presentedKey === null || !isReasonablePresentedKey(presentedKey)) {
+  if (sessionBuyerUserId === null && (presentedKey === null || !isReasonablePresentedKey(presentedKey))) {
     return createFailureResponse(401, 'unauthorized')
   }
 
@@ -92,30 +117,16 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
     response = await withDatabaseClient(pool, async (client) => {
       const repository = createBuyerApiKeyRepository(client)
+      const activeBuyerApiKey = sessionBuyerUserId === null
+        ? await resolveBearerBuyerApiKeyId(repository, presentedKey ?? '')
+        : await repository.findActiveByBuyerUserId(sessionBuyerUserId)
+      const buyerApiKeyId = typeof activeBuyerApiKey === 'string' ? activeBuyerApiKey : activeBuyerApiKey?.id
 
-      let keyPrefix: string
-      try {
-        keyPrefix = createBuyerApiKeyDisplayPrefix(presentedKey)
-      } catch {
+      if (!buyerApiKeyId) {
         return createFailureResponse(401, 'unauthorized')
       }
 
-      const verificationRecord = await repository.findActiveForVerificationByPrefix(keyPrefix)
-
-      if (!verificationRecord) {
-        return createFailureResponse(401, 'unauthorized')
-      }
-
-      const keyVerificationResult = await verifyGatewayBuyerApiKey({
-        presentedKey,
-        storedHash: verificationRecord.keyHash,
-      })
-
-      if (!keyVerificationResult.ok) {
-        return createFailureResponse(401, 'unauthorized')
-      }
-
-      await repository.updateSelectedTier(verificationRecord.id, tier)
+      await repository.updateSelectedTier(buyerApiKeyId, tier)
 
       return NextResponse.json(
         Object.freeze({ success: true, data: Object.freeze({ selectedTier: tier }) }) satisfies ApiSuccess,
