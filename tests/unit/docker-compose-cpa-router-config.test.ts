@@ -51,6 +51,7 @@ describe('docker compose embedded cpa-router wiring', () => {
     expect(cpaRouterDockerfile).toContain('chmod 600 /var/lib/everyones-cpa/auth/config.yaml')
     expect(appBlock).toContain('- "${APP_BIND_HOST:-127.0.0.1}:${APP_PORT:-3000}:3000"')
     expect(appBlock).toContain('CLIPROXY_SIDECAR_BASE_URL: http://sidecar:9090')
+    expect(appBlock).toContain('CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: https://auth.openai.com,https://claude.ai,https://accounts.google.com,http://localhost:9090')
     expect(appBlock).toContain('CPA_ROUTER_BASE_URL: http://cpa-router:8080')
     expect(appBlock).toContain('CPA_ROUTER_INTERNAL_BEARER_TOKEN: ${CPA_ROUTER_INTERNAL_BEARER_TOKEN:?must be set}')
     expect(appBlock).toMatch(/\n      cpa-router:\n        condition: service_healthy/)

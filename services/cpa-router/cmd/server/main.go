@@ -80,7 +80,8 @@ func validateInternalBearerToken(token string) error {
 }
 
 func registerCPARouterEndpoints(engine *gin.Engine, baseHandler *cliphandlers.BaseAPIHandler, cfg config.Config) {
-	manager := supplier.NewConnectionManager(upstream.NewCLIProxyRuntimeBackend(baseHandler), supplier.ConnectionManagerOptions{})
+	backend := upstream.NewCLIProxyRuntimeBackendWithOptions(baseHandler, upstream.CLIProxyRuntimeBackendOptions{AuthFilesDir: cfg.AuthFilesDir})
+	manager := supplier.NewConnectionManager(backend, supplier.ConnectionManagerOptions{})
 	supplierHandler := gin.WrapH(requireInternalBearerToken(cfg.InternalBearerToken, supplier.NewHandler(manager)))
 	engine.GET("/health", gin.WrapH(health.NewHandler()))
 	engine.POST("/supplier-connections/start", supplierHandler)
