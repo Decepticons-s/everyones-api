@@ -55,7 +55,8 @@ services:
   # Internal-only service for the future embedded CPA data plane.
   cpa-router:
     build:
-      context: ./services/cpa-router
+      context: .
+      dockerfile: services/cpa-router/Dockerfile
     restart: unless-stopped
     expose:
       - "8080"
@@ -69,7 +70,7 @@ services:
     environment:
       CPA_ROUTER_PORT: "8080"
       CPA_AUTH_FILES_DIR: /var/lib/everyones-cpa/auth
-      CPA_ROUTER_INTERNAL_BEARER_TOKEN: ${CPA_ROUTER_INTERNAL_BEARER_TOKEN}
+      CPA_ROUTER_INTERNAL_BEARER_TOKEN: ${CPA_ROUTER_INTERNAL_BEARER_TOKEN:?must be set}
     volumes:
       - cpa_auth_files:/var/lib/everyones-cpa/auth
     healthcheck:
@@ -122,7 +123,7 @@ services:
       # Required in production: must match SIDECAR_BEARER_TOKEN above
       CLIPROXY_SIDECAR_BEARER_TOKEN: ${SIDECAR_BEARER_TOKEN}
       CPA_ROUTER_BASE_URL: http://cpa-router:8080
-      CPA_ROUTER_INTERNAL_BEARER_TOKEN: ${CPA_ROUTER_INTERNAL_BEARER_TOKEN}
+      CPA_ROUTER_INTERNAL_BEARER_TOKEN: ${CPA_ROUTER_INTERNAL_BEARER_TOKEN:?must be set}
 
       # Admin credentials (used by seed:admin) and manual operations
       ADMIN_EMAIL: ${ADMIN_EMAIL}

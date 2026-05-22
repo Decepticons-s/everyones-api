@@ -14,6 +14,10 @@ function readDockerComposeLaunchSmokeScript(): string {
   return readFileSync(join(process.cwd(), 'scripts/docker-compose-launch-smoke.sh'), 'utf8')
 }
 
+function readCPARouterDockerfile(): string {
+  return readFileSync(join(process.cwd(), 'services/cpa-router/Dockerfile'), 'utf8')
+}
+
 function readPackageJson(): PackageJson {
   return JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as PackageJson
 }
@@ -37,13 +41,18 @@ describe('docker compose embedded cpa-router wiring', () => {
     const sidecarBlock = getServiceBlock(composeText, 'sidecar')
 
     expect(sidecarBlock).toContain('- "${SIDECAR_BIND_HOST:-127.0.0.1}:9090:9090"')
+    expect(cpaRouterBlock).toContain('      context: .')
+    expect(cpaRouterBlock).toContain('      dockerfile: services/cpa-router/Dockerfile')
     expect(cpaRouterBlock).toContain('    expose:\n      - "8080"')
     expect(cpaRouterBlock).not.toMatch(/\n    ports:/)
-    expect(cpaRouterBlock).toContain('CPA_ROUTER_INTERNAL_BEARER_TOKEN: ${CPA_ROUTER_INTERNAL_BEARER_TOKEN}')
+    expect(cpaRouterBlock).toContain('CPA_ROUTER_INTERNAL_BEARER_TOKEN: ${CPA_ROUTER_INTERNAL_BEARER_TOKEN:?must be set}')
+    const cpaRouterDockerfile = readCPARouterDockerfile()
+    expect(cpaRouterDockerfile).toContain('touch /var/lib/everyones-cpa/auth/config.yaml')
+    expect(cpaRouterDockerfile).toContain('chmod 600 /var/lib/everyones-cpa/auth/config.yaml')
     expect(appBlock).toContain('- "${APP_BIND_HOST:-127.0.0.1}:${APP_PORT:-3000}:3000"')
     expect(appBlock).toContain('CLIPROXY_SIDECAR_BASE_URL: http://sidecar:9090')
     expect(appBlock).toContain('CPA_ROUTER_BASE_URL: http://cpa-router:8080')
-    expect(appBlock).toContain('CPA_ROUTER_INTERNAL_BEARER_TOKEN: ${CPA_ROUTER_INTERNAL_BEARER_TOKEN}')
+    expect(appBlock).toContain('CPA_ROUTER_INTERNAL_BEARER_TOKEN: ${CPA_ROUTER_INTERNAL_BEARER_TOKEN:?must be set}')
     expect(appBlock).toMatch(/\n      cpa-router:\n        condition: service_healthy/)
   })
 
