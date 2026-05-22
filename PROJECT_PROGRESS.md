@@ -1,6 +1,6 @@
 # 项目进度
 
-最后更新：2026-05-22
+最后更新：2026-05-23
 
 ## 文件组织
 
@@ -99,7 +99,8 @@ services/cpa-router/             # 本项目内置 CPA 服务
 
 ## 最近完成切片
 
-- Embedded cpa-router supplier OAuth backend — Docker `cpa-router` supplier OAuth start/status 已接到 embedded CLIProxyAPI management requester：OpenAI→Codex、Anthropic→Claude、Gemini→Gemini CLI；OAuth state 与 provider auth URL fail-closed 校验，Compose app allowlist 补 provider OAuth hosts，direct Docker start 已返回 provider OAuth URL 而非 `supplier_connector_not_configured`，complete/refresh-health 已进入 pending-OAuth/missing-account 业务态；full package real-credential smoke 仍需 operator 跑 start → OAuth callback → complete → refresh-health。
+- Operator Docker real-credential cpa-router supplier management smoke — `cpa-router:supplier-management-smoke` 已在 Docker/operator 环境跑通 start → provider OAuth callback → complete/reconcile → refresh-health；`cpa-router` 保持 internal-only（`PublishedPort=0`），OAuth callback 通过 local CPA auth-volume callback file 机制交付，最终 supplier account 为 `active|healthy|plus`、connector session 为 `completed`、refresh-health 返回 `healthy` 且 supported model count 8；未记录 OAuth code、auth file、connector refs、credential refs 或 tokens。
+- Embedded cpa-router supplier OAuth backend — Docker `cpa-router` supplier OAuth start/status 已接到 embedded CLIProxyAPI management requester：OpenAI→Codex、Anthropic→Claude、Gemini→Gemini CLI；OAuth state 与 provider auth URL fail-closed 校验，Compose app allowlist 补 provider OAuth hosts，direct Docker start 已返回 provider OAuth URL 而非 `supplier_connector_not_configured`，并已由 operator real-credential smoke 验证 complete/refresh-health 路径。
 - Dev-window bridge automation retirement — 已停止 active done-marker monitor，并移除 `claude:dev-window:start|finish|status|reset` package scripts、bridge 实现和对应 unit test；后续开发改为手动控制，不再使用 tmux prompt handoff、bridge lock 或 completion marker。
 - Claude dev-window tmux submit reliability — 修复 serial dev-window bridge 在 `tmux paste-buffer` 后立即 `C-m` 可能导致 Claude Code 输入框只保留 pasted-text 而未提交的问题；现在 paste 后短暂 settle，再发送 `Enter`，保持 argv/stdin delivery 与单 dev window 串行模型；bridge unit RED/GREEN、typecheck/lint、Compose config、diff check 与 code/security/TypeScript review 通过。
 - CPA router supplier management smoke contract — 新增 opt-in operator/local `cpa-router:supplier-management-smoke`，按 `start`/`complete`/`refresh-health` phase 通过既有 supplier service + configured CPA management runtime 验证 start/complete/health；默认 skip，不需要 CI secrets，启用时 fail closed 检查 phase/user/session/account/env；输出不打印 connector session/account refs、encrypted refs、auth file、bearer/token/KMS 或 raw upstream error；targeted Vitest、typecheck/lint、Compose config、diff check 与最终 code/security/TypeScript review 通过，真实凭证 smoke 留给 operator 环境执行。
@@ -225,20 +226,20 @@ services/cpa-router/             # 本项目内置 CPA 服务
 
 当前真实最新完成 slice（2026-05-22）：
 
-**Embedded cpa-router supplier OAuth backend**（本 session 完成，见 `docs/progress/2026-05-22.md`）：
-1. **Embedded management wired** — `cpa-router` supplier `RequestAuthURL`/`GetAuthStatus` 现在调用 embedded CLIProxyAPI management requester；OpenAI 映射 Codex OAuth，Anthropic 映射 Claude OAuth，Gemini 映射 Gemini CLI OAuth。
-2. **Fail-closed validation** — OAuth state 复用 vendored CLIProxyAPI validator；provider authorization URL 必须是 HTTPS、无 userinfo、且 host 精确匹配对应 provider allowlist。
-3. **Docker/runtime boundaries preserved** — `cpa-router` 继续只 `expose: "8080"`、无 host `ports`，internal supplier routes 继续强制 `CPA_ROUTER_INTERNAL_BEARER_TOKEN`。
-4. **Compose app policy aligned** — app authorization URL allowlist 已加入 `auth.openai.com`、`claude.ai`、`accounts.google.com`，并暂留 legacy localhost callback 兼容项。
-5. **Smoke evidence** — Docker `cpa-router` health healthy；direct supplier start 已返回 provider OAuth URL 与 connector session ref，不再是 `supplier_connector_not_configured`；complete/refresh-health 已进入 pending-OAuth / account-not-found 业务路径。
+**Operator Docker real-credential cpa-router supplier management smoke**（本 session 完成，见 `docs/progress/2026-05-22.md`）：
+1. **Start path verified** — `cpa-router:supplier-management-smoke` 在 Docker/operator 环境通过既有 supplier service + configured internal CPA management runtime 返回 provider OAuth authorization URL，不再是 `supplier_connector_not_configured`。
+2. **Local CPA OAuth callback model verified** — provider OAuth callback 未公开 `cpa-router` 或 Docker host port；operator 按 CLIProxyAPI/local CPA 模式把 callback 交付到 internal auth volume，等待中的 embedded backend 创建 provider auth file。
+3. **Complete path reconciled** — `complete` 已到达 internal `cpa-router` 并返回成功；首次 marketplace finalize 因 Docker DB schema stale 缺少 `supplier_accounts.route_weight` 标记为 `completion_unknown`，运行 migrations 后通过 existing reconcile path 完成。
+4. **Refresh-health verified** — `refresh-health` 返回 `healthy`，supported model count 8；最终 DB 状态为 supplier account `active|healthy|plus`、connector session `completed`。
+5. **Boundaries preserved** — `cpa-router` 仍只有 Compose internal `8080/tcp`，`PublishedPort=0`；progress docs 未记录 OAuth code、auth file、connector session/account refs、encrypted credential refs、bearer tokens、DB passwords 或 raw provider credentials。
 
-当前验收结论：embedded backend 已打通 Docker `cpa-router` supplier OAuth start/status 的核心阻塞；完整 package smoke 仍需 operator 在 Docker/real-credential 环境用真实 supplier user/account 跑 start → OAuth callback → complete → refresh-health 证据，再决定何时收紧或移除 legacy sidecar fallback。
+当前验收结论：operator Docker/real-credential supplier management smoke 已完成 start → OAuth callback → complete/reconcile → refresh-health 证据；embedded `cpa-router` supplier OAuth backend 可用于真实 supplier onboarding，同时保持 internal-only 与 marketplace-first buyer boundary。
 
-上一 slice：Dev-window bridge automation retirement；再上一 slice：Claude dev-window tmux submit reliability；详见 `docs/progress/2026-05-22.md`。
+上一 slice：Embedded cpa-router supplier OAuth backend；再上一 slice：Dev-window bridge automation retirement；详见 `docs/progress/2026-05-22.md`。
 
 仍需保持的重要边界：buyer traffic 必须先进入 Next.js marketplace 执行 buyer auth、billing、rate limit、selected tier、tier pricing、usage accounting、settlement；internal `cpa-router` 只能处理 supplier OAuth/auth-file/core reverse proxy/account pinning。若未来把 supplier payout 从 request path 迁到真实 upstream usage callback，必须继续以真实 selected auth/session attribution 做权威归属，不能暴露或信任 public buyer 输入。
 
-下一步建议：在 operator Docker/real-credential 环境实际运行 `cpa-router:supplier-management-smoke` 的 start/complete/refresh-health 三阶段并记录证据；若证据干净，再单独做收紧 legacy sidecar fallback / localhost callback allowlist 的小切片。后续扩展 `/api/v1/messages?beta=true` 或 `/api/v1/responses` `max_tokens`/streaming/tools/system/multimodal 必须先明确 marketplace-owned billing/usage semantics。
+下一步建议：单独做一个小 hardening slice，优先增加 operator-safe callback ingestion helper / internal-only command，减少手动写 auth-volume callback file；随后再评估收紧或移除 legacy sidecar fallback / localhost callback allowlist。后续扩展 `/api/v1/messages?beta=true` 或 `/api/v1/responses` `max_tokens`/streaming/tools/system/multimodal 必须先明确 marketplace-owned billing/usage semantics。
 
 ---
 
@@ -260,4 +261,4 @@ services/cpa-router/             # 本项目内置 CPA 服务
 
 ## 工作区排除项
 
-`.claude/scheduled_tasks.lock`、`.claude/worktrees/`、`docs/progress/2026-05-21.md`、`app/api/buyer/api-keys/route-rate-limit.ts`、`tests/integration/api-buyer-api-keys-route.test.ts` 仍为会话前/当前 slice 外工作区改动；本轮提交需继续排除 bridge-retirement 的 `package.json`、deleted bridge script/test 和非本 slice progress hunks。继续排除 `.env`、credentials、未跟踪 `.playwright-mcp/` 与截图 artifacts。
+提交前继续排除 `.env`、credentials、OAuth callback URLs/codes、provider tokens、auth files、未跟踪 `.playwright-mcp/` 与截图 artifacts；只提交当前 slice 相关代码/测试/进度文档 hunks。
