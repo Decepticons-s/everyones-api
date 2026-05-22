@@ -25,8 +25,13 @@ export async function shouldAllowBuyerApiKeyManagementRequest(
       maxRequestsPerWindow: getMaxRequestsPerWindow(operation),
     })
   } catch (error) {
-    writeStructuredRouteLog('warn', 'api_buyer_api_keys_rate_limiter_unavailable', Object.freeze({ operation, errorName: getErrorName(error) }))
-    return false
+    const shouldAllowWithoutRedis = config.nodeEnv === 'development'
+    writeStructuredRouteLog('warn', 'api_buyer_api_keys_rate_limiter_unavailable', Object.freeze({
+      operation,
+      errorName: getErrorName(error),
+      failOpen: shouldAllowWithoutRedis,
+    }))
+    return shouldAllowWithoutRedis
   }
 }
 

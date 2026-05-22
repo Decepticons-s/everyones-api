@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
+import type { AppConfig } from '@/config/env'
 import { createSessionCookieValue, SESSION_COOKIE_NAME } from '@/modules/auth/session'
 import type { DatabaseClient } from '@/modules/database/postgres'
 
@@ -41,7 +42,13 @@ const existingKey: BuyerApiKeyView = Object.freeze({
 const mocks = vi.hoisted(() => {
   const poolEnd = vi.fn(async () => undefined)
   return {
-    loadConfig: vi.fn(() => Object.freeze({ databaseUrl: 'postgres://ignored-in-test', redisUrl: 'redis://ignored-in-test' })),
+    loadConfig: vi.fn<() => AppConfig>(() => Object.freeze({
+      databaseUrl: 'postgres://ignored-in-test',
+      redisUrl: 'redis://ignored-in-test',
+      authSessionSecret: 'b'.repeat(32),
+      nodeEnv: 'test',
+      cliproxySidecar: null,
+    })),
     createDatabasePool: vi.fn<() => PoolShape>(() => Object.freeze({ end: poolEnd })),
     withDatabaseClient: vi.fn(),
     createBuyerApiKeyRepository: vi.fn(),
@@ -251,6 +258,67 @@ describe('/api/buyer/api-keys', () => {
     expect(mocks.createBuyerApiKeyMaterial).not.toHaveBeenCalled()
   })
 
+  test('allows development key creation when the rate limiter dependency is unavailable', async () => {
+    const repository = createRepositoryMock()
+    const stderrWrite = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    mocks.loadConfig.mockReturnValueOnce(Object.freeze({
+      databaseUrl: 'postgres://ignored-in-test',
+      redisUrl: 'redis://ignored-in-test',
+      authSessionSecret: sessionSecret,
+      nodeEnv: 'development',
+      cliproxySidecar: null,
+    }))
+    mocks.checkRedisFixedWindowRateLimit.mockRejectedValueOnce(new Error('redis offline'))
+    const request = createBuyerRequest('http://localhost/api/buyer/api-keys', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'http://localhost' },
+      body: JSON.stringify({ name: 'Production app' }),
+    })
+
+    try {
+      const response = await POST(request)
+      const body = await response.json()
+
+      expect(response.status).toBe(201)
+      expect(body).toEqual({
+        success: true,
+        data: {
+          key: expect.objectContaining({ keyPrefix: 'eak_generat', name: 'Production app', status: 'active' }),
+          plaintextKey: 'eak_generatedPlaintextKeyForBuyer',
+        },
+      })
+      expect(repository.createBuyerApiKey).toHaveBeenCalledWith(expect.objectContaining({ buyerUserId, name: 'Production app' }))
+      expect(stderrWrite).toHaveBeenCalledWith(expect.stringContaining('api_buyer_api_keys_rate_limiter_unavailable'))
+    } finally {
+      stderrWrite.mockRestore()
+    }
+  })
+
+  test('allows development key lists when the rate limiter dependency is unavailable', async () => {
+    const repository = createRepositoryMock()
+    const stderrWrite = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    mocks.loadConfig.mockReturnValueOnce(Object.freeze({
+      databaseUrl: 'postgres://ignored-in-test',
+      redisUrl: 'redis://ignored-in-test',
+      authSessionSecret: sessionSecret,
+      nodeEnv: 'development',
+      cliproxySidecar: null,
+    }))
+    mocks.checkRedisFixedWindowRateLimit.mockRejectedValueOnce(new Error('redis offline'))
+
+    try {
+      const response = await GET(createBuyerRequest('http://localhost/api/buyer/api-keys'))
+      const body = await response.json()
+
+      expect(response.status).toBe(200)
+      expect(body).toEqual({ success: true, data: { keys: [existingKey] } })
+      expect(repository.listByBuyerUserId).toHaveBeenCalledWith(buyerUserId)
+      expect(stderrWrite).toHaveBeenCalledWith(expect.stringContaining('api_buyer_api_keys_rate_limiter_unavailable'))
+    } finally {
+      stderrWrite.mockRestore()
+    }
+  })
+
   test('fails closed when the key management rate limiter is unavailable', async () => {
     createRepositoryMock()
     const stderrWrite = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
@@ -306,6 +374,59 @@ describe('/api/buyer/api-keys', () => {
       maxRequestsPerWindow: 10,
     }))
     expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+  })
+
+  test('allows development key revocation when the rate limiter dependency is unavailable', async () => {
+    const repository = createRepositoryMock()
+    const stderrWrite = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    mocks.loadConfig.mockReturnValueOnce(Object.freeze({
+      databaseUrl: 'postgres://ignored-in-test',
+      redisUrl: 'redis://ignored-in-test',
+      authSessionSecret: sessionSecret,
+      nodeEnv: 'development',
+      cliproxySidecar: null,
+    }))
+    mocks.checkRedisFixedWindowRateLimit.mockRejectedValueOnce(new Error('redis offline'))
+    const request = createBuyerRequest('http://localhost/api/buyer/api-keys/revoke', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'http://localhost' },
+      body: JSON.stringify({ keyId: existingKey.id }),
+    })
+
+    try {
+      const response = await POST_REVOKE(request)
+      const body = await response.json()
+
+      expect(response.status).toBe(200)
+      expect(body).toEqual({ success: true, data: { revoked: true } })
+      expect(repository.revokeForBuyer).toHaveBeenCalledWith(Object.freeze({ buyerUserId, keyId: existingKey.id }))
+      expect(stderrWrite).toHaveBeenCalledWith(expect.stringContaining('api_buyer_api_keys_rate_limiter_unavailable'))
+    } finally {
+      stderrWrite.mockRestore()
+    }
+  })
+
+  test('fails closed when the key revocation rate limiter is unavailable', async () => {
+    createRepositoryMock()
+    const stderrWrite = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    mocks.checkRedisFixedWindowRateLimit.mockRejectedValueOnce(new Error('redis offline'))
+    const request = createBuyerRequest('http://localhost/api/buyer/api-keys/revoke', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'http://localhost' },
+      body: JSON.stringify({ keyId: existingKey.id }),
+    })
+
+    try {
+      const response = await POST_REVOKE(request)
+      const body = await response.json()
+
+      expect(response.status).toBe(429)
+      expect(body).toEqual({ success: false, data: null, error: 'rate_limited' })
+      expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+      expect(stderrWrite).toHaveBeenCalledWith(expect.stringContaining('api_buyer_api_keys_rate_limiter_unavailable'))
+    } finally {
+      stderrWrite.mockRestore()
+    }
   })
 
   test('returns not found when revoking a key not owned by the buyer', async () => {

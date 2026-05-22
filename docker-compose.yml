@@ -22,6 +22,8 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    ports:
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -122,10 +124,11 @@ services:
       CPA_ROUTER_BASE_URL: http://cpa-router:8080
       CPA_ROUTER_INTERNAL_BEARER_TOKEN: ${CPA_ROUTER_INTERNAL_BEARER_TOKEN}
 
-      # Admin credentials (used by seed:admin)
+      # Admin credentials (used by seed:admin) and manual operations
       ADMIN_EMAIL: ${ADMIN_EMAIL}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
       ADMIN_DISPLAY_NAME: ${ADMIN_DISPLAY_NAME:-Admin}
+      ADMIN_TRIGGER_TOKEN: ${ADMIN_TRIGGER_TOKEN}
 
       # Dev buyer bootstrap (keep enabled for controlled MVP)
       DEV_BUYER_BOOTSTRAP_ENABLED: "true"
