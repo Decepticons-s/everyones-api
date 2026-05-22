@@ -80,15 +80,17 @@ function createCLIProxySidecarConfig(env: ParsedEnv): CLIProxySidecarConfig | nu
 
   const allowHttp = env.CLIPROXY_SIDECAR_ALLOW_HTTP === true
   const baseUrl = parseSidecarBaseUrl(env.CLIPROXY_SIDECAR_BASE_URL, env.NODE_ENV, allowHttp)
-  const streamingBaseUrl = env.CPA_ROUTER_BASE_URL ? parseSidecarBaseUrl(env.CPA_ROUTER_BASE_URL, env.NODE_ENV, allowHttp) : null
+  const cpaRouterBaseUrl = env.CPA_ROUTER_BASE_URL ? parseCpaRouterBaseUrl(env.CPA_ROUTER_BASE_URL, env.NODE_ENV, allowHttp) : null
 
   return Object.freeze({
     baseUrl,
     timeoutMs: env.CLIPROXY_SIDECAR_TIMEOUT_MS,
     authorizationUrlAllowlist: parseAuthorizationUrlAllowlist(env.CLIPROXY_AUTHORIZATION_URL_ALLOWLIST, env.NODE_ENV, allowHttp),
     ...(env.CLIPROXY_SIDECAR_BEARER_TOKEN ? { bearerToken: env.CLIPROXY_SIDECAR_BEARER_TOKEN } : {}),
-    ...(streamingBaseUrl ? { streamingBaseUrl } : {}),
-    ...(env.CPA_ROUTER_INTERNAL_BEARER_TOKEN ? { streamingBearerToken: env.CPA_ROUTER_INTERNAL_BEARER_TOKEN } : {}),
+    ...(cpaRouterBaseUrl ? { managementBaseUrl: cpaRouterBaseUrl, streamingBaseUrl: cpaRouterBaseUrl } : {}),
+    ...(env.CPA_ROUTER_INTERNAL_BEARER_TOKEN
+      ? { managementBearerToken: env.CPA_ROUTER_INTERNAL_BEARER_TOKEN, streamingBearerToken: env.CPA_ROUTER_INTERNAL_BEARER_TOKEN }
+      : {}),
     ...(allowHttp ? { allowHttp: true } : {}),
   })
 }
@@ -119,6 +121,17 @@ function parseSidecarBaseUrl(baseUrl: string, nodeEnv: ParsedEnv['NODE_ENV'], al
   parsedUrl.pathname = ''
 
   return parsedUrl.toString().replace(/\/$/, '')
+}
+
+function parseCpaRouterBaseUrl(baseUrl: string, nodeEnv: ParsedEnv['NODE_ENV'], allowHttp: boolean): string {
+  const parsedBaseUrl = parseSidecarBaseUrl(baseUrl, nodeEnv, allowHttp)
+  const parsedUrl = new URL(parsedBaseUrl)
+
+  if (!isInternalCpaRouterHostname(parsedUrl.hostname)) {
+    throw new Error('cpa-router base URL must target an internal host')
+  }
+
+  return parsedBaseUrl
 }
 
 function parseAuthorizationUrlAllowlist(value: string, nodeEnv: ParsedEnv['NODE_ENV'], allowHttp: boolean): readonly AuthorizationUrlAllowlistEntry[] {
@@ -186,6 +199,30 @@ function isBlockedAuthorizationPathPrefix(pathPrefix: string): boolean {
   return BLOCKED_AUTHORIZATION_PATH_PREFIXES.some(
     (blockedPrefix) => normalizedPathPrefix === blockedPrefix || normalizedPathPrefix.startsWith(`${blockedPrefix}/`),
   )
+}
+
+function isInternalCpaRouterHostname(hostname: string): boolean {
+  const normalizedHostname = hostname.toLowerCase()
+
+  return normalizedHostname === 'cpa-router' || isLocalhost(normalizedHostname) || isPrivateIpv4Hostname(normalizedHostname)
+}
+
+function isPrivateIpv4Hostname(hostname: string): boolean {
+  const parts = hostname.split('.')
+
+  if (parts.length !== 4 || parts.some((part) => !/^\d{1,3}$/.test(part))) {
+    return false
+  }
+
+  const octets = parts.map((part) => Number(part))
+
+  if (octets.some((octet) => octet > 255)) {
+    return false
+  }
+
+  const [first = -1, second = -1] = octets
+
+  return first === 10 || first === 127 || (first === 172 && second >= 16 && second <= 31) || (first === 192 && second === 168)
 }
 
 function isLocalhost(hostname: string): boolean {

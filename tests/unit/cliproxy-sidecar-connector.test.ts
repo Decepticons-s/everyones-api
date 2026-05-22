@@ -773,6 +773,50 @@ describe('CLIProxy sidecar connector', () => {
     expect(result).toEqual([{ type: 'completed', occurredAt: '2026-04-25T00:02:00.200Z' }])
   })
 
+  test('scrubs token-like content from streaming upstream_failed safeMessage values', async () => {
+    const fetchMock = vi.fn(async () =>
+      createTextResponse({
+        status: 200,
+        body: JSON.stringify({
+          type: 'upstream_failed',
+          occurredAt: '2026-04-25T00:02:00.200Z',
+          retryable: false,
+          afterFirstToken: true,
+          failureCode: 'upstream_error',
+          safeMessage: 'upstream failed access_token=raw-secret connectorAccountRef=connector-account-1',
+        }),
+        headers: { 'content-type': 'application/x-ndjson' },
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
+
+    const result = await collectConnectorEvents(
+      connector.executeStreamingRequest({
+        supplierAccountId: 'supplier-account-1',
+        connectorAccountRef: 'connector-account-1',
+        authId: 'auth-id',
+        executionSessionId: 'execution-session-id',
+        provider: 'openai',
+        model: 'gpt-5.5',
+        messages: [{ role: 'user', content: 'hello' }],
+        stream: true,
+      }),
+    )
+
+    expect(result).toEqual([
+      {
+        type: 'upstream_failed',
+        occurredAt: '2026-04-25T00:02:00.200Z',
+        retryable: false,
+        afterFirstToken: true,
+        failureCode: 'upstream_error',
+        safeMessage: 'upstream failed access_token=[redacted] connectorAccountRef=[redacted]',
+      },
+    ])
+    expect(JSON.stringify(result)).not.toContain('raw-secret')
+    expect(JSON.stringify(result)).not.toContain('connector-account-1')
+  })
+
   test('sends only approved streaming request fields and does not mutate caller-owned nested request payload', async () => {
     const fetchMock = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>(async () =>
       createTextResponse({
@@ -881,7 +925,7 @@ describe('CLIProxy sidecar connector', () => {
     )
   })
 
-  test('uses cpa-router streaming base URL and bearer token without changing sidecar management config', async () => {
+  test('uses cpa-router streaming base URL and bearer token without changing streaming behavior', async () => {
     const fetchMock = vi.fn(async () =>
       createTextResponse({
         status: 200,
@@ -920,6 +964,73 @@ describe('CLIProxy sidecar connector', () => {
         }),
       }),
     )
+  })
+
+  test('uses cpa-router management base URL and bearer token for supplier management calls when configured', async () => {
+    const fetchMock = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>(async (input) => {
+      const requestUrl = String(input)
+
+      if (requestUrl.endsWith('/supplier-connections/start')) {
+        return createJsonResponse({
+          authorizationUrl: 'https://connect.example.com/oauth/start?state=abc',
+          connectorSessionRef: 'cpa-session-1',
+          expiresAt: '2099-01-01T00:15:00.000Z',
+        })
+      }
+
+      if (requestUrl.endsWith('/supplier-connections/complete')) {
+        return createJsonResponse({
+          connectorAccountRef: 'cpa-account-1',
+          encryptedCredentialRef: 'kms://credential-ref-1',
+          accountLabel: 'Production OpenAI',
+          connectedAt: '2026-04-25T00:00:00.000Z',
+          planTier: 'plus',
+        })
+      }
+
+      if (requestUrl.endsWith('/supplier-accounts/refresh-health')) {
+        return createJsonResponse({
+          status: 'checked',
+          healthState: 'healthy',
+          supportedModels: ['gpt-5.5'],
+          checkedAt: '2026-04-25T00:01:00.000Z',
+          lastTokenRefreshAt: null,
+          cooldownUntil: null,
+        })
+      }
+
+      throw new Error(`unexpected URL: ${requestUrl}`)
+    })
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({
+        ...sidecarConfig,
+        bearerToken: 'synthetic-legacy-sidecar-token',
+        managementBaseUrl: 'http://127.0.0.1:4020',
+        managementBearerToken: 'synthetic-cpa-router-management-token',
+        streamingBaseUrl: 'http://127.0.0.1:4020',
+        streamingBearerToken: 'synthetic-cpa-router-streaming-token',
+      }),
+      fetch: fetchMock,
+    })
+
+    await connector.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })
+    await connector.completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'cpa-session-1' })
+    await connector.refreshHealth({ supplierAccountId: 'supplier-account-1', connectorAccountRef: 'cpa-account-1', provider: 'openai' })
+
+    expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([
+      'http://127.0.0.1:4020/supplier-connections/start',
+      'http://127.0.0.1:4020/supplier-connections/complete',
+      'http://127.0.0.1:4020/supplier-accounts/refresh-health',
+    ])
+    for (const call of fetchMock.mock.calls) {
+      expect(call[1]).toEqual(
+        expect.objectContaining({
+          headers: expect.objectContaining({
+            authorization: 'Bearer synthetic-cpa-router-management-token',
+          }),
+        }),
+      )
+    }
   })
 
   test.each([

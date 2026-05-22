@@ -99,6 +99,7 @@ services/cpa-router/             # 本项目内置 CPA 服务
 
 ## 最近完成切片
 
+- CPA runtime supplier OAuth bridge preparation — `CPA_ROUTER_BASE_URL`/`CPA_ROUTER_INTERNAL_BEARER_TOKEN` 现在同时配置 supplier management 与 streaming runtime；`startConnection`/`completeConnection`/`refreshHealth` 配置后走 internal `cpa-router` management base/bearer，legacy sidecar 仍作 fallback，streaming 行为不变；`CPA_ROUTER_BASE_URL` 拒绝 public host，只允许 `cpa-router`、local/private IPv4；targeted unit/integration、typecheck/lint、Compose config、diff check 与最终 code/security/TypeScript review 通过。
 - Marketplace-first Messages API compatibility — 新增 `POST /api/v1/messages?beta=true` marketplace-owned Anthropic Messages 兼容入口；只接受最小 non-stream `model`/`messages`/`stream:false`，映射到既有 chat completions path，保留 buyer auth、rate limit、tier/model validation、billing/usage/settlement；beta gate、unsupported `max_tokens`/streaming/tools/system/content shapes、delegated errors 均 fail closed 且响应不泄露 auth/session/account/raw upstream 细节；targeted Vitest、typecheck/lint、Compose config、diff check 与 code/security/TypeScript review 通过。
 - Serial two-window Claude Code automation bridge — 新增 `scripts/claude-dev-window-bridge.ts` 与 `claude:dev-window:start|finish|status|reset`，支持 `/loop` 管理窗口串行启动一个 dev window slice、tmux prompt handoff、running/done marker、manager reset；脚本具备原子 lock、严格 CLI parser、stateDir/symlink 防护、JSON marker 校验、tmux 失败回滚；targeted Vitest、typecheck/lint、Compose config、diff check 与 code/security/TypeScript review 通过。
 - Embedded CPA router Docker and upstream sync workflow — 新增 `docker:smoke` launch gate 覆盖 app/cpa-router/postgres/redis；Compose app/sidecar 默认 loopback 绑定且 app healthcheck 等待 marketplace `/api/ready`，`cpa-router` 继续 internal-only；新增 `cliproxy:upstream:check`、`cliproxy:upstream:sync`、`cliproxy:vendor-boundary`，校验 upstream metadata/runtime-state 排除、拒绝 symlink/out-of-source sync、阻止 vendor 与业务代码混改；targeted Vitest、typecheck/lint、upstream check、vendor boundary、Compose config、diff check 与 code/security/TypeScript review 通过。
@@ -218,21 +219,20 @@ services/cpa-router/             # 本项目内置 CPA 服务
 
 当前真实最新完成 slice（2026-05-22）：
 
-**Marketplace-first Messages API compatibility**（本 session 完成，见 `docs/progress/2026-05-22.md`）：
-1. **Messages beta gate** — 新增 `POST /api/v1/messages?beta=true`，要求 exactly `beta=true`；missing/incorrect beta 在 auth、DB、body parse、downstream 前 fail closed 为 `invalid_request`。
-2. **Minimal Anthropic request mapper** — 只接受 `model`、`messages`、可选 `stream:false`；支持 `user`/`assistant` string content，并映射为既有 chat completions `model/messages/stream:false`，不做 model mapping；`max_tokens` 在底层 marketplace chat path 可强制执行前先 fail closed。
-3. **Marketplace-first delegation** — normalized request 进入 `/api/v1/chat/completions` route，继续执行 buyer auth、route rate limit、selected tier/model validation、tier pricing/balance preflight、billing lifecycle、usage accounting、settlement 与 supplier route resolution；buyer traffic 不绕过 marketplace 到 `cpa-router`。
-4. **Sanitized public contract** — 成功返回 Anthropic-style message envelope（fresh `msg_*`、assistant text、usage），delegated non-200/raw upstream errors 统一映射到 stable error envelope；public body 不暴露 auth/session/account/credential refs、bearer token、auth file 或 raw upstream details。
-5. **Fail-closed unsupported scope** — `max_tokens`、streaming、tools、top-level `system`、unknown fields、multimodal/content-block array/object content、invalid JSON/content-type/body size 均 fail closed。
-6. **Verification/review** — RED tests 先失败于缺失 route/module；GREEN 后 targeted Vitest 2 files / 10 tests、`npm run typecheck`、`npm run lint`、Compose config smoke、`git diff --check` 通过；本 slice 无 Go 变更；code/security/TypeScript review 无 CRITICAL/HIGH/MEDIUM。
+**CPA runtime supplier OAuth bridge preparation**（本 session 完成，见 `docs/progress/2026-05-22.md`）：
+1. **Management runtime config** — `CPA_ROUTER_BASE_URL` 与 `CPA_ROUTER_INTERNAL_BEARER_TOKEN` 现在同时填充 supplier management 与 streaming runtime 字段；legacy `CLIPROXY_SIDECAR_BASE_URL` / `CLIPROXY_SIDECAR_BEARER_TOKEN` 继续作为 fallback。
+2. **Supplier management routing** — `startConnection`、`completeConnection`、`refreshHealth` 改为优先使用 `managementBaseUrl` / `managementBearerToken`；`executeStreamingRequest` 仍使用 streaming base/bearer selector，buyer streaming 数据面行为不变。
+3. **Internal-host guardrail** — `CPA_ROUTER_BASE_URL` 拒绝 public host，仅允许 Docker service hostname `cpa-router`、local host 或 private IPv4；production CPA runtime 仍强制专用 internal bearer token。
+4. **Boundary preserved** — 未新增 public buyer proxy、Docker public port 或 model mapping；buyer traffic 仍必须先经过 Next.js marketplace 的 auth/rate-limit/tier/billing/usage/settlement，再进入 internal CPA/router 数据面。
+5. **Verification/review** — RED tests 先失败于缺失 management 字段和 management calls 仍走 legacy base；security review 后新增 public-host 与 streaming safeMessage scrub RED guard；GREEN 后 targeted unit 3 files / 220 tests、supplier integration 4 files / 55 tests、`npm run typecheck`、`npm run lint`、Compose config smoke、`git diff --check` 通过；本 slice 无 Go 变更；最终 code/security/TypeScript review 无 CRITICAL/HIGH/MEDIUM。
 
-当前验收结论：`/api/v1/responses` 与 `/api/v1/messages?beta=true` 的最小 non-stream 兼容入口都已收敛为 marketplace-owned transforms；buyer inference 仍必须先经过 Next.js marketplace 的 auth/rate-limit/tier/billing/usage/settlement，再进入 internal CPA/router 数据面。
+当前验收结论：Supplier OAuth management path 已具备配置化切入 internal `cpa-router` 的 TypeScript seam，legacy sidecar fallback 仍保留；`/api/v1/responses` 与 `/api/v1/messages?beta=true` 的最小 non-stream 兼容入口仍是 marketplace-owned transforms。
 
-上一 slice：Serial two-window Claude Code automation bridge；再上一 slice：Marketplace-first Responses API compatibility；详见 `docs/progress/2026-05-22.md`。
+上一 slice：Marketplace-first Messages API compatibility；再上一 slice：Serial two-window Claude Code automation bridge；详见 `docs/progress/2026-05-22.md`。
 
 仍需保持的重要边界：buyer traffic 必须先进入 Next.js marketplace 执行 buyer auth、billing、rate limit、selected tier、tier pricing、usage accounting、settlement；internal `cpa-router` 只能处理 supplier OAuth/auth-file/core reverse proxy/account pinning。若未来把 supplier payout 从 request path 迁到真实 upstream usage callback，必须继续以真实 selected auth/session attribution 做权威归属，不能暴露或信任 public buyer 输入。
 
-下一步建议：用 `/loop` 管理窗口 + `claude:dev-window:*` bridge 命令串行执行下一独立 slice：优先补 CPA runtime supplier OAuth bridge，把 supplier start/complete/refresh-health 从 legacy sidecar 切入 internal `cpa-router`；后续扩展 `/api/v1/messages?beta=true` 或 `/api/v1/responses` `max_tokens`/streaming/tools/system/multimodal 必须先明确 marketplace-owned billing/usage semantics。
+下一步建议：用 `/loop` 管理窗口 + `claude:dev-window:*` bridge 命令串行执行下一独立 slice：优先做 Docker/real-credential smoke，验证 supplier start/complete/refresh-health 通过 configured internal `cpa-router` runtime 跑通，再决定何时收紧或移除 legacy sidecar fallback；后续扩展 `/api/v1/messages?beta=true` 或 `/api/v1/responses` `max_tokens`/streaming/tools/system/multimodal 必须先明确 marketplace-owned billing/usage semantics。
 
 ---
 

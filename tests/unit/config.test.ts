@@ -144,7 +144,7 @@ describe('environment config', () => {
     })
   })
 
-  test('loads cpa-router streaming override while preserving sidecar management config', () => {
+  test('loads cpa-router management and streaming runtime while preserving legacy sidecar fallback config', () => {
     const config = loadConfig({
       ...sidecarEnv,
       NODE_ENV: 'production',
@@ -160,6 +160,8 @@ describe('environment config', () => {
       baseUrl: 'http://sidecar:9090',
       timeoutMs: 250,
       bearerToken: 'synthetic-sidecar-bearer-token',
+      managementBaseUrl: 'http://cpa-router:8080',
+      managementBearerToken: 'synthetic-cpa-router-token',
       streamingBaseUrl: 'http://cpa-router:8080',
       streamingBearerToken: 'synthetic-cpa-router-token',
       allowHttp: true,
@@ -178,6 +180,20 @@ describe('environment config', () => {
         CPA_ROUTER_BASE_URL: 'https://cpa-router.example.com',
       }),
     ).toThrow(/cpa-router internal bearer token is required in production/)
+  })
+
+  test('fails fast when cpa-router base URL targets a public host', () => {
+    expect(() =>
+      loadConfig({
+        ...sidecarEnv,
+        NODE_ENV: 'production',
+        CLIPROXY_SIDECAR_BASE_URL: 'https://sidecar.example.com',
+        CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: 'https://connect.example.com/oauth',
+        CLIPROXY_SIDECAR_BEARER_TOKEN: 'synthetic-production-sidecar-bearer-token',
+        CPA_ROUTER_BASE_URL: 'https://cpa-router.example.com',
+        CPA_ROUTER_INTERNAL_BEARER_TOKEN: 'synthetic-cpa-router-token',
+      }),
+    ).toThrow(/cpa-router base URL must target an internal host/)
   })
 
   test('fails fast when cpa-router internal bearer token is configured without a streaming base URL', () => {

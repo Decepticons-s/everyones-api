@@ -25,6 +25,8 @@ export type CLIProxySidecarConfig = Readonly<{
   timeoutMs: number
   authorizationUrlAllowlist: readonly AuthorizationUrlAllowlistEntry[]
   bearerToken?: string
+  managementBaseUrl?: string
+  managementBearerToken?: string
   streamingBaseUrl?: string
   streamingBearerToken?: string
   allowHttp?: boolean
@@ -180,9 +182,9 @@ async function startConnection(fetchImplementation: typeof fetch, config: CLIPro
   const timeout = setTimeout(() => controller.abort(), config.timeoutMs)
 
   try {
-    const response = await fetchImplementation(new URL(startPath, config.baseUrl).toString(), {
+    const response = await fetchImplementation(new URL(startPath, getManagementBaseUrl(config)).toString(), {
       method: 'POST',
-      headers: createHeaders(config.bearerToken),
+      headers: createHeaders(getManagementBearerToken(config)),
       body: JSON.stringify({ supplierUserId: request.supplierUserId, provider: request.provider }),
       redirect: 'manual',
       signal: controller.signal,
@@ -221,9 +223,9 @@ async function completeConnection(
   let response: Response
 
   try {
-    response = await fetchImplementation(new URL(completePath, config.baseUrl).toString(), {
+    response = await fetchImplementation(new URL(completePath, getManagementBaseUrl(config)).toString(), {
       method: 'POST',
-      headers: createHeaders(config.bearerToken),
+      headers: createHeaders(getManagementBearerToken(config)),
       body: JSON.stringify({ supplierUserId: request.supplierUserId, provider: request.provider, connectorSessionRef: request.connectorSessionRef }),
       redirect: 'manual',
       signal: controller.signal,
@@ -254,9 +256,9 @@ async function refreshHealth(
   const timeout = setTimeout(() => controller.abort(), config.timeoutMs)
 
   try {
-    const response = await fetchImplementation(new URL(refreshHealthPath, config.baseUrl).toString(), {
+    const response = await fetchImplementation(new URL(refreshHealthPath, getManagementBaseUrl(config)).toString(), {
       method: 'POST',
-      headers: createHeaders(config.bearerToken),
+      headers: createHeaders(getManagementBearerToken(config)),
       body: JSON.stringify({
         supplierAccountId: request.supplierAccountId,
         provider: request.provider,
@@ -415,6 +417,14 @@ function createHeaders(rawBearerToken?: string): HeadersInit {
   })
 }
 
+function getManagementBaseUrl(config: CLIProxySidecarConfig): string {
+  return config.managementBaseUrl ?? config.baseUrl
+}
+
+function getManagementBearerToken(config: CLIProxySidecarConfig): string | undefined {
+  return config.managementBearerToken ?? config.bearerToken
+}
+
 function getStreamingBaseUrl(config: CLIProxySidecarConfig): string {
   return config.streamingBaseUrl ?? config.baseUrl
 }
@@ -510,13 +520,15 @@ function normalizeStreamEvent(parsedEvent: z.infer<typeof streamEventSchema>): C
     })
   }
 
+  const normalizedSafeMessage = scrubSafeConnectorMessage(parsedEvent.safeMessage).trim()
+
   return Object.freeze({
     type: 'upstream_failed' as const,
     occurredAt: parsedEvent.occurredAt,
     retryable: parsedEvent.retryable,
     afterFirstToken: parsedEvent.afterFirstToken,
     failureCode: parsedEvent.failureCode,
-    safeMessage: parsedEvent.safeMessage,
+    safeMessage: normalizedSafeMessage || 'upstream failed',
   })
 }
 
@@ -580,6 +592,8 @@ function normalizeConfig(config: CLIProxySidecarConfig): CLIProxySidecarConfig {
     timeoutMs: normalizeTimeoutMs(config.timeoutMs),
     authorizationUrlAllowlist: Object.freeze(config.authorizationUrlAllowlist.map((entry) => normalizeAllowlistEntry(entry))),
     ...(config.bearerToken ? { bearerToken: normalizeBearerToken(config.bearerToken) } : {}),
+    ...(config.managementBaseUrl ? { managementBaseUrl: normalizeBaseUrl(config.managementBaseUrl, allowHttp) } : {}),
+    ...(config.managementBearerToken ? { managementBearerToken: normalizeBearerToken(config.managementBearerToken) } : {}),
     ...(config.streamingBaseUrl ? { streamingBaseUrl: normalizeBaseUrl(config.streamingBaseUrl, allowHttp) } : {}),
     ...(config.streamingBearerToken ? { streamingBearerToken: normalizeBearerToken(config.streamingBearerToken) } : {}),
     ...(allowHttp ? { allowHttp: true } : {}),
