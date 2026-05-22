@@ -17,6 +17,7 @@ func NewRouterWithSupplierManager(manager supplier.ConnectionManager) http.Handl
 	router.Handle("/health", health.NewHandler())
 	router.Handle("/supplier-connections/start", supplierHandler)
 	router.Handle("/supplier-connections/complete", supplierHandler)
+	router.Handle("/supplier-connections/oauth-callback", supplierHandler)
 	router.Handle("/supplier-accounts/refresh-health", supplierHandler)
 	router.Handle("/supplier-chat/completions/stream", supplierHandler)
 	return router

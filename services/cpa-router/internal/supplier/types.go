@@ -36,6 +36,7 @@ var (
 	ErrConnectorUnavailable   = errors.New("supplier connector unavailable")
 	ErrCompletionNotCompleted = errors.New("supplier connector completion not completed")
 	ErrAccountNotFound        = errors.New("supplier connector account not found")
+	ErrOAuthCallbackRejected  = errors.New("supplier oauth callback rejected")
 )
 
 type StartConnectionRequest struct {
@@ -76,6 +77,16 @@ type RefreshHealthResult struct {
 	LastTokenRefreshAt *time.Time
 	CooldownUntil      *time.Time
 	SafeMessage        string
+}
+
+type IngestOAuthCallbackRequest struct {
+	Provider    Provider
+	RedirectURL string
+}
+
+type IngestOAuthCallbackResult struct {
+	Status   string
+	Provider Provider
 }
 
 type ChatMessage struct {

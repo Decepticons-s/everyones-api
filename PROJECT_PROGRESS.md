@@ -96,9 +96,11 @@ services/cpa-router/             # 本项目内置 CPA 服务
 - 2026-05-20：`docs/progress/2026-05-20.md`
 - 2026-05-21：`docs/progress/2026-05-21.md`
 - 2026-05-22：`docs/progress/2026-05-22.md`
+- 2026-05-23：`docs/progress/2026-05-23.md`
 
 ## 最近完成切片
 
+- Operator-safe cpa-router OAuth callback ingestion helper — 新增 internal-only `POST /supplier-connections/oauth-callback` 与 `cpa-router:ingest-oauth-callback` stdin helper，operator 可粘贴 localhost provider callback URL 让 internal `cpa-router` 写入 pending OAuth callback；`cpa-router` 仍无 public host port，buyer traffic 仍 marketplace-first，输出/错误不记录 OAuth code、callback URL、auth file、connector refs、credential refs 或 tokens。
 - Operator Docker real-credential cpa-router supplier management smoke — `cpa-router:supplier-management-smoke` 已在 Docker/operator 环境跑通 start → provider OAuth callback → complete/reconcile → refresh-health；`cpa-router` 保持 internal-only（`PublishedPort=0`），OAuth callback 通过 local CPA auth-volume callback file 机制交付，最终 supplier account 为 `active|healthy|plus`、connector session 为 `completed`、refresh-health 返回 `healthy` 且 supported model count 8；未记录 OAuth code、auth file、connector refs、credential refs 或 tokens。
 - Embedded cpa-router supplier OAuth backend — Docker `cpa-router` supplier OAuth start/status 已接到 embedded CLIProxyAPI management requester：OpenAI→Codex、Anthropic→Claude、Gemini→Gemini CLI；OAuth state 与 provider auth URL fail-closed 校验，Compose app allowlist 补 provider OAuth hosts，direct Docker start 已返回 provider OAuth URL 而非 `supplier_connector_not_configured`，并已由 operator real-credential smoke 验证 complete/refresh-health 路径。
 - Dev-window bridge automation retirement — 已停止 active done-marker monitor，并移除 `claude:dev-window:start|finish|status|reset` package scripts、bridge 实现和对应 unit test；后续开发改为手动控制，不再使用 tmux prompt handoff、bridge lock 或 completion marker。
@@ -224,22 +226,22 @@ services/cpa-router/             # 本项目内置 CPA 服务
 
 ## Loop handoff
 
-当前真实最新完成 slice（2026-05-22）：
+当前真实最新完成 slice（2026-05-23）：
 
-**Operator Docker real-credential cpa-router supplier management smoke**（本 session 完成，见 `docs/progress/2026-05-22.md`）：
-1. **Start path verified** — `cpa-router:supplier-management-smoke` 在 Docker/operator 环境通过既有 supplier service + configured internal CPA management runtime 返回 provider OAuth authorization URL，不再是 `supplier_connector_not_configured`。
-2. **Local CPA OAuth callback model verified** — provider OAuth callback 未公开 `cpa-router` 或 Docker host port；operator 按 CLIProxyAPI/local CPA 模式把 callback 交付到 internal auth volume，等待中的 embedded backend 创建 provider auth file。
-3. **Complete path reconciled** — `complete` 已到达 internal `cpa-router` 并返回成功；首次 marketplace finalize 因 Docker DB schema stale 缺少 `supplier_accounts.route_weight` 标记为 `completion_unknown`，运行 migrations 后通过 existing reconcile path 完成。
-4. **Refresh-health verified** — `refresh-health` 返回 `healthy`，supported model count 8；最终 DB 状态为 supplier account `active|healthy|plus`、connector session `completed`。
-5. **Boundaries preserved** — `cpa-router` 仍只有 Compose internal `8080/tcp`，`PublishedPort=0`；progress docs 未记录 OAuth code、auth file、connector session/account refs、encrypted credential refs、bearer tokens、DB passwords 或 raw provider credentials。
+**Operator-safe cpa-router OAuth callback ingestion helper**（本 session 完成，见 `docs/progress/2026-05-23.md`）：
+1. **Internal callback ingestion route** — `POST /supplier-connections/oauth-callback` 已挂到 internal `cpa-router` supplier handler，并继续受 `CPA_ROUTER_INTERNAL_BEARER_TOKEN` 保护；只接受 provider + localhost OAuth redirect URL。
+2. **Operator stdin helper** — 新增 `cpa-router:ingest-oauth-callback`，从 stdin 读取 provider callback URL 并 POST 到 internal `CPA_ROUTER_BASE_URL`，带 10s timeout，避免把 OAuth code 放进命令参数或进度文档。
+3. **Safe output/error contract** — 成功只返回 `accepted/provider/nextStep`；failure 映射为 sanitized operator message，不输出 OAuth code、callback URL、auth file、connector refs、credential refs 或 tokens。
+4. **Boundaries preserved** — `docker-compose.yml` 未给 `cpa-router` 增加 host `ports`；buyer traffic 仍必须先进入 Next.js marketplace 执行 buyer auth、billing、rate limit、selected tier、tier pricing、usage accounting、settlement。
+5. **Verification status** — Targeted Go/Vitest、全量 cpa-router Go tests/build、typecheck、lint、Compose config 通过；全量 `npm test` 仍卡在非本切片 `api-v1-chat-completions-route-persistence` 一条 DB-backed buyer route 503≠200，需另切处理或确认本地 harness 状态。
 
-当前验收结论：operator Docker/real-credential supplier management smoke 已完成 start → OAuth callback → complete/reconcile → refresh-health 证据；embedded `cpa-router` supplier OAuth backend 可用于真实 supplier onboarding，同时保持 internal-only 与 marketplace-first buyer boundary。
+当前验收结论：operator 可在 Docker/internal-only `cpa-router` 模式下用 stdin helper 交付 OAuth callback，减少手动写 auth-volume callback file，同时保持 internal-only 与 marketplace-first buyer boundary。
 
-上一 slice：Embedded cpa-router supplier OAuth backend；再上一 slice：Dev-window bridge automation retirement；详见 `docs/progress/2026-05-22.md`。
+上一 slice：Operator Docker real-credential cpa-router supplier management smoke；再上一 slice：Embedded cpa-router supplier OAuth backend；详见 `docs/progress/2026-05-22.md` 和 `docs/progress/2026-05-23.md`。
 
 仍需保持的重要边界：buyer traffic 必须先进入 Next.js marketplace 执行 buyer auth、billing、rate limit、selected tier、tier pricing、usage accounting、settlement；internal `cpa-router` 只能处理 supplier OAuth/auth-file/core reverse proxy/account pinning。若未来把 supplier payout 从 request path 迁到真实 upstream usage callback，必须继续以真实 selected auth/session attribution 做权威归属，不能暴露或信任 public buyer 输入。
 
-下一步建议：单独做一个小 hardening slice，优先增加 operator-safe callback ingestion helper / internal-only command，减少手动写 auth-volume callback file；随后再评估收紧或移除 legacy sidecar fallback / localhost callback allowlist。后续扩展 `/api/v1/messages?beta=true` 或 `/api/v1/responses` `max_tokens`/streaming/tools/system/multimodal 必须先明确 marketplace-owned billing/usage semantics。
+下一步建议：在 operator Docker 环境用真实 provider OAuth 跑 start → stdin callback helper → complete → refresh-health；随后再评估收紧或移除 legacy sidecar fallback / localhost callback allowlist。后续扩展 `/api/v1/messages?beta=true` 或 `/api/v1/responses` `max_tokens`/streaming/tools/system/multimodal 必须先明确 marketplace-owned billing/usage semantics。
 
 ---
 

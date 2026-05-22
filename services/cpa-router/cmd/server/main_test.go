@@ -45,7 +45,7 @@ func TestRegisterCPARouterEndpointsMountsHealthAndStreaming(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
 	baseHandler := cliphandlers.NewBaseAPIHandlers(&clipconfig.SDKConfig{}, coreauth.NewManager(nil, nil, nil))
-	registerCPARouterEndpoints(engine, baseHandler, config.Config{InternalBearerToken: "internal-token"})
+	registerCPARouterEndpoints(engine, baseHandler, config.Config{AuthFilesDir: t.TempDir(), InternalBearerToken: "internal-token"})
 
 	healthRequest := httptest.NewRequest(http.MethodGet, "/health", nil)
 	healthResponse := httptest.NewRecorder()
@@ -76,5 +76,28 @@ func TestRegisterCPARouterEndpointsMountsHealthAndStreaming(t *testing.T) {
 	}
 	if !strings.Contains(streamResponse.Body.String(), "upstream_failed") {
 		t.Fatalf("expected safe upstream failure event, got %s", streamResponse.Body.String())
+	}
+
+	callbackBody := `{"provider":"openai","redirectUrl":"http://localhost:1455/auth/callback?code=oauth-code-secret&state=oauth-state-secret"}`
+	unauthorizedCallbackRequest := httptest.NewRequest(http.MethodPost, "/supplier-connections/oauth-callback", strings.NewReader(callbackBody))
+	unauthorizedCallbackRequest.Header.Set("Content-Type", "application/json")
+	unauthorizedCallbackResponse := httptest.NewRecorder()
+	engine.ServeHTTP(unauthorizedCallbackResponse, unauthorizedCallbackRequest)
+
+	if unauthorizedCallbackResponse.Code != http.StatusUnauthorized {
+		t.Fatalf("expected unauthorized callback status %d, got %d", http.StatusUnauthorized, unauthorizedCallbackResponse.Code)
+	}
+
+	callbackRequest := httptest.NewRequest(http.MethodPost, "/supplier-connections/oauth-callback", strings.NewReader(callbackBody))
+	callbackRequest.Header.Set("Content-Type", "application/json")
+	callbackRequest.Header.Set("Authorization", "Bearer internal-token")
+	callbackResponse := httptest.NewRecorder()
+	engine.ServeHTTP(callbackResponse, callbackRequest)
+
+	if callbackResponse.Code == http.StatusUnauthorized || callbackResponse.Code == http.StatusNotFound {
+		t.Fatalf("expected authenticated callback request to reach internal handler, got %d with body %s", callbackResponse.Code, callbackResponse.Body.String())
+	}
+	if strings.Contains(callbackResponse.Body.String(), "oauth-code-secret") || strings.Contains(callbackResponse.Body.String(), "oauth-state-secret") {
+		t.Fatalf("callback response leaked OAuth callback details: %s", callbackResponse.Body.String())
 	}
 }

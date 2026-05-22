@@ -1,6 +1,7 @@
 package upstream
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -89,6 +90,31 @@ func (backend *CLIProxyRuntimeBackend) RequestAuthURL(ctx context.Context, provi
 	return supplier.AuthURL{URL: authURL, State: state}, nil
 }
 
+func (backend *CLIProxyRuntimeBackend) IngestOAuthCallback(ctx context.Context, request supplier.IngestOAuthCallbackRequest) (supplier.IngestOAuthCallbackResult, error) {
+	if backend == nil || backend.managementRequester == nil {
+		return supplier.IngestOAuthCallbackResult{}, supplier.ErrConnectorUnavailable
+	}
+
+	payload := managementOAuthCallbackRequest{Provider: string(request.Provider), RedirectURL: strings.TrimSpace(request.RedirectURL)}
+	response, err := invokeManagementJSONEndpoint(ctx, "/oauth-callback", payload, backend.managementRequester.PostOAuthCallback)
+	if err != nil {
+		return supplier.IngestOAuthCallbackResult{}, err
+	}
+	if response.Code < http.StatusOK || response.Code >= http.StatusMultipleChoices {
+		return supplier.IngestOAuthCallbackResult{}, supplier.ErrOAuthCallbackRejected
+	}
+
+	var body managementOAuthCallbackResponse
+	if errDecode := decodeManagementResponse(response, &body); errDecode != nil {
+		return supplier.IngestOAuthCallbackResult{}, supplier.ErrOAuthCallbackRejected
+	}
+	if strings.TrimSpace(body.Status) != managementStatusOK {
+		return supplier.IngestOAuthCallbackResult{}, supplier.ErrOAuthCallbackRejected
+	}
+
+	return supplier.IngestOAuthCallbackResult{Status: "accepted", Provider: request.Provider}, nil
+}
+
 func (backend *CLIProxyRuntimeBackend) GetAuthStatus(ctx context.Context, state string) (supplier.AuthStatus, error) {
 	if backend == nil || backend.managementRequester == nil {
 		return supplier.AuthStatusUnreachable, nil
@@ -166,6 +192,15 @@ type managementAuthStatusResponse struct {
 	Status string `json:"status"`
 }
 
+type managementOAuthCallbackRequest struct {
+	Provider    string `json:"provider"`
+	RedirectURL string `json:"redirect_url"`
+}
+
+type managementOAuthCallbackResponse struct {
+	Status string `json:"status"`
+}
+
 func newManagementRequester(handler *cliphandlers.BaseAPIHandler, options CLIProxyRuntimeBackendOptions) clipmanagement.ManagementTokenRequester {
 	if handler == nil || handler.AuthManager == nil {
 		return nil
@@ -179,15 +214,30 @@ func newManagementRequester(handler *cliphandlers.BaseAPIHandler, options CLIPro
 }
 
 func invokeManagementEndpoint(ctx context.Context, path string, handler func(*gin.Context)) (*httptest.ResponseRecorder, error) {
+	return invokeManagementRequest(ctx, http.MethodGet, path, nil, handler)
+}
+
+func invokeManagementJSONEndpoint(ctx context.Context, path string, payload any, handler func(*gin.Context)) (*httptest.ResponseRecorder, error) {
+	rawJSON, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("encode management request: %w", err)
+	}
+	return invokeManagementRequest(ctx, http.MethodPost, path, rawJSON, handler)
+}
+
+func invokeManagementRequest(ctx context.Context, method string, path string, rawBody []byte, handler func(*gin.Context)) (*httptest.ResponseRecorder, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
 	response := httptest.NewRecorder()
 	ginContext, _ := gin.CreateTestContext(response)
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, path, nil)
+	request, err := http.NewRequestWithContext(ctx, method, path, bytes.NewReader(rawBody))
 	if err != nil {
 		return nil, fmt.Errorf("create management request: %w", err)
+	}
+	if len(rawBody) > 0 {
+		request.Header.Set("Content-Type", "application/json")
 	}
 	ginContext.Request = request
 	handler(ginContext)

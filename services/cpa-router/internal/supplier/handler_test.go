@@ -100,6 +100,56 @@ func TestHandlerMapsIncompleteCompletionToBusinessFailure(t *testing.T) {
 	}
 }
 
+func TestHandlerIngestsOAuthCallbackWithoutEchoingSensitiveCallback(t *testing.T) {
+	ingestor := &fakeOAuthCallbackIngestor{
+		result: IngestOAuthCallbackResult{Provider: ProviderOpenAI},
+	}
+	handler := NewHandlerWithCallbackIngestor(&fakeConnectionManager{}, ingestor)
+	callbackURL := "http://localhost:1455/auth/callback?code=oauth-code-secret&state=oauth-state-secret"
+	response := postJSON(handler, "/supplier-connections/oauth-callback", `{"provider":"openai","redirectUrl":"`+callbackURL+`"}`)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected status %d, got %d with body %s", http.StatusOK, response.Code, response.Body.String())
+	}
+
+	var payload map[string]string
+	decodeResponse(t, response, &payload)
+	if payload["status"] != "accepted" || payload["provider"] != "openai" {
+		t.Fatalf("unexpected callback ingestion payload: %#v", payload)
+	}
+	if ingestor.request.Provider != ProviderOpenAI || ingestor.request.RedirectURL != callbackURL {
+		t.Fatalf("unexpected callback ingestion request: %#v", ingestor.request)
+	}
+	serialized := response.Body.String()
+	if strings.Contains(serialized, "oauth-code-secret") || strings.Contains(serialized, "oauth-state-secret") {
+		t.Fatalf("callback ingestion response leaked OAuth callback details: %s", serialized)
+	}
+}
+
+func TestHandlerRejectsOAuthCallbackWithoutEchoingSensitiveCallback(t *testing.T) {
+	handler := NewHandlerWithCallbackIngestor(&fakeConnectionManager{}, &fakeOAuthCallbackIngestor{})
+	response := postJSON(handler, "/supplier-connections/oauth-callback", `{"provider":"openai","redirectUrl":"https://evil.example.test/callback?code=oauth-code-secret&state=oauth-state-secret"}`)
+
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("expected status %d, got %d with body %s", http.StatusBadRequest, response.Code, response.Body.String())
+	}
+	if strings.Contains(response.Body.String(), "oauth-code-secret") || strings.Contains(response.Body.String(), "oauth-state-secret") || strings.Contains(response.Body.String(), "evil.example.test") {
+		t.Fatalf("callback ingestion error leaked OAuth callback details: %s", response.Body.String())
+	}
+}
+
+func TestHandlerMapsOAuthCallbackIngestionErrorsSafely(t *testing.T) {
+	handler := NewHandlerWithCallbackIngestor(&fakeConnectionManager{}, &fakeOAuthCallbackIngestor{err: ErrOAuthCallbackRejected})
+	response := postJSON(handler, "/supplier-connections/oauth-callback", `{"provider":"openai","redirectUrl":"http://localhost:1455/auth/callback?code=oauth-code-secret&state=oauth-state-secret"}`)
+
+	if response.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected status %d, got %d with body %s", http.StatusUnprocessableEntity, response.Code, response.Body.String())
+	}
+	if strings.Contains(response.Body.String(), "oauth-code-secret") || strings.Contains(response.Body.String(), "oauth-state-secret") {
+		t.Fatalf("callback ingestion error leaked OAuth callback details: %s", response.Body.String())
+	}
+}
+
 func TestHandlerRefreshesHealth(t *testing.T) {
 	manager := &fakeConnectionManager{
 		refreshResult: RefreshHealthResult{
@@ -282,6 +332,20 @@ func stringPtr(value string) *string {
 
 func timePtr(value time.Time) *time.Time {
 	return &value
+}
+
+type fakeOAuthCallbackIngestor struct {
+	request IngestOAuthCallbackRequest
+	result  IngestOAuthCallbackResult
+	err     error
+}
+
+func (ingestor *fakeOAuthCallbackIngestor) IngestOAuthCallback(_ context.Context, request IngestOAuthCallbackRequest) (IngestOAuthCallbackResult, error) {
+	ingestor.request = request
+	if ingestor.err != nil {
+		return IngestOAuthCallbackResult{}, ingestor.err
+	}
+	return ingestor.result, nil
 }
 
 type fakeConnectionManager struct {

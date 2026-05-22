@@ -1,24 +1,38 @@
 package supplier
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
 
-const maxJSONBodyBytes = 64 * 1024
+const (
+	maxJSONBodyBytes        = 64 * 1024
+	maxOAuthCallbackURLSize = 8192
+)
+
+type OAuthCallbackIngestor interface {
+	IngestOAuthCallback(context.Context, IngestOAuthCallbackRequest) (IngestOAuthCallbackResult, error)
+}
 
 type Handler struct {
-	manager ConnectionManager
+	manager          ConnectionManager
+	callbackIngestor OAuthCallbackIngestor
 }
 
 func NewHandler(manager ConnectionManager) http.Handler {
+	return NewHandlerWithCallbackIngestor(manager, nil)
+}
+
+func NewHandlerWithCallbackIngestor(manager ConnectionManager, callbackIngestor OAuthCallbackIngestor) http.Handler {
 	if manager == nil {
 		manager = NewUnavailableManager()
 	}
-	return &Handler{manager: manager}
+	return &Handler{manager: manager, callbackIngestor: callbackIngestor}
 }
 
 func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request) {
@@ -27,6 +41,8 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		handler.handleStart(response, request)
 	case "/supplier-connections/complete":
 		handler.handleComplete(response, request)
+	case "/supplier-connections/oauth-callback":
+		handler.handleOAuthCallback(response, request)
 	case "/supplier-accounts/refresh-health":
 		handler.handleRefreshHealth(response, request)
 	case "/supplier-chat/completions/stream":
@@ -96,6 +112,39 @@ func (handler *Handler) handleComplete(response http.ResponseWriter, request *ht
 		ConnectedAt:            formatTime(result.ConnectedAt),
 		PlanTier:               result.PlanTier,
 	})
+}
+
+func (handler *Handler) handleOAuthCallback(response http.ResponseWriter, request *http.Request) {
+	if !validatePostJSON(response, request) {
+		return
+	}
+
+	var body ingestOAuthCallbackBody
+	if !decodeJSONBody(response, request, &body) {
+		return
+	}
+	provider, ok := ParseProvider(body.Provider)
+	redirectURL := strings.TrimSpace(body.RedirectURL)
+	if !ok || !isAllowedLoopbackOAuthCallbackURL(redirectURL) {
+		writeError(response, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	if handler.callbackIngestor == nil {
+		writeManagerError(response, ErrConnectorUnavailable)
+		return
+	}
+
+	result, err := handler.callbackIngestor.IngestOAuthCallback(request.Context(), IngestOAuthCallbackRequest{Provider: provider, RedirectURL: redirectURL})
+	if err != nil {
+		writeOAuthCallbackError(response, err)
+		return
+	}
+
+	acceptedProvider := result.Provider
+	if acceptedProvider == "" {
+		acceptedProvider = provider
+	}
+	writeJSON(response, http.StatusOK, ingestOAuthCallbackResponse{Status: "accepted", Provider: string(acceptedProvider)})
 }
 
 func (handler *Handler) handleRefreshHealth(response http.ResponseWriter, request *http.Request) {
@@ -222,6 +271,14 @@ func writeManagerError(response http.ResponseWriter, err error) {
 	}
 }
 
+func writeOAuthCallbackError(response http.ResponseWriter, err error) {
+	if errors.Is(err, ErrOAuthCallbackRejected) {
+		writeError(response, http.StatusUnprocessableEntity, "oauth_callback_rejected")
+		return
+	}
+	writeManagerError(response, err)
+}
+
 func writeError(response http.ResponseWriter, status int, code string) {
 	writeJSON(response, status, errorResponse{Error: code})
 }
@@ -248,6 +305,23 @@ func formatOptionalTime(value *time.Time) *string {
 
 func isNonBlank(value string) bool {
 	return strings.TrimSpace(value) != "" && value == strings.TrimSpace(value)
+}
+
+func isAllowedLoopbackOAuthCallbackURL(value string) bool {
+	if value == "" || len(value) > maxOAuthCallbackURLSize || value != strings.TrimSpace(value) {
+		return false
+	}
+
+	parsedURL, err := url.Parse(value)
+	if err != nil || parsedURL.Scheme != "http" || parsedURL.User != nil {
+		return false
+	}
+	if parsedURL.RawQuery == "" && parsedURL.Fragment == "" {
+		return false
+	}
+
+	hostname := strings.ToLower(parsedURL.Hostname())
+	return hostname == "localhost" || hostname == "127.0.0.1" || hostname == "::1"
 }
 
 func hasValidMessages(messages []chatMessageBody) bool {
@@ -321,6 +395,11 @@ type completeConnectionBody struct {
 	ConnectorSessionRef string `json:"connectorSessionRef"`
 }
 
+type ingestOAuthCallbackBody struct {
+	Provider    string `json:"provider"`
+	RedirectURL string `json:"redirectUrl"`
+}
+
 type refreshHealthBody struct {
 	SupplierAccountID   string `json:"supplierAccountId"`
 	Provider            string `json:"provider"`
@@ -355,6 +434,11 @@ type completeConnectionResponse struct {
 	AccountLabel           string  `json:"accountLabel"`
 	ConnectedAt            string  `json:"connectedAt"`
 	PlanTier               *string `json:"planTier"`
+}
+
+type ingestOAuthCallbackResponse struct {
+	Status   string `json:"status"`
+	Provider string `json:"provider"`
 }
 
 type completeBusinessFailureResponse struct {

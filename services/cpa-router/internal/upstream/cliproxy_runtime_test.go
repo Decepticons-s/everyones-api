@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -128,6 +129,40 @@ func TestCLIProxyRuntimeBackendRejectsUnexpectedManagementAuthResponses(t *testi
 	}
 }
 
+func TestCLIProxyRuntimeBackendIngestsOAuthCallbackThroughManagementRequester(t *testing.T) {
+	requester := &fakeManagementTokenRequester{oauthCallbackStatus: "ok"}
+	backend := &CLIProxyRuntimeBackend{managementRequester: requester}
+	callbackURL := "http://localhost:1455/auth/callback?code=oauth-code-secret&state=oauth-state-secret"
+
+	result, err := backend.IngestOAuthCallback(context.Background(), supplier.IngestOAuthCallbackRequest{Provider: supplier.ProviderOpenAI, RedirectURL: callbackURL})
+	if err != nil {
+		t.Fatalf("IngestOAuthCallback returned error: %v", err)
+	}
+
+	if result.Status != "accepted" || result.Provider != supplier.ProviderOpenAI {
+		t.Fatalf("unexpected callback ingestion result: %#v", result)
+	}
+	if requester.callbackProvider != "openai" || requester.callbackRedirectURL != callbackURL {
+		t.Fatalf("unexpected callback ingestion request: provider=%q redirectURL=%q", requester.callbackProvider, requester.callbackRedirectURL)
+	}
+}
+
+func TestCLIProxyRuntimeBackendRejectsOAuthCallbackFailuresSafely(t *testing.T) {
+	requester := &fakeManagementTokenRequester{oauthCallbackHTTPStatus: http.StatusNotFound, oauthCallbackStatus: "error", oauthCallbackError: "unknown state oauth-code-secret"}
+	backend := &CLIProxyRuntimeBackend{managementRequester: requester}
+
+	_, err := backend.IngestOAuthCallback(context.Background(), supplier.IngestOAuthCallbackRequest{Provider: supplier.ProviderOpenAI, RedirectURL: "http://localhost:1455/auth/callback?code=oauth-code-secret&state=oauth-state-secret"})
+	if err == nil {
+		t.Fatal("expected callback ingestion failure")
+	}
+	if !errors.Is(err, supplier.ErrOAuthCallbackRejected) {
+		t.Fatalf("expected callback rejection error, got %v", err)
+	}
+	if strings.Contains(err.Error(), "oauth-code-secret") || strings.Contains(err.Error(), "oauth-state-secret") {
+		t.Fatalf("callback ingestion error leaked OAuth callback details: %v", err)
+	}
+}
+
 func TestCLIProxyRuntimeBackendMapsAuthStatusFromManagementRequester(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -226,13 +261,18 @@ func TestCLIProxyRuntimeBackendFailsClosedWithoutBaseHandler(t *testing.T) {
 }
 
 type fakeManagementTokenRequester struct {
-	called           string
-	authURL          string
-	state            string
-	authStatus       string
-	statusState      string
-	authHTTPStatus   int
-	statusHTTPStatus int
+	called                  string
+	authURL                 string
+	state                   string
+	authStatus              string
+	statusState             string
+	callbackProvider        string
+	callbackRedirectURL     string
+	oauthCallbackStatus     string
+	oauthCallbackError      string
+	authHTTPStatus          int
+	statusHTTPStatus        int
+	oauthCallbackHTTPStatus int
 }
 
 func (requester *fakeManagementTokenRequester) RequestAnthropicToken(c *gin.Context) {
@@ -264,7 +304,21 @@ func (requester *fakeManagementTokenRequester) GetAuthStatus(c *gin.Context) {
 }
 
 func (requester *fakeManagementTokenRequester) PostOAuthCallback(c *gin.Context) {
-	c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported"})
+	var body struct {
+		Provider    string `json:"provider"`
+		RedirectURL string `json:"redirect_url"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "error": "invalid body"})
+		return
+	}
+	requester.callbackProvider = body.Provider
+	requester.callbackRedirectURL = body.RedirectURL
+	responseBody := gin.H{"status": requester.oauthCallbackStatus}
+	if requester.oauthCallbackError != "" {
+		responseBody["error"] = requester.oauthCallbackError
+	}
+	c.JSON(requester.oauthCallbackHTTPResponseCode(), responseBody)
 }
 
 func (requester *fakeManagementTokenRequester) writeAuthURL(c *gin.Context) {
@@ -281,6 +335,13 @@ func (requester *fakeManagementTokenRequester) authHTTPResponseCode() int {
 func (requester *fakeManagementTokenRequester) statusHTTPResponseCode() int {
 	if requester.statusHTTPStatus != 0 {
 		return requester.statusHTTPStatus
+	}
+	return http.StatusOK
+}
+
+func (requester *fakeManagementTokenRequester) oauthCallbackHTTPResponseCode() int {
+	if requester.oauthCallbackHTTPStatus != 0 {
+		return requester.oauthCallbackHTTPStatus
 	}
 	return http.StatusOK
 }

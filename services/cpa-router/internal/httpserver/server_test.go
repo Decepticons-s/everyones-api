@@ -44,3 +44,19 @@ func TestNewRouterMountsSupplierStreamingEndpoint(t *testing.T) {
 		t.Fatalf("expected status %d, got %d", http.StatusServiceUnavailable, response.Code)
 	}
 }
+
+func TestNewRouterMountsSupplierOAuthCallbackEndpoint(t *testing.T) {
+	router := NewRouter()
+	request := httptest.NewRequest(http.MethodPost, "/supplier-connections/oauth-callback", strings.NewReader(`{"provider":"openai","redirectUrl":"http://localhost:1455/auth/callback?code=oauth-code-secret&state=oauth-state-secret"}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+
+	router.ServeHTTP(response, request)
+
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected status %d, got %d with body %s", http.StatusServiceUnavailable, response.Code, response.Body.String())
+	}
+	if strings.Contains(response.Body.String(), "oauth-code-secret") || strings.Contains(response.Body.String(), "oauth-state-secret") {
+		t.Fatalf("callback endpoint leaked OAuth callback details: %s", response.Body.String())
+	}
+}
