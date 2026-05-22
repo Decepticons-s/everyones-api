@@ -99,6 +99,7 @@ services/cpa-router/             # 本项目内置 CPA 服务
 
 ## 最近完成切片
 
+- Serial two-window Claude Code automation bridge — 新增 `scripts/claude-dev-window-bridge.ts` 与 `claude:dev-window:start|finish|status|reset`，支持 `/loop` 管理窗口串行启动一个 dev window slice、tmux prompt handoff、running/done marker、manager reset；脚本具备原子 lock、严格 CLI parser、stateDir/symlink 防护、JSON marker 校验、tmux 失败回滚；targeted Vitest、typecheck/lint、Compose config、diff check 与 code/security/TypeScript review 通过。
 - Embedded CPA router Docker and upstream sync workflow — 新增 `docker:smoke` launch gate 覆盖 app/cpa-router/postgres/redis；Compose app/sidecar 默认 loopback 绑定且 app healthcheck 等待 marketplace `/api/ready`，`cpa-router` 继续 internal-only；新增 `cliproxy:upstream:check`、`cliproxy:upstream:sync`、`cliproxy:vendor-boundary`，校验 upstream metadata/runtime-state 排除、拒绝 symlink/out-of-source sync、阻止 vendor 与业务代码混改；targeted Vitest、typecheck/lint、upstream check、vendor boundary、Compose config、diff check 与 code/security/TypeScript review 通过。
 - Embedded CPA router Next.js gateway integration — `CLIPROXY_SIDECAR_BASE_URL` 继续服务 supplier management/OAuth，新增 `CPA_ROUTER_BASE_URL` + 专用 `CPA_ROUTER_INTERNAL_BEARER_TOKEN` 只接管 gateway streaming 数据面；connector 对 streaming base/bearer 单独路由，Compose app 通过 Docker DNS 访问 internal `cpa-router` 并等待 health，Go `cpa-router` 移除 sidecar bearer fallback；targeted Vitest、typecheck/lint、Go test/build、Compose config、diff check 与 code/security/TypeScript review 通过。
 - Embedded CPA router pinned reverse proxy — public chat gateway 生成 `executionSessionId` 并将 selector 选出的 `authId` 贯通 gateway/lifecycle/streaming/connector/cpa-router；migration `0025_gateway_request_auth_session_attribution` 持久化 selected auth/session attribution；Go `cpa-router` 用 CLIProxyAPI `WithPinnedAuthID`/`WithSelectedAuthIDCallback`/`WithExecutionSessionID` 执行流式反代并 fail closed；internal supplier routes 强制 bearer token，buyer responses 不暴露 auth/session/account/raw upstream errors；targeted Vitest、typecheck/lint、Go test/build、diff check 与 review 通过。
@@ -216,20 +217,20 @@ services/cpa-router/             # 本项目内置 CPA 服务
 
 当前真实最新完成 slice（2026-05-22）：
 
-**Marketplace-first Responses API compatibility**（本 session 完成，见 `docs/progress/2026-05-22.md`）：
-1. **Minimal `/api/v1/responses` route** — 新增 `POST /api/v1/responses`，仅接受 `{ model, input: string, stream?: false }`，映射为 chat semantics `messages: [{ role: 'user', content: input }]`，暂不支持 streaming/tools/multimodal/richer Responses fields。
-2. **Marketplace-first delegation** — Responses route 复用现有 `/api/v1/chat/completions` gateway 路径，保留 buyer auth、route rate limit、selected tier/model auth、balance preflight、supplier routing、billing lifecycle、usage accounting、settlement；buyer 不直连 internal `cpa-router`。
-3. **Public response sanitization** — 返回 fresh `resp_*` / `msg_*` Responses JSON（`output`/`output_text`/usage），不保留 internal chat completion id；delegated non-200 统一映射为 sanitized error envelope，避免 raw upstream/internal details passthrough。
-4. **Input boundary hardening** — 严格 JSON content type、`Content-Length` 上限、实际 streamed body byte 上限、top-level allowlist、model/input trim/length validation；unsupported fields 和 `stream: true` fail closed。
-5. **Verification/review** — RED tests 先失败于缺失 route/module；GREEN 后 targeted Vitest 2 files / 11 tests、`npm run typecheck`、`npm run lint`、Compose config smoke、`git diff --check` 通过；本 slice 无 Go 变更；code/security/TypeScript re-review 无 CRITICAL/HIGH/MEDIUM。
+**Serial two-window Claude Code automation bridge**（本 session 完成，见 `docs/progress/2026-05-22.md`）：
+1. **Manager + one dev window bridge** — 新增 `scripts/claude-dev-window-bridge.ts`，提供 `start`/`finish`/`status`/`reset`，让 `/loop` 管理窗口一次只启动一个 dev window slice，并用 `DEV_WINDOW_SLICE_DONE` marker 判断完成。
+2. **Package commands** — 新增 `claude:dev-window:start`、`claude:dev-window:finish`、`claude:dev-window:status`、`claude:dev-window:reset`，供 manager loop 脚本或手动操作调用。
+3. **Serial-only prompt contract** — dev-window prompt 明确要求 one slice only、禁止 parallel development worktrees/feature agents/additional dev windows、保持 legacy unstaged changes separate、完成后写 done marker。
+4. **Safety hardening** — tmux 发送使用 argv/stdin；lock 使用 exclusive create；stateDir 限定在 Claude bridge base 或测试 temp 目录；拒绝直接/父路径 symlink；lock/done JSON runtime validation；CLI 拒绝 unknown/missing/duplicate/conflicting flags；tmux 发送失败会回滚 lock/prompt，避免假 running slice。
+5. **Verification/review** — RED tests 先失败于缺失 script 与后续 hardening gaps；GREEN 后 targeted Vitest 1 file / 9 tests、`npm run typecheck`、`npm run lint`、Compose config smoke、`git diff --check` 通过；本 slice 无 Go 变更；code/security/TypeScript final re-review 无 CRITICAL/HIGH/MEDIUM。
 
-当前验收结论：`/api/v1/responses` minimal non-stream compatibility GREEN；buyer traffic 仍必须先进入 Next.js marketplace 做 auth/billing/rate limit/tier/pricing/usage/settlement，internal `cpa-router` 只作为 Docker 内部数据面；public buyer response 不暴露 `authId`、`executionSessionId`、connector/account refs、auth file names、bearer tokens、encrypted refs、internal chat ids 或 raw upstream errors。
+当前验收结论：自动化方式已从并行 worktree fan-out 收敛为“主管窗口 + 单一开发窗口”的串行模型；manager window 负责选 slice、启动 dev window、等待 done marker、复核/提交，然后再 reset/start 下一 slice。
 
-上一 slice：Embedded CPA router Docker and upstream sync workflow；再上一 slice：Embedded CPA router Next.js gateway integration；详见 `docs/progress/2026-05-22.md`。
+上一 slice：Marketplace-first Responses API compatibility；再上一 slice：Embedded CPA router Docker and upstream sync workflow；详见 `docs/progress/2026-05-22.md`。
 
 仍需保持的重要边界：buyer traffic 必须先进入 Next.js marketplace 执行 buyer auth、billing、rate limit、selected tier、tier pricing、usage accounting、settlement；internal `cpa-router` 只能处理 supplier OAuth/auth-file/core reverse proxy/account pinning。若未来把 supplier payout 从 request path 迁到真实 upstream usage callback，必须继续以真实 selected auth/session attribution 做权威归属，不能暴露或信任 public buyer 输入。
 
-下一步建议：另起独立 slice 做 `/api/v1/messages?beta=true` marketplace-first 兼容语义，或先补 CPA runtime supplier OAuth bridge，再把 supplier start/complete/refresh-health 从 legacy sidecar 切入 internal `cpa-router`。后续扩展 `/api/v1/responses` streaming/tools/multimodal 也必须先明确 marketplace-owned billing/usage semantics。
+下一步建议：用 `/loop` 管理窗口 + `claude:dev-window:*` bridge 命令串行执行下一独立 slice：优先做 `/api/v1/messages?beta=true` marketplace-first 兼容语义，或先补 CPA runtime supplier OAuth bridge，再把 supplier start/complete/refresh-health 从 legacy sidecar 切入 internal `cpa-router`。后续扩展 `/api/v1/responses` streaming/tools/multimodal 也必须先明确 marketplace-owned billing/usage semantics。
 
 ---
 
