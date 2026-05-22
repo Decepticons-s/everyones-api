@@ -14,6 +14,7 @@
     "test:e2e": "playwright test",
     "test:coverage": "vitest run --coverage",
     "docker:smoke": "scripts/docker-compose-launch-smoke.sh",
+    "cpa-router:supplier-management-smoke": "tsx scripts/cpa-router-supplier-management-smoke.ts",
     "cliproxy:upstream:check": "tsx scripts/cliproxy-upstream-workflow.ts check",
     "cliproxy:upstream:sync": "tsx scripts/cliproxy-upstream-workflow.ts sync",
     "cliproxy:vendor-boundary": "tsx scripts/cliproxy-upstream-workflow.ts guard",
