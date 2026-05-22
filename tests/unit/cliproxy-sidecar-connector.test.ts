@@ -122,6 +122,20 @@ describe('CLIProxy sidecar connector', () => {
     ).toThrow('cliproxy_sidecar_config_invalid')
   })
 
+  test('accepts internal HTTP sidecar and streaming base URLs when explicitly allowed', () => {
+    expect(() =>
+      createCLIProxySidecarConnector({
+        config: Object.freeze({
+          ...sidecarConfig,
+          baseUrl: 'http://sidecar:9090',
+          streamingBaseUrl: 'http://cpa-router:8080',
+          allowHttp: true,
+        }),
+        fetch: vi.fn(),
+      }),
+    ).not.toThrow()
+  })
+
   test('rejects direct sidecar config with a non-root base URL path', () => {
     expect(() =>
       createCLIProxySidecarConnector({
@@ -862,6 +876,47 @@ describe('CLIProxy sidecar connector', () => {
       expect.objectContaining({
         headers: expect.objectContaining({
           authorization: 'Bearer synthetic-sidecar-token-stream',
+        }),
+      }),
+    )
+  })
+
+  test('uses cpa-router streaming base URL and bearer token without changing sidecar management config', async () => {
+    const fetchMock = vi.fn(async () =>
+      createTextResponse({
+        status: 200,
+        body: JSON.stringify({ type: 'completed', occurredAt: '2026-04-25T00:02:00.200Z' }),
+        headers: { 'content-type': 'application/x-ndjson; charset=utf-8' },
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({
+      config: Object.freeze({
+        ...sidecarConfig,
+        bearerToken: 'synthetic-sidecar-management-token',
+        streamingBaseUrl: 'http://127.0.0.1:4020',
+        streamingBearerToken: 'synthetic-cpa-router-token-stream',
+      }),
+      fetch: fetchMock,
+    })
+
+    await collectConnectorEvents(
+      connector.executeStreamingRequest({
+        supplierAccountId: 'supplier-account-1',
+        connectorAccountRef: 'connector-account-1',
+        authId: 'auth-id',
+        executionSessionId: 'execution-session-id',
+        provider: 'openai',
+        model: 'gpt-5.5',
+        messages: [],
+        stream: true,
+      }),
+    )
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:4020/supplier-chat/completions/stream',
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          authorization: 'Bearer synthetic-cpa-router-token-stream',
         }),
       }),
     )

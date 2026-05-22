@@ -23,15 +23,25 @@ func TestLoadUsesDefaults(t *testing.T) {
 
 func TestLoadUsesProcessEnvironment(t *testing.T) {
 	t.Setenv("CPA_ROUTER_PORT", "7070")
-	t.Setenv("CLIPROXY_SIDECAR_BEARER_TOKEN", "shared-token")
+	t.Setenv("CPA_ROUTER_INTERNAL_BEARER_TOKEN", "internal-token")
 
 	config := Load(nil)
 
 	if config.Port != "7070" {
 		t.Fatalf("expected environment port 7070, got %q", config.Port)
 	}
-	if config.InternalBearerToken != "shared-token" {
+	if config.InternalBearerToken != "internal-token" {
 		t.Fatalf("expected environment internal bearer token, got %q", config.InternalBearerToken)
+	}
+}
+
+func TestLoadDoesNotFallbackToSidecarBearerToken(t *testing.T) {
+	t.Setenv("CLIPROXY_SIDECAR_BEARER_TOKEN", "shared-token")
+
+	config := Load(nil)
+
+	if config.InternalBearerToken != "" {
+		t.Fatalf("expected empty internal bearer token without CPA_ROUTER_INTERNAL_BEARER_TOKEN, got %q", config.InternalBearerToken)
 	}
 }
 

@@ -11,6 +11,8 @@ const envSchema = z.object({
   CLIPROXY_SIDECAR_TIMEOUT_MS: z.coerce.number().int().min(100).max(5_000).optional(),
   CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: z.string().optional(),
   CLIPROXY_SIDECAR_BEARER_TOKEN: z.string().trim().min(1).refine((value) => !/[\r\n]/.test(value), 'must not contain CR or LF').optional(),
+  CPA_ROUTER_BASE_URL: z.string().optional(),
+  CPA_ROUTER_INTERNAL_BEARER_TOKEN: z.string().trim().min(1).refine((value) => !/[\r\n]/.test(value), 'must not contain CR or LF').optional(),
   // Opt-in to allow HTTP for internal service URLs (e.g. Docker bridge networks).
   // Never set this when the sidecar URL is reachable from public networks.
   CLIPROXY_SIDECAR_ALLOW_HTTP: z.enum(['true', 'false']).optional().transform((v) => v === 'true'),
@@ -48,7 +50,12 @@ type ParsedEnv = z.infer<typeof envSchema>
 
 function createCLIProxySidecarConfig(env: ParsedEnv): CLIProxySidecarConfig | null {
   const hasAnySidecarConfig = Boolean(
-    env.CLIPROXY_SIDECAR_BASE_URL || env.CLIPROXY_SIDECAR_TIMEOUT_MS || env.CLIPROXY_AUTHORIZATION_URL_ALLOWLIST || env.CLIPROXY_SIDECAR_BEARER_TOKEN,
+    env.CLIPROXY_SIDECAR_BASE_URL
+      || env.CLIPROXY_SIDECAR_TIMEOUT_MS
+      || env.CLIPROXY_AUTHORIZATION_URL_ALLOWLIST
+      || env.CLIPROXY_SIDECAR_BEARER_TOKEN
+      || env.CPA_ROUTER_BASE_URL
+      || env.CPA_ROUTER_INTERNAL_BEARER_TOKEN,
   )
 
   if (!hasAnySidecarConfig) {
@@ -63,14 +70,26 @@ function createCLIProxySidecarConfig(env: ParsedEnv): CLIProxySidecarConfig | nu
     throw new Error('cliproxy sidecar bearer token is required in production')
   }
 
+  if (env.CPA_ROUTER_INTERNAL_BEARER_TOKEN && !env.CPA_ROUTER_BASE_URL) {
+    throw new Error('cpa-router base URL is required when internal bearer token is configured')
+  }
+
+  if (env.NODE_ENV === 'production' && env.CPA_ROUTER_BASE_URL && !env.CPA_ROUTER_INTERNAL_BEARER_TOKEN) {
+    throw new Error('cpa-router internal bearer token is required in production')
+  }
+
   const allowHttp = env.CLIPROXY_SIDECAR_ALLOW_HTTP === true
   const baseUrl = parseSidecarBaseUrl(env.CLIPROXY_SIDECAR_BASE_URL, env.NODE_ENV, allowHttp)
+  const streamingBaseUrl = env.CPA_ROUTER_BASE_URL ? parseSidecarBaseUrl(env.CPA_ROUTER_BASE_URL, env.NODE_ENV, allowHttp) : null
 
   return Object.freeze({
     baseUrl,
     timeoutMs: env.CLIPROXY_SIDECAR_TIMEOUT_MS,
     authorizationUrlAllowlist: parseAuthorizationUrlAllowlist(env.CLIPROXY_AUTHORIZATION_URL_ALLOWLIST, env.NODE_ENV, allowHttp),
     ...(env.CLIPROXY_SIDECAR_BEARER_TOKEN ? { bearerToken: env.CLIPROXY_SIDECAR_BEARER_TOKEN } : {}),
+    ...(streamingBaseUrl ? { streamingBaseUrl } : {}),
+    ...(env.CPA_ROUTER_INTERNAL_BEARER_TOKEN ? { streamingBearerToken: env.CPA_ROUTER_INTERNAL_BEARER_TOKEN } : {}),
+    ...(allowHttp ? { allowHttp: true } : {}),
   })
 }
 

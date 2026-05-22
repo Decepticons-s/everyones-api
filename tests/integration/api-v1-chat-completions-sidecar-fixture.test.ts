@@ -288,6 +288,58 @@ describe('api v1 chat completions sidecar fixture integration', () => {
     expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
   })
 
+  test('routes gateway streaming to configured cpa-router base while keeping sidecar management base separate', async () => {
+    if (fixture === null) {
+      throw new Error('fixture_not_initialized')
+    }
+
+    fixture.setMode('success')
+    const baseConfig = createConfig(fixture)
+    const sidecarConfig = baseConfig.cliproxySidecar
+    if (sidecarConfig === null) {
+      throw new Error('sidecar_config_not_initialized')
+    }
+    mocks.loadConfig.mockReturnValue(
+      Object.freeze({
+        ...baseConfig,
+        cliproxySidecar: Object.freeze({
+          ...sidecarConfig,
+          baseUrl: 'http://127.0.0.1:9',
+          bearerToken: 'synthetic-sidecar-management-token',
+          streamingBaseUrl: fixture.baseUrl,
+          streamingBearerToken: 'synthetic-cpa-router-token',
+        }),
+      }),
+    )
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer eak_fixture_cpa_router',
+        'content-type': 'application/json',
+        'content-length': VALID_CONTENT_LENGTH_HEADER,
+      },
+      body: JSON.stringify({ model: 'gpt-5.5', messages: [{ role: 'user', content: 'say hi' }] }),
+    })
+
+    const response = await POST(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body.choices[0].message.content).toBe('hello sidecar')
+    expect(mocks.createCLIProxySidecarConnector).toHaveBeenCalledTimes(1)
+    expect(mocks.createCLIProxySidecarConnector).toHaveBeenCalledWith({
+      config: expect.objectContaining({
+        baseUrl: 'http://127.0.0.1:9',
+        bearerToken: 'synthetic-sidecar-management-token',
+        streamingBaseUrl: fixture.baseUrl,
+        streamingBearerToken: 'synthetic-cpa-router-token',
+      }),
+    })
+    expect(fixture.getStreamRequestCount()).toBe(1)
+    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+  })
+
   test('routes stream=true through sidecar connector and returns OpenAI-compatible SSE', async () => {
     if (fixture === null) {
       throw new Error('fixture_not_initialized')

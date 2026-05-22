@@ -27,7 +27,7 @@ func Load(getenv EnvGetter) Config {
 	port := firstNonEmpty(getenv("CPA_ROUTER_PORT"), defaultPort)
 	authFilesDir := firstNonEmpty(getenv("CPA_AUTH_FILES_DIR"), defaultAuthFilesDir)
 	configPath := firstNonEmpty(getenv("CPA_ROUTER_CONFIG_PATH"), filepath.Join(authFilesDir, "config.yaml"))
-	internalBearerToken := firstNonEmpty(getenv("CPA_ROUTER_INTERNAL_BEARER_TOKEN"), getenv("CLIPROXY_SIDECAR_BEARER_TOKEN"))
+	internalBearerToken := getenv("CPA_ROUTER_INTERNAL_BEARER_TOKEN")
 
 	return Config{Port: port, AuthFilesDir: authFilesDir, CLIProxyConfigPath: configPath, InternalBearerToken: internalBearerToken}
 }

@@ -67,7 +67,7 @@ services:
     environment:
       CPA_ROUTER_PORT: "8080"
       CPA_AUTH_FILES_DIR: /var/lib/everyones-cpa/auth
-      CPA_ROUTER_INTERNAL_BEARER_TOKEN: ${SIDECAR_BEARER_TOKEN}
+      CPA_ROUTER_INTERNAL_BEARER_TOKEN: ${CPA_ROUTER_INTERNAL_BEARER_TOKEN}
     volumes:
       - cpa_auth_files:/var/lib/everyones-cpa/auth
     healthcheck:
@@ -106,7 +106,7 @@ services:
       REDIS_URL: redis://redis:6379
       AUTH_SESSION_SECRET: ${AUTH_SESSION_SECRET}
 
-      # Sidecar — app reaches sidecar via Docker internal hostname (HTTP is safe on bridge network)
+      # Supplier management stays on the legacy sidecar; gateway streaming uses embedded cpa-router.
       CLIPROXY_SIDECAR_BASE_URL: http://sidecar:9090
       CLIPROXY_SIDECAR_ALLOW_HTTP: "true"
       CLIPROXY_SIDECAR_TIMEOUT_MS: "5000"
@@ -114,6 +114,8 @@ services:
       CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: http://localhost:9090
       # Required in production: must match SIDECAR_BEARER_TOKEN above
       CLIPROXY_SIDECAR_BEARER_TOKEN: ${SIDECAR_BEARER_TOKEN}
+      CPA_ROUTER_BASE_URL: http://cpa-router:8080
+      CPA_ROUTER_INTERNAL_BEARER_TOKEN: ${CPA_ROUTER_INTERNAL_BEARER_TOKEN}
 
       # Admin credentials (used by seed:admin)
       ADMIN_EMAIL: ${ADMIN_EMAIL}
@@ -133,6 +135,8 @@ services:
         condition: service_healthy
       sidecar:
         condition: service_started
+      cpa-router:
+        condition: service_healthy
 
 volumes:
   postgres_data:

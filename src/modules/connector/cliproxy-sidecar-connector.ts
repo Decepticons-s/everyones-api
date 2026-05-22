@@ -25,6 +25,9 @@ export type CLIProxySidecarConfig = Readonly<{
   timeoutMs: number
   authorizationUrlAllowlist: readonly AuthorizationUrlAllowlistEntry[]
   bearerToken?: string
+  streamingBaseUrl?: string
+  streamingBearerToken?: string
+  allowHttp?: boolean
 }>
 
 type CLIProxySidecarConnectorDependencies = Readonly<{
@@ -179,7 +182,7 @@ async function startConnection(fetchImplementation: typeof fetch, config: CLIPro
   try {
     const response = await fetchImplementation(new URL(startPath, config.baseUrl).toString(), {
       method: 'POST',
-      headers: createHeaders(config),
+      headers: createHeaders(config.bearerToken),
       body: JSON.stringify({ supplierUserId: request.supplierUserId, provider: request.provider }),
       redirect: 'manual',
       signal: controller.signal,
@@ -220,7 +223,7 @@ async function completeConnection(
   try {
     response = await fetchImplementation(new URL(completePath, config.baseUrl).toString(), {
       method: 'POST',
-      headers: createHeaders(config),
+      headers: createHeaders(config.bearerToken),
       body: JSON.stringify({ supplierUserId: request.supplierUserId, provider: request.provider, connectorSessionRef: request.connectorSessionRef }),
       redirect: 'manual',
       signal: controller.signal,
@@ -253,7 +256,7 @@ async function refreshHealth(
   try {
     const response = await fetchImplementation(new URL(refreshHealthPath, config.baseUrl).toString(), {
       method: 'POST',
-      headers: createHeaders(config),
+      headers: createHeaders(config.bearerToken),
       body: JSON.stringify({
         supplierAccountId: request.supplierAccountId,
         provider: request.provider,
@@ -296,9 +299,9 @@ async function* executeStreamingRequest(
   const timeout = setTimeout(() => controller.abort(), config.timeoutMs)
 
   try {
-    const response = await fetchImplementation(new URL(streamingPath, config.baseUrl).toString(), {
+    const response = await fetchImplementation(new URL(streamingPath, getStreamingBaseUrl(config)).toString(), {
       method: 'POST',
-      headers: createHeaders(config),
+      headers: createHeaders(getStreamingBearerToken(config)),
       body: JSON.stringify({
         supplierAccountId: request.supplierAccountId,
         connectorAccountRef: request.connectorAccountRef,
@@ -402,14 +405,22 @@ async function assertExplicitCompleteBusinessFailure(response: Response): Promis
   }
 }
 
-function createHeaders(config: CLIProxySidecarConfig): HeadersInit {
-  const bearerToken = config.bearerToken?.trim()
+function createHeaders(rawBearerToken?: string): HeadersInit {
+  const bearerToken = rawBearerToken?.trim()
 
   return Object.freeze({
     'content-type': 'application/json',
     accept: 'application/json',
     ...(bearerToken ? { authorization: `Bearer ${bearerToken}` } : {}),
   })
+}
+
+function getStreamingBaseUrl(config: CLIProxySidecarConfig): string {
+  return config.streamingBaseUrl ?? config.baseUrl
+}
+
+function getStreamingBearerToken(config: CLIProxySidecarConfig): string | undefined {
+  return config.streamingBearerToken ?? config.bearerToken
 }
 
 function parseJsonResponseBody(response: Response, body: string): unknown {
@@ -562,11 +573,16 @@ function parseAuthorizationUrl(authorizationUrl: string): URL {
 }
 
 function normalizeConfig(config: CLIProxySidecarConfig): CLIProxySidecarConfig {
+  const allowHttp = config.allowHttp === true
+
   return Object.freeze({
-    baseUrl: normalizeBaseUrl(config.baseUrl),
+    baseUrl: normalizeBaseUrl(config.baseUrl, allowHttp),
     timeoutMs: normalizeTimeoutMs(config.timeoutMs),
     authorizationUrlAllowlist: Object.freeze(config.authorizationUrlAllowlist.map((entry) => normalizeAllowlistEntry(entry))),
     ...(config.bearerToken ? { bearerToken: normalizeBearerToken(config.bearerToken) } : {}),
+    ...(config.streamingBaseUrl ? { streamingBaseUrl: normalizeBaseUrl(config.streamingBaseUrl, allowHttp) } : {}),
+    ...(config.streamingBearerToken ? { streamingBearerToken: normalizeBearerToken(config.streamingBearerToken) } : {}),
+    ...(allowHttp ? { allowHttp: true } : {}),
   })
 }
 
@@ -586,14 +602,14 @@ function normalizeTimeoutMs(timeoutMs: number): number {
   return timeoutMs
 }
 
-function normalizeBaseUrl(baseUrl: string): string {
+function normalizeBaseUrl(baseUrl: string, allowHttp: boolean): string {
   const parsedUrl = new URL(baseUrl)
 
   if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
     throw new Error('cliproxy_sidecar_config_invalid')
   }
 
-  if (parsedUrl.protocol === 'http:' && !isLocalHttpHostname(parsedUrl.hostname)) {
+  if (parsedUrl.protocol === 'http:' && !allowHttp && !isLocalHttpHostname(parsedUrl.hostname)) {
     throw new Error('cliproxy_sidecar_config_invalid')
   }
 

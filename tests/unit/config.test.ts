@@ -144,6 +144,52 @@ describe('environment config', () => {
     })
   })
 
+  test('loads cpa-router streaming override while preserving sidecar management config', () => {
+    const config = loadConfig({
+      ...sidecarEnv,
+      NODE_ENV: 'production',
+      CLIPROXY_SIDECAR_BASE_URL: 'http://sidecar:9090',
+      CLIPROXY_SIDECAR_ALLOW_HTTP: 'true',
+      CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: 'http://localhost:9090',
+      CLIPROXY_SIDECAR_BEARER_TOKEN: 'synthetic-sidecar-bearer-token',
+      CPA_ROUTER_BASE_URL: 'http://cpa-router:8080',
+      CPA_ROUTER_INTERNAL_BEARER_TOKEN: 'synthetic-cpa-router-token',
+    })
+
+    expect(config.cliproxySidecar).toEqual({
+      baseUrl: 'http://sidecar:9090',
+      timeoutMs: 250,
+      bearerToken: 'synthetic-sidecar-bearer-token',
+      streamingBaseUrl: 'http://cpa-router:8080',
+      streamingBearerToken: 'synthetic-cpa-router-token',
+      allowHttp: true,
+      authorizationUrlAllowlist: [{ protocol: 'http:', hostname: 'localhost', port: '9090', pathPrefix: '/' }],
+    })
+  })
+
+  test('fails fast when production cpa-router streaming override omits its internal bearer token', () => {
+    expect(() =>
+      loadConfig({
+        ...sidecarEnv,
+        NODE_ENV: 'production',
+        CLIPROXY_SIDECAR_BASE_URL: 'https://sidecar.example.com',
+        CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: 'https://connect.example.com/oauth',
+        CLIPROXY_SIDECAR_BEARER_TOKEN: 'synthetic-production-sidecar-bearer-token',
+        CPA_ROUTER_BASE_URL: 'https://cpa-router.example.com',
+      }),
+    ).toThrow(/cpa-router internal bearer token is required in production/)
+  })
+
+  test('fails fast when cpa-router internal bearer token is configured without a streaming base URL', () => {
+    expect(() =>
+      loadConfig({
+        ...sidecarEnv,
+        NODE_ENV: 'test',
+        CPA_ROUTER_INTERNAL_BEARER_TOKEN: 'synthetic-cpa-router-token',
+      }),
+    ).toThrow(/cpa-router base URL is required when internal bearer token is configured/)
+  })
+
   test('loads non-production sidecar config without bearer token', () => {
     const config = loadConfig({
       ...sidecarEnv,
