@@ -7,6 +7,8 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 const SCHEMA_VERSION = 1
 const DONE_MARKER = 'DEV_WINDOW_SLICE_DONE'
 const TMUX_BUFFER_NAME = 'everyones-api-dev-window-prompt'
+const TMUX_PASTE_SETTLE_MS = 500
+const SAFE_TMUX_TARGET_PATTERN = /^[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+\.[0-9]+$/
 const LOCK_FILE_NAME = 'dev-window.lock.json'
 const PROMPT_FILE_NAME = 'dev-window-prompt.md'
 const DONE_FILE_NAME = 'dev-window-done.json'
@@ -15,6 +17,7 @@ const TEMP_STATE_DIR_PREFIX = 'claude-dev-window-'
 export type DevWindowBridgeState = 'idle' | 'running' | 'done'
 
 export type RunCommand = (command: string, args: readonly string[], stdin?: string) => void
+export type WaitForPromptPasteSettle = () => void
 
 export interface DevWindowBridgePaths {
   stateDir: string
@@ -55,6 +58,7 @@ export interface StartDevWindowSliceInput extends BuildDevWindowPromptInput {
   tmuxTarget?: string
   nowIso?: string
   runCommand?: RunCommand
+  waitForPromptPasteSettle?: WaitForPromptPasteSettle
 }
 
 export interface StartDevWindowSliceResult {
@@ -446,10 +450,27 @@ function assertNonBlank(value: string, name: string): void {
   }
 }
 
-function sendPromptToTmux(target: string, prompt: string, runCommand: RunCommand): void {
+function assertSafeTmuxTarget(target: string): void {
+  if (!SAFE_TMUX_TARGET_PATTERN.test(target)) {
+    throw new Error('tmuxTarget must use session:window.pane with safe characters.')
+  }
+}
+
+function waitForTmuxPasteToSettle(): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, TMUX_PASTE_SETTLE_MS)
+}
+
+function sendPromptToTmux(
+  target: string,
+  prompt: string,
+  runCommand: RunCommand,
+  waitForPromptPasteSettle: WaitForPromptPasteSettle,
+): void {
+  assertSafeTmuxTarget(target)
   runCommand('tmux', ['load-buffer', '-b', TMUX_BUFFER_NAME, '-'], prompt)
   runCommand('tmux', ['paste-buffer', '-b', TMUX_BUFFER_NAME, '-t', target])
-  runCommand('tmux', ['send-keys', '-t', target, 'C-m'])
+  waitForPromptPasteSettle()
+  runCommand('tmux', ['send-keys', '-t', target, 'Enter'])
 }
 
 export function buildDevWindowPrompt(input: BuildDevWindowPromptInput): string {
@@ -481,7 +502,7 @@ export function startDevWindowSlice(input: StartDevWindowSliceInput): StartDevWi
     removeStateFile(paths.doneFile, 'Done marker file must not be a symlink.')
 
     if (input.tmuxTarget) {
-      sendPromptToTmux(input.tmuxTarget, prompt, input.runCommand ?? runCommandWithExecFile)
+      sendPromptToTmux(input.tmuxTarget, prompt, input.runCommand ?? runCommandWithExecFile, input.waitForPromptPasteSettle ?? waitForTmuxPasteToSettle)
     }
   } catch (error: unknown) {
     rollbackStartedSlice(paths)

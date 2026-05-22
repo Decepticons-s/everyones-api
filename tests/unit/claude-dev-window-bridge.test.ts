@@ -186,9 +186,12 @@ describe('Claude dev window bridge', () => {
 
   test('sends prompt to one tmux target using argument arrays and stdin', () => {
     const stateDir = mkdtempSync(join(tmpdir(), 'claude-dev-window-'))
-    const commands: Array<{ command: string; args: readonly string[]; stdin?: string }> = []
+    const events: Array<{ type: 'command'; command: string; args: readonly string[]; stdin?: string } | { type: 'wait' }> = []
     const runCommand: RunCommand = (command, args, stdin) => {
-      commands.push({ command, args, stdin })
+      events.push({ type: 'command', command, args, stdin })
+    }
+    const waitForPromptPasteSettle = () => {
+      events.push({ type: 'wait' })
     }
 
     try {
@@ -198,23 +201,53 @@ describe('Claude dev window bridge', () => {
           slicePrompt: 'Implement one serial slice.',
           tmuxTarget: 'everyones-api:dev.0',
           runCommand,
+          waitForPromptPasteSettle,
         }),
       )
 
-      expect(commands).toHaveLength(3)
-      expect(commands[0]).toMatchObject({
+      expect(events).toHaveLength(4)
+      expect(events[0]).toMatchObject({
+        type: 'command',
         command: 'tmux',
         args: ['load-buffer', '-b', 'everyones-api-dev-window-prompt', '-'],
       })
-      expect(commands[0]?.stdin).toContain('Implement one serial slice.')
-      expect(commands[1]).toEqual({
+      expect(events[0]?.type === 'command' ? events[0].stdin : undefined).toContain('Implement one serial slice.')
+      expect(events[1]).toEqual({
+        type: 'command',
         command: 'tmux',
         args: ['paste-buffer', '-b', 'everyones-api-dev-window-prompt', '-t', 'everyones-api:dev.0'],
       })
-      expect(commands[2]).toEqual({
+      expect(events[2]).toEqual({ type: 'wait' })
+      expect(events[3]).toEqual({
+        type: 'command',
         command: 'tmux',
-        args: ['send-keys', '-t', 'everyones-api:dev.0', 'C-m'],
+        args: ['send-keys', '-t', 'everyones-api:dev.0', 'Enter'],
       })
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true })
+    }
+  })
+
+  test('rejects tmux targets with unsafe selectors before delivery', () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'claude-dev-window-'))
+    const commands: Array<{ command: string; args: readonly string[]; stdin?: string }> = []
+    const runCommand: RunCommand = (command, args, stdin) => {
+      commands.push({ command, args, stdin })
+    }
+
+    try {
+      expect(() =>
+        startDevWindowSlice(
+          Object.freeze({
+            stateDir,
+            slicePrompt: 'Implement one serial slice.',
+            tmuxTarget: 'claude-dev:0.0 2.1.147',
+            runCommand,
+          }),
+        ),
+      ).toThrow('tmuxTarget must use session:window.pane with safe characters.')
+      expect(commands).toHaveLength(0)
+      expect(getDevWindowBridgeStatus(stateDir)).toEqual({ state: 'idle' })
     } finally {
       rmSync(stateDir, { recursive: true, force: true })
     }

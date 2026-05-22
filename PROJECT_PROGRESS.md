@@ -99,6 +99,7 @@ services/cpa-router/             # 本项目内置 CPA 服务
 
 ## 最近完成切片
 
+- Claude dev-window tmux submit reliability — 修复 serial dev-window bridge 在 `tmux paste-buffer` 后立即 `C-m` 可能导致 Claude Code 输入框只保留 pasted-text 而未提交的问题；现在 paste 后短暂 settle，再发送 `Enter`，保持 argv/stdin delivery 与单 dev window 串行模型；bridge unit RED/GREEN、typecheck/lint、Compose config、diff check 与 code/security/TypeScript review 通过。
 - CPA router supplier management smoke contract — 新增 opt-in operator/local `cpa-router:supplier-management-smoke`，按 `start`/`complete`/`refresh-health` phase 通过既有 supplier service + configured CPA management runtime 验证 start/complete/health；默认 skip，不需要 CI secrets，启用时 fail closed 检查 phase/user/session/account/env；输出不打印 connector session/account refs、encrypted refs、auth file、bearer/token/KMS 或 raw upstream error；targeted Vitest、typecheck/lint、Compose config、diff check 与最终 code/security/TypeScript review 通过，真实凭证 smoke 留给 operator 环境执行。
 - CPA runtime supplier OAuth bridge preparation — `CPA_ROUTER_BASE_URL`/`CPA_ROUTER_INTERNAL_BEARER_TOKEN` 现在同时配置 supplier management 与 streaming runtime；`startConnection`/`completeConnection`/`refreshHealth` 配置后走 internal `cpa-router` management base/bearer，legacy sidecar 仍作 fallback，streaming 行为不变；`CPA_ROUTER_BASE_URL` 拒绝 public host，只允许 `cpa-router`、local/private IPv4；targeted unit/integration、typecheck/lint、Compose config、diff check 与最终 code/security/TypeScript review 通过。
 - Marketplace-first Messages API compatibility — 新增 `POST /api/v1/messages?beta=true` marketplace-owned Anthropic Messages 兼容入口；只接受最小 non-stream `model`/`messages`/`stream:false`，映射到既有 chat completions path，保留 buyer auth、rate limit、tier/model validation、billing/usage/settlement；beta gate、unsupported `max_tokens`/streaming/tools/system/content shapes、delegated errors 均 fail closed 且响应不泄露 auth/session/account/raw upstream 细节；targeted Vitest、typecheck/lint、Compose config、diff check 与 code/security/TypeScript review 通过。
@@ -220,16 +221,16 @@ services/cpa-router/             # 本项目内置 CPA 服务
 
 当前真实最新完成 slice（2026-05-22）：
 
-**CPA router supplier management smoke contract**（本 session 完成，见 `docs/progress/2026-05-22.md`）：
-1. **Opt-in smoke script** — 新增 `npm run cpa-router:supplier-management-smoke`，默认未设置 `CPA_ROUTER_SUPPLIER_MANAGEMENT_SMOKE=1` 时输出 explicit skipped JSON，不要求 CI/普通本地具备真实 secrets。
-2. **Explicit phases** — 启用后必须设置 `CPA_ROUTER_SUPPLIER_MANAGEMENT_SMOKE_PHASE=start|complete|refresh-health`；`start` 需要 supplier user id 并只输出 OAuth URL/expiry/next step，`complete` 需要 trusted operator storage 中的 connector session ref 并只输出 safe account summary，`refresh-health` 需要 supplier account id 并输出 health state/model count/check time。
-3. **Internal management runtime requirement** — 脚本复用现有 app config、DB repository、supplier service 与 connector path，并显式要求 `managementBaseUrl` + `managementBearerToken`（来自 `CPA_ROUTER_BASE_URL` / `CPA_ROUTER_INTERNAL_BEARER_TOKEN`），避免 smoke 静默走 legacy sidecar fallback。
-4. **Sanitized operator output** — start/complete/refresh-health 输出不包含 connector session/account refs、encrypted credential refs、auth file names、bearer/token/KMS、auth/session ids 或 raw upstream errors；错误输出只保留 allowlisted prerequisite messages，其余 collapse 为固定 safe message。
-5. **Verification/review** — RED 先失败于缺失 smoke script，后续 sanitizer regression 先失败于 raw redacted-and-forwarded error；GREEN 后 targeted Vitest 2 files / 13 tests、`npm run typecheck`、`npm run lint`、Compose config smoke、`git diff --check` 通过；本 slice 无 Go 变更；最终 code/security/TypeScript review 无 CRITICAL/HIGH/MEDIUM。
+**Claude dev-window tmux submit reliability**（本 session 完成，见 `docs/progress/2026-05-22.md`）：
+1. **Observed failure** — 新 slice prompt 通过 bridge 粘贴到 `claude-dev:0.0` 后停在 Claude Code 输入框，没有真正提交，导致 bridge lock 处于 running 而 dev pane 未开始执行。
+2. **Manual recovery confirmed** — manager 手动对同一 tmux pane 发送 `Enter` 后，prompt 立即提交并完成后续 supplier management smoke slice。
+3. **Bridge delivery fix** — `sendPromptToTmux` 仍用 `tmux load-buffer` stdin + `paste-buffer` argv，但在 paste 后增加短暂 settle，再发送 `Enter`，避免 immediate `C-m` 被 Claude Code paste handling 吞掉或早于输入框就绪。
+4. **Boundary preserved** — 仍只使用一个 manager window + 一个 dev window；未启动第二个 dev pane、parallel worktree、feature implementer agent、push/deploy/PR。
+5. **Verification/review** — RED bridge unit 先失败于仍只有 immediate 3-command delivery；GREEN 后 targeted bridge unit 1 file / 10 tests、`npm run typecheck`、`npm run lint`、Compose config smoke、`git diff --check` 通过；本 slice 无 Go 变更；code/security/TypeScript review 无 CRITICAL/HIGH/MEDIUM。
 
-当前验收结论：Supplier management 已有配置化 internal `cpa-router` seam，并新增 operator/local phase-based smoke contract；真实凭证 OAuth smoke 尚未在本自动化环境执行，需 operator 在 Docker/real-credential 环境按 start → complete → refresh-health 显式跑证据，再决定何时收紧或移除 legacy sidecar fallback。
+当前验收结论：Serial dev-window bridge 的 tmux prompt delivery 已针对 pasted-text 未提交问题加固；supplier management 已有配置化 internal `cpa-router` seam 和 operator/local phase-based smoke contract。真实凭证 OAuth smoke 尚未在本自动化环境执行，需 operator 在 Docker/real-credential 环境按 start → complete → refresh-health 显式跑证据，再决定何时收紧或移除 legacy sidecar fallback。
 
-上一 slice：CPA runtime supplier OAuth bridge preparation；再上一 slice：Marketplace-first Messages API compatibility；详见 `docs/progress/2026-05-22.md`。
+上一 slice：CPA router supplier management smoke contract；再上一 slice：CPA runtime supplier OAuth bridge preparation；详见 `docs/progress/2026-05-22.md`。
 
 仍需保持的重要边界：buyer traffic 必须先进入 Next.js marketplace 执行 buyer auth、billing、rate limit、selected tier、tier pricing、usage accounting、settlement；internal `cpa-router` 只能处理 supplier OAuth/auth-file/core reverse proxy/account pinning。若未来把 supplier payout 从 request path 迁到真实 upstream usage callback，必须继续以真实 selected auth/session attribution 做权威归属，不能暴露或信任 public buyer 输入。
 
