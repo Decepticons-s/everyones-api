@@ -39,7 +39,7 @@ services:
       dockerfile: Dockerfile.sidecar
     restart: unless-stopped
     ports:
-      - "9090:9090"          # exposed so browsers can reach the OAuth callback
+      - "${SIDECAR_BIND_HOST:-127.0.0.1}:9090:9090" # loopback callback for browser OAuth
     environment:
       SIDECAR_PORT: "9090"
       CLIPROXY_BASE_URL: ${CLIPROXY_BASE_URL:-http://host.docker.internal:8317}
@@ -99,7 +99,12 @@ services:
       target: runner
     restart: unless-stopped
     ports:
-      - "${APP_PORT:-3000}:3000"
+      - "${APP_BIND_HOST:-127.0.0.1}:${APP_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/ready >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
     environment:
       NODE_ENV: production
       DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@postgres:5432/everyones_api
