@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto'
 
+import type { NextRequest } from 'next/server'
+import type { z } from 'zod'
+
 import type { AppConfig } from '@/config/env'
 import { readSessionCookie, getSessionSecret, SESSION_COOKIE_NAME } from '@/modules/auth/session'
 import type { AuthorizationUrlAllowlistEntry } from '@/modules/connector/cliproxy-sidecar-connector'
@@ -15,12 +18,21 @@ type RequestCookies = Readonly<{ get: (name: string) => { value: string } | unde
 const SUPPLIER_CONNECTION_ROUTE_LIMIT_WINDOW_MS = 60_000
 const SUPPLIER_CONNECTION_ROUTE_MAX_REQUESTS_PER_WINDOW = 8
 const SUPPLIER_CONNECTION_ROUTE_SESSION_KEY_PREFIX = 'supplier-connections:session:'
+const SUPPLIER_CONNECTION_ROUTE_MAX_REQUEST_BODY_BYTES = 65_536
 
 export type SupplierSession = Readonly<{ supplierUserId: string }>
 
 export type SupplierSessionResult =
   | Readonly<{ ok: true; session: SupplierSession }>
   | Readonly<{ ok: false; status: 401 | 403; error: string }>
+
+export type SupplierConnectionParsedRequestBody<Schema extends z.ZodType> =
+  | Readonly<{ ok: true; value: z.infer<Schema> }>
+  | Readonly<{ ok: false }>
+
+type SupplierConnectionRequestTextResult =
+  | Readonly<{ ok: true; value: string; byteLength: number }>
+  | Readonly<{ ok: false }>
 
 /**
  * Resolves the signed session cookie and requires an authenticated user that
@@ -39,6 +51,79 @@ export function resolveSupplierSession(cookies: RequestCookies): SupplierSession
   }
 
   return Object.freeze({ ok: true as const, session: Object.freeze({ supplierUserId: session.userId }) })
+}
+
+export async function parseSupplierConnectionJsonRequestBody<Schema extends z.ZodType>(
+  request: NextRequest,
+  schema: Schema,
+): Promise<SupplierConnectionParsedRequestBody<Schema>> {
+  try {
+    const contentLengthHeader = request.headers.get('content-length')
+    if (!isValidSupplierConnectionContentLength(contentLengthHeader)) {
+      return Object.freeze({ ok: false })
+    }
+
+    const requestText = await readSupplierConnectionRequestText(request)
+    if (!requestText.ok) {
+      return Object.freeze({ ok: false })
+    }
+
+    if (contentLengthHeader !== null && Number.parseInt(contentLengthHeader, 10) !== requestText.byteLength) {
+      return Object.freeze({ ok: false })
+    }
+
+    const parsedBody = await schema.safeParseAsync(JSON.parse(requestText.value) as unknown)
+    if (!parsedBody.success) {
+      return Object.freeze({ ok: false })
+    }
+
+    return Object.freeze({ ok: true, value: parsedBody.data })
+  } catch {
+    return Object.freeze({ ok: false })
+  }
+}
+
+function isValidSupplierConnectionContentLength(contentLengthHeader: string | null): boolean {
+  if (contentLengthHeader === null) {
+    return true
+  }
+
+  if (!/^[0-9]+$/u.test(contentLengthHeader)) {
+    return false
+  }
+
+  const contentLength = Number.parseInt(contentLengthHeader, 10)
+  return Number.isSafeInteger(contentLength) && contentLength <= SUPPLIER_CONNECTION_ROUTE_MAX_REQUEST_BODY_BYTES
+}
+
+async function readSupplierConnectionRequestText(request: NextRequest): Promise<SupplierConnectionRequestTextResult> {
+  if (request.body === null) {
+    return Object.freeze({ ok: true, value: '', byteLength: 0 })
+  }
+
+  const reader = request.body.getReader()
+  const decoder = new TextDecoder()
+  let byteLength = 0
+  let value = ''
+
+  try {
+    while (true) {
+      const readResult = await reader.read()
+      if (readResult.done) {
+        return Object.freeze({ ok: true, value: `${value}${decoder.decode()}`, byteLength })
+      }
+
+      byteLength += readResult.value.byteLength
+      if (byteLength > SUPPLIER_CONNECTION_ROUTE_MAX_REQUEST_BODY_BYTES) {
+        await reader.cancel().catch(() => undefined)
+        return Object.freeze({ ok: false })
+      }
+
+      value = `${value}${decoder.decode(readResult.value, { stream: true })}`
+    }
+  } catch {
+    return Object.freeze({ ok: false })
+  }
 }
 
 export async function shouldAllowSupplierConnectionMutation(config: AppConfig, supplierUserId: string): Promise<boolean> {

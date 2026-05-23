@@ -101,6 +101,7 @@ services/cpa-router/             # 本项目内置 CPA 服务
 
 ## 最近完成切片
 
+- Supplier OAuth request body boundary hardening — 当前 shell 缺少真实 CPA runtime/smoke/callback 输入，未执行或记录真实 OAuth/credential 内容；`/api/suppliers/connections/start` 与 `/api/suppliers/connections/complete` 现在在 `loadConfig`、Redis limiter、DB pool、connector context、supplier service 前用 bounded JSON parser + strict schema 拒绝 oversized/mismatched/malformed/extra-field bodies，返回 sanitized `400 invalid_request` 且不泄露 callback URL、OAuth code、auth file、connector refs、credential refs 或 tokens；RED/GREEN route tests、targeted/full verification、coverage、diff check 与 code/TypeScript/security review 通过。
 - Supplier OAuth connection route limiter hardening — 当前 shell 缺少真实 CPA runtime/smoke/callback 输入，未执行或记录真实 OAuth/credential 内容；`/api/suppliers/connections/start` 与 `/api/suppliers/connections/complete` 现在在 DB pool、connector context、supplier service 前执行 per-supplier-session Redis fixed-window limiter，limiter failure fail closed 为 sanitized `429 rate_limited` 且 structured log 只记录 event + `errorName`；route-boundary RED/GREEN tests、targeted/full verification、diff check 与 code/TypeScript/security review 通过。
 - CPA OAuth callback URL shape hardening — 当前 shell 缺少真实 CPA runtime/smoke/callback 输入，未执行或记录真实 OAuth/credential 内容；`cpa-router:ingest-oauth-callback` stdin helper 与 internal `POST /supplier-connections/oauth-callback` 现在只接受 loopback HTTP `/auth/callback`、`/callback`、`/oauth2callback`，要求非空 `code` + `state` query，并拒绝 raw fragment marker（含空 `#`）；malformed callback fail closed 且不回显 OAuth code/state、callback URL、auth file、connector refs、credential refs 或 tokens；RED/GREEN helper 与 Go route tests、targeted/full verification、diff check 与 code/TypeScript/security review 通过。
 - Supplier authorization URL policy port/path parity — 当前 shell 缺少真实 CPA runtime/smoke/callback 输入，未执行或记录真实 OAuth/credential 内容；service-layer `ConnectorAuthorizationUrlPolicy` 从 host-only/local-http boolean 收紧为 exact allowlist entries，逐条匹配 protocol/hostname/port/pathPrefix，route context、CPA smoke factory、legacy scripts 都沿用 connector allowlist，避免 service-layer 比 connector-layer 更宽；RED/GREEN connector-safety 与 CPA smoke policy tests、targeted unit/integration、typecheck、lint、Compose config、full `npm test`、diff check 与 code/TypeScript/security review 通过。
@@ -236,20 +237,20 @@ services/cpa-router/             # 本项目内置 CPA 服务
 
 当前真实最新完成 slice（2026-05-24）：
 
-**Supplier OAuth connection route limiter hardening**（本 session 完成，见 `docs/progress/2026-05-24.md`）：
-1. **Pre-allocation limiter** — `/api/suppliers/connections/start` 与 `/api/suppliers/connections/complete` 在创建 DB pool、connector context、supplier service 前执行 per-supplier-session Redis fixed-window limiter。
-2. **Fail-closed dependency contract** — Redis limiter dependency failure 返回 sanitized `429 { error: 'rate_limited' }`，structured warning log 只包含 event + `errorName`。
-3. **No private-input leakage** — 新增 route-boundary regression test 覆盖 complete limiter throw 时不在 response/stderr 中泄露 connector session ref/token sentinel；本 slice 未记录 OAuth code、callback URL、auth file、connector refs、credential refs 或 tokens。
+**Supplier OAuth request body boundary hardening**（本 session 完成，见 `docs/progress/2026-05-24.md`）：
+1. **Bounded JSON parser** — `/api/suppliers/connections/start` 与 `/api/suppliers/connections/complete` 在 `loadConfig`、Redis limiter、DB pool、connector context、supplier service 前检查 `Content-Length`，实际读取最多 65,536 bytes，并拒绝 declared/actual mismatch、malformed JSON 与 oversized bodies。
+2. **Strict request contract** — 两条 supplier OAuth mutation route 改用 `z.strictObject`，拒绝 callback URL、OAuth code、auth file、connector refs、credential refs、tokens 等非契约字段，fail closed 为 sanitized `400 { error: 'invalid_request' }`。
+3. **No private-input leakage** — 新增 route-boundary regression tests 覆盖 oversized declared body、unexpected private fields、missing-content-length actual oversized body 与 limiter throw；本 slice 未记录 OAuth code、callback URL、auth file、connector refs、credential refs 或 tokens。
 4. **Boundaries preserved** — `cpa-router` host port/public surface 未改；buyer traffic 仍必须先进入 Next.js marketplace 执行 buyer auth、billing、rate limit、selected tier、tier pricing、usage accounting、settlement。
-5. **Verification status** — RED/GREEN route tests、targeted supplier tests、typecheck、lint、build、full `npm test`（110 files / 1389 tests）、diff check 与 code/TypeScript/security review 通过。
+5. **Verification status** — RED/GREEN route tests、typecheck、lint、build、full `npm test`（110 files / 1392 tests）、coverage（global statements 89.04%、branches 83.61%、functions 94.93%、lines 89.17%）、CPA router compose config test、diff check 与 code/TypeScript/security review 通过。
 
-当前验收结论：supplier OAuth start/complete 的 authenticated mutation path 已具备和其他敏感 routes 一致的 limiter fail-closed guard；limiter 不可用或超限时不会进入 DB/connector/service，也不会把 private connector session input 写入响应或日志。
+当前验收结论：supplier OAuth start/complete 的 authenticated mutation path 现在会在任何 runtime/Redis/DB/connector/service 分配前拒绝 oversized、mismatched、malformed 或 extra-field request bodies，并保持 sanitized no-leak response/log contract。
 
-上一 slice：CPA OAuth callback URL shape hardening；再上一 slice：Supplier authorization URL policy port/path parity；详见 `docs/progress/2026-05-23.md` 与 `docs/progress/2026-05-24.md`。
+上一 slice：Supplier OAuth connection route limiter hardening；再上一 slice：CPA OAuth callback URL shape hardening；详见 `docs/progress/2026-05-24.md` 与 `docs/progress/2026-05-23.md`。
 
 仍需保持的重要边界：buyer traffic 必须先进入 Next.js marketplace 执行 buyer auth、billing、rate limit、selected tier、tier pricing、usage accounting、settlement；internal `cpa-router` 只能处理 supplier OAuth/auth-file/core reverse proxy/account pinning。若未来把 supplier payout 从 request path 迁到真实 upstream usage callback，必须继续以真实 selected auth/session attribution 做权威归属，不能暴露或信任 public buyer 输入。
 
-下一步建议：若真实 operator env 和 OAuth callback 输入可用，优先跑 start → stdin callback helper → complete → refresh-health；若仍不可用，继续下一个最快 launch-critical hardening slice（legacy fallback 收紧、supplier route body-size/pre-body guard 或 admin limiter consistency）。后续扩展 `/api/v1/messages?beta=true` 或 `/api/v1/responses` 的 `max_tokens`/streaming/tools/system/multimodal 必须先明确 marketplace-owned billing/usage semantics。
+下一步建议：若真实 operator env 和 OAuth callback 输入可用，优先跑 start → stdin callback helper → complete → refresh-health；若仍不可用，继续下一个最快 launch-critical hardening slice（legacy fallback 收紧、admin limiter consistency 或其他 supplier/internal CPA no-leak fail-closed guard）。后续扩展 `/api/v1/messages?beta=true` 或 `/api/v1/responses` 的 `max_tokens`/streaming/tools/system/multimodal 必须先明确 marketplace-owned billing/usage semantics。
 
 ---
 

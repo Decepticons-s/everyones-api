@@ -4,12 +4,17 @@ import { z } from 'zod'
 import { loadConfig } from '@/config/env'
 import { createDatabasePool, withDatabaseClient } from '@/modules/database/postgres'
 import { createSupplierRepository } from '@/modules/suppliers/supplier-repository'
-import { createSupplierConnectorContext, resolveSupplierSession, shouldAllowSupplierConnectionMutation } from '@/modules/suppliers/supplier-route-support'
+import {
+  createSupplierConnectorContext,
+  parseSupplierConnectionJsonRequestBody,
+  resolveSupplierSession,
+  shouldAllowSupplierConnectionMutation,
+} from '@/modules/suppliers/supplier-route-support'
 import { createSupplierService } from '@/modules/suppliers/supplier-service'
 
 const NO_STORE_HEADERS = Object.freeze({ 'Cache-Control': 'no-store, max-age=0' })
 
-const completeConnectionBodySchema = z.object({
+const completeConnectionBodySchema = z.strictObject({
   provider: z.enum(['openai', 'anthropic', 'gemini']),
   connectorSessionRef: z.string().min(1).max(512),
 })
@@ -20,8 +25,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: sessionResult.error }, { status: sessionResult.status, headers: NO_STORE_HEADERS })
   }
 
-  const parsedBody = completeConnectionBodySchema.safeParse(await request.json().catch(() => null))
-  if (!parsedBody.success) {
+  const parsedBody = await parseSupplierConnectionJsonRequestBody(request, completeConnectionBodySchema)
+  if (!parsedBody.ok) {
     return NextResponse.json({ error: 'invalid_request' }, { status: 400, headers: NO_STORE_HEADERS })
   }
 
@@ -43,8 +48,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
       const completion = await supplierService.completeConnection({
         supplierUserId: sessionResult.session.supplierUserId,
-        provider: parsedBody.data.provider,
-        connectorSessionRef: parsedBody.data.connectorSessionRef,
+        provider: parsedBody.value.provider,
+        connectorSessionRef: parsedBody.value.connectorSessionRef,
       })
 
       // Best-effort: health-check the freshly connected account so it reaches

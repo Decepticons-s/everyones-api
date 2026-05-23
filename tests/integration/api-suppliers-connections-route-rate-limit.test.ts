@@ -6,6 +6,8 @@ import type { DatabaseClient } from '@/modules/database/postgres'
 
 const sessionSecret = 'd'.repeat(32)
 const supplierUserId = '10000000-0000-4000-8000-000000000921'
+const maxSupplierConnectionBodyBytes = 65_536
+const privateConnectorSessionRef = 'private-session-ref-token-sentinel'
 const databaseClient: DatabaseClient = Object.freeze({
   query: vi.fn(async () => Object.freeze({ rows: [] })),
 })
@@ -71,12 +73,13 @@ function createSupplierCookieHeader(): string {
   return `${SESSION_COOKIE_NAME}=${cookieValue}`
 }
 
-function createJsonPostRequest(pathname: string, body: Readonly<Record<string, unknown>>): NextRequest {
+function createJsonPostRequest(pathname: string, body: Readonly<Record<string, unknown>>, headers: HeadersInit = {}): NextRequest {
   return new NextRequest(`http://localhost${pathname}`, {
     method: 'POST',
     headers: {
       cookie: createSupplierCookieHeader(),
       'content-type': 'application/json',
+      ...headers,
     },
     body: JSON.stringify(body),
   })
@@ -122,13 +125,83 @@ describe('supplier OAuth connection route rate limits', () => {
     )
     expect(mocks.createDatabasePool).not.toHaveBeenCalled()
     expect(mocks.createSupplierConnectorContext).not.toHaveBeenCalled()
+    expect(mocks.createSupplierService).not.toHaveBeenCalled()
+  })
+
+  test('fails start closed for oversized declared content length before runtime allocation', async () => {
+    const request = createJsonPostRequest(
+      '/api/suppliers/connections/start',
+      { provider: 'openai' },
+      { 'content-length': String(maxSupplierConnectionBodyBytes + 1) },
+    )
+
+    const response = await startConnection(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(400)
+    expect(body).toEqual({ error: 'invalid_request' })
+    expect(mocks.loadConfig).not.toHaveBeenCalled()
+    expect(mocks.checkRedisFixedWindowRateLimit).not.toHaveBeenCalled()
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+    expect(mocks.createSupplierConnectorContext).not.toHaveBeenCalled()
+    expect(mocks.createSupplierService).not.toHaveBeenCalled()
+  })
+
+  test('fails start closed for unexpected private body fields before runtime allocation', async () => {
+    const privateCallbackUrl = `http://localhost:1455/auth/callback?code=${privateConnectorSessionRef}&state=state-sentinel`
+    const request = createJsonPostRequest('/api/suppliers/connections/start', {
+      provider: 'openai',
+      callbackUrl: privateCallbackUrl,
+    })
+
+    const response = await startConnection(request)
+    const body = await response.json()
+    const serializedBody = JSON.stringify(body)
+
+    expect(response.status).toBe(400)
+    expect(body).toEqual({ error: 'invalid_request' })
+    expect(serializedBody).not.toContain(privateConnectorSessionRef)
+    expect(serializedBody).not.toContain(privateCallbackUrl)
+    expect(mocks.loadConfig).not.toHaveBeenCalled()
+    expect(mocks.checkRedisFixedWindowRateLimit).not.toHaveBeenCalled()
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+    expect(mocks.createSupplierConnectorContext).not.toHaveBeenCalled()
+    expect(mocks.createSupplierService).not.toHaveBeenCalled()
+  })
+
+  test('fails complete closed for oversized actual body without leaking private input', async () => {
+    const stderrWrite = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    const request = createJsonPostRequest('/api/suppliers/connections/complete', {
+      provider: 'openai',
+      connectorSessionRef: privateConnectorSessionRef,
+      ignoredCallbackUrl: `http://localhost:1455/auth/callback?code=${privateConnectorSessionRef}&state=state-sentinel`,
+      padding: 'x'.repeat(maxSupplierConnectionBodyBytes),
+    })
+
+    try {
+      const response = await completeConnection(request)
+      const body = await response.json()
+      const serializedBody = JSON.stringify(body)
+      const serializedLogs = stderrWrite.mock.calls.map((call) => String(call[0])).join('\n')
+
+      expect(response.status).toBe(400)
+      expect(body).toEqual({ error: 'invalid_request' })
+      expect(serializedBody).not.toContain(privateConnectorSessionRef)
+      expect(serializedLogs).not.toContain(privateConnectorSessionRef)
+      expect(mocks.loadConfig).not.toHaveBeenCalled()
+      expect(mocks.checkRedisFixedWindowRateLimit).not.toHaveBeenCalled()
+      expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+      expect(mocks.createSupplierConnectorContext).not.toHaveBeenCalled()
+      expect(mocks.createSupplierService).not.toHaveBeenCalled()
+    } finally {
+      stderrWrite.mockRestore()
+    }
   })
 
   test('fails complete closed when the rate limiter is unavailable without leaking private input', async () => {
     const stderrWrite = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
-    const connectorSessionRef = 'private-session-ref-token-sentinel'
-    mocks.checkRedisFixedWindowRateLimit.mockRejectedValueOnce(new Error(`redis unavailable ${connectorSessionRef}`))
-    const request = createJsonPostRequest('/api/suppliers/connections/complete', { provider: 'openai', connectorSessionRef })
+    mocks.checkRedisFixedWindowRateLimit.mockRejectedValueOnce(new Error(`redis unavailable ${privateConnectorSessionRef}`))
+    const request = createJsonPostRequest('/api/suppliers/connections/complete', { provider: 'openai', connectorSessionRef: privateConnectorSessionRef })
 
     try {
       const response = await completeConnection(request)
@@ -138,11 +211,12 @@ describe('supplier OAuth connection route rate limits', () => {
 
       expect(response.status).toBe(429)
       expect(body).toEqual({ error: 'rate_limited' })
-      expect(serializedBody).not.toContain(connectorSessionRef)
+      expect(serializedBody).not.toContain(privateConnectorSessionRef)
       expect(serializedLogs).toContain('api_suppliers_connections_rate_limiter_unavailable')
-      expect(serializedLogs).not.toContain(connectorSessionRef)
+      expect(serializedLogs).not.toContain(privateConnectorSessionRef)
       expect(mocks.createDatabasePool).not.toHaveBeenCalled()
       expect(mocks.createSupplierConnectorContext).not.toHaveBeenCalled()
+      expect(mocks.createSupplierService).not.toHaveBeenCalled()
     } finally {
       stderrWrite.mockRestore()
     }
