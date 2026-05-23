@@ -1,6 +1,6 @@
 # 项目进度
 
-最后更新：2026-05-23
+最后更新：2026-05-24
 
 ## 文件组织
 
@@ -97,9 +97,11 @@ services/cpa-router/             # 本项目内置 CPA 服务
 - 2026-05-21：`docs/progress/2026-05-21.md`
 - 2026-05-22：`docs/progress/2026-05-22.md`
 - 2026-05-23：`docs/progress/2026-05-23.md`
+- 2026-05-24：`docs/progress/2026-05-24.md`
 
 ## 最近完成切片
 
+- Supplier OAuth connection route limiter hardening — 当前 shell 缺少真实 CPA runtime/smoke/callback 输入，未执行或记录真实 OAuth/credential 内容；`/api/suppliers/connections/start` 与 `/api/suppliers/connections/complete` 现在在 DB pool、connector context、supplier service 前执行 per-supplier-session Redis fixed-window limiter，limiter failure fail closed 为 sanitized `429 rate_limited` 且 structured log 只记录 event + `errorName`；route-boundary RED/GREEN tests、targeted/full verification、diff check 与 code/TypeScript/security review 通过。
 - CPA OAuth callback URL shape hardening — 当前 shell 缺少真实 CPA runtime/smoke/callback 输入，未执行或记录真实 OAuth/credential 内容；`cpa-router:ingest-oauth-callback` stdin helper 与 internal `POST /supplier-connections/oauth-callback` 现在只接受 loopback HTTP `/auth/callback`、`/callback`、`/oauth2callback`，要求非空 `code` + `state` query，并拒绝 raw fragment marker（含空 `#`）；malformed callback fail closed 且不回显 OAuth code/state、callback URL、auth file、connector refs、credential refs 或 tokens；RED/GREEN helper 与 Go route tests、targeted/full verification、diff check 与 code/TypeScript/security review 通过。
 - Supplier authorization URL policy port/path parity — 当前 shell 缺少真实 CPA runtime/smoke/callback 输入，未执行或记录真实 OAuth/credential 内容；service-layer `ConnectorAuthorizationUrlPolicy` 从 host-only/local-http boolean 收紧为 exact allowlist entries，逐条匹配 protocol/hostname/port/pathPrefix，route context、CPA smoke factory、legacy scripts 都沿用 connector allowlist，避免 service-layer 比 connector-layer 更宽；RED/GREEN connector-safety 与 CPA smoke policy tests、targeted unit/integration、typecheck、lint、Compose config、full `npm test`、diff check 与 code/TypeScript/security review 通过。
 - Legacy sidecar localhost callback allowlist narrowing — 当前 shell 缺少真实 CPA runtime/smoke/callback 输入，未执行或记录真实 OAuth/credential 内容；HTTP `CLIPROXY_AUTHORIZATION_URL_ALLOWLIST` 现在拒绝根路径/root-like localhost entries，并规范化重复斜杠避免 `http://localhost:9090///` 绕过；Compose app allowlist 从宽泛 `http://localhost:9090` 收紧到 `/auth/callback`、`/callback`、`/oauth2callback`，`cpa-router` 继续不公开 host port，buyer traffic 仍 marketplace-first；RED/GREEN config test、targeted cpa/connector/config tests、typecheck、lint、Compose config、full `npm test`、code/TypeScript/security review 通过。
@@ -218,6 +220,7 @@ services/cpa-router/             # 本项目内置 CPA 服务
 - Production sidecar bearer token guard 已 fail closed。
 - Completion unknown reconcile 已能 strict exact-match 识别 bounded cause/AggregateError 链中的 unknown outcome，并对深链/循环 fail safe。
 - Admin manual health refresh limiter dependency failure 已 fail closed 为 sanitized `rate_limited`，不会进入 DB/connector/service path。
+- Supplier OAuth start/complete route limiter dependency failure 已 fail closed 为 sanitized `rate_limited`，不会进入 DB/connector/service path，且 warning log 不包含 connector session ref/token/callback URL/raw error。
 - Health refresh status-claim race 已 fail closed 为 `invalid_supplier_status_transition`/HTTP 409，且不会执行 connector refresh。
 - Health refresh final persistence race 已 fail closed 为 `invalid_supplier_status_transition`，且不会执行 failure cleanup 覆盖并发新状态。
 - `/api/ready` 已暴露 sanitized sidecar readiness diagnostic，且已纳入 operator readiness smoke/runbook evidence；production sidecar required 但 missing/misconfigured 时会 degraded/503 fail closed，避免坏实例进入 ready rotation。
@@ -231,22 +234,22 @@ services/cpa-router/             # 本项目内置 CPA 服务
 
 ## Loop handoff
 
-当前真实最新完成 slice（2026-05-23）：
+当前真实最新完成 slice（2026-05-24）：
 
-**CPA OAuth callback URL shape hardening**（本 session 完成，见 `docs/progress/2026-05-23.md`）：
-1. **Helper callback shape guard** — `cpa-router:ingest-oauth-callback` stdin helper 继续只从 stdin 接收 callback URL，但现在只允许 loopback HTTP `/auth/callback`、`/callback`、`/oauth2callback`。
-2. **Internal route parity** — internal `POST /supplier-connections/oauth-callback` 与 helper 对齐，要求非空 OAuth `code` + `state` query，拒绝 hash-only、空 fragment marker `#`、任意 path、缺少/空 code/state。
-3. **Safe failure contract** — malformed callback fail closed 为 sanitized error，不输出 OAuth code/state、callback URL、auth file、connector refs、credential refs 或 tokens。
-4. **Boundaries preserved** — `docker-compose.yml` 未给 `cpa-router` 增加 host `ports`；buyer traffic 仍必须先进入 Next.js marketplace 执行 buyer auth、billing、rate limit、selected tier、tier pricing、usage accounting、settlement。
-5. **Verification status** — RED/GREEN helper 与 Go route tests、targeted CPA helper tests、targeted/all cpa-router Go tests、Go build、typecheck、lint、Compose config、full `npm test`（109 files / 1387 tests）、diff check 与 code/TypeScript/security review 通过；首轮 code review 发现空 fragment marker `#` 旁路，已补 regression test 并修复。
+**Supplier OAuth connection route limiter hardening**（本 session 完成，见 `docs/progress/2026-05-24.md`）：
+1. **Pre-allocation limiter** — `/api/suppliers/connections/start` 与 `/api/suppliers/connections/complete` 在创建 DB pool、connector context、supplier service 前执行 per-supplier-session Redis fixed-window limiter。
+2. **Fail-closed dependency contract** — Redis limiter dependency failure 返回 sanitized `429 { error: 'rate_limited' }`，structured warning log 只包含 event + `errorName`。
+3. **No private-input leakage** — 新增 route-boundary regression test 覆盖 complete limiter throw 时不在 response/stderr 中泄露 connector session ref/token sentinel；本 slice 未记录 OAuth code、callback URL、auth file、connector refs、credential refs 或 tokens。
+4. **Boundaries preserved** — `cpa-router` host port/public surface 未改；buyer traffic 仍必须先进入 Next.js marketplace 执行 buyer auth、billing、rate limit、selected tier、tier pricing、usage accounting、settlement。
+5. **Verification status** — RED/GREEN route tests、targeted supplier tests、typecheck、lint、build、full `npm test`（110 files / 1389 tests）、diff check 与 code/TypeScript/security review 通过。
 
-当前验收结论：operator 仍可在 Docker/internal-only `cpa-router` 模式下用 stdin helper 交付合法 provider OAuth callback，但 malformed/fragment-bearing/非 callback path 的 loopback URL 不再进入 internal router；internal-only 与 marketplace-first buyer boundary 保持不变。
+当前验收结论：supplier OAuth start/complete 的 authenticated mutation path 已具备和其他敏感 routes 一致的 limiter fail-closed guard；limiter 不可用或超限时不会进入 DB/connector/service，也不会把 private connector session input 写入响应或日志。
 
-上一 slice：Supplier authorization URL policy port/path parity；再上一 slice：Legacy sidecar localhost callback allowlist narrowing；详见 `docs/progress/2026-05-23.md`。
+上一 slice：CPA OAuth callback URL shape hardening；再上一 slice：Supplier authorization URL policy port/path parity；详见 `docs/progress/2026-05-23.md` 与 `docs/progress/2026-05-24.md`。
 
 仍需保持的重要边界：buyer traffic 必须先进入 Next.js marketplace 执行 buyer auth、billing、rate limit、selected tier、tier pricing、usage accounting、settlement；internal `cpa-router` 只能处理 supplier OAuth/auth-file/core reverse proxy/account pinning。若未来把 supplier payout 从 request path 迁到真实 upstream usage callback，必须继续以真实 selected auth/session attribution 做权威归属，不能暴露或信任 public buyer 输入。
 
-下一步建议：在 operator Docker 环境用真实 provider OAuth 跑 start → stdin callback helper → complete → refresh-health；随后再评估收紧或移除 legacy sidecar fallback / localhost callback allowlist。后续扩展 `/api/v1/messages?beta=true` 或 `/api/v1/responses` `max_tokens`/streaming/tools/system/multimodal 必须先明确 marketplace-owned billing/usage semantics。
+下一步建议：若真实 operator env 和 OAuth callback 输入可用，优先跑 start → stdin callback helper → complete → refresh-health；若仍不可用，继续下一个最快 launch-critical hardening slice（legacy fallback 收紧、supplier route body-size/pre-body guard 或 admin limiter consistency）。后续扩展 `/api/v1/messages?beta=true` 或 `/api/v1/responses` 的 `max_tokens`/streaming/tools/system/multimodal 必须先明确 marketplace-owned billing/usage semantics。
 
 ---
 

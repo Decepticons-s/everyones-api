@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 import type { AppConfig } from '@/config/env'
 import { readSessionCookie, getSessionSecret, SESSION_COOKIE_NAME } from '@/modules/auth/session'
 import type { AuthorizationUrlAllowlistEntry } from '@/modules/connector/cliproxy-sidecar-connector'
@@ -5,8 +7,14 @@ import { createCLIProxySidecarConnector } from '@/modules/connector/cliproxy-sid
 import type { ConnectorAuthorizationUrlPolicy } from '@/modules/connector/connector-safety'
 import { createUnavailableSupplierConnector } from '@/modules/connector/unavailable-supplier-connector'
 import type { SupplierConnector } from '@/modules/connector/supplier-connector'
+import { createStructuredLog } from '@/modules/observability/logger'
+import { checkRedisFixedWindowRateLimit } from '@/modules/rate-limit/redis-fixed-window-rate-limiter'
 
 type RequestCookies = Readonly<{ get: (name: string) => { value: string } | undefined }>
+
+const SUPPLIER_CONNECTION_ROUTE_LIMIT_WINDOW_MS = 60_000
+const SUPPLIER_CONNECTION_ROUTE_MAX_REQUESTS_PER_WINDOW = 8
+const SUPPLIER_CONNECTION_ROUTE_SESSION_KEY_PREFIX = 'supplier-connections:session:'
 
 export type SupplierSession = Readonly<{ supplierUserId: string }>
 
@@ -31,6 +39,33 @@ export function resolveSupplierSession(cookies: RequestCookies): SupplierSession
   }
 
   return Object.freeze({ ok: true as const, session: Object.freeze({ supplierUserId: session.userId }) })
+}
+
+export async function shouldAllowSupplierConnectionMutation(config: AppConfig, supplierUserId: string): Promise<boolean> {
+  try {
+    return await checkRedisFixedWindowRateLimit({
+      redisUrl: config.redisUrl,
+      key: getSupplierConnectionMutationRateLimitKey(supplierUserId),
+      windowMs: SUPPLIER_CONNECTION_ROUTE_LIMIT_WINDOW_MS,
+      maxRequestsPerWindow: SUPPLIER_CONNECTION_ROUTE_MAX_REQUESTS_PER_WINDOW,
+    })
+  } catch (error) {
+    writeStructuredRouteLog('warn', 'api_suppliers_connections_rate_limiter_unavailable', Object.freeze({ errorName: getErrorName(error) }))
+    return false
+  }
+}
+
+function getSupplierConnectionMutationRateLimitKey(supplierUserId: string): string {
+  return `${SUPPLIER_CONNECTION_ROUTE_SESSION_KEY_PREFIX}${createHash('sha256').update(supplierUserId).digest('hex')}`
+}
+
+function writeStructuredRouteLog(level: 'warn' | 'error', event: string, metadata: Readonly<Record<string, unknown>>): void {
+  const line = createStructuredLog({ level, event, metadata })
+  process.stderr.write(`${line}\n`)
+}
+
+function getErrorName(error: unknown): string {
+  return error instanceof Error ? error.name : 'non_error'
 }
 
 /**

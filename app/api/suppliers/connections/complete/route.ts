@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { loadConfig } from '@/config/env'
 import { createDatabasePool, withDatabaseClient } from '@/modules/database/postgres'
 import { createSupplierRepository } from '@/modules/suppliers/supplier-repository'
-import { createSupplierConnectorContext, resolveSupplierSession } from '@/modules/suppliers/supplier-route-support'
+import { createSupplierConnectorContext, resolveSupplierSession, shouldAllowSupplierConnectionMutation } from '@/modules/suppliers/supplier-route-support'
 import { createSupplierService } from '@/modules/suppliers/supplier-service'
 
 const NO_STORE_HEADERS = Object.freeze({ 'Cache-Control': 'no-store, max-age=0' })
@@ -26,6 +26,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
 
   const config = loadConfig()
+  if (!(await shouldAllowSupplierConnectionMutation(config, sessionResult.session.supplierUserId))) {
+    return NextResponse.json({ error: 'rate_limited' }, { status: 429, headers: NO_STORE_HEADERS })
+  }
+
   const pool = createDatabasePool(config.databaseUrl)
 
   try {
