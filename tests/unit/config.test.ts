@@ -262,6 +262,31 @@ describe('environment config', () => {
     ).toThrow(/Invalid environment configuration/)
   })
 
+  test('fails fast when HTTP sidecar fallback targets a public host even with HTTP explicitly enabled', () => {
+    expect(() =>
+      loadConfig({
+        ...sidecarEnv,
+        NODE_ENV: 'production',
+        CLIPROXY_SIDECAR_BASE_URL: 'http://sidecar.example.com',
+        CLIPROXY_SIDECAR_ALLOW_HTTP: 'true',
+        CLIPROXY_SIDECAR_BEARER_TOKEN: 'synthetic-production-sidecar-bearer-token',
+      }),
+    ).toThrow(/Invalid environment configuration/)
+  })
+
+  test('fails fast when HTTP authorization URL allowlist targets a public host even with HTTP explicitly enabled', () => {
+    expect(() =>
+      loadConfig({
+        ...sidecarEnv,
+        NODE_ENV: 'production',
+        CLIPROXY_SIDECAR_BASE_URL: 'http://sidecar:9090',
+        CLIPROXY_SIDECAR_ALLOW_HTTP: 'true',
+        CLIPROXY_SIDECAR_BEARER_TOKEN: 'synthetic-production-sidecar-bearer-token',
+        CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: 'http://connect.example.com/oauth',
+      }),
+    ).toThrow(/Invalid environment configuration/)
+  })
+
   test('fails fast when sidecar config is incomplete', () => {
     expect(() =>
       loadConfig({

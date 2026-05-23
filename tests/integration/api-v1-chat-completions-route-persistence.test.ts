@@ -356,6 +356,7 @@ describe('api v1 chat completions route persistence harness', () => {
         Object.freeze({
           supplierUserId: '10000000-0000-0000-0000-000000000502',
           supplierAccountId: '20000000-0000-0000-0000-000000000502',
+          authId: 'cliproxy-account-502',
         }),
       )
 

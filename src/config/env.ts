@@ -102,6 +102,10 @@ function parseSidecarBaseUrl(baseUrl: string, nodeEnv: ParsedEnv['NODE_ENV'], al
     throw new Error('cliproxy sidecar base URL protocol is not supported')
   }
 
+  if (parsedUrl.protocol === 'http:' && allowHttp && !isTrustedHttpSidecarHostname(parsedUrl.hostname)) {
+    throw new Error('cliproxy sidecar base URL HTTP entries must target local or internal hosts')
+  }
+
   if (parsedUrl.protocol === 'http:' && !allowHttp && (nodeEnv === 'production' || !isLocalhost(parsedUrl.hostname))) {
     throw new Error('cliproxy sidecar base URL HTTP entries are only allowed for local development')
   }
@@ -157,7 +161,11 @@ function parseAuthorizationUrlAllowlistEntry(entry: string, nodeEnv: ParsedEnv['
     throw new Error('cliproxy authorization URL allowlist protocol is not supported')
   }
 
-  if (parsedUrl.protocol === 'http:' && !allowHttp && (nodeEnv === 'production' || !isLocalhost(parsedUrl.hostname))) {
+  if (parsedUrl.protocol === 'http:' && !isLocalhost(parsedUrl.hostname)) {
+    throw new Error('cliproxy authorization URL allowlist HTTP entries must target localhost')
+  }
+
+  if (parsedUrl.protocol === 'http:' && !allowHttp && nodeEnv === 'production') {
     throw new Error('cliproxy authorization URL allowlist HTTP entries are only allowed for local development')
   }
 
@@ -205,6 +213,12 @@ function isInternalCpaRouterHostname(hostname: string): boolean {
   const normalizedHostname = hostname.toLowerCase()
 
   return normalizedHostname === 'cpa-router' || isLocalhost(normalizedHostname) || isPrivateIpv4Hostname(normalizedHostname)
+}
+
+function isTrustedHttpSidecarHostname(hostname: string): boolean {
+  const normalizedHostname = hostname.toLowerCase()
+
+  return normalizedHostname === 'sidecar' || isInternalCpaRouterHostname(normalizedHostname)
 }
 
 function isPrivateIpv4Hostname(hostname: string): boolean {
