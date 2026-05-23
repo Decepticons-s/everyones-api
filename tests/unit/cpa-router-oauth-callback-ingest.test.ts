@@ -65,6 +65,41 @@ describe('CPA router OAuth callback ingestion helper', () => {
     expect(serialized).not.toContain(callbackUrl)
   })
 
+  test.each(['/auth/callback', '/callback', '/oauth2callback'])('accepts known localhost callback path %s with OAuth code and state', (path) => {
+    const callbackUrl = `http://localhost:1455${path}?code=oauth-code-secret&state=oauth-state-secret`
+
+    const env = readOAuthCallbackIngestEnv(
+      Object.freeze({
+        CPA_ROUTER_BASE_URL: 'http://cpa-router:8080',
+        CPA_ROUTER_INTERNAL_BEARER_TOKEN: 'internal-cpa-token',
+      }),
+      callbackUrl,
+    )
+
+    expect(env.callbackUrl).toBe(callbackUrl)
+  })
+
+  test.each([
+    'http://localhost:1455/auth/callback#access_token=oauth-token-secret',
+    'http://localhost:1455/auth/callback?code=oauth-code-secret&state=oauth-state-secret#access_token=oauth-token-secret',
+    'http://localhost:1455/auth/callback?code=oauth-code-secret&state=oauth-state-secret#',
+    'http://localhost:1455/anything?code=oauth-code-secret&state=oauth-state-secret',
+    'http://localhost:1455/auth/callback?state=oauth-state-secret',
+    'http://localhost:1455/auth/callback?code=oauth-code-secret',
+    'http://localhost:1455/auth/callback?code=&state=oauth-state-secret',
+    'http://localhost:1455/auth/callback?code=oauth-code-secret&state=',
+  ])('rejects malformed localhost callback URL %s', (callbackUrl) => {
+    expect(() =>
+      readOAuthCallbackIngestEnv(
+        Object.freeze({
+          CPA_ROUTER_BASE_URL: 'http://cpa-router:8080',
+          CPA_ROUTER_INTERNAL_BEARER_TOKEN: 'internal-cpa-token',
+        }),
+        callbackUrl,
+      ),
+    ).toThrow('CPA OAuth callback ingestion callback URL must be a localhost OAuth redirect URL.')
+  })
+
   test('fails closed for missing internal runtime configuration before reading callback data', () => {
     expect(() => readOAuthCallbackIngestEnv(Object.freeze({}), 'http://localhost:1455/auth/callback?code=oauth-code-secret&state=state-1')).toThrow(
       'CPA OAuth callback ingestion requires CPA_ROUTER_BASE_URL and CPA_ROUTER_INTERNAL_BEARER_TOKEN.',

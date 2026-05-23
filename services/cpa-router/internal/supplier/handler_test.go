@@ -126,6 +126,58 @@ func TestHandlerIngestsOAuthCallbackWithoutEchoingSensitiveCallback(t *testing.T
 	}
 }
 
+func TestHandlerIngestsOAuthCallbackForKnownCallbackPaths(t *testing.T) {
+	paths := []string{"/auth/callback", "/callback", "/oauth2callback"}
+
+	for _, path := range paths {
+		t.Run(path, func(t *testing.T) {
+			ingestor := &fakeOAuthCallbackIngestor{result: IngestOAuthCallbackResult{Provider: ProviderOpenAI}}
+			handler := NewHandlerWithCallbackIngestor(&fakeConnectionManager{}, ingestor)
+			callbackURL := "http://localhost:1455" + path + "?code=oauth-code-secret&state=oauth-state-secret"
+			response := postJSON(handler, "/supplier-connections/oauth-callback", `{"provider":"openai","redirectUrl":"`+callbackURL+`"}`)
+
+			if response.Code != http.StatusOK {
+				t.Fatalf("expected status %d, got %d with body %s", http.StatusOK, response.Code, response.Body.String())
+			}
+			if !ingestor.called || ingestor.request.RedirectURL != callbackURL {
+				t.Fatalf("unexpected callback ingestion request: %#v", ingestor.request)
+			}
+		})
+	}
+}
+
+func TestHandlerRejectsMalformedOAuthCallbackURLs(t *testing.T) {
+	callbackURLs := []string{
+		"http://localhost:1455/auth/callback#access_token=oauth-token-secret",
+		"http://localhost:1455/auth/callback?code=oauth-code-secret&state=oauth-state-secret#access_token=oauth-token-secret",
+		"http://localhost:1455/auth/callback?code=oauth-code-secret&state=oauth-state-secret#",
+		"http://localhost:1455/anything?code=oauth-code-secret&state=oauth-state-secret",
+		"http://localhost:1455/auth/callback?state=oauth-state-secret",
+		"http://localhost:1455/auth/callback?code=oauth-code-secret",
+		"http://localhost:1455/auth/callback?code=&state=oauth-state-secret",
+		"http://localhost:1455/auth/callback?code=oauth-code-secret&state=",
+	}
+
+	for _, callbackURL := range callbackURLs {
+		t.Run(callbackURL, func(t *testing.T) {
+			ingestor := &fakeOAuthCallbackIngestor{}
+			handler := NewHandlerWithCallbackIngestor(&fakeConnectionManager{}, ingestor)
+			response := postJSON(handler, "/supplier-connections/oauth-callback", `{"provider":"openai","redirectUrl":"`+callbackURL+`"}`)
+
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("expected status %d, got %d with body %s", http.StatusBadRequest, response.Code, response.Body.String())
+			}
+			if ingestor.called {
+				t.Fatal("callback ingestor should not be called for invalid callback URL")
+			}
+			serialized := response.Body.String()
+			if strings.Contains(serialized, "oauth-code-secret") || strings.Contains(serialized, "oauth-state-secret") || strings.Contains(serialized, "oauth-token-secret") {
+				t.Fatalf("callback ingestion error leaked OAuth callback details: %s", serialized)
+			}
+		})
+	}
+}
+
 func TestHandlerRejectsOAuthCallbackWithoutEchoingSensitiveCallback(t *testing.T) {
 	handler := NewHandlerWithCallbackIngestor(&fakeConnectionManager{}, &fakeOAuthCallbackIngestor{})
 	response := postJSON(handler, "/supplier-connections/oauth-callback", `{"provider":"openai","redirectUrl":"https://evil.example.test/callback?code=oauth-code-secret&state=oauth-state-secret"}`)
@@ -338,9 +390,11 @@ type fakeOAuthCallbackIngestor struct {
 	request IngestOAuthCallbackRequest
 	result  IngestOAuthCallbackResult
 	err     error
+	called  bool
 }
 
 func (ingestor *fakeOAuthCallbackIngestor) IngestOAuthCallback(_ context.Context, request IngestOAuthCallbackRequest) (IngestOAuthCallbackResult, error) {
+	ingestor.called = true
 	ingestor.request = request
 	if ingestor.err != nil {
 		return IngestOAuthCallbackResult{}, ingestor.err

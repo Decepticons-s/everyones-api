@@ -100,6 +100,7 @@ services/cpa-router/             # 本项目内置 CPA 服务
 
 ## 最近完成切片
 
+- CPA OAuth callback URL shape hardening — 当前 shell 缺少真实 CPA runtime/smoke/callback 输入，未执行或记录真实 OAuth/credential 内容；`cpa-router:ingest-oauth-callback` stdin helper 与 internal `POST /supplier-connections/oauth-callback` 现在只接受 loopback HTTP `/auth/callback`、`/callback`、`/oauth2callback`，要求非空 `code` + `state` query，并拒绝 raw fragment marker（含空 `#`）；malformed callback fail closed 且不回显 OAuth code/state、callback URL、auth file、connector refs、credential refs 或 tokens；RED/GREEN helper 与 Go route tests、targeted/full verification、diff check 与 code/TypeScript/security review 通过。
 - Supplier authorization URL policy port/path parity — 当前 shell 缺少真实 CPA runtime/smoke/callback 输入，未执行或记录真实 OAuth/credential 内容；service-layer `ConnectorAuthorizationUrlPolicy` 从 host-only/local-http boolean 收紧为 exact allowlist entries，逐条匹配 protocol/hostname/port/pathPrefix，route context、CPA smoke factory、legacy scripts 都沿用 connector allowlist，避免 service-layer 比 connector-layer 更宽；RED/GREEN connector-safety 与 CPA smoke policy tests、targeted unit/integration、typecheck、lint、Compose config、full `npm test`、diff check 与 code/TypeScript/security review 通过。
 - Legacy sidecar localhost callback allowlist narrowing — 当前 shell 缺少真实 CPA runtime/smoke/callback 输入，未执行或记录真实 OAuth/credential 内容；HTTP `CLIPROXY_AUTHORIZATION_URL_ALLOWLIST` 现在拒绝根路径/root-like localhost entries，并规范化重复斜杠避免 `http://localhost:9090///` 绕过；Compose app allowlist 从宽泛 `http://localhost:9090` 收紧到 `/auth/callback`、`/callback`、`/oauth2callback`，`cpa-router` 继续不公开 host port，buyer traffic 仍 marketplace-first；RED/GREEN config test、targeted cpa/connector/config tests、typecheck、lint、Compose config、full `npm test`、code/TypeScript/security review 通过。
 - Legacy sidecar HTTP fallback + OAuth allowlist hardening — 当前 shell 缺少真实 CPA runtime/smoke/callback 输入，未执行或记录真实 OAuth/credential 内容；`loadConfig` 现在即使 `CLIPROXY_SIDECAR_ALLOW_HTTP=true` 也拒绝 public HTTP sidecar fallback host，HTTP OAuth authorization allowlist 强制 localhost-only；保留 Docker internal `sidecar`/`cpa-router` 与 local/private IPv4，`cpa-router` 继续不公开 host port，buyer traffic 仍 marketplace-first；RED/GREEN config test、targeted connector/config tests、typecheck、lint、Compose config、full `npm test`、diff check 与 code/TypeScript/security review 通过。
@@ -232,16 +233,16 @@ services/cpa-router/             # 本项目内置 CPA 服务
 
 当前真实最新完成 slice（2026-05-23）：
 
-**Operator-safe cpa-router OAuth callback ingestion helper**（本 session 完成，见 `docs/progress/2026-05-23.md`）：
-1. **Internal callback ingestion route** — `POST /supplier-connections/oauth-callback` 已挂到 internal `cpa-router` supplier handler，并继续受 `CPA_ROUTER_INTERNAL_BEARER_TOKEN` 保护；只接受 provider + localhost OAuth redirect URL。
-2. **Operator stdin helper** — 新增 `cpa-router:ingest-oauth-callback`，从 stdin 读取 provider callback URL 并 POST 到 internal `CPA_ROUTER_BASE_URL`，带 10s timeout，避免把 OAuth code 放进命令参数或进度文档。
-3. **Safe output/error contract** — 成功只返回 `accepted/provider/nextStep`；failure 映射为 sanitized operator message，不输出 OAuth code、callback URL、auth file、connector refs、credential refs 或 tokens。
+**CPA OAuth callback URL shape hardening**（本 session 完成，见 `docs/progress/2026-05-23.md`）：
+1. **Helper callback shape guard** — `cpa-router:ingest-oauth-callback` stdin helper 继续只从 stdin 接收 callback URL，但现在只允许 loopback HTTP `/auth/callback`、`/callback`、`/oauth2callback`。
+2. **Internal route parity** — internal `POST /supplier-connections/oauth-callback` 与 helper 对齐，要求非空 OAuth `code` + `state` query，拒绝 hash-only、空 fragment marker `#`、任意 path、缺少/空 code/state。
+3. **Safe failure contract** — malformed callback fail closed 为 sanitized error，不输出 OAuth code/state、callback URL、auth file、connector refs、credential refs 或 tokens。
 4. **Boundaries preserved** — `docker-compose.yml` 未给 `cpa-router` 增加 host `ports`；buyer traffic 仍必须先进入 Next.js marketplace 执行 buyer auth、billing、rate limit、selected tier、tier pricing、usage accounting、settlement。
-5. **Verification status** — Targeted Go/Vitest、全量 cpa-router Go tests/build、typecheck、lint、Compose config 通过；全量 `npm test` 仍卡在非本切片 `api-v1-chat-completions-route-persistence` 一条 DB-backed buyer route 503≠200，需另切处理或确认本地 harness 状态。
+5. **Verification status** — RED/GREEN helper 与 Go route tests、targeted CPA helper tests、targeted/all cpa-router Go tests、Go build、typecheck、lint、Compose config、full `npm test`（109 files / 1387 tests）、diff check 与 code/TypeScript/security review 通过；首轮 code review 发现空 fragment marker `#` 旁路，已补 regression test 并修复。
 
-当前验收结论：operator 可在 Docker/internal-only `cpa-router` 模式下用 stdin helper 交付 OAuth callback，减少手动写 auth-volume callback file，同时保持 internal-only 与 marketplace-first buyer boundary。
+当前验收结论：operator 仍可在 Docker/internal-only `cpa-router` 模式下用 stdin helper 交付合法 provider OAuth callback，但 malformed/fragment-bearing/非 callback path 的 loopback URL 不再进入 internal router；internal-only 与 marketplace-first buyer boundary 保持不变。
 
-上一 slice：Operator Docker real-credential cpa-router supplier management smoke；再上一 slice：Embedded cpa-router supplier OAuth backend；详见 `docs/progress/2026-05-22.md` 和 `docs/progress/2026-05-23.md`。
+上一 slice：Supplier authorization URL policy port/path parity；再上一 slice：Legacy sidecar localhost callback allowlist narrowing；详见 `docs/progress/2026-05-23.md`。
 
 仍需保持的重要边界：buyer traffic 必须先进入 Next.js marketplace 执行 buyer auth、billing、rate limit、selected tier、tier pricing、usage accounting、settlement；internal `cpa-router` 只能处理 supplier OAuth/auth-file/core reverse proxy/account pinning。若未来把 supplier payout 从 request path 迁到真实 upstream usage callback，必须继续以真实 selected auth/session attribution 做权威归属，不能暴露或信任 public buyer 输入。
 

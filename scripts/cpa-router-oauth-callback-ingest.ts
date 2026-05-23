@@ -35,6 +35,8 @@ const GENERIC_FAILURE_MESSAGE =
   'CPA OAuth callback ingestion failed after prerequisites were accepted. Sensitive callback and credential details were suppressed; check the internal CPA router OAuth state before retrying.'
 const NEXT_STEP_MESSAGE = 'Run the CPA supplier management smoke complete phase with the trusted connector session reference.'
 const PROVIDERS = Object.freeze(['openai', 'anthropic', 'gemini'] as const)
+const ALLOWED_CALLBACK_PATHS = Object.freeze(['/auth/callback', '/callback', '/oauth2callback'] as const)
+const REQUIRED_OAUTH_QUERY_PARAMS = Object.freeze(['code', 'state'] as const)
 const SAFE_ERROR_MESSAGES = Object.freeze([CONFIG_ERROR_MESSAGE, CALLBACK_URL_ERROR_MESSAGE, INVALID_PROVIDER_ERROR_MESSAGE, INVALID_CALLBACK_URL_ERROR_MESSAGE])
 
 export function readOAuthCallbackIngestEnv(env: Readonly<Record<string, string | undefined>>, callbackUrl: string): OAuthCallbackIngestEnv {
@@ -157,7 +159,7 @@ function normalizeCallbackUrl(rawCallbackUrl: string): string {
   if (!callbackUrl) {
     throw new Error(CALLBACK_URL_ERROR_MESSAGE)
   }
-  if (callbackUrl.length > MAX_CALLBACK_URL_LENGTH) {
+  if (callbackUrl.length > MAX_CALLBACK_URL_LENGTH || callbackUrl.includes('#')) {
     throw new Error(INVALID_CALLBACK_URL_ERROR_MESSAGE)
   }
 
@@ -173,11 +175,19 @@ function normalizeCallbackUrl(rawCallbackUrl: string): string {
   if (parsedUrl.protocol !== 'http:' || parsedUrl.username || parsedUrl.password || !isLoopback) {
     throw new Error(INVALID_CALLBACK_URL_ERROR_MESSAGE)
   }
-  if (!parsedUrl.search && !parsedUrl.hash) {
+  if (parsedUrl.hash || !isAllowedCallbackPath(parsedUrl.pathname) || !hasRequiredOAuthQueryParams(parsedUrl.searchParams)) {
     throw new Error(INVALID_CALLBACK_URL_ERROR_MESSAGE)
   }
 
   return callbackUrl
+}
+
+function isAllowedCallbackPath(pathname: string): boolean {
+  return ALLOWED_CALLBACK_PATHS.some((path) => path === pathname)
+}
+
+function hasRequiredOAuthQueryParams(searchParams: URLSearchParams): boolean {
+  return REQUIRED_OAUTH_QUERY_PARAMS.every((paramName) => (searchParams.get(paramName) ?? '').trim().length > 0)
 }
 
 function assertJsonContentType(response: Response): void {

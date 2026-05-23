@@ -308,7 +308,7 @@ func isNonBlank(value string) bool {
 }
 
 func isAllowedLoopbackOAuthCallbackURL(value string) bool {
-	if value == "" || len(value) > maxOAuthCallbackURLSize || value != strings.TrimSpace(value) {
+	if value == "" || len(value) > maxOAuthCallbackURLSize || value != strings.TrimSpace(value) || strings.Contains(value, "#") {
 		return false
 	}
 
@@ -316,12 +316,25 @@ func isAllowedLoopbackOAuthCallbackURL(value string) bool {
 	if err != nil || parsedURL.Scheme != "http" || parsedURL.User != nil {
 		return false
 	}
-	if parsedURL.RawQuery == "" && parsedURL.Fragment == "" {
+	if parsedURL.Fragment != "" || !isAllowedOAuthCallbackPath(parsedURL.Path) || !hasNonBlankOAuthQueryParam(parsedURL.Query(), "code") || !hasNonBlankOAuthQueryParam(parsedURL.Query(), "state") {
 		return false
 	}
 
 	hostname := strings.ToLower(parsedURL.Hostname())
 	return hostname == "localhost" || hostname == "127.0.0.1" || hostname == "::1"
+}
+
+func isAllowedOAuthCallbackPath(path string) bool {
+	switch path {
+	case "/auth/callback", "/callback", "/oauth2callback":
+		return true
+	default:
+		return false
+	}
+}
+
+func hasNonBlankOAuthQueryParam(values url.Values, name string) bool {
+	return strings.TrimSpace(values.Get(name)) != ""
 }
 
 func hasValidMessages(messages []chatMessageBody) bool {
