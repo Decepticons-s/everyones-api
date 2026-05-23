@@ -2726,7 +2726,9 @@ describe('CLIProxy sidecar connector', () => {
         },
       }),
       connector,
-      authorizationUrlPolicy: Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: false }),
+      authorizationUrlPolicy: Object.freeze({
+        allowedEntries: Object.freeze([Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth' })]),
+      }),
     })
 
     await expect(service.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })).rejects.toThrow(

@@ -118,8 +118,8 @@ services:
       CLIPROXY_SIDECAR_BASE_URL: http://sidecar:9090
       CLIPROXY_SIDECAR_ALLOW_HTTP: "true"
       CLIPROXY_SIDECAR_TIMEOUT_MS: "5000"
-      # Auth URLs returned by embedded cpa-router provider OAuth and legacy sidecar localhost callback.
-      CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: https://auth.openai.com,https://claude.ai,https://accounts.google.com,http://localhost:9090
+      # Auth URLs returned by embedded cpa-router provider OAuth and legacy sidecar localhost callbacks.
+      CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: https://auth.openai.com,https://claude.ai,https://accounts.google.com,http://localhost:9090/auth/callback,http://localhost:9090/callback,http://localhost:9090/oauth2callback
       # Required in production: must match SIDECAR_BEARER_TOKEN above
       CLIPROXY_SIDECAR_BEARER_TOKEN: ${SIDECAR_BEARER_TOKEN}
       CPA_ROUTER_BASE_URL: http://cpa-router:8080

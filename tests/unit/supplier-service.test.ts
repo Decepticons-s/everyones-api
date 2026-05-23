@@ -393,7 +393,9 @@ describe('supplier service', () => {
             expiresAt: '2099-01-01T00:00:00.000Z',
           }),
       }),
-      authorizationUrlPolicy: Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: false }),
+      authorizationUrlPolicy: Object.freeze({
+        allowedEntries: Object.freeze([Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth' })]),
+      }),
     })
 
     await expect(service.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })).rejects.toThrow(
@@ -415,7 +417,9 @@ describe('supplier service', () => {
             expiresAt: '2099-01-01T00:00:00.000Z',
           }),
       }),
-      authorizationUrlPolicy: Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: false }),
+      authorizationUrlPolicy: Object.freeze({
+        allowedEntries: Object.freeze([Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth' })]),
+      }),
     })
 
     await expect(service.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })).rejects.toThrow(
@@ -437,7 +441,9 @@ describe('supplier service', () => {
             expiresAt: '2099-01-01T00:00:00.000Z',
           }),
       }),
-      authorizationUrlPolicy: Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: false }),
+      authorizationUrlPolicy: Object.freeze({
+        allowedEntries: Object.freeze([Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth' })]),
+      }),
     })
 
     await expect(service.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })).resolves.toMatchObject({
@@ -465,7 +471,9 @@ describe('supplier service', () => {
             amount: 10,
           } satisfies StartedConnectionWithFinancialTruth),
       }),
-      authorizationUrlPolicy: Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: false }),
+      authorizationUrlPolicy: Object.freeze({
+        allowedEntries: Object.freeze([Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth' })]),
+      }),
     })
 
     await expect(service.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })).rejects.toThrow(
@@ -522,7 +530,9 @@ describe('supplier service', () => {
           return connectorResult
         },
       }),
-      authorizationUrlPolicy: Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: false }),
+      authorizationUrlPolicy: Object.freeze({
+        allowedEntries: Object.freeze([Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth' })]),
+      }),
     })
 
     const result = await service.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })
@@ -633,7 +643,9 @@ describe('supplier service', () => {
               expiresAt,
             }),
         }),
-        authorizationUrlPolicy: Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: false }),
+        authorizationUrlPolicy: Object.freeze({
+        allowedEntries: Object.freeze([Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth' })]),
+      }),
       })
 
       const rejection = await service
@@ -691,7 +703,9 @@ describe('supplier service', () => {
             expiresAt,
           }),
       }),
-      authorizationUrlPolicy: Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: false }),
+      authorizationUrlPolicy: Object.freeze({
+        allowedEntries: Object.freeze([Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth' })]),
+      }),
     })
 
     await expect(service.startConnection({ supplierUserId: 'supplier-user-1', provider: 'openai' })).resolves.toMatchObject({

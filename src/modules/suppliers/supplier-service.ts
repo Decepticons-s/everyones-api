@@ -62,8 +62,7 @@ type SupplierServiceDependencies = Readonly<{
 }>
 
 const defaultAuthorizationUrlPolicy = Object.freeze({
-  allowedHttpsHosts: Object.freeze([]),
-  allowLocalHttp: false,
+  allowedEntries: Object.freeze([]),
 })
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i

@@ -173,7 +173,11 @@ function parseAuthorizationUrlAllowlistEntry(entry: string, nodeEnv: ParsedEnv['
     throw new Error('cliproxy authorization URL allowlist entry cannot include credentials, query, or hash')
   }
 
-  const pathPrefix = parsedUrl.pathname.replace(/\/$/, '') || '/'
+  const pathPrefix = normalizeAuthorizationPathPrefix(parsedUrl.pathname)
+
+  if (parsedUrl.protocol === 'http:' && pathPrefix === '/') {
+    throw new Error('cliproxy authorization URL allowlist HTTP entries must include a non-root callback path')
+  }
 
   if (isBlockedAuthorizationPathPrefix(pathPrefix)) {
     throw new Error('cliproxy authorization URL allowlist entry path is blocked')
@@ -187,6 +191,13 @@ function parseAuthorizationUrlAllowlistEntry(entry: string, nodeEnv: ParsedEnv['
     ...(canonicalPort ? { port: canonicalPort } : {}),
     pathPrefix,
   })
+}
+
+function normalizeAuthorizationPathPrefix(pathname: string): string {
+  const normalizedPathname = pathname.replace(/\/{2,}/g, '/')
+  const pathPrefix = normalizedPathname.replace(/\/+$/, '')
+
+  return pathPrefix || '/'
 }
 
 function canonicalizeDefaultPort(protocol: string, port: string): string {

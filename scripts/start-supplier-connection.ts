@@ -16,9 +16,10 @@ async function main() {
     throw new Error('CLIPROXY_SIDECAR_BASE_URL is required (set in .env.local)')
   }
 
+  const sidecarConfig = config.cliproxySidecar
   const pool = createDatabasePool(config.databaseUrl)
 
-  const connector = createCLIProxySidecarConnector({ config: config.cliproxySidecar })
+  const connector = createCLIProxySidecarConnector({ config: sidecarConfig })
 
   try {
     const result = await withDatabaseClient(pool, async (client) => {
@@ -26,7 +27,7 @@ async function main() {
       const service = createSupplierService({
         repository,
         connector,
-        authorizationUrlPolicy: { allowedHttpsHosts: [], allowLocalHttp: true },
+        authorizationUrlPolicy: { allowedEntries: sidecarConfig.authorizationUrlAllowlist },
       })
       return await service.startConnection({
         supplierUserId: SUPPLIER_USER_ID,

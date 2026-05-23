@@ -5,7 +5,12 @@ import {
   assertSafeConnectorAuthorizationUrl,
   redactConnectorSecrets,
   scrubSafeConnectorMessage,
+  type ConnectorAuthorizationUrlPolicy,
 } from '@/modules/connector/connector-safety'
+
+function createAuthorizationUrlPolicy(entries: ConnectorAuthorizationUrlPolicy['allowedEntries']): ConnectorAuthorizationUrlPolicy {
+  return Object.freeze({ allowedEntries: Object.freeze([...entries]) })
+}
 
 describe('connector safety', () => {
   test('redacts raw connector secrets recursively without mutating input', () => {
@@ -206,7 +211,12 @@ describe('connector safety', () => {
   })
 
   test('allows only configured supplier connector authorization URLs', () => {
-    const policy = Object.freeze({ allowedHttpsHosts: Object.freeze([' CONNECT.EXAMPLE.COM ']), allowLocalHttp: true })
+    const policy = createAuthorizationUrlPolicy(
+      Object.freeze([
+        Object.freeze({ protocol: 'https:' as const, hostname: ' CONNECT.EXAMPLE.COM ', pathPrefix: '/oauth' }),
+        Object.freeze({ protocol: 'http:' as const, hostname: 'localhost', port: '3010', pathPrefix: '/oauth' }),
+      ]),
+    )
 
     expect(() => assertSafeConnectorAuthorizationUrl('https://connect.example.com/oauth', policy)).not.toThrow()
     expect(() => assertSafeConnectorAuthorizationUrl('HTTPS://CONNECT.EXAMPLE.COM/oauth', policy)).not.toThrow()
@@ -224,8 +234,34 @@ describe('connector safety', () => {
     )
   })
 
+  test('enforces authorization URL allowlist ports and path prefixes', () => {
+    const policy = createAuthorizationUrlPolicy(
+      Object.freeze([
+        Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', port: '8443', pathPrefix: '/oauth/callback' }),
+        Object.freeze({ protocol: 'http:' as const, hostname: 'localhost', port: '9090', pathPrefix: '/auth/callback' }),
+      ]),
+    )
+
+    expect(() => assertSafeConnectorAuthorizationUrl('https://connect.example.com:8443/oauth/callback/start', policy)).not.toThrow()
+    expect(() => assertSafeConnectorAuthorizationUrl('http://localhost:9090/auth/callback/start', policy)).not.toThrow()
+    expect(() => assertSafeConnectorAuthorizationUrl('https://connect.example.com/oauth/callback/start', policy)).toThrow(
+      'supplier_connector_authorization_url_not_allowed',
+    )
+    expect(() => assertSafeConnectorAuthorizationUrl('https://connect.example.com:8443/oauth-other/start', policy)).toThrow(
+      'supplier_connector_authorization_url_not_allowed',
+    )
+    expect(() => assertSafeConnectorAuthorizationUrl('http://localhost:9091/auth/callback/start', policy)).toThrow(
+      'supplier_connector_authorization_url_not_allowed',
+    )
+    expect(() => assertSafeConnectorAuthorizationUrl('http://localhost:9090/other-callback/start', policy)).toThrow(
+      'supplier_connector_authorization_url_not_allowed',
+    )
+  })
+
   test('rejects connector authorization URLs with embedded userinfo', () => {
-    const policy = Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: true })
+    const policy = createAuthorizationUrlPolicy(
+      Object.freeze([Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth' })]),
+    )
 
     expect(() => assertSafeConnectorAuthorizationUrl('https://user:pass@connect.example.com/oauth', policy)).toThrow(
       'supplier_connector_authorization_url_not_allowed',
@@ -235,8 +271,10 @@ describe('connector safety', () => {
     )
   })
 
-  test('requires HTTPS when local authorization URLs are disabled', () => {
-    const policy = Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: false })
+  test('requires configured local HTTP authorization URL entries', () => {
+    const policy = createAuthorizationUrlPolicy(
+      Object.freeze([Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth' })]),
+    )
 
     expect(() => assertSafeConnectorAuthorizationUrl('https://connect.example.com/oauth', policy)).not.toThrow()
     expect(() => assertSafeConnectorAuthorizationUrl('http://localhost:3010/oauth', policy)).toThrow(

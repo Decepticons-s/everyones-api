@@ -150,7 +150,7 @@ describe('environment config', () => {
       NODE_ENV: 'production',
       CLIPROXY_SIDECAR_BASE_URL: 'http://sidecar:9090',
       CLIPROXY_SIDECAR_ALLOW_HTTP: 'true',
-      CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: 'http://localhost:9090',
+      CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: 'http://localhost:9090/auth/callback',
       CLIPROXY_SIDECAR_BEARER_TOKEN: 'synthetic-sidecar-bearer-token',
       CPA_ROUTER_BASE_URL: 'http://cpa-router:8080',
       CPA_ROUTER_INTERNAL_BEARER_TOKEN: 'synthetic-cpa-router-token',
@@ -165,7 +165,7 @@ describe('environment config', () => {
       streamingBaseUrl: 'http://cpa-router:8080',
       streamingBearerToken: 'synthetic-cpa-router-token',
       allowHttp: true,
-      authorizationUrlAllowlist: [{ protocol: 'http:', hostname: 'localhost', port: '9090', pathPrefix: '/' }],
+      authorizationUrlAllowlist: [{ protocol: 'http:', hostname: 'localhost', port: '9090', pathPrefix: '/auth/callback' }],
     })
   })
 
@@ -286,6 +286,22 @@ describe('environment config', () => {
       }),
     ).toThrow(/Invalid environment configuration/)
   })
+
+  test.each(['http://localhost:9090', 'http://localhost:9090///', 'http://127.0.0.1:9090/', 'http://[::1]:9090/'])(
+    'fails fast when HTTP authorization URL allowlist omits a callback path: %s',
+    (allowlistEntry) => {
+      expect(() =>
+        loadConfig({
+          ...sidecarEnv,
+          NODE_ENV: 'production',
+          CLIPROXY_SIDECAR_BASE_URL: 'http://sidecar:9090',
+          CLIPROXY_SIDECAR_ALLOW_HTTP: 'true',
+          CLIPROXY_SIDECAR_BEARER_TOKEN: 'synthetic-production-sidecar-bearer-token',
+          CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: allowlistEntry,
+        }),
+      ).toThrow(/Invalid environment configuration/)
+    },
+  )
 
   test('fails fast when sidecar config is incomplete', () => {
     expect(() =>

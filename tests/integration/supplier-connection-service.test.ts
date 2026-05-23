@@ -16,8 +16,9 @@ async function createMigratedDatabase(): Promise<PGlite> {
 }
 
 const mockAuthorizationUrlPolicy = Object.freeze({
-  allowedHttpsHosts: Object.freeze([]),
-  allowLocalHttp: true,
+  allowedEntries: Object.freeze([
+    Object.freeze({ protocol: 'http:' as const, hostname: 'localhost', port: '3010', pathPrefix: '/mock/cliproxy/connect' }),
+  ]),
 })
 
 async function createSupplierUser(database: PGlite): Promise<void> {
@@ -60,7 +61,9 @@ describe('supplier connection service', () => {
     const service = createSupplierService({
       repository: createSupplierRepository(database as DatabaseClient),
       connector,
-      authorizationUrlPolicy: Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: false }),
+      authorizationUrlPolicy: Object.freeze({
+        allowedEntries: Object.freeze([Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth' })]),
+      }),
     })
 
     const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
@@ -112,7 +115,9 @@ describe('supplier connection service', () => {
     const service = createSupplierService({
       repository: createSupplierRepository(database as DatabaseClient),
       connector,
-      authorizationUrlPolicy: Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: false }),
+      authorizationUrlPolicy: Object.freeze({
+        allowedEntries: Object.freeze([Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth' })]),
+      }),
     })
 
     const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
@@ -188,7 +193,9 @@ describe('supplier connection service', () => {
     const service = createSupplierService({
       repository: createSupplierRepository(database as DatabaseClient),
       connector,
-      authorizationUrlPolicy: Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: false }),
+      authorizationUrlPolicy: Object.freeze({
+        allowedEntries: Object.freeze([Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth' })]),
+      }),
     })
 
     const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
@@ -242,7 +249,9 @@ describe('supplier connection service', () => {
     const service = createSupplierService({
       repository: createSupplierRepository(database as DatabaseClient),
       connector,
-      authorizationUrlPolicy: Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: false }),
+      authorizationUrlPolicy: Object.freeze({
+        allowedEntries: Object.freeze([Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth' })]),
+      }),
     })
 
     const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
@@ -293,7 +302,9 @@ describe('supplier connection service', () => {
     const service = createSupplierService({
       repository: createSupplierRepository(database as DatabaseClient),
       connector,
-      authorizationUrlPolicy: Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: false }),
+      authorizationUrlPolicy: Object.freeze({
+        allowedEntries: Object.freeze([Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth' })]),
+      }),
     })
 
     const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
@@ -344,7 +355,9 @@ describe('supplier connection service', () => {
     const service = createSupplierService({
       repository: createSupplierRepository(database as DatabaseClient),
       connector,
-      authorizationUrlPolicy: Object.freeze({ allowedHttpsHosts: Object.freeze(['connect.example.com']), allowLocalHttp: false }),
+      authorizationUrlPolicy: Object.freeze({
+        allowedEntries: Object.freeze([Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth' })]),
+      }),
     })
 
     const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })

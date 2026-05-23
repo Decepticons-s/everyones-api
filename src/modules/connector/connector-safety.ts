@@ -84,9 +84,15 @@ const safeMessageEncodedUrlPairPattern = new RegExp(
 const safeMessageSecretAliasSet: ReadonlySet<string> = new Set(safeMessageSecretAliases.map((alias) => alias.toLowerCase()))
 const maxSafeMessageAliasDecodeSteps = 5
 
+export type ConnectorAuthorizationUrlPolicyEntry = Readonly<{
+  protocol: 'https:' | 'http:'
+  hostname: string
+  port?: string
+  pathPrefix: string
+}>
+
 export type ConnectorAuthorizationUrlPolicy = Readonly<{
-  allowedHttpsHosts: readonly string[]
-  allowLocalHttp: boolean
+  allowedEntries: readonly ConnectorAuthorizationUrlPolicyEntry[]
 }>
 
 type JsonSafeValue = string | number | boolean | null | readonly JsonSafeValue[] | { readonly [key: string]: JsonSafeValue }
@@ -124,16 +130,13 @@ export function assertSafeConnectorAuthorizationUrl(authorizationUrl: string, po
     throw new Error('supplier_connector_authorization_url_not_allowed')
   }
 
-  const allowedHttpsHosts = new Set(policy.allowedHttpsHosts.map((host) => host.trim().toLowerCase()))
-  const hostname = parsedUrl.hostname.toLowerCase()
-  const isAllowedHttpsUrl = parsedUrl.protocol === 'https:' && allowedHttpsHosts.has(hostname)
-  const isAllowedLocalUrl = policy.allowLocalHttp && parsedUrl.protocol === 'http:' && localAuthorizationHosts.has(hostname)
+  assertPublicSidecarPath(parsedUrl.pathname)
 
-  if (!isAllowedHttpsUrl && !isAllowedLocalUrl) {
+  const isAllowed = policy.allowedEntries.some((entry) => matchesAuthorizationPolicyEntry(parsedUrl, entry))
+
+  if (!isAllowed) {
     throw new Error('supplier_connector_authorization_url_not_allowed')
   }
-
-  assertPublicSidecarPath(parsedUrl.pathname)
 }
 
 export function scrubSafeConnectorMessage(message: string): string {
@@ -157,6 +160,95 @@ function parseConnectorAuthorizationUrl(authorizationUrl: string): URL {
   } catch {
     throw new Error('supplier_connector_authorization_url_not_allowed')
   }
+}
+
+function matchesAuthorizationPolicyEntry(parsedUrl: URL, entry: ConnectorAuthorizationUrlPolicyEntry): boolean {
+  try {
+    const normalizedEntry = normalizeAuthorizationPolicyEntry(entry)
+    const parsedHostname = parsedUrl.hostname.toLowerCase()
+    const portMatches = (normalizedEntry.port ?? '') === parsedUrl.port
+    const pathMatches =
+      normalizedEntry.pathPrefix === '/' || parsedUrl.pathname === normalizedEntry.pathPrefix || parsedUrl.pathname.startsWith(`${normalizedEntry.pathPrefix}/`)
+
+    return normalizedEntry.protocol === parsedUrl.protocol && normalizedEntry.hostname === parsedHostname && portMatches && pathMatches
+  } catch {
+    return false
+  }
+}
+
+function normalizeAuthorizationPolicyEntry(entry: ConnectorAuthorizationUrlPolicyEntry): ConnectorAuthorizationUrlPolicyEntry {
+  const normalizedProtocol = normalizeAuthorizationPolicyProtocol(entry.protocol)
+  const normalizedHostname = normalizeAuthorizationPolicyHostname(entry.hostname)
+  const normalizedPathPrefix = normalizeAuthorizationPolicyPathPrefix(entry.pathPrefix)
+  const normalizedPort = normalizeAuthorizationPolicyPort(normalizedProtocol, entry.port)
+
+  if (normalizedProtocol === 'http:' && !localAuthorizationHosts.has(normalizedHostname)) {
+    throw new Error('supplier_connector_authorization_url_not_allowed')
+  }
+
+  assertPublicSidecarPath(normalizedPathPrefix)
+
+  return Object.freeze({
+    protocol: normalizedProtocol,
+    hostname: normalizedHostname,
+    ...(normalizedPort ? { port: normalizedPort } : {}),
+    pathPrefix: normalizedPathPrefix.replace(/\/$/, '') || '/',
+  })
+}
+
+function normalizeAuthorizationPolicyProtocol(protocol: string): ConnectorAuthorizationUrlPolicyEntry['protocol'] {
+  if (protocol !== 'https:' && protocol !== 'http:') {
+    throw new Error('supplier_connector_authorization_url_not_allowed')
+  }
+
+  return protocol
+}
+
+function normalizeAuthorizationPolicyHostname(hostname: string): string {
+  const normalizedHostname = hostname.trim().toLowerCase()
+
+  if (!normalizedHostname) {
+    throw new Error('supplier_connector_authorization_url_not_allowed')
+  }
+
+  return normalizedHostname === '::1' ? '[::1]' : normalizedHostname
+}
+
+function normalizeAuthorizationPolicyPathPrefix(pathPrefix: string): string {
+  if (pathPrefix.trim() !== pathPrefix) {
+    throw new Error('supplier_connector_authorization_url_not_allowed')
+  }
+
+  const normalizedPathPrefix = pathPrefix.startsWith('/') ? pathPrefix : `/${pathPrefix}`
+
+  if (normalizedPathPrefix.includes('?') || normalizedPathPrefix.includes('#')) {
+    throw new Error('supplier_connector_authorization_url_not_allowed')
+  }
+
+  return normalizedPathPrefix
+}
+
+function normalizeAuthorizationPolicyPort(protocol: ConnectorAuthorizationUrlPolicyEntry['protocol'], port: ConnectorAuthorizationUrlPolicyEntry['port']): string | undefined {
+  const normalizedPort = port?.trim()
+
+  if (!normalizedPort) {
+    return undefined
+  }
+
+  if (!/^[1-9]\d{0,4}$/.test(normalizedPort)) {
+    throw new Error('supplier_connector_authorization_url_not_allowed')
+  }
+
+  const portNumber = Number(normalizedPort)
+  if (portNumber < 1 || portNumber > 65535) {
+    throw new Error('supplier_connector_authorization_url_not_allowed')
+  }
+
+  if ((protocol === 'https:' && portNumber === 443) || (protocol === 'http:' && portNumber === 80)) {
+    return undefined
+  }
+
+  return normalizedPort
 }
 
 function getCanonicalPathCandidates(pathname: string): readonly string[] {

@@ -35,25 +35,22 @@ export function resolveSupplierSession(cookies: RequestCookies): SupplierSession
 
 /**
  * Derives the supplier-service authorization-URL policy from the connector
- * allowlist so both validation layers trust the same set of OAuth hosts.
+ * allowlist so both validation layers trust the same authorization URLs.
  */
 export function deriveAuthorizationUrlPolicy(
   allowlist: readonly AuthorizationUrlAllowlistEntry[],
 ): ConnectorAuthorizationUrlPolicy {
-  const allowedHttpsHosts = new Set<string>()
-  let allowLocalHttp = false
-
-  for (const entry of allowlist) {
-    if (entry.protocol === 'https:') {
-      allowedHttpsHosts.add(entry.hostname)
-    } else {
-      allowLocalHttp = true
-    }
-  }
-
   return Object.freeze({
-    allowedHttpsHosts: Object.freeze([...allowedHttpsHosts]),
-    allowLocalHttp,
+    allowedEntries: Object.freeze(
+      allowlist.map((entry) =>
+        Object.freeze({
+          protocol: entry.protocol,
+          hostname: entry.hostname,
+          ...(entry.port ? { port: entry.port } : {}),
+          pathPrefix: entry.pathPrefix,
+        }),
+      ),
+    ),
   })
 }
 
@@ -66,7 +63,7 @@ export function createSupplierConnectorContext(config: AppConfig): SupplierConne
   if (!config.cliproxySidecar) {
     return Object.freeze({
       connector: createUnavailableSupplierConnector(),
-      authorizationUrlPolicy: Object.freeze({ allowedHttpsHosts: Object.freeze([]), allowLocalHttp: false }),
+      authorizationUrlPolicy: Object.freeze({ allowedEntries: Object.freeze([]) }),
     })
   }
 

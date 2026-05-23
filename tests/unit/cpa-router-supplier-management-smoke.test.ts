@@ -27,7 +27,7 @@ const cpaRuntimeConfig = Object.freeze({
   timeoutMs: 5000,
   authorizationUrlAllowlist: Object.freeze([
     Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth' }),
-    Object.freeze({ protocol: 'http:' as const, hostname: 'localhost', port: '9090', pathPrefix: '/' }),
+    Object.freeze({ protocol: 'http:' as const, hostname: 'localhost', port: '9090', pathPrefix: '/auth/callback' }),
   ]),
   bearerToken: 'legacy-sidecar-token',
   managementBaseUrl: 'http://cpa-router:8080',
@@ -161,8 +161,10 @@ describe('CPA router supplier management smoke workflow', () => {
 
   test('derives supplier authorization URL policy from the configured allowlist', () => {
     expect(createAuthorizationUrlPolicyFromConfig(cpaRuntimeConfig)).toEqual({
-      allowedHttpsHosts: ['connect.example.com'],
-      allowLocalHttp: true,
+      allowedEntries: [
+        { protocol: 'https:', hostname: 'connect.example.com', pathPrefix: '/oauth' },
+        { protocol: 'http:', hostname: 'localhost', port: '9090', pathPrefix: '/auth/callback' },
+      ],
     })
   })
 

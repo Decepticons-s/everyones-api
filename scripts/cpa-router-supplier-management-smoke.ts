@@ -93,7 +93,6 @@ const SAFE_SMOKE_ERROR_MESSAGES = Object.freeze([
 ] as const)
 const PROVIDERS = Object.freeze(['openai', 'anthropic', 'gemini'] as const)
 const PHASES = Object.freeze(['start', 'complete', 'refresh-health'] as const)
-const LOCAL_AUTHORIZATION_HOSTS = Object.freeze(['localhost', '127.0.0.1', '[::1]', '::1'])
 
 export function readSupplierManagementSmokeEnv(env: Readonly<Record<string, string | undefined>> = process.env): SupplierManagementSmokeEnv {
   const isEnabled = env[ENABLE_ENV_NAME] === '1'
@@ -143,20 +142,17 @@ export function assertEnabledSupplierManagementSmokeEnv(env: SupplierManagementS
 }
 
 export function createAuthorizationUrlPolicyFromConfig(config: CLIProxySidecarConfig): ConnectorAuthorizationUrlPolicy {
-  const allowedHttpsHosts = [
-    ...new Set(
-      config.authorizationUrlAllowlist
-        .filter((entry) => entry.protocol === 'https:')
-        .map((entry) => entry.hostname.toLowerCase()),
-    ),
-  ]
-  const allowLocalHttp = config.authorizationUrlAllowlist.some(
-    (entry) => entry.protocol === 'http:' && LOCAL_AUTHORIZATION_HOSTS.includes(entry.hostname.toLowerCase()),
-  )
-
   return Object.freeze({
-    allowedHttpsHosts: Object.freeze(allowedHttpsHosts),
-    allowLocalHttp,
+    allowedEntries: Object.freeze(
+      config.authorizationUrlAllowlist.map((entry) =>
+        Object.freeze({
+          protocol: entry.protocol,
+          hostname: entry.hostname.toLowerCase(),
+          ...(entry.port ? { port: entry.port } : {}),
+          pathPrefix: entry.pathPrefix,
+        }),
+      ),
+    ),
   })
 }
 
