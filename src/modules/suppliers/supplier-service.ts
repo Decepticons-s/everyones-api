@@ -6,7 +6,7 @@ import {
   scrubSafeConnectorMessage,
   type ConnectorAuthorizationUrlPolicy,
 } from '@/modules/connector/connector-safety'
-import { ConnectorCompletionUnknownError } from '@/modules/connector/supplier-connector'
+import { ConnectorCompletionNotCompletedError, ConnectorCompletionUnknownError } from '@/modules/connector/supplier-connector'
 import type {
   ConnectorHealthState,
   RefreshHealthResult,
@@ -258,6 +258,10 @@ async function completeReservedConnection(
   try {
     result = await connector.completeConnection(request)
   } catch (error) {
+    if (isConnectorCompletionNotCompletedOutcome(error)) {
+      return await markConnectorSessionCompletionRetryable(repository, session.id, completionReservationToken, toSafeConnectorError(error))
+    }
+
     if (isConnectorCompletionUnknownOutcome(error)) {
       return await markConnectorSessionCompletionUnknown(repository, session.id, completionReservationToken, toSafeConnectorError(error))
     }
@@ -323,6 +327,21 @@ async function markConnectorSessionCompletionUnknown(
 ): Promise<never> {
   try {
     await repository.markConnectorSessionCompletionUnknown(connectorSessionId, completionReservationToken)
+  } catch (cleanupError) {
+    throw combineFailureWithCleanupError(cause, cleanupError)
+  }
+
+  throw normalizeError(cause)
+}
+
+async function markConnectorSessionCompletionRetryable(
+  repository: SupplierRepository,
+  connectorSessionId: string,
+  completionReservationToken: string,
+  cause: unknown,
+): Promise<never> {
+  try {
+    await repository.markConnectorSessionCompletionRetryable(connectorSessionId, completionReservationToken)
   } catch (cleanupError) {
     throw combineFailureWithCleanupError(cause, cleanupError)
   }
@@ -463,7 +482,15 @@ function requireCompletionReservationToken(completionReservationToken: string | 
   return completionReservationToken
 }
 
+function isConnectorCompletionNotCompletedOutcome(error: unknown): boolean {
+  return hasErrorInChain(error, ConnectorCompletionNotCompletedError)
+}
+
 function isConnectorCompletionUnknownOutcome(error: unknown): boolean {
+  return hasErrorInChain(error, ConnectorCompletionUnknownError)
+}
+
+function hasErrorInChain(error: unknown, errorConstructor: new () => Error): boolean {
   const maxNodes = 32
   const nodesToVisit: readonly unknown[] = Object.freeze([error])
   const visitedNodes = new Set<unknown>()
@@ -481,16 +508,12 @@ function isConnectorCompletionUnknownOutcome(error: unknown): boolean {
     visitedNodes.add(currentNode)
     inspectedNodeCount += 1
 
-    if (currentNode instanceof ConnectorCompletionUnknownError) {
+    if (currentNode instanceof errorConstructor) {
       return true
     }
 
     if (!(currentNode instanceof Error)) {
       continue
-    }
-
-    if (currentNode.message === 'supplier_connector_completion_unknown') {
-      return true
     }
 
     const causeNode = currentNode.cause

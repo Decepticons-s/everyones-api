@@ -8,6 +8,7 @@ import { readSessionCookie, getSessionSecret, SESSION_COOKIE_NAME } from '@/modu
 import type { AuthorizationUrlAllowlistEntry } from '@/modules/connector/cliproxy-sidecar-connector'
 import { createCLIProxySidecarConnector } from '@/modules/connector/cliproxy-sidecar-connector'
 import type { ConnectorAuthorizationUrlPolicy } from '@/modules/connector/connector-safety'
+import { createMockSupplierConnector } from '@/modules/connector/mock-supplier-connector'
 import { createUnavailableSupplierConnector } from '@/modules/connector/unavailable-supplier-connector'
 import type { SupplierConnector } from '@/modules/connector/supplier-connector'
 import { createStructuredLog } from '@/modules/observability/logger'
@@ -19,6 +20,11 @@ const SUPPLIER_CONNECTION_ROUTE_LIMIT_WINDOW_MS = 60_000
 const SUPPLIER_CONNECTION_ROUTE_MAX_REQUESTS_PER_WINDOW = 8
 const SUPPLIER_CONNECTION_ROUTE_SESSION_KEY_PREFIX = 'supplier-connections:session:'
 const SUPPLIER_CONNECTION_ROUTE_MAX_REQUEST_BODY_BYTES = 65_536
+const MOCK_SUPPLIER_AUTHORIZATION_URL_POLICY: ConnectorAuthorizationUrlPolicy = Object.freeze({
+  allowedEntries: Object.freeze([
+    Object.freeze({ protocol: 'http:' as const, hostname: 'localhost', port: '3010', pathPrefix: '/mock/cliproxy/connect' }),
+  ]),
+})
 
 export type SupplierSession = Readonly<{ supplierUserId: string }>
 
@@ -181,6 +187,13 @@ export type SupplierConnectorContext = Readonly<{
 
 export function createSupplierConnectorContext(config: AppConfig): SupplierConnectorContext {
   if (!config.cliproxySidecar) {
+    if (config.nodeEnv !== 'production') {
+      return Object.freeze({
+        connector: createMockSupplierConnector(),
+        authorizationUrlPolicy: MOCK_SUPPLIER_AUTHORIZATION_URL_POLICY,
+      })
+    }
+
     return Object.freeze({
       connector: createUnavailableSupplierConnector(),
       authorizationUrlPolicy: Object.freeze({ allowedEntries: Object.freeze([]) }),

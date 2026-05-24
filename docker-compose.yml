@@ -61,7 +61,7 @@ services:
       - "host.docker.internal:host-gateway"
 
   # ── Embedded CPA router ───────────────────────────────────────────────────────
-  # Internal-only service for the future embedded CPA data plane.
+  # Loopback-only host bindings support local Next dev and browser OAuth callbacks.
   cpa-router:
     build:
       context: .
@@ -69,6 +69,9 @@ services:
     restart: unless-stopped
     expose:
       - "8080"
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:1455:1455"
     read_only: true
     cap_drop:
       - ALL

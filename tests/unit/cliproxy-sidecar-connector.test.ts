@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest'
 
 import { createCLIProxySidecarConnector } from '@/modules/connector/cliproxy-sidecar-connector'
-import { ConnectorCompletionUnknownError } from '@/modules/connector/supplier-connector'
+import { ConnectorCompletionNotCompletedError, ConnectorCompletionUnknownError } from '@/modules/connector/supplier-connector'
 import { createSupplierService } from '@/modules/suppliers/supplier-service'
 
 import type { SupplierRepository } from '@/modules/suppliers/supplier-repository'
@@ -70,6 +70,7 @@ function createRepository(overrides: Partial<SupplierRepository> = Object.freeze
       throw new Error('not_used')
     },
     markConnectorSessionCompletionUnknown: async () => undefined,
+    markConnectorSessionCompletionRetryable: async () => undefined,
     failConnectorSession: async () => undefined,
     createGatewayRequest: async () => undefined,
     completeGatewayRequest: async () => undefined,
@@ -1600,12 +1601,12 @@ describe('CLIProxy sidecar connector', () => {
 
   test.each([
     ['structured business failure', async () => createJsonResponse({ status: 'failed', reason: 'completion_not_completed' }, 409)],
-  ])('fails closed for explicit completion business failure %s', async (_name, responseFactory) => {
+  ])('classifies explicit not-completed business failure as retryable for %s', async (_name, responseFactory) => {
     const fetchMock = vi.fn(responseFactory)
     const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
 
     await expect(connector.completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'sidecar-session-1' })).rejects.toThrow(
-      'cliproxy_sidecar_complete_failed',
+      ConnectorCompletionNotCompletedError,
     )
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })

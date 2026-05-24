@@ -37,6 +37,12 @@ export class ConnectorCompletionUnknownError extends Error {
   }
 }
 
+export class ConnectorCompletionNotCompletedError extends Error {
+  constructor() {
+    super('supplier_connector_completion_not_completed')
+  }
+}
+
 export type CompleteConnectionResult =
   | UnavailableConnectorResult
   | Readonly<{

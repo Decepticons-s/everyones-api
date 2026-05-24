@@ -158,9 +158,10 @@ describe('supplier connection service', () => {
     })
   })
 
-  test('marks a reserved CLIProxy sidecar session failed and redacts explicit completion business failures', async () => {
+  test('keeps explicit not-completed business failures retryable until later completion', async () => {
     const database = await createMigratedDatabase()
     await createSupplierUser(database)
+    let completionCallCount = 0
     const connector = createCLIProxySidecarConnector({
       config: Object.freeze({
         baseUrl: 'http://127.0.0.1:4010',
@@ -174,16 +175,30 @@ describe('supplier connection service', () => {
         const url = String(input)
 
         if (url.endsWith('/supplier-connections/complete')) {
-          return new Response(JSON.stringify({ status: 'failed', reason: 'completion_not_completed' }), {
-            status: 409,
-            headers: { 'content-type': 'application/json' },
-          })
+          completionCallCount += 1
+
+          if (completionCallCount === 1) {
+            return new Response(JSON.stringify({ status: 'failed', reason: 'completion_not_completed' }), {
+              status: 409,
+              headers: { 'content-type': 'application/json' },
+            })
+          }
+
+          return new Response(
+            JSON.stringify({
+              connectorAccountRef: 'sidecar-account-retry-1',
+              encryptedCredentialRef: 'kms://credential-retry-1',
+              accountLabel: 'Retried OpenAI',
+              connectedAt: '2026-04-25T00:00:00.000Z',
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
         }
 
         return new Response(
           JSON.stringify({
             authorizationUrl: 'https://connect.example.com/oauth/start?state=abc',
-            connectorSessionRef: 'sidecar-session-failure-1',
+            connectorSessionRef: 'sidecar-session-retry-1',
             expiresAt: '2099-01-01T00:15:00.000Z',
           }),
           { status: 200, headers: { 'content-type': 'application/json' } },
@@ -200,21 +215,36 @@ describe('supplier connection service', () => {
 
     const started = await service.startConnection({ supplierUserId: '10000000-0000-0000-0000-000000000301', provider: 'openai' })
 
-    const completePromise = service.completeConnection({
+    const incompleteCompletion = service.completeConnection({
       supplierUserId: '10000000-0000-0000-0000-000000000301',
       provider: 'openai',
       connectorSessionRef: started.connectorSessionRef,
     })
 
-    await expect(completePromise).rejects.toThrow('supplier_connector_operation_failed')
-    await expect(completePromise).rejects.not.toThrow(/sidecar-secret-token|raw-sidecar-body|completion_not_completed|cliproxy_sidecar_complete_failed/)
+    await expect(incompleteCompletion).rejects.toThrow('supplier_connector_operation_failed')
+    await expect(incompleteCompletion).rejects.not.toThrow(/sidecar-secret-token|raw-sidecar-body|completion_not_completed|cliproxy_sidecar_complete_failed/)
 
-    const sessions = await database.query<{ status: string }>(
+    const retryableSessions = await database.query<{ status: string; completion_reservation_token: string | null }>(
+      'SELECT status, completion_reservation_token::text AS completion_reservation_token FROM supplier_connector_sessions WHERE connector_session_ref = $1',
+      [started.connectorSessionRef],
+    )
+
+    expect(retryableSessions.rows[0]).toEqual({ status: 'pending', completion_reservation_token: null })
+
+    const completed = await service.completeConnection({
+      supplierUserId: '10000000-0000-0000-0000-000000000301',
+      provider: 'openai',
+      connectorSessionRef: started.connectorSessionRef,
+    })
+    const completedSessions = await database.query<{ status: string }>(
       'SELECT status FROM supplier_connector_sessions WHERE connector_session_ref = $1',
       [started.connectorSessionRef],
     )
 
-    expect(sessions.rows[0]).toEqual({ status: 'failed' })
+    expect(completed.account).toMatchObject({ accountLabel: 'Retried OpenAI', status: 'connected' })
+    expect(JSON.stringify(completed.account)).not.toMatch(/sidecar-account-retry-1|kms:\/\/credential-retry-1|connectorAccountRef|encryptedCredentialRef/)
+    expect(completedSessions.rows[0]).toEqual({ status: 'completed' })
+    expect(completionCallCount).toBe(2)
   })
 
   test('treats raw non-2xx completion responses as completion_unknown after request is sent', async () => {

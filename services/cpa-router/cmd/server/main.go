@@ -79,8 +79,19 @@ func validateInternalBearerToken(token string) error {
 	return nil
 }
 
+func parseRouterPort(value string) int {
+	port, err := strconv.Atoi(value)
+	if err != nil || port <= 0 {
+		return 0
+	}
+	return port
+}
+
 func registerCPARouterEndpoints(engine *gin.Engine, baseHandler *cliphandlers.BaseAPIHandler, cfg config.Config) {
-	backend := upstream.NewCLIProxyRuntimeBackendWithOptions(baseHandler, upstream.CLIProxyRuntimeBackendOptions{AuthFilesDir: cfg.AuthFilesDir})
+	backend := upstream.NewCLIProxyRuntimeBackendWithOptions(baseHandler, upstream.CLIProxyRuntimeBackendOptions{
+		AuthFilesDir:            cfg.AuthFilesDir,
+		WebUICallbackTargetPort: parseRouterPort(cfg.Port),
+	})
 	manager := supplier.NewConnectionManager(backend, supplier.ConnectionManagerOptions{})
 	supplierHandler := gin.WrapH(requireInternalBearerToken(cfg.InternalBearerToken, supplier.NewHandlerWithCallbackIngestor(manager, backend)))
 	engine.GET("/health", gin.WrapH(health.NewHandler()))

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 
-import { ConnectorCompletionUnknownError } from '@/modules/connector/supplier-connector'
+import { ConnectorCompletionNotCompletedError, ConnectorCompletionUnknownError } from '@/modules/connector/supplier-connector'
 import type { SupplierConnector } from '@/modules/connector/supplier-connector'
 import {
   SUPPLIER_REPOSITORY_EXPECTED_ROW_ERROR,
@@ -107,6 +107,7 @@ function createRepository(overrides: Partial<SupplierRepository> = Object.freeze
         completedAt: null,
       }),
     markConnectorSessionCompletionUnknown: async () => undefined,
+    markConnectorSessionCompletionRetryable: async () => undefined,
     failConnectorSession: async () => undefined,
     createGatewayRequest: async () => undefined,
     completeGatewayRequest: async () => undefined,
@@ -976,6 +977,68 @@ describe('supplier service', () => {
     expect(unknownSessionId).toBeNull()
   })
 
+  test('marks reserved connector session retryable when connector completion is not completed yet', async () => {
+    let failedSessionId: string | null = null
+    let retryableSessionId: string | null = null
+    let unknownSessionId: string | null = null
+    const service = createSupplierService({
+      repository: createRepository({
+        markConnectorSessionCompletionUnknown: async (connectorSessionId) => {
+          unknownSessionId = connectorSessionId
+        },
+        markConnectorSessionCompletionRetryable: async (connectorSessionId) => {
+          retryableSessionId = connectorSessionId
+        },
+        failConnectorSession: async (connectorSessionId) => {
+          failedSessionId = connectorSessionId
+        },
+      }),
+      connector: createConnector({
+        completeConnection: async () => {
+          throw new ConnectorCompletionNotCompletedError()
+        },
+      }),
+    })
+
+    await expect(
+      service.completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'connector-session-ref-1' }),
+    ).rejects.toThrow('supplier_connector_operation_failed')
+    expect(retryableSessionId).toBe('40000000-0000-0000-0000-000000000001')
+    expect(unknownSessionId).toBeNull()
+    expect(failedSessionId).toBeNull()
+  })
+
+  test('marks plain not-completed sentinel text failed instead of retryable', async () => {
+    let failedSessionId: string | null = null
+    let retryableSessionId: string | null = null
+    let unknownSessionId: string | null = null
+    const service = createSupplierService({
+      repository: createRepository({
+        markConnectorSessionCompletionUnknown: async (connectorSessionId) => {
+          unknownSessionId = connectorSessionId
+        },
+        markConnectorSessionCompletionRetryable: async (connectorSessionId) => {
+          retryableSessionId = connectorSessionId
+        },
+        failConnectorSession: async (connectorSessionId) => {
+          failedSessionId = connectorSessionId
+        },
+      }),
+      connector: createConnector({
+        completeConnection: async () => {
+          throw new Error('supplier_connector_completion_not_completed')
+        },
+      }),
+    })
+
+    await expect(
+      service.completeConnection({ supplierUserId: 'supplier-user-1', provider: 'openai', connectorSessionRef: 'connector-session-ref-1' }),
+    ).rejects.toThrow('supplier_connector_operation_failed')
+    expect(failedSessionId).toBe('40000000-0000-0000-0000-000000000001')
+    expect(retryableSessionId).toBeNull()
+    expect(unknownSessionId).toBeNull()
+  })
+
   test('marks reserved connector session completion_unknown when connector completion is ambiguous', async () => {
     let failedSessionId: string | null = null
     let unknownSessionId: string | null = null
@@ -1499,7 +1562,7 @@ describe('supplier service', () => {
     expect(failedSessionId).toBeNull()
   })
 
-  test('session-id reconcile maps exact equivalent unknown completion outcome to completion_unknown', async () => {
+  test('session-id reconcile keeps plain unknown sentinel text on failed path', async () => {
     let failedSessionId: string | null = null
     let unknownSessionId: string | null = null
     const service = createSupplierService({
@@ -1521,8 +1584,8 @@ describe('supplier service', () => {
     await expect(service.reconcileConnectionCompletionBySessionId({ connectorSessionId: '40000000-0000-0000-0000-000000000001' })).rejects.toThrow(
       'supplier_connector_operation_failed',
     )
-    expect(unknownSessionId).toBe('40000000-0000-0000-0000-000000000001')
-    expect(failedSessionId).toBeNull()
+    expect(failedSessionId).toBe('40000000-0000-0000-0000-000000000001')
+    expect(unknownSessionId).toBeNull()
   })
 
   test('session-id reconcile does not map token-containing extended error text to completion_unknown', async () => {
@@ -1604,7 +1667,7 @@ describe('supplier service', () => {
     expect(failedSessionId).toBeNull()
   })
 
-  test('session-id reconcile maps exact unknown error nested in AggregateError cause chain to completion_unknown', async () => {
+  test('session-id reconcile maps typed unknown error nested in AggregateError cause chain to completion_unknown', async () => {
     let failedSessionId: string | null = null
     let unknownSessionId: string | null = null
     const service = createSupplierService({
@@ -1619,7 +1682,7 @@ describe('supplier service', () => {
       connector: createConnector({
         completeConnection: async () => {
           throw new Error('wrapped aggregate failure', {
-            cause: new AggregateError([new Error('supplier_connector_completion_unknown')], 'aggregate wrapper'),
+            cause: new AggregateError([new ConnectorCompletionUnknownError()], 'aggregate wrapper'),
           })
         },
       }),

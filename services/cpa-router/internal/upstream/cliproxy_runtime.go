@@ -26,13 +26,15 @@ const (
 )
 
 type CLIProxyRuntimeBackendOptions struct {
-	AuthFilesDir string
+	AuthFilesDir            string
+	WebUICallbackTargetPort int
 }
 
 type CLIProxyRuntimeBackend struct {
-	handler             *cliphandlers.BaseAPIHandler
-	streaming           *CLIProxyStreamingBackend
-	managementRequester clipmanagement.ManagementTokenRequester
+	handler                       *cliphandlers.BaseAPIHandler
+	streaming                     *CLIProxyStreamingBackend
+	managementRequester           clipmanagement.ManagementTokenRequester
+	webUICallbackForwarderEnabled bool
 }
 
 func NewCLIProxyRuntimeBackend(handler *cliphandlers.BaseAPIHandler) *CLIProxyRuntimeBackend {
@@ -41,9 +43,10 @@ func NewCLIProxyRuntimeBackend(handler *cliphandlers.BaseAPIHandler) *CLIProxyRu
 
 func NewCLIProxyRuntimeBackendWithOptions(handler *cliphandlers.BaseAPIHandler, options CLIProxyRuntimeBackendOptions) *CLIProxyRuntimeBackend {
 	return &CLIProxyRuntimeBackend{
-		handler:             handler,
-		streaming:           NewCLIProxyStreamingBackend(BaseHandlerStreamExecutor(handler), CLIProxyStreamingBackendOptions{}),
-		managementRequester: newManagementRequester(handler, options),
+		handler:                       handler,
+		streaming:                     NewCLIProxyStreamingBackend(BaseHandlerStreamExecutor(handler), CLIProxyStreamingBackendOptions{}),
+		managementRequester:           newManagementRequester(handler, options),
+		webUICallbackForwarderEnabled: options.WebUICallbackTargetPort > 0,
 	}
 }
 
@@ -52,7 +55,7 @@ func (backend *CLIProxyRuntimeBackend) RequestAuthURL(ctx context.Context, provi
 		return supplier.AuthURL{}, supplier.ErrConnectorUnavailable
 	}
 
-	response, err := invokeManagementEndpoint(ctx, "/oauth/request", func(c *gin.Context) {
+	response, err := invokeManagementEndpoint(ctx, backend.managementAuthRequestPath(), func(c *gin.Context) {
 		switch provider {
 		case supplier.ProviderOpenAI:
 			backend.managementRequester.RequestCodexToken(c)
@@ -201,16 +204,27 @@ type managementOAuthCallbackResponse struct {
 	Status string `json:"status"`
 }
 
+func (backend *CLIProxyRuntimeBackend) managementAuthRequestPath() string {
+	if backend.webUICallbackForwarderEnabled {
+		return "/oauth/request?is_webui=1"
+	}
+	return "/oauth/request"
+}
+
 func newManagementRequester(handler *cliphandlers.BaseAPIHandler, options CLIProxyRuntimeBackendOptions) clipmanagement.ManagementTokenRequester {
 	if handler == nil || handler.AuthManager == nil {
 		return nil
 	}
 
-	cfg := &clipconfig.Config{AuthDir: strings.TrimSpace(options.AuthFilesDir)}
-	if handler.Cfg != nil {
+	return clipmanagement.NewManagementTokenRequester(newManagementConfig(handler, options), handler.AuthManager)
+}
+
+func newManagementConfig(handler *cliphandlers.BaseAPIHandler, options CLIProxyRuntimeBackendOptions) *clipconfig.Config {
+	cfg := &clipconfig.Config{AuthDir: strings.TrimSpace(options.AuthFilesDir), Port: options.WebUICallbackTargetPort}
+	if handler != nil && handler.Cfg != nil {
 		cfg.SDKConfig = *handler.Cfg
 	}
-	return clipmanagement.NewManagementTokenRequester(cfg, handler.AuthManager)
+	return cfg
 }
 
 func invokeManagementEndpoint(ctx context.Context, path string, handler func(*gin.Context)) (*httptest.ResponseRecorder, error) {

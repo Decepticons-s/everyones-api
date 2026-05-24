@@ -34,7 +34,7 @@ function getServiceBlock(composeText: string, serviceName: string): string {
 }
 
 describe('docker compose embedded cpa-router wiring', () => {
-  test('keeps cpa-router internal-only and routes app streaming traffic to it through service DNS', () => {
+  test('keeps cpa-router loopback-only for host dev OAuth while app traffic uses service DNS', () => {
     const composeText = readDockerCompose()
     const cpaRouterBlock = getServiceBlock(composeText, 'cpa-router')
     const appBlock = getServiceBlock(composeText, 'app')
@@ -47,7 +47,10 @@ describe('docker compose embedded cpa-router wiring', () => {
     expect(cpaRouterBlock).toContain('      context: .')
     expect(cpaRouterBlock).toContain('      dockerfile: services/cpa-router/Dockerfile')
     expect(cpaRouterBlock).toContain('    expose:\n      - "8080"')
-    expect(cpaRouterBlock).not.toMatch(/\n    ports:/)
+    expect(cpaRouterBlock).toContain('- "127.0.0.1:8080:8080"')
+    expect(cpaRouterBlock).toContain('- "127.0.0.1:1455:1455"')
+    expect(cpaRouterBlock).not.toContain('CPA_ROUTER_BIND_HOST')
+    expect(cpaRouterBlock).not.toContain('CPA_CALLBACK_BIND_HOST')
     expect(cpaRouterBlock).toContain('CPA_ROUTER_INTERNAL_BEARER_TOKEN: ${CPA_ROUTER_INTERNAL_BEARER_TOKEN:?must be set}')
     const cpaRouterDockerfile = readCPARouterDockerfile()
     expect(cpaRouterDockerfile).toContain('touch /var/lib/everyones-cpa/auth/config.yaml')

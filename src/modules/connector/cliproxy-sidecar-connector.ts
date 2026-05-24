@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 import { assertPublicSidecarPath, scrubSafeConnectorMessage } from './connector-safety'
-import { ConnectorCompletionUnknownError } from './supplier-connector'
+import { ConnectorCompletionNotCompletedError, ConnectorCompletionUnknownError } from './supplier-connector'
 import type {
   CompleteConnectionRequest,
   CompleteConnectionResult,
@@ -238,7 +238,7 @@ async function completeConnection(
   try {
     if (response.status < 200 || response.status >= 300) {
       await assertExplicitCompleteBusinessFailure(response)
-      throw new Error('cliproxy_sidecar_complete_failed')
+      throw new ConnectorCompletionNotCompletedError()
     }
 
     return await parseCompletedConnectionResponse(response, request.provider)

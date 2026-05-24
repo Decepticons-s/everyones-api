@@ -130,6 +130,7 @@ function createRepositoryMock(supplierAccount: SupplierAccountLookup): Pick<Supp
       throw new Error('not_implemented_for_test')
     }),
     markConnectorSessionCompletionUnknown: vi.fn(async () => undefined),
+    markConnectorSessionCompletionRetryable: vi.fn(async () => undefined),
     failConnectorSession: vi.fn(async () => undefined),
     finalizeConnection: vi.fn(async () => {
       throw new Error('not_implemented_for_test')

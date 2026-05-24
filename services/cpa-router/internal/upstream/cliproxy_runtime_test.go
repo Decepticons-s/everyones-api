@@ -81,6 +81,23 @@ func TestCLIProxyRuntimeBackendRequestsAuthURLThroughManagementRequester(t *test
 	}
 }
 
+func TestCLIProxyRuntimeBackendRequestsAuthURLWithWebUICallbackForwarder(t *testing.T) {
+	requester := &fakeManagementTokenRequester{
+		authURL: "https://auth.openai.com/oauth/authorize",
+		state:   "state-webui",
+	}
+	backend := &CLIProxyRuntimeBackend{managementRequester: requester, webUICallbackForwarderEnabled: true}
+
+	_, err := backend.RequestAuthURL(context.Background(), supplier.ProviderOpenAI)
+	if err != nil {
+		t.Fatalf("RequestAuthURL returned error: %v", err)
+	}
+
+	if requester.isWebUI != "1" {
+		t.Fatalf("expected web UI callback forwarder request, got is_webui=%q", requester.isWebUI)
+	}
+}
+
 func TestCLIProxyRuntimeBackendRejectsUnexpectedManagementAuthURL(t *testing.T) {
 	requester := &fakeManagementTokenRequester{
 		authURL: "http://evil.example.test/authorize",
@@ -232,6 +249,19 @@ func TestCLIProxyRuntimeBackendWiresManagementRequesterFromBaseHandler(t *testin
 	}
 }
 
+func TestNewManagementConfigIncludesWebUICallbackTargetPort(t *testing.T) {
+	manager := coreauth.NewManager(nil, nil, nil)
+	baseHandler := cliphandlers.NewBaseAPIHandlers(&clipconfig.SDKConfig{}, manager)
+	cfg := newManagementConfig(baseHandler, CLIProxyRuntimeBackendOptions{AuthFilesDir: "/tmp/cpa-auth", WebUICallbackTargetPort: 8080})
+
+	if cfg.AuthDir != "/tmp/cpa-auth" {
+		t.Fatalf("expected auth dir to be propagated, got %q", cfg.AuthDir)
+	}
+	if cfg.Port != 8080 {
+		t.Fatalf("expected callback target port 8080, got %d", cfg.Port)
+	}
+}
+
 func TestCLIProxyRuntimeBackendFailsClosedWithoutBaseHandler(t *testing.T) {
 	backend := NewCLIProxyRuntimeBackend(nil)
 
@@ -264,6 +294,7 @@ type fakeManagementTokenRequester struct {
 	called                  string
 	authURL                 string
 	state                   string
+	isWebUI                 string
 	authStatus              string
 	statusState             string
 	callbackProvider        string
@@ -322,6 +353,7 @@ func (requester *fakeManagementTokenRequester) PostOAuthCallback(c *gin.Context)
 }
 
 func (requester *fakeManagementTokenRequester) writeAuthURL(c *gin.Context) {
+	requester.isWebUI = c.Query("is_webui")
 	c.JSON(requester.authHTTPResponseCode(), gin.H{"status": "ok", "url": requester.authURL, "state": requester.state})
 }
 

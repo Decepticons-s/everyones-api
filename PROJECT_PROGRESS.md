@@ -98,9 +98,14 @@ services/cpa-router/             # 本项目内置 CPA 服务
 - 2026-05-22：`docs/progress/2026-05-22.md`
 - 2026-05-23：`docs/progress/2026-05-23.md`
 - 2026-05-24：`docs/progress/2026-05-24.md`
+- 2026-05-25：`docs/progress/2026-05-25.md`
 
 ## 最近完成切片
 
+- Docker cpa-router local OAuth ownership — 本地 supplier CPA OAuth runtime 已切到 Docker `everyones-api-cpa-router-1`；Compose 固定发布 `127.0.0.1:8080` 给 host Next dev、`127.0.0.1:1455` 给浏览器 callback，移除 public bind env override；本机 `go run` CPA 已停，Docker CPA healthy；targeted tests、typecheck、lint、Compose config、diff check 与 code/TypeScript/security review 通过，未输出真实 OAuth code/state/callback secrets。
+- Supplier OAuth retry-safe completion — Provider callback 已成功但 Finish 太早可能收到 CPA not-completed 业务结果；connector/service/repository 现在把 typed not-completed outcome 作为 retryable reset 回 `pending`，后续 Finish 可继续完成；plain message sentinel 不再可信；targeted/full tests、typecheck、lint、coverage、diff check 与 code/TypeScript/security review 通过，未输出真实 OAuth code/state/callback secrets。
+- CPA router local OAuth callback forwarder — Provider redirect 到 `localhost:1455/auth/callback` refused 的根因是 embedded management OAuth request 未启用 upstream Web UI callback forwarder；现在 CPA router 传入 `is_webui=1` 与主服务 port，OpenAI start 后 1455 synthetic callback smoke 返回 302；Go targeted/full tests、build、typecheck、lint、unit suite 与 code/security review 通过，未输出真实 OAuth code/state/callback secrets。
+- Seller supplier connection start 502 fix — 本地 502 根因是 `.env.local` 指向未运行的 legacy sidecar `localhost:9090`；已切到 local CPA router，`POST /api/suppliers/connections/start` 浏览器验收为 200 并打开 OpenAI OAuth；非生产缺 connector config 时 supplier route context 现在走 mock fallback，production 仍 fail closed；targeted tests、typecheck、lint 与 code/TypeScript/security review 通过。
 - Embedded CPA sidecar transition cleanup — `CPA_ROUTER_BASE_URL` + `CPA_ROUTER_INTERNAL_BEARER_TOKEN` 已可独立配置 supplier management/streaming runtime；Compose app 默认不再注入/依赖 `CLIPROXY_SIDECAR_*`，legacy sidecar 移入 optional profile 且显式启用时 fail closed 校验 secrets；CPA URL parser/connector internal HTTP trust 收紧；targeted/full tests、coverage、typecheck、lint、build、Compose config 与 code/TypeScript/security review 通过。
 - Homepage footer inert link cleanup — landing footer 移除中英文 translation 中所有 `href="#"` placeholder links；保留真实 `/register` 与 `/api/health` 目的地，空 Develop/Company 列不再渲染；中英文 Playwright regression、homepage E2E、typecheck、lint、build、full tests、coverage、manual browser 与 code/TypeScript/security review 通过。
 - Dashboard inert section link cleanup — dashboard `Available accounts`/`Your accounts` 与 `Recent sessions` 移除无真实目的地的 `View all`/`Full history` no-`href` link-style anchors；Playwright regression 防止恢复 inert section links；RED/GREEN targeted E2E、typecheck、lint、build、full tests、coverage、manual browser 与 code/TypeScript/security review 通过。
@@ -226,6 +231,7 @@ services/cpa-router/             # 本项目内置 CPA 服务
 - Production missing-sidecar mock fallback 已 fail closed。
 - Production sidecar bearer token guard 已 fail closed。
 - Completion unknown reconcile 已能 strict exact-match 识别 bounded cause/AggregateError 链中的 unknown outcome，并对深链/循环 fail safe。
+- Supplier OAuth complete 遇到 typed not-completed outcome 时会把 reserved `completing` connector session 安全 reset 回 `pending`，后续 Finish 可重试；plain message sentinel 不再作为 retry/unknown 判据。
 - Admin manual health refresh limiter dependency failure 已 fail closed 为 sanitized `rate_limited`，不会进入 DB/connector/service path。
 - Supplier OAuth start/complete route limiter dependency failure 已 fail closed 为 sanitized `rate_limited`，不会进入 DB/connector/service path，且 warning log 不包含 connector session ref/token/callback URL/raw error。
 - Health refresh status-claim race 已 fail closed 为 `invalid_supplier_status_transition`/HTTP 409，且不会执行 connector refresh。
@@ -241,23 +247,22 @@ services/cpa-router/             # 本项目内置 CPA 服务
 
 ## Loop handoff
 
-当前真实最新完成 slice（2026-05-24）：
+当前真实最新完成 slice（2026-05-25）：
 
-**Embedded CPA sidecar transition cleanup**（本 session 完成，见 `docs/progress/2026-05-24.md`）：
-1. **CPA-only runtime config** — `CPA_ROUTER_BASE_URL` + `CPA_ROUTER_INTERNAL_BEARER_TOKEN` 已可独立生成 supplier management 与 streaming runtime，不再要求 app 同时配置 `CLIPROXY_SIDECAR_*`。
-2. **Compose default cleanup** — app 默认只依赖 internal `cpa-router`，不再注入 legacy sidecar env，也不再等待 sidecar；legacy `sidecar` 服务移入 `legacy-sidecar` profile。
-3. **Fail-closed legacy profile** — legacy sidecar 显式启用时 command-time 校验 `CLIPROXY_API_KEY` 与 `SIDECAR_BEARER_TOKEN`，避免空 secret 静默启动。
-4. **CPA URL hardening** — CPA router base URL 拒绝 public host、private IPv4 alias、unsupported protocol、credentials、query/hash、path；connector 仅允许 `cpa-router` service DNS / localhost plaintext HTTP，无需 legacy allow flag。
-5. **Docs/examples updated** — `.env.example` 与 `.env.docker.example` 改为 embedded CPA router 默认配置，legacy sidecar 仅保留 optional profile 说明。
-6. **Verification status** — RED targeted tests 先证明旧实现仍要求 legacy sidecar；GREEN targeted（4 files / 239 tests）、typecheck、lint、Compose config、build、full `npm test`（110 files / 1402 tests）、coverage（global statements 89.2%、branches 84.08%、functions 95.27%、lines 89.27%）通过；code/TypeScript/security 初审 findings 已修复，复审无 findings。
+**Docker cpa-router local OAuth ownership**（本 session 完成，见 `docs/progress/2026-05-25.md`）：
+1. **Docker CPA owns local OAuth** — 本地 supplier CPA OAuth runtime 已从本机 `go run ./cmd/server` 切到 Docker `everyones-api-cpa-router-1`。
+2. **Loopback-only host ports** — Compose 固定发布 `127.0.0.1:8080:8080` 供 host Next dev 访问 Docker CPA，固定发布 `127.0.0.1:1455:1455` 供浏览器 OAuth callback 落到 Docker CPA。
+3. **No public bind override** — 移除 `CPA_ROUTER_BIND_HOST` / `CPA_CALLBACK_BIND_HOST` 这类可误设 public host 的 override；app container 仍通过 `http://cpa-router:8080` service DNS。
+4. **Runtime state** — 本机 Go CPA 进程已停止；Docker CPA healthy，当前 8080/1455 listener 均由 Docker 绑定。
+5. **Verification status** — RED Compose regression 先证明旧配置未发布 Docker CPA host ports；GREEN targeted tests、typecheck、lint、Compose config、`git diff --check`、Docker rebuild/start、health/runtime listener checks 与 code/TypeScript/security review 通过。
 
-当前验收结论：默认 app/Compose 路径已从 legacy sidecar 过渡到 embedded `cpa-router`；buyer traffic 仍必须先进入 Next.js marketplace 执行 buyer auth、billing、rate limit、selected tier、tier pricing、usage accounting、settlement，internal `cpa-router` 继续只处理 supplier OAuth/auth-file/core reverse proxy/account pinning。
+当前验收结论：后续本地 supplier OAuth 会使用 Docker `cpa-router`；业务数据仍在 Docker Postgres，浏览器 callback 落到 Docker-published loopback 1455，host Next dev 通过 Docker-published loopback 8080 调 CPA。
 
-上一 slice：Homepage footer inert link cleanup；再上一 slice：Dashboard inert section link cleanup；详见 `docs/progress/2026-05-24.md`。
+上一 slice：Supplier OAuth retry-safe completion race fix；再上一 slice：CPA router local OAuth callback forwarder；详见 `docs/progress/2026-05-24.md` 与 `docs/progress/2026-05-25.md`。
 
-仍需保持的重要边界：若未来把 supplier payout 从 request path 迁到真实 upstream usage callback，必须继续以真实 selected auth/session attribution 做权威归属，不能暴露或信任 public buyer 输入；不得把 `cpa-router` inference endpoint 暴露为 public host port。
+仍需保持的重要边界：真实 OAuth 重试/日志不得输出 OAuth code/state/callback URL、auth files、connector refs、credential refs、bearer tokens、API keys、internal token values 或 raw upstream bodies；buyer traffic 仍必须先进入 Next.js marketplace，Docker CPA 仅 loopback-published for local dev，不得改成 public bind。
 
-下一步建议：若真实 operator env 和 OAuth callback 输入可用，运行 supplier OAuth start → `cpa-router:ingest-oauth-callback` stdin helper → complete → refresh-health 验证；若继续清过渡痕迹，下一刀可处理仍保留的 `cliproxy_sidecar` connector type / helper script 命名，但需先确认 DB enum/API compatibility 边界。
+下一步建议：如需再验收，直接在 seller dashboard 发起新的 Start authorization；无需启动本机 `go run` CPA。
 
 ---
 
