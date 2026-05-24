@@ -36,6 +36,8 @@ services:
   # Bridges the four supplier-connector endpoints to a CLIProxyAPI instance.
   # CLIProxyAPI must be running on the host at CLIPROXY_BASE_URL (default :8317).
   sidecar:
+    profiles:
+      - legacy-sidecar
     build:
       context: .
       dockerfile: Dockerfile.sidecar
@@ -45,8 +47,15 @@ services:
     environment:
       SIDECAR_PORT: "9090"
       CLIPROXY_BASE_URL: ${CLIPROXY_BASE_URL:-http://host.docker.internal:8317}
-      CLIPROXY_API_KEY: ${CLIPROXY_API_KEY}
-      SIDECAR_BEARER_TOKEN: ${SIDECAR_BEARER_TOKEN}
+      CLIPROXY_API_KEY: ${CLIPROXY_API_KEY:-}
+      SIDECAR_BEARER_TOKEN: ${SIDECAR_BEARER_TOKEN:-}
+    command:
+      - /bin/sh
+      - -c
+      - |
+        test -n "$${CLIPROXY_API_KEY}" || { echo "CLIPROXY_API_KEY is required for legacy-sidecar" >&2; exit 1; }
+        test -n "$${SIDECAR_BEARER_TOKEN}" || { echo "SIDECAR_BEARER_TOKEN is required for legacy-sidecar" >&2; exit 1; }
+        exec node sidecar.js
     # Needed on Linux so host.docker.internal resolves to the Docker host
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -114,14 +123,7 @@ services:
       REDIS_URL: redis://redis:6379
       AUTH_SESSION_SECRET: ${AUTH_SESSION_SECRET}
 
-      # Embedded cpa-router handles supplier management and gateway streaming; sidecar remains as a legacy callback fallback.
-      CLIPROXY_SIDECAR_BASE_URL: http://sidecar:9090
-      CLIPROXY_SIDECAR_ALLOW_HTTP: "true"
-      CLIPROXY_SIDECAR_TIMEOUT_MS: "5000"
-      # Auth URLs returned by embedded cpa-router provider OAuth and legacy sidecar localhost callbacks.
-      CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: https://auth.openai.com,https://claude.ai,https://accounts.google.com,http://localhost:9090/auth/callback,http://localhost:9090/callback,http://localhost:9090/oauth2callback
-      # Required in production: must match SIDECAR_BEARER_TOKEN above
-      CLIPROXY_SIDECAR_BEARER_TOKEN: ${SIDECAR_BEARER_TOKEN}
+      # Embedded cpa-router handles supplier management and gateway streaming.
       CPA_ROUTER_BASE_URL: http://cpa-router:8080
       CPA_ROUTER_INTERNAL_BEARER_TOKEN: ${CPA_ROUTER_INTERNAL_BEARER_TOKEN:?must be set}
 
@@ -135,15 +137,11 @@ services:
       DEV_BUYER_BOOTSTRAP_ENABLED: "true"
       DEV_BUYER_BOOTSTRAP_TOKEN: ${DEV_BUYER_BOOTSTRAP_TOKEN}
 
-      # Set after running start/complete-supplier-connection scripts
-      CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF: ${CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF}
     depends_on:
       db-migrate:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
-      sidecar:
-        condition: service_started
       cpa-router:
         condition: service_healthy
 

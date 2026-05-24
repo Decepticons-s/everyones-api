@@ -23,18 +23,17 @@ function readPackageJson(): PackageJson {
 }
 
 const cpaRuntimeConfig = Object.freeze({
-  baseUrl: 'http://sidecar:9090',
+  baseUrl: 'http://cpa-router:8080',
   timeoutMs: 5000,
   authorizationUrlAllowlist: Object.freeze([
-    Object.freeze({ protocol: 'https:' as const, hostname: 'connect.example.com', pathPrefix: '/oauth' }),
-    Object.freeze({ protocol: 'http:' as const, hostname: 'localhost', port: '9090', pathPrefix: '/auth/callback' }),
+    Object.freeze({ protocol: 'https:' as const, hostname: 'auth.openai.com', pathPrefix: '/' }),
+    Object.freeze({ protocol: 'https:' as const, hostname: 'claude.ai', pathPrefix: '/' }),
+    Object.freeze({ protocol: 'https:' as const, hostname: 'accounts.google.com', pathPrefix: '/' }),
   ]),
-  bearerToken: 'legacy-sidecar-token',
   managementBaseUrl: 'http://cpa-router:8080',
   managementBearerToken: 'internal-cpa-token',
   streamingBaseUrl: 'http://cpa-router:8080',
   streamingBearerToken: 'internal-cpa-token',
-  allowHttp: true,
 } satisfies CLIProxySidecarConfig)
 
 function createSupplierService(overrides: Partial<SupplierService> = {}): SupplierService {
@@ -120,10 +119,13 @@ describe('CPA router supplier management smoke workflow', () => {
       allowHttp: true,
     } satisfies CLIProxySidecarConfig)
 
-    expect(() => assertCpaManagementRuntimeConfigured(null)).toThrow('CPA supplier management smoke requires CLIPROXY sidecar config.')
+    expect(() => assertCpaManagementRuntimeConfigured(null)).toThrow(
+      'CPA supplier management smoke requires CPA_ROUTER_BASE_URL and CPA_ROUTER_INTERNAL_BEARER_TOKEN.',
+    )
     expect(() => assertCpaManagementRuntimeConfigured(legacyOnlyConfig)).toThrow(
       'CPA supplier management smoke requires CPA_ROUTER_BASE_URL and CPA_ROUTER_INTERNAL_BEARER_TOKEN.',
     )
+    expect(() => assertCpaManagementRuntimeConfigured(cpaRuntimeConfig)).not.toThrow()
   })
 
   test('validates explicit phase prerequisites when the smoke is enabled', () => {
@@ -162,8 +164,9 @@ describe('CPA router supplier management smoke workflow', () => {
   test('derives supplier authorization URL policy from the configured allowlist', () => {
     expect(createAuthorizationUrlPolicyFromConfig(cpaRuntimeConfig)).toEqual({
       allowedEntries: [
-        { protocol: 'https:', hostname: 'connect.example.com', pathPrefix: '/oauth' },
-        { protocol: 'http:', hostname: 'localhost', port: '9090', pathPrefix: '/auth/callback' },
+        { protocol: 'https:', hostname: 'auth.openai.com', pathPrefix: '/' },
+        { protocol: 'https:', hostname: 'claude.ai', pathPrefix: '/' },
+        { protocol: 'https:', hostname: 'accounts.google.com', pathPrefix: '/' },
       ],
     })
   })

@@ -101,6 +101,7 @@ services/cpa-router/             # 本项目内置 CPA 服务
 
 ## 最近完成切片
 
+- Embedded CPA sidecar transition cleanup — `CPA_ROUTER_BASE_URL` + `CPA_ROUTER_INTERNAL_BEARER_TOKEN` 已可独立配置 supplier management/streaming runtime；Compose app 默认不再注入/依赖 `CLIPROXY_SIDECAR_*`，legacy sidecar 移入 optional profile 且显式启用时 fail closed 校验 secrets；CPA URL parser/connector internal HTTP trust 收紧；targeted/full tests、coverage、typecheck、lint、build、Compose config 与 code/TypeScript/security review 通过。
 - Homepage footer inert link cleanup — landing footer 移除中英文 translation 中所有 `href="#"` placeholder links；保留真实 `/register` 与 `/api/health` 目的地，空 Develop/Company 列不再渲染；中英文 Playwright regression、homepage E2E、typecheck、lint、build、full tests、coverage、manual browser 与 code/TypeScript/security review 通过。
 - Dashboard inert section link cleanup — dashboard `Available accounts`/`Your accounts` 与 `Recent sessions` 移除无真实目的地的 `View all`/`Full history` no-`href` link-style anchors；Playwright regression 防止恢复 inert section links；RED/GREEN targeted E2E、typecheck、lint、build、full tests、coverage、manual browser 与 code/TypeScript/security review 通过。
 - Homepage hero placeholder style cleanup — homepage hero usage empty-state class 从 `lp-illus-usage-placeholder` 改为 `lp-illus-usage-status` 并新增稳定 test id；删除未引用 `.ws-placeholder-*` workspace 死样式；RED/GREEN targeted unit/E2E、typecheck、lint、build、full tests、coverage、manual browser 与 code/TypeScript/security review 通过。
@@ -242,20 +243,21 @@ services/cpa-router/             # 本项目内置 CPA 服务
 
 当前真实最新完成 slice（2026-05-24）：
 
-**Homepage footer inert link cleanup**（本 session 完成，见 `docs/progress/2026-05-24.md`）：
-1. **Auto-continue verified** — `.claude/auto-continue-state/last-status.json` 记录 `status: "dispatched"`，本轮继续业务开发而未重启 retired dev-window bridge automation。
-2. **Launch-visible footer cleanup** — landing footer 中英文 translation 移除所有 `href="#"` placeholder links；只保留已有真实 `/register` 与 `/api/health` 目的地，未新增假 route 或 shim。
-3. **Empty footer columns hidden** — Footer `Develop` / `Company` 当前没有真实链接时不渲染对应空列，避免留下不可点击的 link-like stub。
-4. **Regression coverage** — Playwright regression 断言英文与中文 homepage footer 均不再渲染 `.lp-footer a[href="#"]`，防止恢复 inert footer links。
-5. **Verification status** — RED targeted E2E 先确认英文/中文 footer 各有 12 个 `href="#"` links；GREEN targeted footer regression（2 passed）、homepage E2E file（19 passed）、typecheck、lint、build、full `npm test`（110 files / 1393 tests）、coverage（global statements 89.04%、branches 83.61%、functions 94.93%、lines 89.17%）、manual browser DOM 与 code/TypeScript/security review 通过。
+**Embedded CPA sidecar transition cleanup**（本 session 完成，见 `docs/progress/2026-05-24.md`）：
+1. **CPA-only runtime config** — `CPA_ROUTER_BASE_URL` + `CPA_ROUTER_INTERNAL_BEARER_TOKEN` 已可独立生成 supplier management 与 streaming runtime，不再要求 app 同时配置 `CLIPROXY_SIDECAR_*`。
+2. **Compose default cleanup** — app 默认只依赖 internal `cpa-router`，不再注入 legacy sidecar env，也不再等待 sidecar；legacy `sidecar` 服务移入 `legacy-sidecar` profile。
+3. **Fail-closed legacy profile** — legacy sidecar 显式启用时 command-time 校验 `CLIPROXY_API_KEY` 与 `SIDECAR_BEARER_TOKEN`，避免空 secret 静默启动。
+4. **CPA URL hardening** — CPA router base URL 拒绝 public host、private IPv4 alias、unsupported protocol、credentials、query/hash、path；connector 仅允许 `cpa-router` service DNS / localhost plaintext HTTP，无需 legacy allow flag。
+5. **Docs/examples updated** — `.env.example` 与 `.env.docker.example` 改为 embedded CPA router 默认配置，legacy sidecar 仅保留 optional profile 说明。
+6. **Verification status** — RED targeted tests 先证明旧实现仍要求 legacy sidecar；GREEN targeted（4 files / 239 tests）、typecheck、lint、Compose config、build、full `npm test`（110 files / 1402 tests）、coverage（global statements 89.2%、branches 84.08%、functions 95.27%、lines 89.27%）通过；code/TypeScript/security 初审 findings 已修复，复审无 findings。
 
-当前验收结论：public homepage footer 不再展示无真实目的地的 placeholder links；本 slice 未改 backend/auth/billing 行为。
+当前验收结论：默认 app/Compose 路径已从 legacy sidecar 过渡到 embedded `cpa-router`；buyer traffic 仍必须先进入 Next.js marketplace 执行 buyer auth、billing、rate limit、selected tier、tier pricing、usage accounting、settlement，internal `cpa-router` 继续只处理 supplier OAuth/auth-file/core reverse proxy/account pinning。
 
-上一 slice：Dashboard inert section link cleanup；再上一 slice：Homepage hero placeholder style cleanup；详见 `docs/progress/2026-05-24.md`。
+上一 slice：Homepage footer inert link cleanup；再上一 slice：Dashboard inert section link cleanup；详见 `docs/progress/2026-05-24.md`。
 
-仍需保持的重要边界：buyer traffic 必须先进入 Next.js marketplace 执行 buyer auth、billing、rate limit、selected tier、tier pricing、usage accounting、settlement；internal `cpa-router` 只能处理 supplier OAuth/auth-file/core reverse proxy/account pinning。若未来把 supplier payout 从 request path 迁到真实 upstream usage callback，必须继续以真实 selected auth/session attribution 做权威归属，不能暴露或信任 public buyer 输入。
+仍需保持的重要边界：若未来把 supplier payout 从 request path 迁到真实 upstream usage callback，必须继续以真实 selected auth/session attribution 做权威归属，不能暴露或信任 public buyer 输入；不得把 `cpa-router` inference endpoint 暴露为 public host port。
 
-下一步建议：继续 launch-visible frontend mock cleanup，优先处理 dashboard/settings 中仍偏 future-state 的 account copy；register/login/API Console 输入 placeholders 当前看起来属于真实输入提示，不应误删。若真实 operator env 和 OAuth callback 输入可用，再回到 supplier OAuth start → stdin callback helper → complete → refresh-health 验证。
+下一步建议：若真实 operator env 和 OAuth callback 输入可用，运行 supplier OAuth start → `cpa-router:ingest-oauth-callback` stdin helper → complete → refresh-health 验证；若继续清过渡痕迹，下一刀可处理仍保留的 `cliproxy_sidecar` connector type / helper script 命名，但需先确认 DB enum/API compatibility 边界。
 
 ---
 

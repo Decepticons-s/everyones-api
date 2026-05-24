@@ -67,7 +67,6 @@ const CONNECTOR_SESSION_REF_ENV_NAME = 'CPA_ROUTER_SUPPLIER_MANAGEMENT_SMOKE_CON
 const SUPPLIER_ACCOUNT_ID_ENV_NAME = 'CPA_ROUTER_SUPPLIER_MANAGEMENT_SMOKE_SUPPLIER_ACCOUNT_ID'
 const PROVIDER_ENV_NAME = 'CPA_ROUTER_SUPPLIER_MANAGEMENT_SMOKE_PROVIDER'
 const SKIP_REASON = 'Set CPA_ROUTER_SUPPLIER_MANAGEMENT_SMOKE=1 to run the operator-only CPA supplier management smoke.'
-const CLIPROXY_CONFIG_ERROR_MESSAGE = 'CPA supplier management smoke requires CLIPROXY sidecar config.'
 const CPA_RUNTIME_CONFIG_ERROR_MESSAGE = 'CPA supplier management smoke requires CPA_ROUTER_BASE_URL and CPA_ROUTER_INTERNAL_BEARER_TOKEN.'
 const MISSING_PHASE_ERROR_MESSAGE = 'CPA supplier management smoke requires CPA_ROUTER_SUPPLIER_MANAGEMENT_SMOKE_PHASE=start|complete|refresh-health.'
 const INVALID_PHASE_ERROR_MESSAGE = 'CPA supplier management smoke phase must be one of start, complete, refresh-health.'
@@ -80,7 +79,6 @@ const REFRESH_SUPPLIER_ACCOUNT_ID_ERROR_MESSAGE = 'CPA supplier management smoke
 const GENERIC_SMOKE_FAILURE_MESSAGE =
   'CPA supplier management smoke failed after prerequisites were accepted. Sensitive upstream details were suppressed; check the internal CPA router, database, and provider OAuth state before retrying.'
 const SAFE_SMOKE_ERROR_MESSAGES = Object.freeze([
-  CLIPROXY_CONFIG_ERROR_MESSAGE,
   CPA_RUNTIME_CONFIG_ERROR_MESSAGE,
   MISSING_PHASE_ERROR_MESSAGE,
   INVALID_PHASE_ERROR_MESSAGE,
@@ -108,11 +106,7 @@ export function readSupplierManagementSmokeEnv(env: Readonly<Record<string, stri
 }
 
 export function assertCpaManagementRuntimeConfigured(config: CLIProxySidecarConfig | null): asserts config is CLIProxySidecarConfig {
-  if (!config) {
-    throw new Error(CLIPROXY_CONFIG_ERROR_MESSAGE)
-  }
-
-  if (!config.managementBaseUrl || !config.managementBearerToken) {
+  if (!config?.managementBaseUrl || !config.managementBearerToken) {
     throw new Error(CPA_RUNTIME_CONFIG_ERROR_MESSAGE)
   }
 }

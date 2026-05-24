@@ -136,6 +136,41 @@ describe('CLIProxy sidecar connector', () => {
     ).not.toThrow()
   })
 
+  test('accepts cpa-router-only HTTP runtime without legacy sidecar allow flag', () => {
+    expect(() =>
+      createCLIProxySidecarConnector({
+        config: Object.freeze({
+          baseUrl: 'http://cpa-router:8080',
+          timeoutMs: 5000,
+          managementBaseUrl: 'http://cpa-router:8080',
+          managementBearerToken: 'internal-cpa-token',
+          streamingBaseUrl: 'http://cpa-router:8080',
+          streamingBearerToken: 'internal-cpa-token',
+          authorizationUrlAllowlist: Object.freeze([
+            Object.freeze({ protocol: 'https:' as const, hostname: 'auth.openai.com', pathPrefix: '/' }),
+            Object.freeze({ protocol: 'https:' as const, hostname: 'claude.ai', pathPrefix: '/' }),
+            Object.freeze({ protocol: 'https:' as const, hostname: 'accounts.google.com', pathPrefix: '/' }),
+          ]),
+        }),
+        fetch: vi.fn(),
+      }),
+    ).not.toThrow()
+  })
+
+  test('rejects cpa-router-only HTTP runtime on private IP aliases without explicit legacy HTTP allowance', () => {
+    expect(() =>
+      createCLIProxySidecarConnector({
+        config: Object.freeze({
+          ...sidecarConfig,
+          baseUrl: 'http://10.0.0.8:8080',
+          managementBaseUrl: 'http://10.0.0.8:8080',
+          streamingBaseUrl: 'http://10.0.0.8:8080',
+        }),
+        fetch: vi.fn(),
+      }),
+    ).toThrow('cliproxy_sidecar_config_invalid')
+  })
+
   test('rejects direct sidecar config with a non-root base URL path', () => {
     expect(() =>
       createCLIProxySidecarConnector({

@@ -40,6 +40,9 @@ describe('docker compose embedded cpa-router wiring', () => {
     const appBlock = getServiceBlock(composeText, 'app')
     const sidecarBlock = getServiceBlock(composeText, 'sidecar')
 
+    expect(sidecarBlock).toContain('    profiles:\n      - legacy-sidecar')
+    expect(sidecarBlock).toContain('CLIPROXY_API_KEY is required for legacy-sidecar')
+    expect(sidecarBlock).toContain('SIDECAR_BEARER_TOKEN is required for legacy-sidecar')
     expect(sidecarBlock).toContain('- "${SIDECAR_BIND_HOST:-127.0.0.1}:9090:9090"')
     expect(cpaRouterBlock).toContain('      context: .')
     expect(cpaRouterBlock).toContain('      dockerfile: services/cpa-router/Dockerfile')
@@ -50,14 +53,12 @@ describe('docker compose embedded cpa-router wiring', () => {
     expect(cpaRouterDockerfile).toContain('touch /var/lib/everyones-cpa/auth/config.yaml')
     expect(cpaRouterDockerfile).toContain('chmod 600 /var/lib/everyones-cpa/auth/config.yaml')
     expect(appBlock).toContain('- "${APP_BIND_HOST:-127.0.0.1}:${APP_PORT:-3000}:3000"')
-    expect(appBlock).toContain('CLIPROXY_SIDECAR_BASE_URL: http://sidecar:9090')
-    expect(appBlock).toContain(
-      'CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: https://auth.openai.com,https://claude.ai,https://accounts.google.com,http://localhost:9090/auth/callback,http://localhost:9090/callback,http://localhost:9090/oauth2callback',
-    )
-    expect(appBlock).not.toContain('CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: https://auth.openai.com,https://claude.ai,https://accounts.google.com,http://localhost:9090\n')
+    expect(appBlock).not.toContain('CLIPROXY_SIDECAR_')
+    expect(appBlock).not.toContain('CLIPROXY_AUTHORIZATION_URL_ALLOWLIST')
     expect(appBlock).toContain('CPA_ROUTER_BASE_URL: http://cpa-router:8080')
     expect(appBlock).toContain('CPA_ROUTER_INTERNAL_BEARER_TOKEN: ${CPA_ROUTER_INTERNAL_BEARER_TOKEN:?must be set}')
     expect(appBlock).toMatch(/\n      cpa-router:\n        condition: service_healthy/)
+    expect(appBlock).not.toMatch(/\n      sidecar:\n        condition:/)
   })
 
   test('defines a launch smoke workflow for app, cpa-router, postgres, and redis', () => {

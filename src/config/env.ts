@@ -42,56 +42,73 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       cliproxySidecar: createCLIProxySidecarConfig(result.data),
     })
   } catch (error) {
-    throw new Error(`Invalid environment configuration: ${error instanceof Error ? error.message : 'invalid cliproxy sidecar config'}`)
+    throw new Error(`Invalid environment configuration: ${error instanceof Error ? error.message : 'invalid cliproxy connector config'}`)
   }
 }
 
 type ParsedEnv = z.infer<typeof envSchema>
 
+const defaultCpaRouterTimeoutMs = 5_000
+const defaultCpaRouterAuthorizationUrlAllowlist = 'https://auth.openai.com,https://claude.ai,https://accounts.google.com'
+
 function createCLIProxySidecarConfig(env: ParsedEnv): CLIProxySidecarConfig | null {
-  const hasAnySidecarConfig = Boolean(
+  const hasLegacySidecarConfig = Boolean(
     env.CLIPROXY_SIDECAR_BASE_URL
       || env.CLIPROXY_SIDECAR_TIMEOUT_MS
       || env.CLIPROXY_AUTHORIZATION_URL_ALLOWLIST
-      || env.CLIPROXY_SIDECAR_BEARER_TOKEN
-      || env.CPA_ROUTER_BASE_URL
-      || env.CPA_ROUTER_INTERNAL_BEARER_TOKEN,
+      || env.CLIPROXY_SIDECAR_BEARER_TOKEN,
   )
+  const hasCpaRouterConfig = Boolean(env.CPA_ROUTER_BASE_URL || env.CPA_ROUTER_INTERNAL_BEARER_TOKEN)
 
-  if (!hasAnySidecarConfig) {
+  if (!hasLegacySidecarConfig && !hasCpaRouterConfig) {
     return null
-  }
-
-  if (!env.CLIPROXY_SIDECAR_BASE_URL || !env.CLIPROXY_SIDECAR_TIMEOUT_MS || !env.CLIPROXY_AUTHORIZATION_URL_ALLOWLIST) {
-    throw new Error('cliproxy sidecar config is incomplete')
-  }
-
-  if (env.NODE_ENV === 'production' && !env.CLIPROXY_SIDECAR_BEARER_TOKEN) {
-    throw new Error('cliproxy sidecar bearer token is required in production')
   }
 
   if (env.CPA_ROUTER_INTERNAL_BEARER_TOKEN && !env.CPA_ROUTER_BASE_URL) {
     throw new Error('cpa-router base URL is required when internal bearer token is configured')
   }
 
-  if (env.NODE_ENV === 'production' && env.CPA_ROUTER_BASE_URL && !env.CPA_ROUTER_INTERNAL_BEARER_TOKEN) {
-    throw new Error('cpa-router internal bearer token is required in production')
+  if (env.CPA_ROUTER_BASE_URL && !env.CPA_ROUTER_INTERNAL_BEARER_TOKEN) {
+    throw new Error('cpa-router internal bearer token is required')
   }
 
   const allowHttp = env.CLIPROXY_SIDECAR_ALLOW_HTTP === true
-  const baseUrl = parseSidecarBaseUrl(env.CLIPROXY_SIDECAR_BASE_URL, env.NODE_ENV, allowHttp)
-  const cpaRouterBaseUrl = env.CPA_ROUTER_BASE_URL ? parseCpaRouterBaseUrl(env.CPA_ROUTER_BASE_URL, env.NODE_ENV, allowHttp) : null
+  const cpaRouterBaseUrl = env.CPA_ROUTER_BASE_URL ? parseCpaRouterBaseUrl(env.CPA_ROUTER_BASE_URL) : null
+
+  if (hasLegacySidecarConfig) {
+    if (!env.CLIPROXY_SIDECAR_BASE_URL || !env.CLIPROXY_SIDECAR_TIMEOUT_MS || !env.CLIPROXY_AUTHORIZATION_URL_ALLOWLIST) {
+      throw new Error('cliproxy sidecar config is incomplete')
+    }
+
+    if (env.NODE_ENV === 'production' && !env.CLIPROXY_SIDECAR_BEARER_TOKEN) {
+      throw new Error('cliproxy sidecar bearer token is required in production')
+    }
+
+    return Object.freeze({
+      baseUrl: parseSidecarBaseUrl(env.CLIPROXY_SIDECAR_BASE_URL, env.NODE_ENV, allowHttp),
+      timeoutMs: env.CLIPROXY_SIDECAR_TIMEOUT_MS,
+      authorizationUrlAllowlist: parseAuthorizationUrlAllowlist(env.CLIPROXY_AUTHORIZATION_URL_ALLOWLIST, env.NODE_ENV, allowHttp),
+      ...(env.CLIPROXY_SIDECAR_BEARER_TOKEN ? { bearerToken: env.CLIPROXY_SIDECAR_BEARER_TOKEN } : {}),
+      ...(cpaRouterBaseUrl ? { managementBaseUrl: cpaRouterBaseUrl, streamingBaseUrl: cpaRouterBaseUrl } : {}),
+      ...(env.CPA_ROUTER_INTERNAL_BEARER_TOKEN
+        ? { managementBearerToken: env.CPA_ROUTER_INTERNAL_BEARER_TOKEN, streamingBearerToken: env.CPA_ROUTER_INTERNAL_BEARER_TOKEN }
+        : {}),
+      ...(allowHttp ? { allowHttp: true } : {}),
+    })
+  }
+
+  if (!cpaRouterBaseUrl || !env.CPA_ROUTER_INTERNAL_BEARER_TOKEN) {
+    throw new Error('cpa-router runtime config is incomplete')
+  }
 
   return Object.freeze({
-    baseUrl,
-    timeoutMs: env.CLIPROXY_SIDECAR_TIMEOUT_MS,
-    authorizationUrlAllowlist: parseAuthorizationUrlAllowlist(env.CLIPROXY_AUTHORIZATION_URL_ALLOWLIST, env.NODE_ENV, allowHttp),
-    ...(env.CLIPROXY_SIDECAR_BEARER_TOKEN ? { bearerToken: env.CLIPROXY_SIDECAR_BEARER_TOKEN } : {}),
-    ...(cpaRouterBaseUrl ? { managementBaseUrl: cpaRouterBaseUrl, streamingBaseUrl: cpaRouterBaseUrl } : {}),
-    ...(env.CPA_ROUTER_INTERNAL_BEARER_TOKEN
-      ? { managementBearerToken: env.CPA_ROUTER_INTERNAL_BEARER_TOKEN, streamingBearerToken: env.CPA_ROUTER_INTERNAL_BEARER_TOKEN }
-      : {}),
-    ...(allowHttp ? { allowHttp: true } : {}),
+    baseUrl: cpaRouterBaseUrl,
+    timeoutMs: defaultCpaRouterTimeoutMs,
+    authorizationUrlAllowlist: parseAuthorizationUrlAllowlist(defaultCpaRouterAuthorizationUrlAllowlist, env.NODE_ENV, false),
+    managementBaseUrl: cpaRouterBaseUrl,
+    managementBearerToken: env.CPA_ROUTER_INTERNAL_BEARER_TOKEN,
+    streamingBaseUrl: cpaRouterBaseUrl,
+    streamingBearerToken: env.CPA_ROUTER_INTERNAL_BEARER_TOKEN,
   })
 }
 
@@ -127,15 +144,28 @@ function parseSidecarBaseUrl(baseUrl: string, nodeEnv: ParsedEnv['NODE_ENV'], al
   return parsedUrl.toString().replace(/\/$/, '')
 }
 
-function parseCpaRouterBaseUrl(baseUrl: string, nodeEnv: ParsedEnv['NODE_ENV'], allowHttp: boolean): string {
-  const parsedBaseUrl = parseSidecarBaseUrl(baseUrl, nodeEnv, allowHttp)
-  const parsedUrl = new URL(parsedBaseUrl)
+function parseCpaRouterBaseUrl(baseUrl: string): string {
+  const parsedUrl = new URL(baseUrl)
+
+  if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+    throw new Error('cpa-router base URL protocol is not supported')
+  }
 
   if (!isInternalCpaRouterHostname(parsedUrl.hostname)) {
     throw new Error('cpa-router base URL must target an internal host')
   }
 
-  return parsedBaseUrl
+  if (parsedUrl.username || parsedUrl.password || parsedUrl.search || parsedUrl.hash) {
+    throw new Error('cpa-router base URL cannot include credentials, query, or hash')
+  }
+
+  if (parsedUrl.pathname !== '/' && parsedUrl.pathname !== '') {
+    throw new Error('cpa-router base URL must not include a path')
+  }
+
+  parsedUrl.pathname = ''
+
+  return parsedUrl.toString().replace(/\/$/, '')
 }
 
 function parseAuthorizationUrlAllowlist(value: string, nodeEnv: ParsedEnv['NODE_ENV'], allowHttp: boolean): readonly AuthorizationUrlAllowlistEntry[] {
@@ -223,31 +253,13 @@ function isBlockedAuthorizationPathPrefix(pathPrefix: string): boolean {
 function isInternalCpaRouterHostname(hostname: string): boolean {
   const normalizedHostname = hostname.toLowerCase()
 
-  return normalizedHostname === 'cpa-router' || isLocalhost(normalizedHostname) || isPrivateIpv4Hostname(normalizedHostname)
+  return normalizedHostname === 'cpa-router' || isLocalhost(normalizedHostname)
 }
 
 function isTrustedHttpSidecarHostname(hostname: string): boolean {
   const normalizedHostname = hostname.toLowerCase()
 
   return normalizedHostname === 'sidecar' || isInternalCpaRouterHostname(normalizedHostname)
-}
-
-function isPrivateIpv4Hostname(hostname: string): boolean {
-  const parts = hostname.split('.')
-
-  if (parts.length !== 4 || parts.some((part) => !/^\d{1,3}$/.test(part))) {
-    return false
-  }
-
-  const octets = parts.map((part) => Number(part))
-
-  if (octets.some((octet) => octet > 255)) {
-    return false
-  }
-
-  const [first = -1, second = -1] = octets
-
-  return first === 10 || first === 127 || (first === 172 && second >= 16 && second <= 31) || (first === 192 && second === 168)
 }
 
 function isLocalhost(hostname: string): boolean {

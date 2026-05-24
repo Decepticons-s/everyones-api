@@ -623,7 +623,7 @@ function normalizeBaseUrl(baseUrl: string, allowHttp: boolean): string {
     throw new Error('cliproxy_sidecar_config_invalid')
   }
 
-  if (parsedUrl.protocol === 'http:' && !allowHttp && !isLocalHttpHostname(parsedUrl.hostname)) {
+  if (parsedUrl.protocol === 'http:' && !allowHttp && !isLocalHttpHostname(parsedUrl.hostname) && !isCpaRouterHttpHostname(parsedUrl.hostname)) {
     throw new Error('cliproxy_sidecar_config_invalid')
   }
 
@@ -644,6 +644,10 @@ function isLocalHttpHostname(hostname: string): boolean {
   const normalizedHostname = hostname.toLowerCase()
 
   return normalizedHostname === 'localhost' || normalizedHostname === '127.0.0.1' || normalizedHostname === '[::1]' || normalizedHostname === '::1'
+}
+
+function isCpaRouterHttpHostname(hostname: string): boolean {
+  return hostname.toLowerCase() === 'cpa-router'
 }
 
 function normalizeAllowlistEntry(entry: AuthorizationUrlAllowlistEntry): AuthorizationUrlAllowlistEntry {
