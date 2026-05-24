@@ -237,20 +237,20 @@ services/cpa-router/             # 本项目内置 CPA 服务
 
 当前真实最新完成 slice（2026-05-24）：
 
-**Supplier OAuth request body boundary hardening**（本 session 完成，见 `docs/progress/2026-05-24.md`）：
-1. **Bounded JSON parser** — `/api/suppliers/connections/start` 与 `/api/suppliers/connections/complete` 在 `loadConfig`、Redis limiter、DB pool、connector context、supplier service 前检查 `Content-Length`，实际读取最多 65,536 bytes，并拒绝 declared/actual mismatch、malformed JSON 与 oversized bodies。
-2. **Strict request contract** — 两条 supplier OAuth mutation route 改用 `z.strictObject`，拒绝 callback URL、OAuth code、auth file、connector refs、credential refs、tokens 等非契约字段，fail closed 为 sanitized `400 { error: 'invalid_request' }`。
-3. **No private-input leakage** — 新增 route-boundary regression tests 覆盖 oversized declared body、unexpected private fields、missing-content-length actual oversized body 与 limiter throw；本 slice 未记录 OAuth code、callback URL、auth file、connector refs、credential refs 或 tokens。
-4. **Boundaries preserved** — `cpa-router` host port/public surface 未改；buyer traffic 仍必须先进入 Next.js marketplace 执行 buyer auth、billing、rate limit、selected tier、tier pricing、usage accounting、settlement。
-5. **Verification status** — RED/GREEN route tests、typecheck、lint、build、full `npm test`（110 files / 1392 tests）、coverage（global statements 89.04%、branches 83.61%、functions 94.93%、lines 89.17%）、CPA router compose config test、diff check 与 code/TypeScript/security review 通过。
+**Dashboard KPI mock trend cleanup**（本 session 完成，见 `docs/progress/2026-05-24.md`）：
+1. **Auto-continue verified** — `.claude/auto-continue-state/last-status.json` 记录 `status: "dispatched"`，Stop hook 已成功把 next-slice prompt 提交到 tmux，本轮继续业务开发而未重启 retired dev-window bridge automation。
+2. **No fabricated KPI trends** — seller dashboard Balance、Earned · 7d、Sessions hosted cards 移除固定 `sparkline` 数组，避免在没有 trend API 的情况下展示看似真实的趋势条。
+3. **Dead sparkline path removed** — `StatCard` 移除 `sparkline` prop 与 `.spark-bar-item` 渲染路径，dashboard CSS 移除 spark bar 样式；未来趋势展示必须先接入真实数据源。
+4. **Regression coverage** — Buyer/Seller dashboard Playwright tests 断言 KPI cards 当前不渲染 `.spark-bar-item`，保留真实 API 汇总值断言。
+5. **Verification status** — RED seller E2E 先确认 Balance card 有 11 个 spark bars；GREEN targeted buyer/seller E2E、typecheck、lint、build、full `npm test`（110 files / 1392 tests）、coverage（global statements 89.04%、branches 83.61%、functions 94.93%、lines 89.17%）、manual browser seller/buyer `sparkBars: 0` 与 code/TypeScript/security review 通过。
 
-当前验收结论：supplier OAuth start/complete 的 authenticated mutation path 现在会在任何 runtime/Redis/DB/connector/service 分配前拒绝 oversized、mismatched、malformed 或 extra-field request bodies，并保持 sanitized no-leak response/log contract。
+当前验收结论：dashboard KPI cards 继续展示真实/空态 API 汇总值，但不会渲染无来源的 mock trend bars；本地 buyer 页面在缺少数据时显示 safe unavailable states。
 
-上一 slice：Supplier OAuth connection route limiter hardening；再上一 slice：CPA OAuth callback URL shape hardening；详见 `docs/progress/2026-05-24.md` 与 `docs/progress/2026-05-23.md`。
+上一 slice：Supplier OAuth request body boundary hardening；再上一 slice：Supplier OAuth connection route limiter hardening；详见 `docs/progress/2026-05-24.md`。
 
 仍需保持的重要边界：buyer traffic 必须先进入 Next.js marketplace 执行 buyer auth、billing、rate limit、selected tier、tier pricing、usage accounting、settlement；internal `cpa-router` 只能处理 supplier OAuth/auth-file/core reverse proxy/account pinning。若未来把 supplier payout 从 request path 迁到真实 upstream usage callback，必须继续以真实 selected auth/session attribution 做权威归属，不能暴露或信任 public buyer 输入。
 
-下一步建议：若真实 operator env 和 OAuth callback 输入可用，优先跑 start → stdin callback helper → complete → refresh-health；若仍不可用，继续下一个最快 launch-critical hardening slice（legacy fallback 收紧、admin limiter consistency 或其他 supplier/internal CPA no-leak fail-closed guard）。后续扩展 `/api/v1/messages?beta=true` 或 `/api/v1/responses` 的 `max_tokens`/streaming/tools/system/multimodal 必须先明确 marketplace-owned billing/usage semantics。
+下一步建议：继续 frontend real-data/mock cleanup，优先处理剩余 launch-visible mock/demo residue（例如 homepage receipt 的 sample 语义、admin top-up 表单 identity-like placeholder），或继续把 dashboard buyer/seller 可见面板中任何 mock residue 改为真实 API/中性空态。若真实 operator env 和 OAuth callback 输入可用，再回到 supplier OAuth start → stdin callback helper → complete → refresh-health 验证。
 
 ---
 

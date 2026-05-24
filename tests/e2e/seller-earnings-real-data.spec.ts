@@ -47,6 +47,11 @@ test('seller dashboard renders earnings stats from the real supplier earnings AP
   await expect(platformFeeCard).toContainText('$9.00')
   await expect(sessionsHostedCard).toContainText('2')
 
+  await expect(balanceCard.locator('.spark-bar-item')).toHaveCount(0)
+  await expect(earnedCard.locator('.spark-bar-item')).toHaveCount(0)
+  await expect(platformFeeCard.locator('.spark-bar-item')).toHaveCount(0)
+  await expect(sessionsHostedCard.locator('.spark-bar-item')).toHaveCount(0)
+
   await expect(page.locator('body')).not.toContainText('¥84.20')
   await expect(page.locator('body')).not.toContainText('1,284.40')
   await expect(sessionsHostedCard).not.toContainText('42')

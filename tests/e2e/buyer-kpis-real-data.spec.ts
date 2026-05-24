@@ -56,4 +56,6 @@ test('dashboard buyer KPI cards render sessions and average price from real dash
   await expect(averagePriceCard.getByText('$0.05', { exact: true })).toBeVisible()
   await expect(averagePriceCard).not.toContainText('¥')
   await expect(averagePriceCard).not.toContainText('0.19')
+
+  await expect(page.locator('.card .spark-bar-item')).toHaveCount(0)
 })

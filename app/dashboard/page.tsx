@@ -610,9 +610,9 @@ export default function DashboardPage() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16, marginBottom: 28 }}>
             {isSeller ? (
               <>
-                <StatCard eyebrow="Balance"            value={sellerBalance} accent="sage" delta={supplierEarningsError ? 'unavailable' : ''} sparkline={[0.3, 0.4, 0.5, 0.4, 0.6, 0.7, 0.65, 0.85, 0.9, 1, 0.95]} />
-                <StatCard eyebrow="Earned · 7d"        value={sellerEarnedLast7d} accent="sage" delta={supplierEarningsError ? 'unavailable' : ''} sparkline={[0.2, 0.5, 0.3, 0.4, 0.6, 0.55, 0.8]} />
-                <StatCard eyebrow="Sessions hosted"    value={sellerHostedSessionsLast7d} delta={supplierEarningsError ? 'unavailable' : ''} sparkline={[0.3, 0.4, 0.35, 0.5, 0.45, 0.6, 0.7]} />
+                <StatCard eyebrow="Balance"            value={sellerBalance} accent="sage" delta={supplierEarningsError ? 'unavailable' : ''} />
+                <StatCard eyebrow="Earned · 7d"        value={sellerEarnedLast7d} accent="sage" delta={supplierEarningsError ? 'unavailable' : ''} />
+                <StatCard eyebrow="Sessions hosted"    value={sellerHostedSessionsLast7d} delta={supplierEarningsError ? 'unavailable' : ''} />
                 <StatCard eyebrow="Platform fee · 7d"  value={sellerPlatformFeeLast7d} delta={supplierEarningsError ? 'unavailable' : ''} />
               </>
             ) : (

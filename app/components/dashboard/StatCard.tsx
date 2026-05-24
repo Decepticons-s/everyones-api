@@ -12,11 +12,10 @@ interface StatCardProps {
   suffix?: string
   delta?: string
   deltaKind?: DeltaKind
-  sparkline?: readonly number[]
   accent?: Accent
 }
 
-export function StatCard({ eyebrow, value, prefix, suffix, delta, deltaKind, sparkline, accent }: StatCardProps) {
+export function StatCard({ eyebrow, value, prefix, suffix, delta, deltaKind, accent }: StatCardProps) {
   const valueColor =
     accent === 'sage' ? 'var(--money-positive)' : 'var(--fg-1)'
 
@@ -44,13 +43,6 @@ export function StatCard({ eyebrow, value, prefix, suffix, delta, deltaKind, spa
             <Icon name="trending-up" size={12} style={{ transform: deltaKind === 'down' ? 'scaleY(-1)' : 'none' }} />
             {delta}
           </span>
-        )}
-        {sparkline && sparkline.length > 0 && (
-          <div className="spark-bar" style={{ flex: 1 }}>
-            {sparkline.map((v, i) => (
-              <div key={i} className="spark-bar-item" style={{ height: `${Math.max(4, v * 36)}px` }} />
-            ))}
-          </div>
         )}
       </div>
     </div>

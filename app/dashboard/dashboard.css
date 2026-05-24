@@ -255,20 +255,6 @@
 }
 .section-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 
-/* Sparkline */
-.spark-bar {
-  display: flex;
-  align-items: flex-end;
-  gap: 3px;
-  height: 36px;
-}
-.spark-bar-item {
-  flex: 1;
-  background: var(--moonlight-300);
-  border-radius: 2px;
-  min-height: 4px;
-}
-
 /* Drawer */
 .drawer-backdrop {
   position: fixed;
