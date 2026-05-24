@@ -480,7 +480,7 @@
   color: var(--sage-300);
 }
 
-.lp-illus-usage-placeholder {
+.lp-illus-usage-status {
   margin-top: 24px;
   padding: 18px 16px;
   border: 1px dashed rgba(245,239,226,.22);

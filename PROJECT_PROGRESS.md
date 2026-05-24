@@ -101,6 +101,7 @@ services/cpa-router/             # 本项目内置 CPA 服务
 
 ## 最近完成切片
 
+- Homepage hero placeholder style cleanup — homepage hero usage empty-state class 从 `lp-illus-usage-placeholder` 改为 `lp-illus-usage-status` 并新增稳定 test id；删除未引用 `.ws-placeholder-*` workspace 死样式；RED/GREEN targeted unit/E2E、typecheck、lint、build、full tests、coverage、manual browser 与 code/TypeScript/security review 通过。
 - Homepage/admin mock semantics cleanup — homepage how-it-works receipt 改为 `Usage settlement receipt` / `homepage-settlement-receipt` 中性真实流程语义；admin buyer wallet top-up 表单移除固定 UUID 与固定金额 placeholder，改为非身份化输入提示；targeted E2E、typecheck、lint、build、full tests、coverage、manual browser 与 code/TypeScript/security review 通过。
 - Dashboard KPI mock trend cleanup — seller KPI cards 与 shared `StatCard` 移除无真实 trend API 来源的固定 sparkline/mock trend bars；buyer/seller E2E 断言 KPI cards 不渲染 `.spark-bar-item`；targeted/full verification、manual browser 与 review 通过。
 - Supplier OAuth request body boundary hardening — 当前 shell 缺少真实 CPA runtime/smoke/callback 输入，未执行或记录真实 OAuth/credential 内容；`/api/suppliers/connections/start` 与 `/api/suppliers/connections/complete` 现在在 `loadConfig`、Redis limiter、DB pool、connector context、supplier service 前用 bounded JSON parser + strict schema 拒绝 oversized/mismatched/malformed/extra-field bodies，返回 sanitized `400 invalid_request` 且不泄露 callback URL、OAuth code、auth file、connector refs、credential refs 或 tokens；RED/GREEN route tests、targeted/full verification、coverage、diff check 与 code/TypeScript/security review 通过。
@@ -239,20 +240,20 @@ services/cpa-router/             # 本项目内置 CPA 服务
 
 当前真实最新完成 slice（2026-05-24）：
 
-**Homepage/admin mock semantics cleanup**（本 session 完成，见 `docs/progress/2026-05-24.md`）：
+**Homepage hero placeholder style cleanup**（本 session 完成，见 `docs/progress/2026-05-24.md`）：
 1. **Auto-continue verified** — `.claude/auto-continue-state/last-status.json` 记录 `status: "dispatched"`，本轮继续业务开发而未重启 retired dev-window bridge automation。
-2. **Receipt semantics neutralized** — homepage how-it-works receipt 从 `Sample receipt` / `homepage-sample-receipt` 改为 `Usage settlement receipt` / `homepage-settlement-receipt`，保留非数值真实流程文案。
-3. **Admin placeholders neutralized** — admin buyer wallet top-up 表单移除固定 UUID-like buyer ID placeholder 与固定 `5000` amount placeholder，改为非身份化输入提示。
-4. **Regression coverage** — Playwright tests 断言 receipt 新 aria label、旧 `Sample receipt` label 不存在、admin placeholders 不再包含 UUID-like/固定金额示例。
-5. **Verification status** — RED targeted E2E 先确认新 selector/label 与 placeholder expectations 失败；GREEN targeted E2E（22 passed）、typecheck、lint、build、full `npm test`（110 files / 1392 tests）、coverage（global statements 89.04%、branches 83.61%、functions 94.93%、lines 89.17%）、manual browser homepage/admin 与 code/TypeScript/security review 通过。
+2. **Hero empty-state semantics neutralized** — homepage hero usage empty-state class 从 `lp-illus-usage-placeholder` 改为 `lp-illus-usage-status`，并新增 `homepage-hero-usage-status` test id 作为稳定 E2E selector。
+3. **Dead placeholder styles removed** — `workspace.css` 中未被 app/src/tests 引用的 `.ws-placeholder-*` dead styles 已删除。
+4. **Regression coverage** — unit tests 断言旧 placeholder class/workspace styles 不存在，Playwright 断言 hero usage empty-state 仍可见且旧 placeholder class、sample account/chart data 不渲染。
+5. **Verification status** — RED targeted unit 先确认旧 class/dead styles 仍存在；GREEN targeted unit（4 passed）与 homepage E2E（1 passed）、typecheck、lint、build、full `npm test`（110 files / 1393 tests）、coverage（global statements 89.04%、branches 83.61%、functions 94.93%、lines 89.17%）、manual browser DOM 与 code/TypeScript/security review 通过。
 
-当前验收结论：homepage receipt 与 admin top-up inputs 不再展示 sample/demo 或 identity-like placeholder residue；本 slice 未改 backend/auth/billing 行为。
+当前验收结论：homepage hero 与 workspace 样式不再保留 placeholder 命名/dead-style residue；本 slice 未改 backend/auth/billing 行为。
 
-上一 slice：Dashboard KPI mock trend cleanup；再上一 slice：Supplier OAuth request body boundary hardening；详见 `docs/progress/2026-05-24.md`。
+上一 slice：Homepage/admin mock semantics cleanup；再上一 slice：Dashboard KPI mock trend cleanup；详见 `docs/progress/2026-05-24.md`。
 
 仍需保持的重要边界：buyer traffic 必须先进入 Next.js marketplace 执行 buyer auth、billing、rate limit、selected tier、tier pricing、usage accounting、settlement；internal `cpa-router` 只能处理 supplier OAuth/auth-file/core reverse proxy/account pinning。若未来把 supplier payout 从 request path 迁到真实 upstream usage callback，必须继续以真实 selected auth/session attribution 做权威归属，不能暴露或信任 public buyer 输入。
 
-下一步建议：继续 frontend real-data/mock cleanup，优先处理 remaining launch-visible placeholder/mock residue，例如确认 `workspace.css` 的 `.ws-placeholder-*` 是否为死样式、homepage hero `lp-illus-usage-placeholder` 命名/语义是否仍需中性化、dashboard/API Console/注册登录 placeholders 是否都是真实输入提示而非 demo residue；若真实 operator env 和 OAuth callback 输入可用，再回到 supplier OAuth start → stdin callback helper → complete → refresh-health 验证。
+下一步建议：继续 frontend real-data/mock cleanup，优先审计 dashboard/API Console/注册/登录 placeholders 是否都是真实输入提示而非 demo residue；若真实 operator env 和 OAuth callback 输入可用，再回到 supplier OAuth start → stdin callback helper → complete → refresh-health 验证。
 
 ---
 

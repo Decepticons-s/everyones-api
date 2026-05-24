@@ -36,7 +36,9 @@ function HeroIllustration() {
           <span>Live usage based</span>
         </div>
 
-        <div className="lp-illus-usage-placeholder">Usage appears after sessions run</div>
+        <div className="lp-illus-usage-status" data-testid="homepage-hero-usage-status">
+          Usage appears after sessions run
+        </div>
 
         <div className="lp-illus-account">
           <div className="lp-illus-account-avatar" />

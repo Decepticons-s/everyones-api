@@ -19,8 +19,9 @@ test('homepage hero illustration does not show fixed sample account or chart dat
 
   const heroIllustration = page.locator('.lp-hero-illus')
   const howItWorks = page.getByTestId('homepage-how-it-works')
-  await expect(heroIllustration).toContainText('Usage appears after sessions run')
+  await expect(heroIllustration.getByTestId('homepage-hero-usage-status')).toHaveText('Usage appears after sessions run')
   await expect(heroIllustration).toContainText('Connected account')
+  await expect(heroIllustration.locator('.lp-illus-usage-placeholder')).toHaveCount(0)
   await expect(heroIllustration).not.toContainText('claude-pro-a8f1')
   await expect(howItWorks).not.toContainText('claude-pro-a8f1')
   await expect(heroIllustration.locator('.lp-illus-bar')).toHaveCount(0)
