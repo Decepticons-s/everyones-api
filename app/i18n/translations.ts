@@ -1,5 +1,12 @@
 export type Lang = 'en' | 'zh'
 
+interface FooterLink {
+  label: string
+  href: string
+}
+
+const EMPTY_FOOTER_LINKS: readonly FooterLink[] = []
+
 const en = {
   nav: {
     login:      'Log in',
@@ -96,32 +103,18 @@ const en = {
       product: {
         title: 'Product',
         links: [
-          { label: 'For sellers',  href: '/register' },
-          { label: 'For buyers',   href: '/register' },
-          { label: 'Pricing',      href: '#' },
-          { label: 'Changelog',    href: '#' },
-          { label: 'Status',       href: '/api/health' },
+          { label: 'For sellers', href: '/register' },
+          { label: 'For buyers', href: '/register' },
+          { label: 'Status', href: '/api/health' },
         ],
       },
       develop: {
         title: 'Develop',
-        links: [
-          { label: 'API reference',    href: '#' },
-          { label: 'SDK · Python',     href: '#' },
-          { label: 'SDK · TypeScript', href: '#' },
-          { label: 'Gateway docs',     href: '#' },
-          { label: 'Open source',      href: '#' },
-        ],
+        links: EMPTY_FOOTER_LINKS,
       },
       company: {
         title: 'Company',
-        links: [
-          { label: 'About',                 href: '#' },
-          { label: 'Trust & security',      href: '#' },
-          { label: 'Provider compatibility',href: '#' },
-          { label: 'Terms',                 href: '#' },
-          { label: 'Privacy',              href: '#' },
-        ],
+        links: EMPTY_FOOTER_LINKS,
       },
     },
   },
@@ -231,32 +224,18 @@ const zh = {
       product: {
         title: '产品',
         links: [
-          { label: '面向卖家',  href: '/register' },
-          { label: '面向买家',  href: '/register' },
-          { label: '定价',      href: '#' },
-          { label: '更新日志',  href: '#' },
-          { label: '服务状态',  href: '/api/health' },
+          { label: '面向卖家', href: '/register' },
+          { label: '面向买家', href: '/register' },
+          { label: '服务状态', href: '/api/health' },
         ],
       },
       develop: {
         title: '开发',
-        links: [
-          { label: 'API 参考文档',    href: '#' },
-          { label: 'SDK · Python',     href: '#' },
-          { label: 'SDK · TypeScript', href: '#' },
-          { label: '网关文档',         href: '#' },
-          { label: '开源项目',         href: '#' },
-        ],
+        links: EMPTY_FOOTER_LINKS,
       },
       company: {
         title: '公司',
-        links: [
-          { label: '关于我们',     href: '#' },
-          { label: '信任与安全',   href: '#' },
-          { label: '服务商兼容性', href: '#' },
-          { label: '服务条款',     href: '#' },
-          { label: '隐私政策',     href: '#' },
-        ],
+        links: EMPTY_FOOTER_LINKS,
       },
     },
   },

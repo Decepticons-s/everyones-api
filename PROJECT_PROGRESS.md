@@ -101,6 +101,7 @@ services/cpa-router/             # 本项目内置 CPA 服务
 
 ## 最近完成切片
 
+- Homepage footer inert link cleanup — landing footer 移除中英文 translation 中所有 `href="#"` placeholder links；保留真实 `/register` 与 `/api/health` 目的地，空 Develop/Company 列不再渲染；中英文 Playwright regression、homepage E2E、typecheck、lint、build、full tests、coverage、manual browser 与 code/TypeScript/security review 通过。
 - Dashboard inert section link cleanup — dashboard `Available accounts`/`Your accounts` 与 `Recent sessions` 移除无真实目的地的 `View all`/`Full history` no-`href` link-style anchors；Playwright regression 防止恢复 inert section links；RED/GREEN targeted E2E、typecheck、lint、build、full tests、coverage、manual browser 与 code/TypeScript/security review 通过。
 - Homepage hero placeholder style cleanup — homepage hero usage empty-state class 从 `lp-illus-usage-placeholder` 改为 `lp-illus-usage-status` 并新增稳定 test id；删除未引用 `.ws-placeholder-*` workspace 死样式；RED/GREEN targeted unit/E2E、typecheck、lint、build、full tests、coverage、manual browser 与 code/TypeScript/security review 通过。
 - Homepage/admin mock semantics cleanup — homepage how-it-works receipt 改为 `Usage settlement receipt` / `homepage-settlement-receipt` 中性真实流程语义；admin buyer wallet top-up 表单移除固定 UUID 与固定金额 placeholder，改为非身份化输入提示；targeted E2E、typecheck、lint、build、full tests、coverage、manual browser 与 code/TypeScript/security review 通过。
@@ -241,20 +242,20 @@ services/cpa-router/             # 本项目内置 CPA 服务
 
 当前真实最新完成 slice（2026-05-24）：
 
-**Dashboard inert section link cleanup**（本 session 完成，见 `docs/progress/2026-05-24.md`）：
+**Homepage footer inert link cleanup**（本 session 完成，见 `docs/progress/2026-05-24.md`）：
 1. **Auto-continue verified** — `.claude/auto-continue-state/last-status.json` 记录 `status: "dispatched"`，本轮继续业务开发而未重启 retired dev-window bridge automation。
-2. **Launch-visible placeholder audit** — 已审计 dashboard/API Console/register/login；register/login/API Console placeholders 当前属于真实输入提示，本片聚焦 dashboard 可见无目的地 link-style stub。
-3. **Inert dashboard links removed** — dashboard `Available accounts`/`Your accounts` section 移除 `View all` no-`href` anchor，`Recent sessions` section 移除 `Full history` no-`href` anchor；没有新增假目的地或 route shim。
-4. **Regression coverage** — Playwright regression 断言 buyer dashboard 不再渲染 `View all` / `Full history` no-`href` anchors，防止恢复不可点击的 stub affordance。
-5. **Verification status** — RED targeted E2E 先确认 `View all` no-`href` anchor count 为 1；GREEN targeted E2E（4 passed）、typecheck、lint、build、full `npm test`（110 files / 1393 tests）、coverage（global statements 89.04%、branches 83.61%、functions 94.93%、lines 89.17%）、manual browser DOM 与 code/TypeScript/security review 通过。
+2. **Launch-visible footer cleanup** — landing footer 中英文 translation 移除所有 `href="#"` placeholder links；只保留已有真实 `/register` 与 `/api/health` 目的地，未新增假 route 或 shim。
+3. **Empty footer columns hidden** — Footer `Develop` / `Company` 当前没有真实链接时不渲染对应空列，避免留下不可点击的 link-like stub。
+4. **Regression coverage** — Playwright regression 断言英文与中文 homepage footer 均不再渲染 `.lp-footer a[href="#"]`，防止恢复 inert footer links。
+5. **Verification status** — RED targeted E2E 先确认英文/中文 footer 各有 12 个 `href="#"` links；GREEN targeted footer regression（2 passed）、homepage E2E file（19 passed）、typecheck、lint、build、full `npm test`（110 files / 1393 tests）、coverage（global statements 89.04%、branches 83.61%、functions 94.93%、lines 89.17%）、manual browser DOM 与 code/TypeScript/security review 通过。
 
-当前验收结论：dashboard section headers 不再展示无真实目的地的 link-style stub；本 slice 未改 backend/auth/billing 行为。
+当前验收结论：public homepage footer 不再展示无真实目的地的 placeholder links；本 slice 未改 backend/auth/billing 行为。
 
-上一 slice：Homepage hero placeholder style cleanup；再上一 slice：Homepage/admin mock semantics cleanup；详见 `docs/progress/2026-05-24.md`。
+上一 slice：Dashboard inert section link cleanup；再上一 slice：Homepage hero placeholder style cleanup；详见 `docs/progress/2026-05-24.md`。
 
 仍需保持的重要边界：buyer traffic 必须先进入 Next.js marketplace 执行 buyer auth、billing、rate limit、selected tier、tier pricing、usage accounting、settlement；internal `cpa-router` 只能处理 supplier OAuth/auth-file/core reverse proxy/account pinning。若未来把 supplier payout 从 request path 迁到真实 upstream usage callback，必须继续以真实 selected auth/session attribution 做权威归属，不能暴露或信任 public buyer 输入。
 
-下一步建议：继续 launch-visible frontend mock cleanup，优先处理 dashboard/settings 中仍偏 future-state 的 account copy，或继续审计 landing footer `#` links；register/login/API Console 输入 placeholders 当前看起来属于真实输入提示，不应误删。若真实 operator env 和 OAuth callback 输入可用，再回到 supplier OAuth start → stdin callback helper → complete → refresh-health 验证。
+下一步建议：继续 launch-visible frontend mock cleanup，优先处理 dashboard/settings 中仍偏 future-state 的 account copy；register/login/API Console 输入 placeholders 当前看起来属于真实输入提示，不应误删。若真实 operator env 和 OAuth callback 输入可用，再回到 supplier OAuth start → stdin callback helper → complete → refresh-health 验证。
 
 ---
 

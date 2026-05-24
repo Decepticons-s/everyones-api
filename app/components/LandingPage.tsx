@@ -12,6 +12,33 @@ const PROVIDER_DOTS: Record<string, string> = {
   'Perplexity':  'var(--ember-300)',
 }
 
+interface FooterLink {
+  readonly label: string
+  readonly href: string
+}
+
+interface FooterColumnProps {
+  readonly title: string
+  readonly links: readonly FooterLink[]
+}
+
+function FooterColumn({ title, links }: FooterColumnProps) {
+  if (links.length === 0) {
+    return null
+  }
+
+  return (
+    <div>
+      <div className="lp-footer-col-title">{title}</div>
+      {links.map((link) => (
+        <Link key={link.label} href={link.href} className="lp-footer-link">
+          {link.label}
+        </Link>
+      ))}
+    </div>
+  )
+}
+
 function HeroIllustration() {
   return (
     <div className="lp-hero-illus" aria-hidden>
@@ -324,35 +351,18 @@ export function LandingPage() {
                 <p className="lp-footer-tagline">{t.footer.tagline}</p>
               </div>
 
-              {/* Product col */}
-              <div>
-                <div className="lp-footer-col-title">{t.footer.cols.product.title}</div>
-                {t.footer.cols.product.links.map((link) => (
-                  <Link key={link.label} href={link.href} className="lp-footer-link">
-                    {link.label}
-                  </Link>
-                ))}
-              </div>
-
-              {/* Develop col */}
-              <div>
-                <div className="lp-footer-col-title">{t.footer.cols.develop.title}</div>
-                {t.footer.cols.develop.links.map((link) => (
-                  <Link key={link.label} href={link.href} className="lp-footer-link">
-                    {link.label}
-                  </Link>
-                ))}
-              </div>
-
-              {/* Company col */}
-              <div>
-                <div className="lp-footer-col-title">{t.footer.cols.company.title}</div>
-                {t.footer.cols.company.links.map((link) => (
-                  <Link key={link.label} href={link.href} className="lp-footer-link">
-                    {link.label}
-                  </Link>
-                ))}
-              </div>
+              <FooterColumn
+                title={t.footer.cols.product.title}
+                links={t.footer.cols.product.links}
+              />
+              <FooterColumn
+                title={t.footer.cols.develop.title}
+                links={t.footer.cols.develop.links}
+              />
+              <FooterColumn
+                title={t.footer.cols.company.title}
+                links={t.footer.cols.company.links}
+              />
             </div>
 
             <div className="lp-footer-bottom">

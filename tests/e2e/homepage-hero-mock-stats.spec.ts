@@ -181,6 +181,22 @@ test('homepage default copy does not show unsupported fixed platform fee claims'
   await expect(receipt).not.toContainText('Fee (10%)')
 })
 
+test('homepage footer does not render inert placeholder links', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('lang', 'en'))
+
+  await page.goto('/')
+
+  await expect(page.locator('.lp-footer a[href="#"]')).toHaveCount(0)
+})
+
+test('homepage Chinese footer does not render inert placeholder links', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('lang', 'zh'))
+
+  await page.goto('/')
+
+  await expect(page.locator('.lp-footer a[href="#"]')).toHaveCount(0)
+})
+
 test('homepage Chinese copy does not show unsupported fixed platform fee claims', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('lang', 'zh'))
 
