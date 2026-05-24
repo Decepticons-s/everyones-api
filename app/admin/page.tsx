@@ -624,7 +624,7 @@ export default function AdminPage() {
                 name="buyerUserId"
                 value={buyerUserId}
                 onChange={(event) => setBuyerUserId(event.target.value)}
-                placeholder="10000000-0000-0000-0000-000000000001"
+                placeholder="Paste buyer user ID"
               />
             </div>
 
@@ -636,7 +636,7 @@ export default function AdminPage() {
                 inputMode="numeric"
                 value={amountUsdCents}
                 onChange={(event) => setAmountUsdCents(event.target.value)}
-                placeholder="5000"
+                placeholder="Enter whole-cent amount"
               />
             </div>
 

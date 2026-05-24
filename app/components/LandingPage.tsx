@@ -247,7 +247,7 @@ export function LandingPage() {
                 <div className="lp-step-num">03 · {t.howItWorks.s3.tag}</div>
                 <h4>{t.howItWorks.s3.title}</h4>
                 <p className="lp-step-body">{t.howItWorks.s3.body}</p>
-                <div className="lp-step-receipt" aria-label="Sample receipt" data-testid="homepage-sample-receipt">
+                <div className="lp-step-receipt" aria-label="Usage settlement receipt" data-testid="homepage-settlement-receipt">
                   <div className="lp-step-receipt-row">
                     <span className="lp-step-receipt-label">{t.howItWorks.receipt.tokens}</span>
                     <span className="lp-step-receipt-val">{t.howItWorks.receipt.tokensValue}</span>

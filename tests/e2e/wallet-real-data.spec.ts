@@ -79,6 +79,17 @@ test('admin can submit a top-up and see the updated real balance', async ({ page
   expect(requestBody).toEqual({ buyerUserId: BUYER_USER_ID, amountUsdCents: 5000 })
 })
 
+test('admin top-up form uses neutral input placeholders', async ({ page }) => {
+  await page.goto('/api/auth/dev-session?roles=admin')
+  await page.goto('/admin')
+
+  const topUpRegion = page.getByRole('region', { name: 'Buyer wallet top-up' })
+  await expect(topUpRegion.getByLabel('Buyer user ID')).toHaveAttribute('placeholder', 'Paste buyer user ID')
+  await expect(topUpRegion.getByLabel('Buyer user ID')).not.toHaveAttribute('placeholder', /[0-9a-f]{8}-/i)
+  await expect(topUpRegion.getByLabel('Amount, USD cents')).toHaveAttribute('placeholder', 'Enter whole-cent amount')
+  await expect(topUpRegion.getByLabel('Amount, USD cents')).not.toHaveAttribute('placeholder', '5000')
+})
+
 test('admin top-up form validates amount before calling the API', async ({ page }) => {
   let topUpRequestCount = 0
 

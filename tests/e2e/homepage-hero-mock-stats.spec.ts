@@ -101,13 +101,15 @@ test('homepage Chinese seller and CTA copy avoids fixed promo claims', async ({ 
   await expect(ctaBand).not.toContainText('前 ¥20 收益免手续费')
 })
 
-test('homepage sample receipt does not show unsupported fixed settlement metrics', async ({ page }) => {
+test('homepage settlement receipt does not show unsupported fixed settlement metrics', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('lang', 'en'))
 
   await page.goto('/')
 
-  const receipt = page.getByTestId('homepage-sample-receipt')
+  const receipt = page.getByTestId('homepage-settlement-receipt')
   await expect(receipt).toBeVisible()
+  await expect(receipt).toHaveAttribute('aria-label', 'Usage settlement receipt')
+  await expect(page.getByLabel('Sample receipt')).toHaveCount(0)
   await expect(receipt).toContainText('Measured after each request')
   await expect(receipt).toContainText('Settled to seller wallet')
   await expect(receipt).not.toContainText('12,480')
@@ -116,13 +118,15 @@ test('homepage sample receipt does not show unsupported fixed settlement metrics
   await expect(receipt).not.toContainText(/¥\s*6\.24/)
 })
 
-test('homepage Chinese sample receipt does not show unsupported fixed settlement metrics', async ({ page }) => {
+test('homepage Chinese settlement receipt does not show unsupported fixed settlement metrics', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('lang', 'zh'))
 
   await page.goto('/')
 
-  const receipt = page.getByTestId('homepage-sample-receipt')
+  const receipt = page.getByTestId('homepage-settlement-receipt')
   await expect(receipt).toBeVisible()
+  await expect(receipt).toHaveAttribute('aria-label', 'Usage settlement receipt')
+  await expect(page.getByLabel('Sample receipt')).toHaveCount(0)
   await expect(receipt).toContainText('每次请求后统计')
   await expect(receipt).toContainText('结算至卖家钱包')
   await expect(receipt).not.toContainText('12,480')
@@ -157,7 +161,7 @@ test('homepage does not show unsupported fixed platform fee claims', async ({ pa
   await page.goto('/')
 
   const howItWorks = page.getByTestId('homepage-how-it-works')
-  const receipt = page.getByTestId('homepage-sample-receipt')
+  const receipt = page.getByTestId('homepage-settlement-receipt')
   await expect(page.locator('.lp-hero-trust')).toContainText('Tokens stored encrypted · Withdraw any time')
   await expect(page.locator('.lp-hero-trust')).not.toContainText('10% platform fee')
   await expect(howItWorks).toContainText('Platform fees are shown before settlement.')
@@ -170,7 +174,7 @@ test('homepage default copy does not show unsupported fixed platform fee claims'
   await page.goto('/')
 
   const howItWorks = page.getByTestId('homepage-how-it-works')
-  const receipt = page.getByTestId('homepage-sample-receipt')
+  const receipt = page.getByTestId('homepage-settlement-receipt')
   await expect(page.locator('.lp-hero-trust')).not.toContainText('10% platform fee')
   await expect(howItWorks).not.toContainText('We take a flat 10% fee, nothing else.')
   await expect(receipt).not.toContainText('Fee (10%)')
@@ -182,7 +186,7 @@ test('homepage Chinese copy does not show unsupported fixed platform fee claims'
   await page.goto('/')
 
   const howItWorks = page.getByTestId('homepage-how-it-works')
-  const receipt = page.getByTestId('homepage-sample-receipt')
+  const receipt = page.getByTestId('homepage-settlement-receipt')
   await expect(howItWorks).toContainText('平台费用会在结算前展示。')
   await expect(howItWorks).not.toContainText('平台收取固定 10% 手续费，别无其他。')
   await expect(receipt).toContainText('平台手续费')
