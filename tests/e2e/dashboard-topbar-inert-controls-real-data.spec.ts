@@ -92,6 +92,19 @@ test('buyer dashboard hides inert topbar controls until search and notifications
   await expect(topbar.locator('kbd')).toHaveCount(0)
 })
 
+test('buyer dashboard hides inert section links until destination routes are real', async ({ page }) => {
+  await mockBuyerDashboardReads(page)
+
+  await page.goto(`/api/auth/dev-session?roles=buyer&userId=${BUYER_USER_ID}`)
+  await page.goto('/dashboard')
+  await page.getByRole('button', { name: 'Buyer' }).click()
+
+  await expect(page.getByRole('heading', { name: 'Available accounts' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Recent sessions' })).toBeVisible()
+  await expect(page.locator('a:not([href])').filter({ hasText: /^View all/ })).toHaveCount(0)
+  await expect(page.locator('a:not([href])').filter({ hasText: /^Full history/ })).toHaveCount(0)
+})
+
 test('seller dashboard hides inert topbar controls until search and notifications are real', async ({ page }) => {
   await mockSellerDashboardReads(page)
 

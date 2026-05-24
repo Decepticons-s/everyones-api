@@ -629,7 +629,6 @@ export default function DashboardPage() {
             <div>
               <div className="section-head">
                 <h2>{isSeller ? 'Your accounts' : 'Available accounts'}</h2>
-                <a className="section-link">View all <Icon name="arrow-right" size={12} /></a>
               </div>
               {isSeller ? (
                 supplierAccounts.length > 0 ? (
@@ -688,7 +687,6 @@ export default function DashboardPage() {
 
               <div className="section-head" style={{ marginTop: 32 }}>
                 <h2>Recent sessions</h2>
-                <a className="section-link">Full history <Icon name="arrow-right" size={12} /></a>
               </div>
               {isSeller && supplierSessionsError ? (
                 <div className="card" role="alert" style={{ textAlign: 'center', padding: '32px 24px', color: 'var(--ember-500)' }}>
