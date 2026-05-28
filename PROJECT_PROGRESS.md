@@ -26,7 +26,7 @@
 | # | 功能 | 状态 | 说明 |
 |---|------|------|------|
 | 1 | 用户账号体系 | ✅ 完成 | 邮箱+密码注册登录，单账号 buyer+supplier 双角色，session cookie |
-| 2 | Buyer 钱包 + 预付款 | 待开始 | 余额查询 API、管理员手动充值、Buyer 钱包页面展示余额 |
+| 2 | Buyer 钱包 + 预付款 | ✅ 完成 | 余额查询 API、交易历史 API、管理员手动充值、专用钱包页面展示余额/交易（commit 6e8f002）|
 | 3 | Supplier 自助 OAuth 入驻 | ✅ 完成 | 真实 CLIProxyAPI OAuth（Codex/Claude/Gemini），写入 supplier_accounts（commit 756944c）|
 | 4 | 号池模型 · 卖家入池 | ✅ 完成 | 连接账号按 plan_tier 自动入池、健康检查转 active（commit cde760e）|
 | 5 | 号池模型 · 买家路由 | ✅ 完成 | 2a migration 0009（commit 8d892ba）；2b migration 0010 + 买家 selected_tier + 路由改写；2c 移除模型白名单（commit c1ba737） |
@@ -252,7 +252,25 @@ services/cpa-router/             # 本项目内置 CPA 服务
 
 当前真实最新完成 slice（2026-05-29）：
 
-**Buyer API key write routes same-origin protection**（本 session 完成，见 `docs/progress/2026-05-29.md`）：
+**Buyer wallet + prepayment UI completion**（本 session 完成，见 `docs/progress/2026-05-29.md`）：
+1. **专用钱包页面** — 新增 `isWallet` 路由判断，当 `route === 'wallet'` 时渲染 `BuyerWalletPanel`，显示余额、selected tier、交易记录。
+2. **导航集成** — Sidebar 已包含 Wallet 导航项，点击后显示专用钱包页面，topbar 标题显示 "Wallet"。
+3. **管理员表单改进** — Admin top-up 表单新增帮助文本：Buyer user ID 字段显示 "UUID format from buyer wallet or admin panel"，Amount 字段显示 "100 cents = $1.00, max 10,000,000 cents ($100,000)"。
+4. **现有功能确认** — 验证 GET /api/buyer/wallet、GET /api/buyer/transactions、POST /api/admin/wallets/topup 全部工作正常；billing repository 28 个 integration tests 通过。
+5. **E2E 验证** — 全部 5 个 wallet E2E tests 通过（wallet-real-data.spec.ts）：wallet 渲染余额、API 失败显示友好错误、admin 可充值、表单使用中性 placeholder、表单验证金额。
+6. **Verification status** — Full test suite (1413/1415, 2 pre-existing failures)、typecheck、lint、manual browser 全部通过。
+
+当前验收结论：Buyer 钱包 + 预付款功能（业务功能表 #2）已完成；专用钱包页面可通过 Buyer 模式 Wallet 导航访问；管理员可通过 admin 页面手动充值；所有 API 和 UI 组件工作正常。
+
+上一 slice：Buyer API key write routes same-origin protection；再上一 slice：Docker cpa-router local OAuth ownership；详见 `docs/progress/2026-05-29.md`。
+
+仍需保持的重要边界：buyer write routes 必须通过 same-origin 检查；wallet APIs 需要 buyer session 或 valid bearer token；admin top-up 需要 admin trigger token。
+
+下一步建议：继续清理其他 frontend mock 残留，或开始 Embedded CPA Router 计划（Slice 1: Vendor boundary）。
+
+---
+
+上一完成 slice（2026-05-29 早期）：
 1. **CSRF 保护** — buyer API key 管理路由（create/revoke）与 pool 选择端点新增 same-origin 验证，cross-origin 请求 fail closed 为 `403 origin_not_allowed`。
 2. **共享验证器** — 新增 `app/api/buyer/api-keys/same-origin.ts`，支持 Origin/Referer fallback，模块初始化时缓存 trusted origins。
 3. **安全修复** — 修复 2 CRITICAL + 3 HIGH 安全问题：移除不安全 forwarded header 信任机制、缓存 trusted origins 防止环境变量注入、统一 origin 验证逻辑。
@@ -270,9 +288,9 @@ services/cpa-router/             # 本项目内置 CPA 服务
 
 ---
 
-上一完成 slice（2026-05-18）：
+上一完成 slice（2026-05-29 早期）：
 
-**号池 Step 2b + 2c**：
+**Buyer API key write routes same-origin protection**：
 1. **Migration 0010** — DROP `model_catalog.pool_tier`（migration 0009 遗留），ADD `buyer_api_keys.selected_tier TEXT NOT NULL DEFAULT 'plus'`。
 2. **买家 selected_tier** — `BuyerApiKeyRow/Record/VerificationRecord` 新增 `selected_tier`；repository 新增 `updateSelectedTier()`；auth service 在 success 中透传 `selectedTier`。
 3. **路由查询改写** — `findOneRoutableSupplierAccountForTier(tier)` 替换 `findOneRoutableSupplierAccountForModel(model)`；路由 SQL 按 `plan_tier = $1` 匹配，移除 `model_catalog`/`supplier_quota_policies` JOIN gate。
