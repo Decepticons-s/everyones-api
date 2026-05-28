@@ -112,6 +112,45 @@ test('dashboard buyer pool launch selects the clicked tier and refreshes data', 
   await expect(page.getByRole('region', { name: 'Buyer wallet' }).getByText('plus', { exact: true })).toBeVisible()
 })
 
+test('dashboard buyer pool launch asks for an API key when none exists', async ({ page }) => {
+  await page.route('/api/buyer/wallet', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(walletSuccess)
+    })
+  })
+
+  await page.route('/api/buyer/pools', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        success: true,
+        data: [
+          { tier: 'plus', label: 'Plus pool', inputUsdCentsPer1k: 1, outputUsdCentsPer1k: 3, availableAccountCount: 2, status: 'active' }
+        ]
+      })
+    })
+  })
+
+  await page.route('/api/buyer/pool', async (route) => {
+    await route.fulfill({
+      status: 409,
+      contentType: 'application/json',
+      body: JSON.stringify({ success: false, data: null, error: 'buyer_api_key_required' })
+    })
+  })
+
+  await page.goto(`/api/auth/dev-session?roles=buyer&userId=${BUYER_USER_ID}`)
+  await page.goto('/dashboard')
+
+  await page.getByRole('button', { name: 'Buyer' }).click()
+  await page.locator('.card').filter({ hasText: 'Plus pool' }).getByRole('button', { name: 'Start session' }).click()
+
+  await expect(page.getByText('Create an API key in Console before starting a session.')).toBeVisible()
+})
+
 test('dashboard buyer pool launch shows a safe error when tier selection fails', async ({ page }) => {
   await page.route('/api/buyer/wallet', async (route) => {
     await route.fulfill({

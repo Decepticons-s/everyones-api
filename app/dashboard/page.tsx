@@ -535,7 +535,16 @@ export default function DashboardPage() {
       })
 
       if (!response.ok) {
-        setToast({ kind: 'error', text: 'Could not select that pool.' })
+        const failureBody: unknown = await response.json().catch(() => null)
+        const failureError = typeof failureBody === 'object' && failureBody !== null && 'error' in failureBody
+          ? failureBody.error
+          : null
+        setToast({
+          kind: 'error',
+          text: failureError === 'buyer_api_key_required'
+            ? 'Create an API key in Console before starting a session.'
+            : 'Could not select that pool.',
+        })
         return
       }
 

@@ -177,6 +177,34 @@ describe('/api/buyer/api-keys', () => {
     expect(JSON.stringify(body.data.key)).not.toContain('keyHash')
   })
 
+  test('creates a buyer key when a trusted tunnel forwards the public origin', async () => {
+    vi.stubEnv('BUYER_API_KEY_TRUSTED_ORIGINS', 'https://buyer-demo.trycloudflare.com')
+    const repository = createRepositoryMock()
+    const request = createBuyerRequest('https://localhost:3001/api/buyer/api-keys', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'https://buyer-demo.trycloudflare.com',
+        'x-forwarded-host': 'buyer-demo.trycloudflare.com',
+        'x-forwarded-proto': 'https',
+      },
+      body: JSON.stringify({ name: 'Tunnel app' }),
+    })
+
+    const response = await POST(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(201)
+    expect(body).toEqual({
+      success: true,
+      data: {
+        key: expect.objectContaining({ keyPrefix: 'eak_generat', name: 'Tunnel app', status: 'active' }),
+        plaintextKey: 'eak_generatedPlaintextKeyForBuyer',
+      },
+    })
+    expect(repository.createBuyerApiKey).toHaveBeenCalledWith(expect.objectContaining({ buyerUserId, name: 'Tunnel app' }))
+  })
+
   test('rejects oversized key names before database allocation', async () => {
     const request = createBuyerRequest('http://localhost/api/buyer/api-keys', {
       method: 'POST',
@@ -189,6 +217,26 @@ describe('/api/buyer/api-keys', () => {
 
     expect(response.status).toBe(400)
     expect(body).toEqual({ success: false, data: null, error: 'invalid_key_name' })
+    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
+  })
+
+  test('rejects untrusted forwarded origins before database allocation', async () => {
+    const request = createBuyerRequest('https://localhost:3001/api/buyer/api-keys', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'https://attacker.example',
+        'x-forwarded-host': 'attacker.example',
+        'x-forwarded-proto': 'https',
+      },
+      body: JSON.stringify({ name: 'Spoofed tunnel app' }),
+    })
+
+    const response = await POST(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(403)
+    expect(body).toEqual({ success: false, data: null, error: 'origin_not_allowed' })
     expect(mocks.createDatabasePool).not.toHaveBeenCalled()
   })
 
@@ -342,6 +390,28 @@ describe('/api/buyer/api-keys', () => {
     const request = createBuyerRequest('http://localhost/api/buyer/api-keys/revoke', {
       method: 'POST',
       headers: { 'content-type': 'application/json', origin: 'http://localhost' },
+      body: JSON.stringify({ keyId: existingKey.id }),
+    })
+
+    const response = await POST_REVOKE(request)
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body).toEqual({ success: true, data: { revoked: true } })
+    expect(repository.revokeForBuyer).toHaveBeenCalledWith(Object.freeze({ buyerUserId, keyId: existingKey.id }))
+  })
+
+  test('revokes a buyer key when a trusted tunnel forwards the public origin', async () => {
+    vi.stubEnv('BUYER_API_KEY_TRUSTED_ORIGINS', 'https://buyer-demo.trycloudflare.com')
+    const repository = createRepositoryMock()
+    const request = createBuyerRequest('https://localhost:3001/api/buyer/api-keys/revoke', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'https://buyer-demo.trycloudflare.com',
+        'x-forwarded-host': 'buyer-demo.trycloudflare.com',
+        'x-forwarded-proto': 'https',
+      },
       body: JSON.stringify({ keyId: existingKey.id }),
     })
 

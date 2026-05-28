@@ -14,6 +14,7 @@ const BEARER_AUTH_CHALLENGE = 'Bearer realm="everyones-api"'
 const VALID_TIERS = new Set(['plus', 'pro', 'max'])
 const MAX_PRESENTED_KEY_LENGTH = 256
 const PRESENTED_KEY_PATTERN = /^eak_[A-Za-z0-9_-]+$/
+const LOCAL_APP_ORIGINS = Object.freeze(new Set(['http://localhost:3000', 'http://127.0.0.1:3000', 'http://localhost']))
 
 function createFailureResponse(status: number, error: string): NextResponse<ApiFailure> {
   return NextResponse.json(
@@ -59,6 +60,48 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null
 }
 
+function isSameOriginWriteRequest(request: NextRequest): boolean {
+  const origin = request.headers.get('origin')
+
+  if (origin !== null) {
+    return isTrustedAppOrigin(origin)
+  }
+
+  const referer = request.headers.get('referer')
+  if (referer === null) {
+    return false
+  }
+
+  try {
+    return isTrustedAppOrigin(new URL(referer).origin)
+  } catch {
+    return false
+  }
+}
+
+function isTrustedAppOrigin(origin: string): boolean {
+  const configuredOrigin = getConfiguredAppOrigin()
+  return origin === configuredOrigin || (process.env.NODE_ENV !== 'production' && LOCAL_APP_ORIGINS.has(origin))
+}
+
+function getConfiguredAppOrigin(): string | null {
+  const value = process.env.APP_ORIGIN?.trim()
+
+  if (!value) {
+    return null
+  }
+
+  try {
+    const url = new URL(value)
+    if (url.username || url.password || url.search || url.hash || (url.pathname !== '' && url.pathname !== '/')) {
+      return null
+    }
+    return url.origin
+  } catch {
+    return null
+  }
+}
+
 async function resolveBearerBuyerApiKeyId(repository: BuyerApiKeyRepository, presentedKey: string): Promise<string | null> {
   let keyPrefix: string
   try {
@@ -88,6 +131,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   if (sessionBuyerUserId === null && (presentedKey === null || !isReasonablePresentedKey(presentedKey))) {
     return createFailureResponse(401, 'unauthorized')
+  }
+
+  if (sessionBuyerUserId !== null && !isSameOriginWriteRequest(request)) {
+    return createFailureResponse(403, 'origin_not_allowed')
   }
 
   let parsedBody: unknown
@@ -123,7 +170,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       const buyerApiKeyId = typeof activeBuyerApiKey === 'string' ? activeBuyerApiKey : activeBuyerApiKey?.id
 
       if (!buyerApiKeyId) {
-        return createFailureResponse(401, 'unauthorized')
+        return createFailureResponse(sessionBuyerUserId === null ? 401 : 409, sessionBuyerUserId === null ? 'unauthorized' : 'buyer_api_key_required')
       }
 
       await repository.updateSelectedTier(buyerApiKeyId, tier)

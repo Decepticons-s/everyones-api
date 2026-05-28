@@ -6,6 +6,7 @@ import { createBuyerApiKeyRepository } from '@/modules/buyer-keys/buyer-api-key-
 import { createDatabasePool, withDatabaseClient } from '@/modules/database/postgres'
 
 import { shouldAllowBuyerApiKeyManagementRequest } from '../route-rate-limit'
+import { isSameOriginRequest } from '../same-origin'
 
 type ApiFailure = Readonly<{ success: false; data: null; error: string }>
 type RevokeSuccess = Readonly<{ success: true; data: Readonly<{ revoked: true }> }>
@@ -84,10 +85,6 @@ function getSessionBuyerUserId(request: NextRequest): string | null {
   }
 
   return session.userId
-}
-
-function isSameOriginRequest(request: NextRequest): boolean {
-  return request.headers.get('origin') === new URL(request.url).origin
 }
 
 async function readRevokeInput(request: NextRequest): Promise<RevokeInputResult> {

@@ -9,6 +9,7 @@ import { createBuyerApiKeyRepository, type BuyerApiKeyRecord } from '@/modules/b
 import { createDatabasePool, withDatabaseClient } from '@/modules/database/postgres'
 
 import { shouldAllowBuyerApiKeyManagementRequest } from './route-rate-limit'
+import { isSameOriginRequest } from './same-origin'
 
 type ApiFailure = Readonly<{ success: false; data: null; error: string }>
 type ListSuccess = Readonly<{ success: true; data: Readonly<{ keys: readonly BuyerApiKeyRecord[] }> }>
@@ -139,10 +140,6 @@ function getSessionBuyerUserId(request: NextRequest): string | null {
   }
 
   return session.userId
-}
-
-function isSameOriginRequest(request: NextRequest): boolean {
-  return request.headers.get('origin') === new URL(request.url).origin
 }
 
 async function readCreateInput(request: NextRequest): Promise<CreateInputResult> {
