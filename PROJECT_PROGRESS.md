@@ -1,6 +1,6 @@
 # 项目进度
 
-最后更新：2026-05-24
+最后更新：2026-05-25
 
 ## 文件组织
 
@@ -99,9 +99,12 @@ services/cpa-router/             # 本项目内置 CPA 服务
 - 2026-05-23：`docs/progress/2026-05-23.md`
 - 2026-05-24：`docs/progress/2026-05-24.md`
 - 2026-05-25：`docs/progress/2026-05-25.md`
+- 2026-05-29：`docs/progress/2026-05-29.md`
 
 ## 最近完成切片
 
+- Buyer API key write routes same-origin protection — buyer API key 管理路由（create/revoke）与 pool 选择端点新增 CSRF 保护；新增共享 same-origin 验证器（Origin/Referer fallback）；修复 CRITICAL 安全问题：移除不安全 forwarded header 信任、模块初始化时缓存 trusted origins、统一 origin 验证逻辑；cross-origin fail closed 为 403 `origin_not_allowed`；Chrome E2E 验证 API key 创建/撤销成功，curl 验证 cross-origin 拒绝、same-origin 接受；targeted/full tests、typecheck、lint、diff check 与 code/security review 通过（commit `bcdd69d`）。
+- Cloudflare Tunnel favicon cleanup — 对外演示改用 `next start` production server + Cloudflare quick tunnel，消除 dev HMR WebSocket 502；新增 `public/favicon.ico` 与 favicon asset regression test，`/favicon.ico` 在本地生产服和 tunnel 上均返回 `200 image/x-icon`，浏览器 console 无 favicon 404。
 - Docker cpa-router local OAuth ownership — 本地 supplier CPA OAuth runtime 已切到 Docker `everyones-api-cpa-router-1`；Compose 固定发布 `127.0.0.1:8080` 给 host Next dev、`127.0.0.1:1455` 给浏览器 callback，移除 public bind env override；本机 `go run` CPA 已停，Docker CPA healthy；targeted tests、typecheck、lint、Compose config、diff check 与 code/TypeScript/security review 通过，未输出真实 OAuth code/state/callback secrets。
 - Supplier OAuth retry-safe completion — Provider callback 已成功但 Finish 太早可能收到 CPA not-completed 业务结果；connector/service/repository 现在把 typed not-completed outcome 作为 retryable reset 回 `pending`，后续 Finish 可继续完成；plain message sentinel 不再可信；targeted/full tests、typecheck、lint、coverage、diff check 与 code/TypeScript/security review 通过，未输出真实 OAuth code/state/callback secrets。
 - CPA router local OAuth callback forwarder — Provider redirect 到 `localhost:1455/auth/callback` refused 的根因是 embedded management OAuth request 未启用 upstream Web UI callback forwarder；现在 CPA router 传入 `is_webui=1` 与主服务 port，OpenAI start 后 1455 synthetic callback smoke 返回 302；Go targeted/full tests、build、typecheck、lint、unit suite 与 code/security review 通过，未输出真实 OAuth code/state/callback secrets。
@@ -247,22 +250,23 @@ services/cpa-router/             # 本项目内置 CPA 服务
 
 ## Loop handoff
 
-当前真实最新完成 slice（2026-05-25）：
+当前真实最新完成 slice（2026-05-29）：
 
-**Docker cpa-router local OAuth ownership**（本 session 完成，见 `docs/progress/2026-05-25.md`）：
-1. **Docker CPA owns local OAuth** — 本地 supplier CPA OAuth runtime 已从本机 `go run ./cmd/server` 切到 Docker `everyones-api-cpa-router-1`。
-2. **Loopback-only host ports** — Compose 固定发布 `127.0.0.1:8080:8080` 供 host Next dev 访问 Docker CPA，固定发布 `127.0.0.1:1455:1455` 供浏览器 OAuth callback 落到 Docker CPA。
-3. **No public bind override** — 移除 `CPA_ROUTER_BIND_HOST` / `CPA_CALLBACK_BIND_HOST` 这类可误设 public host 的 override；app container 仍通过 `http://cpa-router:8080` service DNS。
-4. **Runtime state** — 本机 Go CPA 进程已停止；Docker CPA healthy，当前 8080/1455 listener 均由 Docker 绑定。
-5. **Verification status** — RED Compose regression 先证明旧配置未发布 Docker CPA host ports；GREEN targeted tests、typecheck、lint、Compose config、`git diff --check`、Docker rebuild/start、health/runtime listener checks 与 code/TypeScript/security review 通过。
+**Buyer API key write routes same-origin protection**（本 session 完成，见 `docs/progress/2026-05-29.md`）：
+1. **CSRF 保护** — buyer API key 管理路由（create/revoke）与 pool 选择端点新增 same-origin 验证，cross-origin 请求 fail closed 为 `403 origin_not_allowed`。
+2. **共享验证器** — 新增 `app/api/buyer/api-keys/same-origin.ts`，支持 Origin/Referer fallback，模块初始化时缓存 trusted origins。
+3. **安全修复** — 修复 2 CRITICAL + 3 HIGH 安全问题：移除不安全 forwarded header 信任机制、缓存 trusted origins 防止环境变量注入、统一 origin 验证逻辑。
+4. **Browser E2E 验证** — Chrome 真实浏览器验证 buyer API key 创建/撤销成功（session user `a73debe8-d301-432c-baaa-109439246018`），浏览器自动发送真实 Origin 无法手动伪造。
+5. **curl 验证** — Cross-origin (`Origin: https://evil.com`) 返回 403，same-origin (`Origin: http://localhost:3000`) 返回 201 Created。
+6. **Verification status** — Targeted integration tests (27 passed)、full test suite (1415/1415)、typecheck、lint、diff check、code/security review 全部通过。
 
-当前验收结论：后续本地 supplier OAuth 会使用 Docker `cpa-router`；业务数据仍在 Docker Postgres，浏览器 callback 落到 Docker-published loopback 1455，host Next dev 通过 Docker-published loopback 8080 调 CPA。
+当前验收结论：Same-origin 保护完全工作，buyer write routes 已防护 CSRF 攻击；浏览器环境下 Origin header 由浏览器控制无法伪造；curl 可验证 cross-origin 拒绝逻辑。
 
-上一 slice：Supplier OAuth retry-safe completion race fix；再上一 slice：CPA router local OAuth callback forwarder；详见 `docs/progress/2026-05-24.md` 与 `docs/progress/2026-05-25.md`。
+上一 slice：Docker cpa-router local OAuth ownership；再上一 slice：Supplier OAuth retry-safe completion；详见 `docs/progress/2026-05-25.md`。
 
-仍需保持的重要边界：真实 OAuth 重试/日志不得输出 OAuth code/state/callback URL、auth files、connector refs、credential refs、bearer tokens、API keys、internal token values 或 raw upstream bodies；buyer traffic 仍必须先进入 Next.js marketplace，Docker CPA 仅 loopback-published for local dev，不得改成 public bind。
+仍需保持的重要边界：buyer write routes 必须通过 same-origin 检查；trusted origins 只在模块初始化时解析；不信任 forwarded headers；production 环境不允许 localhost origins 除非配置 `APP_ORIGIN`。
 
-下一步建议：如需再验收，直接在 seller dashboard 发起新的 Start authorization；无需启动本机 `go run` CPA。
+下一步建议：继续 Buyer 钱包 + 预付款功能（业务功能表 #2），或继续清理其他 frontend mock 残留。
 
 ---
 
