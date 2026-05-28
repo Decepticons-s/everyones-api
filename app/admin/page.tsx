@@ -626,6 +626,9 @@ export default function AdminPage() {
                 onChange={(event) => setBuyerUserId(event.target.value)}
                 placeholder="Paste buyer user ID"
               />
+              <div style={{ fontSize: 12, color: 'var(--fg-2)', marginTop: 4 }}>
+                UUID format from buyer wallet or admin panel
+              </div>
             </div>
 
             <div className="ws-field">
@@ -638,6 +641,9 @@ export default function AdminPage() {
                 onChange={(event) => setAmountUsdCents(event.target.value)}
                 placeholder="Enter whole-cent amount"
               />
+              <div style={{ fontSize: 12, color: 'var(--fg-2)', marginTop: 4 }}>
+                100 cents = $1.00, max 10,000,000 cents ($100,000)
+              </div>
             </div>
 
             <div className="ws-field">

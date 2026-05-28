@@ -467,6 +467,7 @@ export default function DashboardPage() {
   const isSeller   = mode === 'seller'
   const isConsole  = route === 'console'
   const isSettings = route === 'settings'
+  const isWallet   = route === 'wallet'
   const buyerLogSessions = buyerSessions.map((session) => Object.freeze({
     id: session.id,
     status: session.status,
@@ -502,7 +503,7 @@ export default function DashboardPage() {
     : '—'
   const buyerStartedSessions = buyerSessionsLoaded && !buyerSessionsError ? String(buyerSessions.length) : '—'
   const buyerAveragePrice = buyerPoolsLoaded && !buyerPoolsError ? buyerAveragePoolPrice : '—'
-  const topbarTitle = isConsole ? 'API console' : isSettings ? 'Settings' : isSeller ? 'Selling' : 'Browse'
+  const topbarTitle = isConsole ? 'API console' : isSettings ? 'Settings' : isWallet ? 'Wallet' : isSeller ? 'Selling' : 'Browse'
   const dashboardEyebrow = isSeller ? 'Seller overview' : 'Find tokens · pay-as-you-go'
   const dashboardHeading = isSeller ? 'Seller workspace' : 'What are you launching today?'
 
@@ -580,6 +581,18 @@ export default function DashboardPage() {
                 Profile and account preferences will be managed here. API keys live in API Console.
               </p>
             </section>
+          ) : isWallet ? (
+            <div style={{ maxWidth: 760 }}>
+              <BuyerWalletPanel
+                walletLoaded={buyerWalletLoaded}
+                walletBalance={buyerWalletBalance}
+                walletError={buyerWalletError}
+                selectedTier={buyerWallet?.selectedTier ?? null}
+                transactions={buyerTransactions}
+                transactionsLoaded={buyerTransactionsLoaded}
+                transactionsError={buyerTransactionsError}
+              />
+            </div>
           ) : (
           <>
           <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', marginBottom: 24, gap: 24 }}>
