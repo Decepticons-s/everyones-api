@@ -1,7 +1,8 @@
 import { PGlite } from '@electric-sql/pglite'
 import { describe, expect, test } from 'vitest'
 
-import { applyMigrations, checkMigrations } from '@/modules/database/migration-runner'
+import { migrations } from '@/modules/database/migrations'
+import { applyMigrations, checkMigrations, splitSqlStatements } from '@/modules/database/migration-runner'
 import type { DatabaseClient } from '@/modules/database/postgres'
 
 async function createMigratedDatabase(): Promise<PGlite> {
@@ -565,11 +566,106 @@ VALUES (
       '0023_supplier_account_router_authority',
       '0024_supplier_account_selector_indexes',
       '0025_gateway_request_auth_session_attribution',
+      '0026_supplier_constraint_repair',
+      '0027_normalize_prolite_supplier_plan_tier',
     ])
 
     await applyMigrations(database as DatabaseClient)
 
     const afterApply = await checkMigrations(database as DatabaseClient)
     expect(afterApply.pendingMigrationIds).toEqual([])
+  })
+
+  test('normalizes existing ProLite supplier account plan tiers into the pro pool tier', async () => {
+    const database = new PGlite()
+    const migrationsBeforeProLiteNormalization = migrations.filter((migration) => migration.id !== '0027_normalize_prolite_supplier_plan_tier')
+
+    await database.query('BEGIN')
+    try {
+      await database.query('CREATE TABLE IF NOT EXISTS schema_migrations (id TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW())')
+      for (const migration of migrationsBeforeProLiteNormalization) {
+        for (const statement of splitSqlStatements(migration.up)) {
+          await database.query(statement)
+        }
+        await database.query('INSERT INTO schema_migrations (id) VALUES ($1)', [migration.id])
+      }
+      await database.query('COMMIT')
+    } catch (error) {
+      await database.query('ROLLBACK')
+      throw error
+    }
+
+    await database.query(`
+INSERT INTO users (id, email, display_name, status)
+VALUES ('10000000-0000-4000-8000-000000000927', 'prolite-supplier@example.com', 'ProLite Supplier', 'active')
+`)
+    await database.query(`
+INSERT INTO user_roles (user_id, role_id)
+VALUES ('10000000-0000-4000-8000-000000000927', '00000000-0000-0000-0000-000000000002')
+`)
+    await database.query(`
+INSERT INTO supplier_connector_sessions (
+  id,
+  supplier_user_id,
+  provider,
+  connector_type,
+  connector_session_ref,
+  authorization_url,
+  status,
+  expires_at,
+  completed_at
+)
+VALUES (
+  '40000000-0000-4000-8000-000000000927',
+  '10000000-0000-4000-8000-000000000927',
+  'openai',
+  'cliproxy_sidecar',
+  'prolite-session',
+  'http://localhost/connect',
+  'completed',
+  '2099-01-01T00:00:00.000Z',
+  NOW()
+)
+`)
+    await database.query(`
+INSERT INTO supplier_accounts (
+  id,
+  connector_session_id,
+  supplier_user_id,
+  provider,
+  plan_tier,
+  account_label,
+  connector_type,
+  auth_id,
+  connector_account_ref,
+  encrypted_credential_ref,
+  status,
+  health_state
+)
+VALUES (
+  '20000000-0000-4000-8000-000000000927',
+  '40000000-0000-4000-8000-000000000927',
+  '10000000-0000-4000-8000-000000000927',
+  'openai',
+  'ProLite',
+  'ProLite OpenAI',
+  'cliproxy_sidecar',
+  'prolite-auth',
+  'prolite-auth',
+  'kms://test',
+  'active',
+  'healthy'
+)
+`)
+
+    await applyMigrations(database as DatabaseClient)
+
+    const accounts = await database.query<{ plan_tier: string | null }>(
+      "SELECT plan_tier FROM supplier_accounts WHERE id = '20000000-0000-4000-8000-000000000927'",
+    )
+    const applied = await checkMigrations(database as DatabaseClient)
+
+    expect(accounts.rows[0]).toEqual({ plan_tier: 'pro' })
+    expect(applied.pendingMigrationIds).toEqual([])
   })
 })

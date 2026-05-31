@@ -17,6 +17,7 @@ import type {
 } from '@/modules/connector/supplier-connector'
 
 import { SUPPLIER_REPOSITORY_EXPECTED_ROW_ERROR, type SupplierRepository } from './supplier-repository'
+import { normalizeSupplierPlanTier } from './supplier-plan-tier'
 import type { SupplierAccountRecord, SupplierAccountStatus, SupplierAccountView } from './supplier-types'
 
 export type { SupplierAccountRecord, SupplierAccountStatus, SupplierAccountView } from './supplier-types'
@@ -303,7 +304,7 @@ async function completeReservedConnection(
         id: randomUUID(),
         supplierUserId: request.supplierUserId,
         provider: result.provider,
-        planTier: result.planTier ?? null,
+        planTier: normalizeSupplierPlanTier(result.planTier),
         accountLabel: result.accountLabel,
         connectorType: result.connectorType,
         authId: result.connectorAccountRef,

@@ -97,6 +97,7 @@ describe('supplier connection service', () => {
               encryptedCredentialRef: 'kms://credential-ref-1',
               accountLabel: 'Production OpenAI',
               connectedAt: '2026-04-25T00:00:00.000Z',
+              planTier: 'ProLite',
             }),
             { status: 200, headers: { 'content-type': 'application/json' } },
           )
@@ -134,9 +135,10 @@ describe('supplier connection service', () => {
       auth_id: string
       connector_account_ref: string
       encrypted_credential_ref: string | null
+      plan_tier: string | null
       route_weight: number
     }>(
-      'SELECT auth_id, connector_account_ref, encrypted_credential_ref, route_weight FROM supplier_accounts WHERE id = $1',
+      'SELECT auth_id, connector_account_ref, encrypted_credential_ref, plan_tier, route_weight FROM supplier_accounts WHERE id = $1',
       [completed.account.id],
     )
 
@@ -145,6 +147,7 @@ describe('supplier connection service', () => {
       provider: 'openai',
       accountLabel: 'Production OpenAI',
       connectorType: 'cliproxy_sidecar',
+      planTier: 'pro',
       status: 'connected',
       healthState: 'unknown',
     })
@@ -154,6 +157,7 @@ describe('supplier connection service', () => {
       auth_id: 'sidecar-account-1',
       connector_account_ref: 'sidecar-account-1',
       encrypted_credential_ref: 'kms://credential-ref-1',
+      plan_tier: 'pro',
       route_weight: 100,
     })
   })

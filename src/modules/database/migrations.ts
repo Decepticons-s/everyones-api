@@ -783,4 +783,85 @@ ALTER TABLE gateway_requests DROP COLUMN IF EXISTS execution_session_id;
 ALTER TABLE gateway_requests DROP COLUMN IF EXISTS selected_auth_id;
 `,
   },
+  {
+    id: '0026_supplier_constraint_repair',
+    up: `
+ALTER TABLE supplier_connector_sessions
+DROP CONSTRAINT IF EXISTS supplier_connector_sessions_connector_type_check;
+ALTER TABLE supplier_connector_sessions
+ADD CONSTRAINT supplier_connector_sessions_connector_type_check
+CHECK (connector_type IN ('cliproxy_sidecar', 'mock'));
+
+ALTER TABLE supplier_connector_sessions
+DROP CONSTRAINT IF EXISTS supplier_connector_sessions_provider_check;
+ALTER TABLE supplier_connector_sessions
+ADD CONSTRAINT supplier_connector_sessions_provider_check
+CHECK (provider IN ('openai', 'anthropic', 'gemini'));
+
+ALTER TABLE supplier_connector_sessions
+DROP CONSTRAINT IF EXISTS supplier_connector_sessions_status_check;
+ALTER TABLE supplier_connector_sessions
+ADD CONSTRAINT supplier_connector_sessions_status_check
+CHECK (status IN ('pending', 'completing', 'completion_unknown', 'completed', 'expired', 'failed'));
+
+ALTER TABLE supplier_accounts
+DROP CONSTRAINT IF EXISTS supplier_accounts_provider_check;
+ALTER TABLE supplier_accounts
+ADD CONSTRAINT supplier_accounts_provider_check
+CHECK (provider IN ('openai', 'anthropic', 'gemini'));
+
+ALTER TABLE gateway_requests
+DROP CONSTRAINT IF EXISTS gateway_requests_provider_check;
+ALTER TABLE gateway_requests
+ADD CONSTRAINT gateway_requests_provider_check
+CHECK (provider IN ('openai', 'anthropic', 'gemini'));
+`,
+    down: `
+UPDATE gateway_requests SET provider = 'openai' WHERE provider <> 'openai';
+ALTER TABLE gateway_requests
+DROP CONSTRAINT IF EXISTS gateway_requests_provider_check;
+ALTER TABLE gateway_requests
+ADD CONSTRAINT gateway_requests_provider_check
+CHECK (provider IN ('openai'));
+
+UPDATE supplier_accounts SET provider = 'openai' WHERE provider <> 'openai';
+ALTER TABLE supplier_accounts
+DROP CONSTRAINT IF EXISTS supplier_accounts_provider_check;
+ALTER TABLE supplier_accounts
+ADD CONSTRAINT supplier_accounts_provider_check
+CHECK (provider IN ('openai'));
+
+UPDATE supplier_connector_sessions SET status = 'failed', updated_at = NOW() WHERE status = 'completion_unknown';
+UPDATE supplier_connector_sessions SET provider = 'openai' WHERE provider <> 'openai';
+UPDATE supplier_connector_sessions SET connector_type = 'cliproxy_sidecar' WHERE connector_type = 'mock';
+ALTER TABLE supplier_connector_sessions
+DROP CONSTRAINT IF EXISTS supplier_connector_sessions_status_check;
+ALTER TABLE supplier_connector_sessions
+ADD CONSTRAINT supplier_connector_sessions_status_check
+CHECK (status IN ('pending', 'completing', 'completed', 'expired', 'failed'));
+ALTER TABLE supplier_connector_sessions
+DROP CONSTRAINT IF EXISTS supplier_connector_sessions_provider_check;
+ALTER TABLE supplier_connector_sessions
+ADD CONSTRAINT supplier_connector_sessions_provider_check
+CHECK (provider IN ('openai'));
+ALTER TABLE supplier_connector_sessions
+DROP CONSTRAINT IF EXISTS supplier_connector_sessions_connector_type_check;
+ALTER TABLE supplier_connector_sessions
+ADD CONSTRAINT supplier_connector_sessions_connector_type_check
+CHECK (connector_type IN ('cliproxy_sidecar'));
+`,
+  },
+  {
+    id: '0027_normalize_prolite_supplier_plan_tier',
+    up: `
+UPDATE supplier_accounts
+SET plan_tier = 'pro',
+    updated_at = NOW()
+WHERE plan_tier IS NOT NULL
+  AND REGEXP_REPLACE(LOWER(plan_tier), '[^a-z0-9]+', '', 'g') = 'prolite';
+`,
+    down: `
+SELECT 1;
+`,
+  },
 ])
