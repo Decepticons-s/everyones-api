@@ -3,6 +3,7 @@ package upstream
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -105,6 +106,41 @@ func TestCLIProxyStreamingBackendFailsClosedOnMalformedStreamPayload(t *testing.
 	}
 }
 
+func TestCLIProxyStreamingBackendClassifiesHTTPStatusStreamErrorsSafely(t *testing.T) {
+	now := time.Date(2026, 5, 21, 12, 0, 0, 0, time.UTC)
+	executor := func(context.Context, string, string, []byte, string) (<-chan []byte, <-chan error) {
+		data := make(chan []byte)
+		close(data)
+		errs := make(chan error, 1)
+		errs <- statusCodeError{statusCode: 401, err: errors.New("secret upstream body auth-pinned-1")}
+		close(errs)
+		return data, errs
+	}
+	backend := NewCLIProxyStreamingBackend(executor, CLIProxyStreamingBackendOptions{Now: func() time.Time { return now }})
+
+	eventChan, err := backend.StreamChatCompletions(context.Background(), supplier.StreamChatCompletionsRequest{
+		AuthID:             "auth-pinned-1",
+		ExecutionSessionID: "execution-session-1",
+		Model:              "gpt-5.5",
+		Messages:           []supplier.ChatMessage{{Role: "user", Content: "hello"}},
+	})
+	if err != nil {
+		t.Fatalf("StreamChatCompletions returned error: %v", err)
+	}
+
+	events := collectStreamEvents(eventChan)
+	if len(events) != 1 || events[0].Type != "upstream_failed" {
+		t.Fatalf("expected one upstream_failed event, got %#v", events)
+	}
+	if events[0].FailureCode != "upstream_http_401" || events[0].SafeMessage != "Upstream stream failed." {
+		t.Fatalf("unexpected safe failure event: %#v", events[0])
+	}
+	serialized := events[0].FailureCode + events[0].SafeMessage
+	if strings.Contains(serialized, "secret upstream body") || strings.Contains(serialized, "auth-pinned-1") {
+		t.Fatalf("stream failure leaked upstream details: %#v", events[0])
+	}
+}
+
 func TestSelectedAuthGuardFailsClosedOnSelectedAuthMismatch(t *testing.T) {
 	guard := newSelectedAuthGuard("auth-pinned-1")
 
@@ -127,6 +163,26 @@ func TestSelectedAuthGuardAllowsMatchingSelectedAuth(t *testing.T) {
 		t.Fatal("did not expect selected auth mismatch signal")
 	default:
 	}
+}
+
+type statusCodeError struct {
+	statusCode int
+	err        error
+}
+
+func (err statusCodeError) Error() string {
+	if err.err == nil {
+		return ""
+	}
+	return err.err.Error()
+}
+
+func (err statusCodeError) Unwrap() error {
+	return err.err
+}
+
+func (err statusCodeError) StatusCode() int {
+	return err.statusCode
 }
 
 func collectStreamEvents(eventChan <-chan supplier.StreamEvent) []supplier.StreamEvent {

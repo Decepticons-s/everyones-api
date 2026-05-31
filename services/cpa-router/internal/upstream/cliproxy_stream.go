@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -68,7 +69,7 @@ func BaseHandlerStreamExecutor(handler *cliphandlers.BaseAPIHandler) CLIProxyStr
 				if errorMessage == nil || errorMessage.Error == nil {
 					continue
 				}
-				errorChan <- errorMessage.Error
+				errorChan <- cliProxyExecutorError{statusCode: errorMessage.StatusCode, err: errorMessage.Error}
 			}
 		}()
 		return dataChan, errorChan
@@ -161,7 +162,7 @@ func (backend *CLIProxyStreamingBackend) forwardStreamEvents(ctx context.Context
 			if errValue == nil {
 				continue
 			}
-			_ = emit(backend.upstreamFailedEvent(afterFirstToken))
+			_ = emit(backend.upstreamFailedEventForError(errValue, afterFirstToken))
 			return
 		}
 	}
@@ -205,14 +206,53 @@ func (backend *CLIProxyStreamingBackend) eventsFromChunk(chunk []byte, afterFirs
 }
 
 func (backend *CLIProxyStreamingBackend) upstreamFailedEvent(afterFirstToken bool) supplier.StreamEvent {
+	return backend.upstreamFailedEventForError(nil, afterFirstToken)
+}
+
+func (backend *CLIProxyStreamingBackend) upstreamFailedEventForError(err error, afterFirstToken bool) supplier.StreamEvent {
+	failureCode := "upstream_stream_failed"
+	if statusCode := statusCodeFromError(err); statusCode > 0 {
+		failureCode = "upstream_http_" + strconv.Itoa(statusCode)
+	}
 	return supplier.StreamEvent{
 		Type:            "upstream_failed",
 		OccurredAt:      backend.now(),
 		Retryable:       !afterFirstToken,
 		AfterFirstToken: afterFirstToken,
-		FailureCode:     "upstream_stream_failed",
+		FailureCode:     failureCode,
 		SafeMessage:     "Upstream stream failed.",
 	}
+}
+
+type cliProxyExecutorError struct {
+	statusCode int
+	err        error
+}
+
+func (err cliProxyExecutorError) Error() string {
+	if err.err == nil {
+		return ""
+	}
+	return err.err.Error()
+}
+
+func (err cliProxyExecutorError) Unwrap() error {
+	return err.err
+}
+
+func (err cliProxyExecutorError) StatusCode() int {
+	return err.statusCode
+}
+
+func statusCodeFromError(err error) int {
+	if err == nil {
+		return 0
+	}
+	var statusProvider interface{ StatusCode() int }
+	if errors.As(err, &statusProvider) && statusProvider != nil {
+		return statusProvider.StatusCode()
+	}
+	return 0
 }
 
 type openAIChatCompletionsRequest struct {
