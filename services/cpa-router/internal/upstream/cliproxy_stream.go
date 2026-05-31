@@ -2,6 +2,8 @@ package upstream
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -102,11 +104,11 @@ func (backend *CLIProxyStreamingBackend) StreamChatCompletions(ctx context.Conte
 	}
 
 	events := make(chan supplier.StreamEvent)
-	go backend.forwardStreamEvents(streamCtx, dataChan, errChan, selectedAuthGuard.mismatchSignal(), events)
+	go backend.forwardStreamEvents(streamCtx, dataChan, errChan, selectedAuthGuard.mismatchSignal(), syntheticUpstreamRequestID(request.ExecutionSessionID), events)
 	return events, nil
 }
 
-func (backend *CLIProxyStreamingBackend) forwardStreamEvents(ctx context.Context, dataChan <-chan []byte, errChan <-chan error, selectedAuthMismatch <-chan struct{}, events chan<- supplier.StreamEvent) {
+func (backend *CLIProxyStreamingBackend) forwardStreamEvents(ctx context.Context, dataChan <-chan []byte, errChan <-chan error, selectedAuthMismatch <-chan struct{}, upstreamRequestID string, events chan<- supplier.StreamEvent) {
 	defer close(events)
 	afterFirstToken := false
 	completed := false
@@ -141,7 +143,7 @@ func (backend *CLIProxyStreamingBackend) forwardStreamEvents(ctx context.Context
 				dataChan = nil
 				continue
 			}
-			streamEvents, failed := backend.eventsFromChunk(chunk, afterFirstToken)
+			streamEvents, failed := backend.eventsFromChunk(chunk, afterFirstToken, upstreamRequestID)
 			for _, event := range streamEvents {
 				if event.Type == "first_token" {
 					afterFirstToken = true
@@ -174,7 +176,7 @@ func (backend *CLIProxyStreamingBackend) forwardStreamEvents(ctx context.Context
 	}
 }
 
-func (backend *CLIProxyStreamingBackend) eventsFromChunk(chunk []byte, afterFirstToken bool) ([]supplier.StreamEvent, bool) {
+func (backend *CLIProxyStreamingBackend) eventsFromChunk(chunk []byte, afterFirstToken bool, upstreamRequestID string) ([]supplier.StreamEvent, bool) {
 	payloads := parseSSEPayloads(chunk)
 	if len(payloads) == 0 && len(strings.TrimSpace(string(chunk))) > 0 {
 		return []supplier.StreamEvent{backend.upstreamFailedEvent(afterFirstToken)}, true
@@ -194,7 +196,7 @@ func (backend *CLIProxyStreamingBackend) eventsFromChunk(chunk []byte, afterFirs
 		}
 		if delta != "" {
 			if !firstTokenEmitted {
-				events = append(events, supplier.StreamEvent{Type: "first_token", OccurredAt: backend.now(), UpstreamRequestID: "cliproxy-stream"})
+				events = append(events, supplier.StreamEvent{Type: "first_token", OccurredAt: backend.now(), UpstreamRequestID: upstreamRequestID})
 				firstTokenEmitted = true
 			}
 			events = append(events, supplier.StreamEvent{Type: "chunk", OccurredAt: backend.now(), Delta: delta})
@@ -205,6 +207,11 @@ func (backend *CLIProxyStreamingBackend) eventsFromChunk(chunk []byte, afterFirs
 	}
 
 	return events, false
+}
+
+func syntheticUpstreamRequestID(executionSessionID string) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(executionSessionID)))
+	return "cliproxy-stream-" + hex.EncodeToString(sum[:16])
 }
 
 func (backend *CLIProxyStreamingBackend) upstreamFailedEvent(afterFirstToken bool) supplier.StreamEvent {

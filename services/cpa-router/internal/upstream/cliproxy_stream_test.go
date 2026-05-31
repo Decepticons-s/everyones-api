@@ -56,6 +56,9 @@ func TestCLIProxyStreamingBackendMapsPinnedStreamToConnectorEvents(t *testing.T)
 	if events[1].Delta != "hello" {
 		t.Fatalf("unexpected delta: %#v", events[1])
 	}
+	if !strings.HasPrefix(events[0].UpstreamRequestID, "cliproxy-stream-") || events[0].UpstreamRequestID == "cliproxy-stream" || strings.Contains(events[0].UpstreamRequestID, "execution-session-1") {
+		t.Fatalf("unexpected first token upstream request id: %#v", events[0])
+	}
 	if events[2].Usage == nil || events[2].Usage.InputTokens != 3 || events[2].Usage.OutputTokens != 2 || events[2].Usage.BillableUnits != 5 {
 		t.Fatalf("unexpected usage event: %#v", events[2])
 	}
@@ -76,6 +79,21 @@ func TestCLIProxyStreamingBackendMapsPinnedStreamToConnectorEvents(t *testing.T)
 	serializedBody := string(captured.rawJSON)
 	if strings.Contains(serializedBody, "auth-pinned-1") || strings.Contains(serializedBody, "execution-session-1") || strings.Contains(serializedBody, "connector-account-1") {
 		t.Fatalf("forwarded upstream body leaked internal identifiers: %s", serializedBody)
+	}
+}
+
+func TestCLIProxyStreamingBackendDerivesNonLeakingSyntheticUpstreamRequestIDs(t *testing.T) {
+	firstID := syntheticUpstreamRequestID("execution-session-1")
+	secondID := syntheticUpstreamRequestID("execution-session-2")
+
+	if firstID == secondID {
+		t.Fatalf("expected distinct synthetic upstream request ids, got %q", firstID)
+	}
+	if !strings.HasPrefix(firstID, "cliproxy-stream-") || firstID == "cliproxy-stream" {
+		t.Fatalf("unexpected synthetic upstream request id: %q", firstID)
+	}
+	if strings.Contains(firstID, "execution-session-1") || strings.Contains(secondID, "execution-session-2") {
+		t.Fatalf("synthetic upstream request id leaked execution session id: %q %q", firstID, secondID)
 	}
 }
 
