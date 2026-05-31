@@ -8,6 +8,7 @@ test-results
 .env.*
 !.env.example
 !.env.docker.example
+.local/
 .DS_Store
 PROJECT_PROGRESS.md
 .playwright-mcp/
