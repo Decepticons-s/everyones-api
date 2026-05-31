@@ -19,6 +19,13 @@ const completeConnectionBodySchema = z.strictObject({
   connectorSessionRef: z.string().min(1).max(512),
 })
 
+function isConnectionPollRequest(request: NextRequest): boolean {
+  return (
+    request.nextUrl.searchParams.get('poll') === '1' ||
+    request.headers.get('x-everyones-connection-poll') === '1'
+  )
+}
+
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const sessionResult = resolveSupplierSession(request.cookies)
   if (!sessionResult.ok) {
@@ -30,8 +37,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: 'invalid_request' }, { status: 400, headers: NO_STORE_HEADERS })
   }
 
+  const isPollRequest = isConnectionPollRequest(request)
+
   const config = loadConfig()
   if (!(await shouldAllowSupplierConnectionMutation(config, sessionResult.session.supplierUserId))) {
+    if (isPollRequest) {
+      return NextResponse.json({ status: 'pending' }, { status: 200, headers: NO_STORE_HEADERS })
+    }
+
     return NextResponse.json({ error: 'rate_limited' }, { status: 429, headers: NO_STORE_HEADERS })
   }
 
@@ -80,6 +93,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
     // The OAuth authorization has not finished yet (or failed). The supplier can
     // finish authorizing in the provider tab and retry from a fresh flow.
+    if (isPollRequest) {
+      return NextResponse.json({ status: 'pending' }, { status: 200, headers: NO_STORE_HEADERS })
+    }
+
     return NextResponse.json({ error: 'connection_not_completed' }, { status: 409, headers: NO_STORE_HEADERS })
   } finally {
     await pool.end().catch(() => {})

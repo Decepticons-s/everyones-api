@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Icon } from './Icon'
 
 type Provider = 'openai' | 'anthropic' | 'gemini'
@@ -31,6 +31,10 @@ const PROVIDER_OPTIONS: readonly ProviderOption[] = [
 ]
 
 type Phase = 'select' | 'starting' | 'authorizing' | 'completing'
+type CompletionSource = 'manual' | 'auto'
+
+const AUTO_COMPLETE_INTERVAL_MS = 5000
+const AUTO_COMPLETE_TIMEOUT_MS = 2 * 60 * 1000
 
 const START_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   unauthenticated: 'Please sign in again before connecting an account.',
@@ -41,7 +45,7 @@ const START_ERROR_MESSAGES: Readonly<Record<string, string>> = {
 }
 
 const COMPLETE_ERROR_MESSAGES: Readonly<Record<string, string>> = {
-  connection_not_completed: 'Authorization is not finished yet. Complete sign-in in the provider tab, then click Finish again.',
+  connection_not_completed: 'Authorization is not finished yet. Complete sign-in in the provider tab.',
   connection_session_not_found: 'This connection attempt expired. Please start again.',
 }
 
@@ -55,6 +59,42 @@ export function AddAccountDrawer({ open, onClose, onConnect }: AddAccountDrawerP
   const [connectorSessionRef, setConnectorSessionRef] = useState('')
   const [authorizationUrl, setAuthorizationUrl] = useState('')
   const [error, setError] = useState('')
+  const autoCompleteStartedAtRef = useRef<number | null>(null)
+  const isAutoCompletingRef = useRef(false)
+
+  useEffect(() => {
+    if (!open || phase !== 'authorizing' || !connectorSessionRef) {
+      autoCompleteStartedAtRef.current = null
+      isAutoCompletingRef.current = false
+      return
+    }
+
+    autoCompleteStartedAtRef.current = Date.now()
+
+    const timer = window.setInterval(() => {
+      if (isAutoCompletingRef.current) {
+        return
+      }
+
+      const startedAt = autoCompleteStartedAtRef.current
+      if (startedAt !== null && Date.now() - startedAt > AUTO_COMPLETE_TIMEOUT_MS) {
+        window.clearInterval(timer)
+        setError('Authorization timed out. Start again and complete sign-in in the provider tab.')
+        setPhase('select')
+        return
+      }
+
+      isAutoCompletingRef.current = true
+      void handleComplete('auto').finally(() => {
+        isAutoCompletingRef.current = false
+      })
+    }, AUTO_COMPLETE_INTERVAL_MS)
+
+    return () => window.clearInterval(timer)
+    // handleComplete intentionally reads the latest drawer state from this render;
+    // the polling lifecycle should only reset when the OAuth session changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, phase, connectorSessionRef])
 
   if (!open) return null
 
@@ -63,6 +103,8 @@ export function AddAccountDrawer({ open, onClose, onConnect }: AddAccountDrawerP
     setConnectorSessionRef('')
     setAuthorizationUrl('')
     setError('')
+    autoCompleteStartedAtRef.current = null
+    isAutoCompletingRef.current = false
   }
 
   function handleClose() {
@@ -100,21 +142,45 @@ export function AddAccountDrawer({ open, onClose, onConnect }: AddAccountDrawerP
     }
   }
 
-  async function handleComplete() {
-    setError('')
-    setPhase('completing')
+  async function handleComplete(source: CompletionSource = 'manual') {
+    if (source === 'manual') {
+      setError('')
+      setPhase('completing')
+    }
 
     try {
-      const response = await fetch('/api/suppliers/connections/complete', {
+      const shouldPoll = source === 'auto' || phase === 'authorizing'
+      const completeEndpoint =
+        shouldPoll
+          ? '/api/suppliers/connections/complete?poll=1'
+          : '/api/suppliers/connections/complete'
+
+      const response = await fetch(completeEndpoint, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ provider, connectorSessionRef }),
       })
       const data = (await response.json().catch(() => ({}))) as Record<string, unknown>
 
+      if (shouldPoll && response.ok && data.status === 'pending') {
+        if (source === 'manual') {
+          setError('Still waiting for provider authorization. If you already finished login, wait a few seconds; this panel will finish automatically.')
+          setPhase('authorizing')
+        }
+        return
+      }
+
       if (!response.ok) {
+        if (shouldPoll && data.error === 'connection_not_completed') {
+          if (source === 'manual') {
+            setError('Still waiting for provider authorization. If you already finished login, wait a few seconds; this panel will finish automatically.')
+            setPhase('authorizing')
+          }
+          return
+        }
+
         setError(messageForError(data.error, COMPLETE_ERROR_MESSAGES, 'Could not finish the connection. Please try again.'))
-        setPhase('authorizing')
+        setPhase(source === 'auto' ? 'select' : 'authorizing')
         return
       }
 
@@ -124,8 +190,10 @@ export function AddAccountDrawer({ open, onClose, onConnect }: AddAccountDrawerP
       }
       handleClose()
     } catch {
-      setError('Network error. Please check your connection and try again.')
-      setPhase('authorizing')
+      if (source === 'manual') {
+        setError('Network error. Please check your connection and try again.')
+        setPhase('authorizing')
+      }
     }
   }
 
@@ -178,10 +246,9 @@ export function AddAccountDrawer({ open, onClose, onConnect }: AddAccountDrawerP
 
           {phase === 'authorizing' && (
             <div style={{ background: 'var(--cream-50)', border: '1px solid var(--border-soft)', borderRadius: 12, padding: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--fg-1)' }}>Finish in the provider tab</div>
+              <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--fg-1)' }}>Waiting for provider authorization</div>
               <div style={{ fontSize: 13, color: 'var(--fg-2)', lineHeight: 1.5 }}>
-                A new tab opened for provider sign-in. After you authorize, return here and click
-                <strong> Finish connecting</strong>.
+                A new tab opened for provider sign-in. After you authorize, this panel will finish connecting automatically.
               </div>
               {authorizationUrl && (
                 <a href={authorizationUrl} target="_blank" rel="noopener noreferrer" className="section-link">
@@ -201,8 +268,8 @@ export function AddAccountDrawer({ open, onClose, onConnect }: AddAccountDrawerP
         <div style={{ padding: '16px 24px', borderTop: '1px solid var(--border-soft)', display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
           <button className="btn btn-secondary" onClick={handleClose} disabled={busy}>Cancel</button>
           {phase === 'authorizing' || phase === 'completing' ? (
-            <button className="btn btn-primary" onClick={handleComplete} disabled={busy}>
-              <Icon name="check" size={14} /> {phase === 'completing' ? 'Finishing…' : 'Finish connecting'}
+            <button className="btn btn-primary" onClick={() => void handleComplete()} disabled={busy}>
+              <Icon name="check" size={14} /> {phase === 'completing' ? 'Finishing…' : 'Checking now'}
             </button>
           ) : (
             <button className="btn btn-primary" onClick={handleStart} disabled={busy}>
