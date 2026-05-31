@@ -54,7 +54,9 @@ Quick tunnel for one test session:
 cloudflared tunnel --url http://localhost:8080
 ```
 
-Use the emitted HTTPS URL as `CPA_ROUTER_BASE_URL` in Vercel. Quick tunnel URLs change after restart. For a stable test group, use a named tunnel and a real hostname, but still point it only at local port `8080`.
+Keep this process running in a dedicated terminal or a supervised local service while Vercel uses the URL. Do not use a short-lived background shell whose child processes may be killed when the command exits; that leaves Vercel pointing at an unregistered tunnel and Cloudflare returns HTTP 530.
+
+Use the emitted HTTPS URL as `CPA_ROUTER_BASE_URL` in Vercel only after the verification below passes. Quick tunnel URLs change after restart. For a stable test group, use a named tunnel and a real hostname, but still point it only at local port `8080`.
 
 Verify the public tunnel before deploying Vercel:
 
@@ -68,6 +70,8 @@ curl -sS -i -X POST "$CPA_ROUTER_BASE_URL/supplier-accounts/refresh-health" \
 ```
 
 Expected: health returns HTTP 200; protected POST returns HTTP 401.
+
+If either probe returns HTTP 530, remove or replace the stale `CPA_ROUTER_BASE_URL` Vercel env before redeploying.
 
 ## 3. Configure Vercel Environment
 
