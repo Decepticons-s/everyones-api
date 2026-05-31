@@ -116,6 +116,14 @@ export type UpdateSupplierHealthInput = Readonly<{
   cooldownUntil: string | null
 }>
 
+export type UpdateAdminSupplierAccountPoolSettingsInput = Readonly<{
+  id: string
+  accountLabel?: string
+  planTier?: string | null
+  routeWeight?: number
+  disabled?: boolean
+}>
+
 export type FinalizeConnectionInput = Readonly<{
   connectorSessionId: string
   completionReservationToken: string
@@ -215,6 +223,8 @@ export type SupplierRepository = Readonly<{
   findSupplierAccountById: (id: string) => Promise<SupplierAccountRecord | null>
   listSupplierAccountsByUserId: (supplierUserId: string) => Promise<readonly SupplierAccountRecord[]>
   listAdminSupplierAccounts: () => Promise<readonly SupplierAccountRecord[]>
+  updateAdminSupplierAccountPoolSettings: (input: UpdateAdminSupplierAccountPoolSettingsInput) => Promise<SupplierAccountRecord>
+  deleteAdminSupplierAccount: (id: string) => Promise<SupplierAccountRecord>
   markSupplierHealthChecking: (id: string, expectedStatus: SupplierAccountStatus) => Promise<SupplierAccountRecord>
   updateSupplierHealth: (input: UpdateSupplierHealthInput) => Promise<SupplierAccountRecord>
   createGatewayRequest: (input: {
@@ -516,6 +526,7 @@ WHERE id = $1
 SELECT *
 FROM supplier_accounts
 WHERE supplier_user_id = $1
+  AND status <> 'revoked'
 ORDER BY created_at, id
 `,
         [supplierUserId],
@@ -549,6 +560,7 @@ SELECT
   updated_at,
   disabled_at
 FROM supplier_accounts
+WHERE status <> 'revoked'
 ORDER BY updated_at DESC, id DESC
 LIMIT $1
 `,
@@ -556,6 +568,85 @@ LIMIT $1
       )
 
       return Object.freeze(result.rows.map((row) => mapSupplierAccountRow(row)))
+    },
+    updateAdminSupplierAccountPoolSettings: async (input) => {
+      const hasPlanTier = Object.prototype.hasOwnProperty.call(input, 'planTier')
+      const result = await client.query<SupplierAccountRow>(
+        `
+UPDATE supplier_accounts
+SET
+  account_label = COALESCE($2::text, account_label),
+  plan_tier = CASE WHEN $3::boolean THEN $4::text ELSE plan_tier END,
+  route_weight = COALESCE($5::integer, route_weight),
+  status = CASE
+    WHEN $6::boolean IS NULL THEN status
+    WHEN $6::boolean THEN 'disabled'
+    WHEN health_state IN ('healthy', 'degraded') THEN 'active'
+    ELSE 'connected'
+  END,
+  disabled_at = CASE
+    WHEN $6::boolean IS NULL THEN disabled_at
+    WHEN $6::boolean THEN COALESCE(disabled_at, NOW())
+    ELSE NULL
+  END,
+  cooldown_until = CASE WHEN $6::boolean = FALSE THEN NULL ELSE cooldown_until END,
+  failure_count_recent = CASE WHEN $6::boolean = FALSE THEN 0 ELSE failure_count_recent END,
+  updated_at = NOW()
+WHERE id = $1
+  AND status <> 'revoked'
+RETURNING *
+`,
+        [
+          input.id,
+          input.accountLabel ?? null,
+          hasPlanTier,
+          input.planTier ?? null,
+          input.routeWeight ?? null,
+          input.disabled ?? null,
+        ],
+      )
+      const row = result.rows[0]
+
+      if (row) {
+        return mapSupplierAccountRow(row)
+      }
+
+      const existing = await client.query<Readonly<{ status: SupplierAccountStatus }>>(
+        'SELECT status FROM supplier_accounts WHERE id = $1',
+        [input.id],
+      )
+
+      if (!existing.rows[0]) {
+        throw new Error('supplier_account_not_found')
+      }
+
+      throw new Error('invalid_supplier_status_transition')
+    },
+    deleteAdminSupplierAccount: async (id) => {
+      const result = await client.query<SupplierAccountRow>(
+        `
+DELETE FROM supplier_accounts
+WHERE id = $1
+RETURNING *
+`,
+        [id],
+      )
+      const row = result.rows[0]
+
+      if (row) {
+        return mapSupplierAccountRow(row)
+      }
+
+      const existing = await client.query<Readonly<{ status: SupplierAccountStatus }>>(
+        'SELECT status FROM supplier_accounts WHERE id = $1',
+        [id],
+      )
+
+      if (!existing.rows[0]) {
+        throw new Error('supplier_account_not_found')
+      }
+
+      throw new Error('supplier_account_not_found')
     },
     markSupplierHealthChecking: async (id, expectedStatus) => {
       const result = await client.query<SupplierAccountRow>(

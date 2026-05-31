@@ -126,7 +126,7 @@ test('unauthenticated users are redirected from protected workspace routes', asy
   await page.goto('/dashboard')
   await expect(page).toHaveURL(/\/login/)
 
-  await page.goto('/admin')
+  await page.goto('/dashboard')
   await expect(page).toHaveURL(/\/login/)
 })
 
@@ -139,7 +139,7 @@ test('buyer and supplier roles can access dashboard but not admin', async ({ pag
   await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible()
   await expectNoWorkspaceTextLeaks(page)
 
-  await page.goto('/admin')
+  await page.goto('/dashboard')
   await expect(page).toHaveURL(/\/forbidden/)
 
   await page.goto(`/api/auth/dev-session?roles=supplier&userId=${SUPPLIER_USER_ID}`)
@@ -148,7 +148,7 @@ test('buyer and supplier roles can access dashboard but not admin', async ({ pag
   await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible()
   await expectNoWorkspaceTextLeaks(page)
 
-  await page.goto('/admin')
+  await page.goto('/dashboard')
   await expect(page).toHaveURL(/\/forbidden/)
 })
 
@@ -161,11 +161,55 @@ test('admin can access dashboard and admin workspaces', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible()
   await expectNoWorkspaceTextLeaks(page)
 
-  await page.goto('/admin')
+  await page.goto('/dashboard')
   await expect(page).toHaveURL(/\/admin/)
   await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Platform overview' })).toBeVisible()
   await expectNoWorkspaceTextLeaks(page)
+})
+
+test('buyer sidebar routes open focused dashboard views', async ({ page }) => {
+  await mockDashboardReads(page)
+
+  await page.goto(`/api/auth/dev-session?roles=buyer&userId=${BUYER_USER_ID}`)
+  await page.goto('/dashboard')
+  await page.getByRole('button', { name: 'Buyer' }).click()
+
+  await expect(page.getByRole('heading', { name: 'What are you launching today?' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Browse' }).click()
+  await expect(page.getByRole('heading', { name: 'Browse pools' })).toBeVisible()
+  await expect(page.getByText('Plus pool')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Recent sessions' })).not.toBeVisible()
+
+  await page.getByRole('button', { name: 'My logs' }).click()
+  await expect(page.getByRole('heading', { name: 'My logs' })).toBeVisible()
+  await expect(page.getByText('Pro pool')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Available accounts' })).not.toBeVisible()
+})
+
+test('seller sidebar routes open focused dashboard views', async ({ page }) => {
+  await mockDashboardReads(page)
+
+  await page.goto(`/api/auth/dev-session?roles=supplier&userId=${SUPPLIER_USER_ID}`)
+  await page.goto('/dashboard')
+
+  await expect(page.getByRole('heading', { name: 'Seller workspace' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'My accounts' }).click()
+  await expect(page.getByRole('heading', { name: 'Your accounts' })).toBeVisible()
+  await expect(page.getByText('No accounts connected yet')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Recent sessions' })).not.toBeVisible()
+
+  await page.getByRole('button', { name: 'Logs' }).click()
+  await expect(page.getByRole('heading', { name: 'Hosted sessions' })).toBeVisible()
+  await expect(page.getByText('Mira Sato')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Your accounts' })).not.toBeVisible()
+
+  await page.getByRole('button', { name: 'Earnings' }).click()
+  await expect(page.getByRole('heading', { name: 'Earnings' })).toBeVisible()
+  await expect(page.getByText('Earned · 7d')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Hosted sessions' })).not.toBeVisible()
 })
 
 test('public status APIs expose only safe high-level payloads', async ({ request }) => {
@@ -203,7 +247,7 @@ test('status probe cards show user-facing errors without readiness diagnostics',
     })
   })
 
-  await page.goto('/admin')
+  await page.goto('/dashboard')
 
   await expect(page.getByText('HTTP 500')).toBeVisible()
   await expect(page.getByText('HTTP 503')).toBeVisible()

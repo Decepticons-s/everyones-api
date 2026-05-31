@@ -66,14 +66,26 @@ async function routeDashboardShellApis(page: Page): Promise<void> {
   })
 }
 
-test('buyer API console can generate, copy, and revoke self-service API keys', async ({ page }) => {
+test('buyer API console can generate, copy, and delete self-service API keys', async ({ page }) => {
   await routeDashboardShellApis(page)
 
   let keys: BuyerApiKeyFixture[] = [existingKey]
   let postedNames: readonly string[] = []
-  let revokedKeyIds: readonly string[] = []
+  let deletedKeyIds: readonly string[] = []
 
   await page.route('/api/buyer/api-keys', async (route) => {
+    if (route.request().method() === 'DELETE') {
+      const body = route.request().postDataJSON()
+      if (typeof body !== 'object' || body === null || Array.isArray(body) || !('keyId' in body) || typeof body.keyId !== 'string') {
+        throw new Error('Expected keyId in delete body')
+      }
+
+      deletedKeyIds = Object.freeze([...deletedKeyIds, body.keyId])
+      keys = keys.filter((key) => key.id !== body.keyId)
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { deleted: true } }) })
+      return
+    }
+
     if (route.request().method() === 'POST') {
       const name = getNameFromRequestBody(route.request().postDataJSON())
       postedNames = Object.freeze([...postedNames, name])
@@ -95,17 +107,6 @@ test('buyer API console can generate, copy, and revoke self-service API keys', a
     }
 
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { keys } }) })
-  })
-
-  await page.route('/api/buyer/api-keys/revoke', async (route) => {
-    const body = route.request().postDataJSON()
-    if (typeof body !== 'object' || body === null || Array.isArray(body) || !('keyId' in body) || typeof body.keyId !== 'string') {
-      throw new Error('Expected keyId in revoke body')
-    }
-
-    revokedKeyIds = Object.freeze([...revokedKeyIds, body.keyId])
-    keys = keys.map((key) => key.id === body.keyId ? Object.freeze({ ...key, status: 'revoked' as const, revokedAt: '2026-05-21T11:00:00.000Z' }) : key)
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { revoked: true } }) })
   })
 
   await page.goto(`/api/auth/dev-session?roles=buyer&userId=${BUYER_USER_ID}`)
@@ -131,22 +132,26 @@ test('buyer API console can generate, copy, and revoke self-service API keys', a
   await expect(region.getByRole('button', { name: 'Copy' })).toBeVisible()
   await expect(region.getByText('Server integration')).toBeVisible()
 
-  await region.getByRole('row', { name: /Production app/ }).getByRole('button', { name: 'Revoke' }).click()
+  page.once('dialog', (dialog) => {
+    void dialog.accept()
+  })
+  await region.getByRole('row', { name: /Production app/ }).getByRole('button', { name: 'Delete' }).click()
 
-  await expect.poll(() => revokedKeyIds).toEqual([existingKey.id])
-  await expect(region.getByRole('row', { name: /Production app/ })).toContainText('revoked')
+  await expect.poll(() => deletedKeyIds).toEqual([existingKey.id])
+  await expect(region.getByRole('row', { name: /Production app/ })).toHaveCount(0)
   await expect(page.locator('body')).not.toContainText('keyHash')
 })
 
-test('buyer API console shows a safe error when key revocation returns malformed success', async ({ page }) => {
+test('buyer API console shows a safe error when key deletion returns malformed success', async ({ page }) => {
   await routeDashboardShellApis(page)
 
   await page.route('/api/buyer/api-keys', async (route) => {
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { keys: [existingKey] } }) })
-  })
+    if (route.request().method() === 'DELETE') {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { deleted: false } }) })
+      return
+    }
 
-  await page.route('/api/buyer/api-keys/revoke', async (route) => {
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { revoked: false } }) })
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { keys: [existingKey] } }) })
   })
 
   await page.goto(`/api/auth/dev-session?roles=buyer&userId=${BUYER_USER_ID}`)
@@ -160,11 +165,13 @@ test('buyer API console shows a safe error when key revocation returns malformed
 
   const region = page.getByRole('region', { name: 'API keys' })
   const row = region.getByRole('row', { name: /Production app/ })
-  await row.getByRole('button', { name: 'Revoke' }).click()
+  page.once('dialog', (dialog) => {
+    void dialog.accept()
+  })
+  await row.getByRole('button', { name: 'Delete' }).click()
 
-  await expect(region.getByRole('alert')).toContainText('Could not revoke API key.')
+  await expect(region.getByRole('alert')).toContainText('Could not delete API key.')
   await expect(row).toContainText('active')
-  await expect(row).not.toContainText('revoked')
 })
 
 test('buyer API console shows a safe error when key generation fails', async ({ page }) => {

@@ -1,12 +1,11 @@
 import { z } from 'zod'
-import { NextResponse, type NextRequest } from 'next/server'
+import { NextResponse } from 'next/server'
 
 import {
   emitAdminManualAuditEvent,
   type AdminManualAuditDependencies,
   type AdminManualAuditEvent,
 } from '@/modules/admin/admin-manual-audit-event'
-import { createAdminManualPreflightHandler } from '@/modules/admin/admin-manual-preflight-handler'
 import {
   createAdminManualFailureResponse,
   createAdminManualSuccessResponse,
@@ -15,7 +14,6 @@ import {
 } from '@/modules/admin/admin-manual-response-envelope'
 import {
   createAdminManualUuidRequestBodySchema,
-  parseAdminManualJsonRequestBody,
 } from '@/modules/admin/admin-manual-request-body'
 import {
   adminManualSafeSupplierAccountSuccessDataSchema,
@@ -25,12 +23,10 @@ import {
   mapAdminManualCompletionReconcileServiceError,
   type AdminManualCompletionReconcileServiceErrorCode,
 } from '@/modules/admin/admin-manual-service-error-mapping'
-import { verifyAdminRouteAuthorization } from '@/modules/admin/admin-route-guard'
 
 const requestBodySchema = createAdminManualUuidRequestBodySchema('connectorSessionId')
 
 type ManualCompletionReconcileErrorCode =
-  | 'unauthorized'
   | 'invalid_request'
   | 'rate_limited'
   | AdminManualCompletionReconcileServiceErrorCode
@@ -41,7 +37,7 @@ type ManualCompletionReconcileSuccessResponse = AdminManualSuccessResponse<Manua
 
 type ManualCompletionReconcileErrorResponse = AdminManualFailureResponse<ManualCompletionReconcileErrorCode>
 
-type ManualCompletionReconcileRequest = z.infer<typeof requestBodySchema>
+export type ManualCompletionReconcileRequest = z.infer<typeof requestBodySchema>
 
 type ManualCompletionReconcileAuditEvent = AdminManualAuditEvent &
   Readonly<{
@@ -55,93 +51,6 @@ type ManualCompletionReconcileExecutorDependencies = ManualCompletionReconcileAu
   Readonly<{
     reconcileConnectionCompletionBySessionId: (request: Readonly<{ connectorSessionId: string }>) => Promise<unknown>
   }>
-
-type ManualCompletionReconcilePreflightDependencies = ManualCompletionReconcileAuditDependencies &
-  Readonly<{
-    adminTriggerToken: string | undefined
-    shouldAllowManualReconcileAuthFailure?: () => Promise<boolean> | boolean
-    shouldAllowManualReconcileAuthorizedRouteRequest?: () => Promise<boolean> | boolean
-    shouldAllowManualReconcileRequest?: (request: Readonly<{ connectorSessionId: string }>) => Promise<boolean> | boolean
-  }>
-
-type ManualCompletionReconcileHandlerDependencies = ManualCompletionReconcilePreflightDependencies & ManualCompletionReconcileExecutorDependencies
-
-export async function preflightAdminManualCompletionReconcileRequest(
-  request: NextRequest,
-  dependencies: ManualCompletionReconcilePreflightDependencies,
-): Promise<Readonly<{ ok: true; value: ManualCompletionReconcileRequest }> | Readonly<{ ok: false; response: NextResponse }>> {
-  const authorizationResult = verifyAdminRouteAuthorization({
-    authorizationHeader: request.headers.get('authorization') ?? undefined,
-    adminTriggerToken: dependencies.adminTriggerToken,
-  })
-
-  if (!authorizationResult.ok) {
-    const shouldAllowAuthFailure = dependencies.shouldAllowManualReconcileAuthFailure
-      ? await dependencies.shouldAllowManualReconcileAuthFailure()
-      : true
-
-    if (!shouldAllowAuthFailure) {
-      await emitAuditEvent(dependencies, {
-        action: 'admin_manual_completion_reconcile',
-        result: 'rate_limited',
-        errorCode: 'rate_limited',
-      })
-
-      return Object.freeze({ ok: false, response: NextResponse.json(createFailureResponse('rate_limited'), { status: 429 }) })
-    }
-
-    await emitAuditEvent(dependencies, {
-      action: 'admin_manual_completion_reconcile',
-      result: 'unauthorized',
-      errorCode: 'unauthorized',
-    })
-
-    return Object.freeze({ ok: false, response: NextResponse.json(authorizationResult.response, { status: 401 }) })
-  }
-
-  if (dependencies.shouldAllowManualReconcileAuthorizedRouteRequest) {
-    const shouldAllow = await dependencies.shouldAllowManualReconcileAuthorizedRouteRequest()
-
-    if (!shouldAllow) {
-      await emitAuditEvent(dependencies, {
-        action: 'admin_manual_completion_reconcile',
-        result: 'rate_limited',
-        errorCode: 'rate_limited',
-      })
-
-      return Object.freeze({ ok: false, response: NextResponse.json(createFailureResponse('rate_limited'), { status: 429 }) })
-    }
-  }
-
-  const parsedRequest = await parseRequestBody(request)
-
-  if (!parsedRequest.ok) {
-    await emitAuditEvent(dependencies, {
-      action: 'admin_manual_completion_reconcile',
-      result: 'invalid_request',
-      errorCode: 'invalid_request',
-    })
-
-    return Object.freeze({ ok: false, response: NextResponse.json(createFailureResponse('invalid_request'), { status: 400 }) })
-  }
-
-  if (dependencies.shouldAllowManualReconcileRequest) {
-    const shouldAllow = await dependencies.shouldAllowManualReconcileRequest({ connectorSessionId: parsedRequest.value.connectorSessionId })
-
-    if (!shouldAllow) {
-      await emitAuditEvent(dependencies, {
-        action: 'admin_manual_completion_reconcile',
-        result: 'rate_limited',
-        targetConnectorSessionId: parsedRequest.value.connectorSessionId,
-        errorCode: 'rate_limited',
-      })
-
-      return Object.freeze({ ok: false, response: NextResponse.json(createFailureResponse('rate_limited'), { status: 429 }) })
-    }
-  }
-
-  return Object.freeze({ ok: true, value: parsedRequest.value })
-}
 
 export async function executeAdminManualCompletionReconcile(
   requestBody: ManualCompletionReconcileRequest,
@@ -173,19 +82,6 @@ export async function executeAdminManualCompletionReconcile(
 
     return NextResponse.json(createFailureResponse(mappedError.error), { status: mappedError.status })
   }
-}
-
-export function createAdminManualCompletionReconcileHandler(dependencies: ManualCompletionReconcileHandlerDependencies) {
-  return createAdminManualPreflightHandler(
-    (request) => preflightAdminManualCompletionReconcileRequest(request, dependencies),
-    (requestBody) => executeAdminManualCompletionReconcile(requestBody, dependencies),
-  )
-}
-
-async function parseRequestBody(
-  request: NextRequest,
-): Promise<Readonly<{ ok: true; value: ManualCompletionReconcileRequest }> | Readonly<{ ok: false }>> {
-  return await parseAdminManualJsonRequestBody(request, requestBodySchema)
 }
 
 function mapServiceError(error: unknown): Readonly<{ status: number; error: ManualCompletionReconcileErrorCode }> {

@@ -9,8 +9,8 @@ import {
   ADMIN_MANUAL_ROUTE_AUTHORIZED_RATE_LIMIT_CONFIG,
   ADMIN_MANUAL_ROUTE_RATE_LIMIT_DEFAULTS,
 } from '@/modules/admin/admin-manual-route-rate-limit-config'
+import { resolveAdminSession } from '@/modules/admin/admin-session'
 import { createDatabasePool, withDatabaseClient } from '@/modules/database/postgres'
-import { verifyAdminRouteAuthorization } from '@/modules/admin/admin-route-guard'
 
 type ApiFailure = Readonly<{ success: false; data: null; error: string }>
 type ApiSuccess = Readonly<{ success: true; data: Readonly<{ balanceUsdCents: number }> }>
@@ -19,7 +19,7 @@ const MAX_TOP_UP_USD_CENTS = 10_000_000
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const ADMIN_TOP_UP_UNAUTHORIZED_FALLBACK_KEY = 'admin-wallet-topup:unauthorized:fallback'
 const ADMIN_TOP_UP_AUTHORIZED_GLOBAL_KEY = 'admin-wallet-topup:authorized:global'
-const ADMIN_TOP_UP_AUTHORIZED_TOKEN_PREFIX = 'admin-wallet-topup:authorized:token:'
+const ADMIN_TOP_UP_AUTHORIZED_SESSION_PREFIX = 'admin-wallet-topup:authorized:session:'
 const adminTopUpUnauthorizedRateLimiter = createAdminManualInMemorySlidingWindowRateLimiter(ADMIN_MANUAL_ROUTE_RATE_LIMIT_DEFAULTS)
 const adminTopUpAuthorizedRateLimiter = createAdminManualInMemorySlidingWindowRateLimiter(ADMIN_MANUAL_ROUTE_AUTHORIZED_RATE_LIMIT_CONFIG)
 const adminTopUpAuthorizedGlobalRateLimiter = createAdminManualInMemorySlidingWindowRateLimiter(ADMIN_MANUAL_ROUTE_AUTHORIZED_RATE_LIMIT_CONFIG)
@@ -37,23 +37,19 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null
 }
 
-function getAdminTokenRateLimitKey(authorizationHeader: string | undefined): string {
-  return `${ADMIN_TOP_UP_AUTHORIZED_TOKEN_PREFIX}${createHash('sha256').update(authorizationHeader ?? '').digest('hex')}`
+function getAdminSessionRateLimitKey(adminUserId: string): string {
+  return `${ADMIN_TOP_UP_AUTHORIZED_SESSION_PREFIX}${createHash('sha256').update(adminUserId).digest('hex')}`
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
-  const authorizationHeader = request.headers.get('authorization') ?? undefined
-  const authResult = verifyAdminRouteAuthorization({
-    authorizationHeader,
-    adminTriggerToken: process.env.ADMIN_TRIGGER_TOKEN,
-  })
+  const sessionResult = resolveAdminSession(request)
 
-  if (!authResult.ok) {
+  if (!sessionResult.ok) {
     if (!adminTopUpUnauthorizedRateLimiter.shouldAllowByKey(ADMIN_TOP_UP_UNAUTHORIZED_FALLBACK_KEY)) {
       return createFailureResponse(429, 'rate_limited')
     }
 
-    return NextResponse.json(authResult.response, { status: 401 })
+    return createFailureResponse(sessionResult.status, sessionResult.error)
   }
 
   let parsedBody: unknown
@@ -83,7 +79,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return createFailureResponse(429, 'rate_limited')
   }
 
-  if (!adminTopUpAuthorizedRateLimiter.shouldAllowByKey(getAdminTokenRateLimitKey(authorizationHeader))) {
+  if (!adminTopUpAuthorizedRateLimiter.shouldAllowByKey(getAdminSessionRateLimitKey(sessionResult.adminUserId))) {
     return createFailureResponse(429, 'rate_limited')
   }
 

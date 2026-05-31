@@ -22,6 +22,7 @@ type BuyerApiKeyRepositoryMock = Readonly<{
   listByBuyerUserId: ReturnType<typeof vi.fn>
   createBuyerApiKey: ReturnType<typeof vi.fn>
   revokeForBuyer: ReturnType<typeof vi.fn>
+  deleteForBuyer: ReturnType<typeof vi.fn>
 }>
 
 const sessionSecret = 'b'.repeat(32)
@@ -83,8 +84,7 @@ vi.mock('@/modules/rate-limit/redis-fixed-window-rate-limiter', () => ({
   checkRedisFixedWindowRateLimit: mocks.checkRedisFixedWindowRateLimit,
 }))
 
-import { GET, POST } from '../../app/api/buyer/api-keys/route'
-import { POST as POST_REVOKE } from '../../app/api/buyer/api-keys/revoke/route'
+import { DELETE, GET, POST } from '../../app/api/buyer/api-keys/route'
 
 function createRepositoryMock(): BuyerApiKeyRepositoryMock {
   const repository = Object.freeze({
@@ -98,6 +98,7 @@ function createRepositoryMock(): BuyerApiKeyRepositoryMock {
       lastUsedAt: null,
     })),
     revokeForBuyer: vi.fn(async () => true),
+    deleteForBuyer: vi.fn(async () => true),
   })
   mocks.createBuyerApiKeyRepository.mockReturnValue(repository)
   return repository
@@ -385,27 +386,27 @@ describe('/api/buyer/api-keys', () => {
     }
   })
 
-  test('revokes the signed-in buyer own key', async () => {
+  test('deletes the signed-in buyer own key', async () => {
     const repository = createRepositoryMock()
-    const request = createBuyerRequest('http://localhost/api/buyer/api-keys/revoke', {
-      method: 'POST',
+    const request = createBuyerRequest('http://localhost/api/buyer/api-keys', {
+      method: 'DELETE',
       headers: { 'content-type': 'application/json', origin: 'http://localhost' },
       body: JSON.stringify({ keyId: existingKey.id }),
     })
 
-    const response = await POST_REVOKE(request)
+    const response = await DELETE(request)
     const body = await response.json()
 
     expect(response.status).toBe(200)
-    expect(body).toEqual({ success: true, data: { revoked: true } })
-    expect(repository.revokeForBuyer).toHaveBeenCalledWith(Object.freeze({ buyerUserId, keyId: existingKey.id }))
+    expect(body).toEqual({ success: true, data: { deleted: true } })
+    expect(repository.deleteForBuyer).toHaveBeenCalledWith(Object.freeze({ buyerUserId, keyId: existingKey.id }))
   })
 
-  test('revokes a buyer key when a trusted tunnel forwards the public origin', async () => {
+  test('deletes a buyer key when a trusted tunnel forwards the public origin', async () => {
     vi.stubEnv('BUYER_API_KEY_TRUSTED_ORIGINS', 'https://buyer-demo.trycloudflare.com')
     const repository = createRepositoryMock()
-    const request = createBuyerRequest('https://localhost:3001/api/buyer/api-keys/revoke', {
-      method: 'POST',
+    const request = createBuyerRequest('https://localhost:3001/api/buyer/api-keys', {
+      method: 'DELETE',
       headers: {
         'content-type': 'application/json',
         origin: 'https://buyer-demo.trycloudflare.com',
@@ -415,24 +416,24 @@ describe('/api/buyer/api-keys', () => {
       body: JSON.stringify({ keyId: existingKey.id }),
     })
 
-    const response = await POST_REVOKE(request)
+    const response = await DELETE(request)
     const body = await response.json()
 
     expect(response.status).toBe(200)
-    expect(body).toEqual({ success: true, data: { revoked: true } })
-    expect(repository.revokeForBuyer).toHaveBeenCalledWith(Object.freeze({ buyerUserId, keyId: existingKey.id }))
+    expect(body).toEqual({ success: true, data: { deleted: true } })
+    expect(repository.deleteForBuyer).toHaveBeenCalledWith(Object.freeze({ buyerUserId, keyId: existingKey.id }))
   })
 
-  test('rate limits key revocation before database allocation', async () => {
+  test('rate limits key deletion before database allocation', async () => {
     createRepositoryMock()
     mocks.checkRedisFixedWindowRateLimit.mockResolvedValueOnce(false)
-    const request = createBuyerRequest('http://localhost/api/buyer/api-keys/revoke', {
-      method: 'POST',
+    const request = createBuyerRequest('http://localhost/api/buyer/api-keys', {
+      method: 'DELETE',
       headers: { 'content-type': 'application/json', origin: 'http://localhost' },
       body: JSON.stringify({ keyId: existingKey.id }),
     })
 
-    const response = await POST_REVOKE(request)
+    const response = await DELETE(request)
     const body = await response.json()
 
     expect(response.status).toBe(429)
@@ -446,7 +447,7 @@ describe('/api/buyer/api-keys', () => {
     expect(mocks.createDatabasePool).not.toHaveBeenCalled()
   })
 
-  test('allows development key revocation when the rate limiter dependency is unavailable', async () => {
+  test('allows development key deletion when the rate limiter dependency is unavailable', async () => {
     const repository = createRepositoryMock()
     const stderrWrite = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
     mocks.loadConfig.mockReturnValueOnce(Object.freeze({
@@ -457,37 +458,37 @@ describe('/api/buyer/api-keys', () => {
       cliproxySidecar: null,
     }))
     mocks.checkRedisFixedWindowRateLimit.mockRejectedValueOnce(new Error('redis offline'))
-    const request = createBuyerRequest('http://localhost/api/buyer/api-keys/revoke', {
-      method: 'POST',
+    const request = createBuyerRequest('http://localhost/api/buyer/api-keys', {
+      method: 'DELETE',
       headers: { 'content-type': 'application/json', origin: 'http://localhost' },
       body: JSON.stringify({ keyId: existingKey.id }),
     })
 
     try {
-      const response = await POST_REVOKE(request)
+      const response = await DELETE(request)
       const body = await response.json()
 
       expect(response.status).toBe(200)
-      expect(body).toEqual({ success: true, data: { revoked: true } })
-      expect(repository.revokeForBuyer).toHaveBeenCalledWith(Object.freeze({ buyerUserId, keyId: existingKey.id }))
+      expect(body).toEqual({ success: true, data: { deleted: true } })
+      expect(repository.deleteForBuyer).toHaveBeenCalledWith(Object.freeze({ buyerUserId, keyId: existingKey.id }))
       expect(stderrWrite).toHaveBeenCalledWith(expect.stringContaining('api_buyer_api_keys_rate_limiter_unavailable'))
     } finally {
       stderrWrite.mockRestore()
     }
   })
 
-  test('fails closed when the key revocation rate limiter is unavailable', async () => {
+  test('fails closed when the key deletion rate limiter is unavailable', async () => {
     createRepositoryMock()
     const stderrWrite = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
     mocks.checkRedisFixedWindowRateLimit.mockRejectedValueOnce(new Error('redis offline'))
-    const request = createBuyerRequest('http://localhost/api/buyer/api-keys/revoke', {
-      method: 'POST',
+    const request = createBuyerRequest('http://localhost/api/buyer/api-keys', {
+      method: 'DELETE',
       headers: { 'content-type': 'application/json', origin: 'http://localhost' },
       body: JSON.stringify({ keyId: existingKey.id }),
     })
 
     try {
-      const response = await POST_REVOKE(request)
+      const response = await DELETE(request)
       const body = await response.json()
 
       expect(response.status).toBe(429)
@@ -499,16 +500,16 @@ describe('/api/buyer/api-keys', () => {
     }
   })
 
-  test('returns not found when revoking a key not owned by the buyer', async () => {
+  test('returns not found when deleting a key not owned by the buyer', async () => {
     const repository = createRepositoryMock()
-    repository.revokeForBuyer.mockResolvedValueOnce(false)
-    const request = createBuyerRequest('http://localhost/api/buyer/api-keys/revoke', {
-      method: 'POST',
+    repository.deleteForBuyer.mockResolvedValueOnce(false)
+    const request = createBuyerRequest('http://localhost/api/buyer/api-keys', {
+      method: 'DELETE',
       headers: { 'content-type': 'application/json', origin: 'http://localhost' },
       body: JSON.stringify({ keyId: '70000000-0000-4000-8000-000000000799' }),
     })
 
-    const response = await POST_REVOKE(request)
+    const response = await DELETE(request)
     const body = await response.json()
 
     expect(response.status).toBe(404)

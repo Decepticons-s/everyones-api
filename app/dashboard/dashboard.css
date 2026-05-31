@@ -159,23 +159,48 @@
 
 /* Mode switch */
 .mode-switch {
-  display: inline-flex;
-  padding: 3px;
+  display: grid;
+  grid-auto-rows: 34px;
+  gap: 0;
+  padding: 4px;
   border-radius: var(--radius-full);
   width: 100%;
+  overflow: hidden;
 }
 .mode-switch-btn {
-  flex: 1;
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
   border: none;
   background: transparent;
-  padding: 5px 14px;
-  border-radius: var(--radius-full);
+  padding: 0 8px;
+  border-radius: 0;
   font-size: 12px;
   font-weight: 600;
   font-family: var(--font-body);
+  text-align: center;
+  white-space: nowrap;
+  line-height: 1;
   cursor: pointer;
+  grid-row: 1;
+  color: rgba(245,239,226,0.65);
   transition: background-color var(--dur-hover) var(--ease-out),
               color var(--dur-hover) var(--ease-out);
+}
+.mode-switch-btn:first-of-type {
+  border-top-left-radius: 999px;
+  border-bottom-left-radius: 999px;
+}
+.mode-switch-btn:last-of-type {
+  border-top-right-radius: 999px;
+  border-bottom-right-radius: 999px;
+}
+.mode-switch-btn.active {
+  background: #f5c66b;
+  color: #11162f;
+  border-radius: 999px;
 }
 
 /* TopBar */

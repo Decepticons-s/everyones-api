@@ -39,7 +39,7 @@ test('admin page renders platform overview from the real admin overview API', as
   })
 
   await page.goto(`/api/auth/dev-session?roles=admin&userId=${ADMIN_USER_ID}`)
-  await page.goto('/admin')
+  await page.goto('/dashboard')
 
   const region = page.getByRole('region', { name: 'Platform overview' })
   await expect(region.getByRole('heading', { name: 'Platform overview' })).toBeVisible()
@@ -69,7 +69,7 @@ test('admin page shows a safe platform overview error', async ({ page }) => {
   })
 
   await page.goto(`/api/auth/dev-session?roles=admin&userId=${ADMIN_USER_ID}`)
-  await page.goto('/admin')
+  await page.goto('/dashboard')
 
   const region = page.getByRole('region', { name: 'Platform overview' })
   await expect(region.getByRole('alert')).toContainText('Could not load platform overview.')

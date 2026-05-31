@@ -4,15 +4,6 @@ const SUPPORTED_ORIGIN_PROTOCOLS = Object.freeze(['http:', 'https:'])
 const TRUSTED_ORIGINS_ENV = 'BUYER_API_KEY_TRUSTED_ORIGINS'
 const LOCAL_DEV_ORIGINS = Object.freeze(['http://localhost:3000', 'http://127.0.0.1:3000', 'http://localhost'])
 
-const CACHED_TRUSTED_ORIGINS = Object.freeze(
-  (process.env[TRUSTED_ORIGINS_ENV] ?? '')
-    .split(',')
-    .map((origin) => normalizeOrigin(origin.trim()))
-    .filter((origin): origin is string => origin !== null)
-)
-
-const CACHED_APP_ORIGIN = getConfiguredAppOrigin()
-
 export function isSameOriginRequest(request: NextRequest): boolean {
   let origin = normalizeOrigin(request.headers.get('origin'))
 
@@ -41,11 +32,13 @@ export function isSameOriginRequest(request: NextRequest): boolean {
 }
 
 function isTrustedAppOrigin(origin: string): boolean {
-  if (CACHED_APP_ORIGIN !== null && origin === CACHED_APP_ORIGIN) {
+  const configuredAppOrigin = getConfiguredAppOrigin()
+
+  if (configuredAppOrigin !== null && origin === configuredAppOrigin) {
     return true
   }
 
-  if (CACHED_TRUSTED_ORIGINS.includes(origin)) {
+  if (getTrustedOrigins().includes(origin)) {
     return true
   }
 
@@ -54,6 +47,15 @@ function isTrustedAppOrigin(origin: string): boolean {
   }
 
   return false
+}
+
+function getTrustedOrigins(): readonly string[] {
+  return Object.freeze(
+    (process.env[TRUSTED_ORIGINS_ENV] ?? '')
+      .split(',')
+      .map((trustedOrigin) => normalizeOrigin(trustedOrigin.trim()))
+      .filter((trustedOrigin): trustedOrigin is string => trustedOrigin !== null),
+  )
 }
 
 function getConfiguredAppOrigin(): string | null {
@@ -92,4 +94,3 @@ function normalizeOrigin(value: string | null): string | null {
     return null
   }
 }
-

@@ -3,6 +3,7 @@
 import { type FormEvent, useEffect, useState } from 'react'
 
 import { BuyerApiKeysPanel } from './BuyerApiKeysPanel'
+import { BuyerPoolSelectorPanel } from './BuyerPoolSelectorPanel'
 import { Icon } from './Icon'
 
 type ModelOption = Readonly<{ id: string }>
@@ -205,29 +206,20 @@ export function ApiConsole() {
     return () => window.clearTimeout(timer)
   }, [apiKey, lastActivityAt])
 
-  function handleClearApiKey(): void {
-    setApiKey('')
-    setModels([])
-    setSelectedModel('')
-    setPrompt('')
-    setModelError(null)
-    setChatError(null)
-    setChatResult(null)
-  }
-
   function noteConsoleActivity(): void {
     setLastActivityAt(Date.now())
   }
 
-  async function handleLoadModels(): Promise<void> {
+  async function loadModelsForKey(nextApiKey: string): Promise<void> {
     noteConsoleActivity()
-    const trimmedApiKey = apiKey.trim()
+    const trimmedApiKey = nextApiKey.trim()
     if (!trimmedApiKey) {
-      setModelError(Object.freeze({ message: 'Enter an API key before loading models.' }))
+      setModelError(Object.freeze({ message: 'Create an API key before loading models.' }))
       setModels([])
       setSelectedModel('')
       return
     }
+    setApiKey(trimmedApiKey)
     setIsLoadingModels(true)
     setModelError(null)
     setChatError(null)
@@ -268,12 +260,24 @@ export function ApiConsole() {
     }
   }
 
+  function handleKeyCreated(plaintextKey: string): void {
+    void loadModelsForKey(plaintextKey)
+  }
+
+  function handleKeyDeleted(): void {
+    setApiKey('')
+    setModels([])
+    setSelectedModel('')
+    setChatError(null)
+    setChatResult(null)
+  }
+
   async function handleSubmitPrompt(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault()
     noteConsoleActivity()
     const trimmedApiKey = apiKey.trim()
     const trimmedPrompt = prompt.trim()
-    if (!trimmedApiKey) { setChatError(Object.freeze({ message: 'Enter an API key before sending a message.' })); return }
+    if (!trimmedApiKey) { setChatError(Object.freeze({ message: 'Create an API key before sending a message.' })); return }
     if (!selectedModel) { setChatError(Object.freeze({ message: 'Load and select a model before sending a message.' })); return }
     if (!trimmedPrompt) { setChatError(Object.freeze({ message: 'Enter a message before submitting.' })); return }
     setIsSubmittingPrompt(true)
@@ -313,47 +317,22 @@ export function ApiConsole() {
       </div>
 
       <div style={{ marginBottom: 24 }}>
-        <BuyerApiKeysPanel onActivity={noteConsoleActivity} />
+        <BuyerApiKeysPanel onActivity={noteConsoleActivity} onKeyCreated={handleKeyCreated} onKeyDeleted={handleKeyDeleted} />
+      </div>
+
+      <div style={{ marginBottom: 24 }}>
+        <BuyerPoolSelectorPanel onActivity={noteConsoleActivity} />
       </div>
 
       <div className="console-grid">
         {/* Left column */}
         <div className="console-col">
-          {/* Credentials */}
-          <section className="card" aria-labelledby="console-cred">
-            <h2 className="card-title" id="console-cred">Credentials</h2>
-
-
-            {/* API key */}
-            <div className="field">
-              <label htmlFor="buyer-api-key">Buyer API key</label>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <input
-                  id="buyer-api-key"
-                  type="password"
-                  autoComplete="off"
-                  value={apiKey}
-                  onChange={(e) => {
-                    setApiKey(e.target.value)
-                    noteConsoleActivity()
-                  }}
-                  placeholder="Paste a buyer key"
-                  style={{ flex: 1, minWidth: 0 }}
-                />
-                <button className="btn btn-primary btn-sm" type="button" onClick={handleLoadModels} disabled={isLoadingModels}>
-                  {isLoadingModels ? '…' : 'Load'}
-                </button>
-                <button className="btn btn-secondary btn-sm" type="button" onClick={handleClearApiKey} disabled={!apiKey.trim() && models.length === 0}>
-                  Clear key
-                </button>
-              </div>
-              {modelError ? <div style={{ marginTop: 8 }}><AlertError error={modelError} /></div> : null}
-            </div>
-          </section>
-
           {/* Model */}
           <section className="card" aria-labelledby="console-model">
             <h2 className="card-title" id="console-model">Model</h2>
+            <p style={{ margin: '0 0 14px', fontSize: 13, color: 'var(--fg-2)' }}>
+              Create a buyer API key and choose a pool above. The newest generated key is loaded here automatically.
+            </p>
             <div className="field">
               <label htmlFor="buyer-model">Selected model</label>
               <select
@@ -365,12 +344,16 @@ export function ApiConsole() {
                 }}
                 disabled={models.length === 0}
               >
-                {models.length === 0 ? <option value="">Load models first</option> : null}
+                {models.length === 0 ? <option value="">Create a key to load models</option> : null}
                 {models.map((model) => (
                   <option key={model.id} value={model.id}>{model.id}</option>
                 ))}
               </select>
             </div>
+            <button className="btn btn-secondary btn-sm" type="button" onClick={() => void loadModelsForKey(apiKey)} disabled={!apiKey.trim() || isLoadingModels} style={{ marginTop: 12 }}>
+              {isLoadingModels ? 'Loading…' : 'Refresh models'}
+            </button>
+            {modelError ? <div style={{ marginTop: 12 }}><AlertError error={modelError} /></div> : null}
           </section>
 
           {/* Endpoints */}
@@ -389,7 +372,7 @@ export function ApiConsole() {
               <code className="console-endpoint-value">Authorization: Bearer KEY</code>
             </div>
             <p style={{ margin: '14px 0 0', fontSize: 12, color: 'var(--fg-3)' }}>
-              Non-streaming chat completions only. Key stays in browser state until cleared or the page is left idle.
+              Non-streaming chat completions only. The console keeps the newest generated key in browser state until the page is left idle.
             </p>
           </section>
         </div>

@@ -67,12 +67,11 @@ test('admin can submit a top-up and see the updated real balance', async ({ page
   })
 
   await page.goto('/api/auth/dev-session?roles=admin')
-  await page.goto('/admin')
+  await page.goto('/dashboard')
 
   const topUpRegion = page.getByRole('region', { name: 'Buyer wallet top-up' })
   await topUpRegion.getByLabel('Buyer user ID').fill(BUYER_USER_ID)
   await topUpRegion.getByLabel('Amount, USD cents').fill('5000')
-  await topUpRegion.getByLabel('Admin trigger token').fill('local-admin-token')
   await topUpRegion.getByRole('button', { name: 'Top up wallet' }).click()
 
   await expect(topUpRegion.getByRole('status')).toContainText('Updated balance: $150.00')
@@ -81,7 +80,7 @@ test('admin can submit a top-up and see the updated real balance', async ({ page
 
 test('admin top-up form uses neutral input placeholders', async ({ page }) => {
   await page.goto('/api/auth/dev-session?roles=admin')
-  await page.goto('/admin')
+  await page.goto('/dashboard')
 
   const topUpRegion = page.getByRole('region', { name: 'Buyer wallet top-up' })
   await expect(topUpRegion.getByLabel('Buyer user ID')).toHaveAttribute('placeholder', 'Paste buyer user ID')
@@ -99,12 +98,11 @@ test('admin top-up form validates amount before calling the API', async ({ page 
   })
 
   await page.goto('/api/auth/dev-session?roles=admin')
-  await page.goto('/admin')
+  await page.goto('/dashboard')
 
   const topUpRegion = page.getByRole('region', { name: 'Buyer wallet top-up' })
   await topUpRegion.getByLabel('Buyer user ID').fill(BUYER_USER_ID)
   await topUpRegion.getByLabel('Amount, USD cents').fill('0')
-  await topUpRegion.getByLabel('Admin trigger token').fill('local-admin-token')
   await topUpRegion.getByRole('button', { name: 'Top up wallet' }).click()
 
   await expect(topUpRegion.getByRole('alert')).toContainText('Enter a positive whole-cent amount.')

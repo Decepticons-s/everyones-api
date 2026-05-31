@@ -11,13 +11,12 @@ interface WorkspaceHeaderProps {
 
 const ROLE_TABS = [
   { role: 'dashboard', href: '/dashboard', label: 'Dashboard', accent: 'var(--tide-500)' },
-  { role: 'admin',     href: '/admin',     label: 'Admin',     accent: 'var(--void-300)' },
 ] as const
 
 type Role = (typeof ROLE_TABS)[number]['role']
 
 function currentRoleFromPath(pathname: string): Role {
-  if (pathname.startsWith('/admin')) return 'admin'
+  void pathname
   return 'dashboard'
 }
 

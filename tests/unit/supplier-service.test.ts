@@ -137,6 +137,8 @@ function createRepository(overrides: Partial<SupplierRepository> = Object.freeze
     findSupplierAccountById: async () => baseSupplierAccount,
     listSupplierAccountsByUserId: async () => [baseSupplierAccount],
     listAdminSupplierAccounts: async () => [baseSupplierAccount],
+    updateAdminSupplierAccountPoolSettings: async () => baseSupplierAccount,
+    deleteAdminSupplierAccount: async () => baseSupplierAccount,
     markSupplierHealthChecking: async () => baseSupplierAccount,
     updateSupplierHealth: async () => baseSupplierAccount,
   }

@@ -1,9 +1,11 @@
 'use client'
 
+import type { CSSProperties } from 'react'
+
 import { Icon, MarkLogo } from './Icon'
 
-type Mode = 'seller' | 'buyer'
-type NavRoute = 'overview' | 'accounts' | 'sessions' | 'earnings' | 'browse' | 'console' | 'wallet' | 'settings'
+type Mode = 'seller' | 'buyer' | 'admin'
+type NavRoute = 'overview' | 'accounts' | 'sessions' | 'earnings' | 'browse' | 'console' | 'wallet'
 
 interface NavItem {
   id: NavRoute
@@ -26,6 +28,16 @@ const BUYER_NAV: readonly NavItem[] = [
   { id: 'wallet',    label: 'Wallet',    icon: 'wallet' },
 ]
 
+const ADMIN_NAV: readonly NavItem[] = [
+  { id: 'overview', label: 'Control plane', icon: 'layout-dashboard' },
+]
+
+const MODE_LABELS: Readonly<Record<Mode, string>> = Object.freeze({
+  seller: 'Seller',
+  buyer: 'Buyer',
+  admin: 'Admin',
+})
+
 async function logout(): Promise<void> {
   await fetch('/api/auth/logout', { method: 'POST' })
   window.location.href = '/'
@@ -34,12 +46,28 @@ async function logout(): Promise<void> {
 interface SidebarProps {
   active: NavRoute
   mode: Mode
+  showSellerMode?: boolean
+  showBuyerMode?: boolean
+  hasAdminRole?: boolean
   onNavigate: (route: NavRoute) => void
   onModeChange: (mode: Mode) => void
 }
 
-export function Sidebar({ active, mode, onNavigate, onModeChange }: SidebarProps) {
-  const nav = mode === 'seller' ? SELLER_NAV : BUYER_NAV
+export function Sidebar({
+  active,
+  mode,
+  showSellerMode = true,
+  showBuyerMode = true,
+  hasAdminRole = false,
+  onNavigate,
+  onModeChange,
+}: SidebarProps) {
+  const nav = mode === 'seller' ? SELLER_NAV : mode === 'buyer' ? BUYER_NAV : ADMIN_NAV
+  const visibleModes = [
+    ...(showSellerMode ? ['seller'] as const : []),
+    ...(showBuyerMode ? ['buyer'] as const : []),
+    ...(hasAdminRole ? ['admin'] as const : []),
+  ]
 
   return (
     <aside className="sidebar">
@@ -51,32 +79,32 @@ export function Sidebar({ active, mode, onNavigate, onModeChange }: SidebarProps
       <div style={{ padding: '0 6px 14px' }}>
         <div
           className="mode-switch"
-          style={{ background: 'rgba(245,239,226,0.06)', border: '1px solid rgba(245,239,226,0.10)' }}
+          data-mode-count={visibleModes.length}
+          style={{
+            gridTemplateColumns: `repeat(${visibleModes.length}, minmax(0, 1fr))`,
+            background: 'rgba(245,239,226,0.06)',
+            border: '1px solid rgba(245,239,226,0.10)',
+          } as CSSProperties}
         >
-          <button
-            className="mode-switch-btn"
-            onClick={() => onModeChange('seller')}
-            style={{
-              color: mode === 'seller' ? 'var(--void-300)' : 'rgba(245,239,226,0.65)',
-              background: mode === 'seller' ? 'var(--moonlight-300)' : 'transparent',
-            }}
-          >
-            Seller
-          </button>
-          <button
-            className="mode-switch-btn"
-            onClick={() => onModeChange('buyer')}
-            style={{
-              color: mode === 'buyer' ? 'var(--void-300)' : 'rgba(245,239,226,0.65)',
-              background: mode === 'buyer' ? 'var(--moonlight-300)' : 'transparent',
-            }}
-          >
-            Buyer
-          </button>
+          {visibleModes.map((visibleMode, index) => (
+            <button
+              key={visibleMode}
+              className={`mode-switch-btn${mode === visibleMode ? ' active' : ''}`}
+              onClick={() => onModeChange(visibleMode)}
+              style={{
+                gridColumn: index + 1,
+                background: mode === visibleMode ? '#f5c66b' : 'transparent',
+                color: mode === visibleMode ? '#11162f' : 'rgba(245,239,226,0.65)',
+                borderRadius: 999,
+              }}
+            >
+              {MODE_LABELS[visibleMode]}
+            </button>
+          ))}
         </div>
       </div>
 
-      <div className="nav-section-label">{mode === 'seller' ? 'Selling' : 'Buying'}</div>
+      <div className="nav-section-label">{mode === 'seller' ? 'Selling' : mode === 'buyer' ? 'Buying' : 'Admin'}</div>
 
       {nav.map((item) => (
         <div
@@ -93,16 +121,6 @@ export function Sidebar({ active, mode, onNavigate, onModeChange }: SidebarProps
       ))}
 
       <div className="nav-section-label">Account</div>
-      <div
-        className="nav-item"
-        role="button"
-        tabIndex={0}
-        onClick={() => onNavigate('settings')}
-        onKeyDown={(e) => e.key === 'Enter' && onNavigate('settings')}
-      >
-        <Icon name="settings" size={16} />
-        <span>Settings</span>
-      </div>
       <div
         className="nav-item"
         role="button"

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 
 import { AddAccountDrawer } from '../components/dashboard/AddAccountDrawer'
 import { AccountCard } from '../components/dashboard/AccountCard'
@@ -12,14 +12,20 @@ import { LogsTable } from '../components/dashboard/LogsTable'
 import { Sidebar } from '../components/dashboard/Sidebar'
 import { StatCard } from '../components/dashboard/StatCard'
 import { TopBar } from '../components/dashboard/TopBar'
+import AdminControlPlane from '../components/admin/AdminControlPlane'
 import './dashboard.css'
 
-type Mode = 'seller' | 'buyer'
-type NavRoute = 'overview' | 'accounts' | 'sessions' | 'earnings' | 'browse' | 'console' | 'wallet' | 'settings'
+type Mode = 'seller' | 'buyer' | 'admin'
+type NavRoute = 'overview' | 'accounts' | 'sessions' | 'earnings' | 'browse' | 'console' | 'wallet'
+type SessionRole = 'admin' | 'buyer' | 'supplier'
 
 interface Toast {
   kind: 'success' | 'error'
   text: string
+}
+
+interface AuthMeSuccessResponse {
+  roles: readonly SessionRole[]
 }
 
 interface BuyerWallet {
@@ -92,6 +98,19 @@ function isBuyerWalletResponse(value: unknown): value is Readonly<{ success: tru
 
   const data = body.data as { balanceUsdCents?: unknown; selectedTier?: unknown }
   return Number.isSafeInteger(data.balanceUsdCents) && typeof data.selectedTier === 'string'
+}
+
+function isSessionRole(value: unknown): value is SessionRole {
+  return value === 'admin' || value === 'buyer' || value === 'supplier'
+}
+
+function isAuthMeSuccessResponse(value: unknown): value is AuthMeSuccessResponse {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+
+  const body = value as { roles?: unknown }
+  return Array.isArray(body.roles) && body.roles.every(isSessionRole)
 }
 
 function isBuyerPool(value: unknown): value is BuyerPool {
@@ -221,6 +240,9 @@ export default function DashboardPage() {
   const [route, setRoute]           = useState<NavRoute>('overview')
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [toast, setToast]           = useState<Toast | null>(null)
+  const [sessionRoles, setSessionRoles] = useState<readonly SessionRole[]>([])
+  const [sessionLoaded, setSessionLoaded] = useState(false)
+  const [sessionError, setSessionError] = useState<string | null>(null)
   const [supplierAccounts, setSupplierAccounts] = useState<SupplierAccount[]>([])
   const [supplierAccountsLoaded, setSupplierAccountsLoaded] = useState(false)
   const [buyerWallet, setBuyerWallet] = useState<BuyerWallet | null>(null)
@@ -244,12 +266,85 @@ export default function DashboardPage() {
   const [supplierSessions, setSupplierSessions] = useState<SupplierSession[]>([])
   const [supplierSessionsLoaded, setSupplierSessionsLoaded] = useState(false)
   const [supplierSessionsError, setSupplierSessionsError] = useState<string | null>(null)
+  const hasBuyerRole = sessionRoles.includes('buyer')
+  const hasSupplierRole = sessionRoles.includes('supplier')
+  const hasAdminRole = sessionRoles.includes('admin')
 
   useEffect(() => {
     if (!toast) return
     const timer = setTimeout(() => setToast(null), 3000)
     return () => clearTimeout(timer)
   }, [toast])
+
+  useEffect(() => {
+    const controller = new AbortController()
+
+    void fetch('/api/auth/me', {
+      headers: Object.freeze({ Accept: 'application/json' }),
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        const data: unknown = await response.json().catch(() => null)
+
+        if (!response.ok || !isAuthMeSuccessResponse(data)) {
+          return Object.freeze({
+            roles: Object.freeze([]) as readonly SessionRole[],
+            error: 'Sign in again to load dashboard data.',
+          })
+        }
+
+        return Object.freeze({
+          roles: Object.freeze([...data.roles]),
+          error: null,
+        })
+      })
+      .catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          return null
+        }
+
+        return Object.freeze({
+          roles: Object.freeze([]) as readonly SessionRole[],
+          error: 'Sign in again to load dashboard data.',
+        })
+      })
+      .then((result) => {
+        if (result === null || controller.signal.aborted) {
+          return
+        }
+
+        setSessionRoles(result.roles)
+        setSessionError(result.error)
+        setMode((currentMode) => {
+          if (currentMode === 'admin' && !result.roles.includes('admin')) {
+            if (result.roles.includes('supplier')) return 'seller'
+            if (result.roles.includes('buyer')) return 'buyer'
+          }
+
+          if (currentMode === 'seller' && !result.roles.includes('supplier') && result.roles.includes('buyer')) {
+            return 'buyer'
+          }
+
+          if (currentMode === 'seller' && !result.roles.includes('supplier') && !result.roles.includes('buyer') && result.roles.includes('admin')) {
+            return 'admin'
+          }
+
+          if (currentMode === 'buyer' && !result.roles.includes('buyer') && result.roles.includes('supplier')) {
+            return 'seller'
+          }
+
+          if (currentMode === 'buyer' && !result.roles.includes('buyer') && !result.roles.includes('supplier') && result.roles.includes('admin')) {
+            return 'admin'
+          }
+
+          return currentMode
+        })
+        setSessionLoaded(true)
+      })
+
+    return () => controller.abort()
+  }, [])
 
   async function loadSupplierAccounts() {
     try {
@@ -446,27 +541,71 @@ export default function DashboardPage() {
   }
 
   useEffect(() => {
-    if (mode === 'seller') {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (mode !== 'seller' || !sessionLoaded) {
+      return
+    }
+
+    if (!hasSupplierRole) {
+      const message = sessionError ?? 'Seller access requires a supplier account.'
+
+      void Promise.resolve().then(() => {
+        setSupplierAccounts([])
+        setSupplierAccountsLoaded(true)
+        setSupplierEarnings(null)
+        setSupplierEarningsError(message)
+        setSupplierEarningsLoaded(true)
+        setSupplierSessions([])
+        setSupplierSessionsError(message)
+        setSupplierSessionsLoaded(true)
+      })
+      return
+    }
+
+    void Promise.resolve().then(() => {
       void loadSupplierAccounts()
       void loadSupplierEarnings()
       void loadSupplierSessions()
-    }
-  }, [mode])
+    })
+  }, [mode, sessionLoaded, hasSupplierRole, sessionError])
 
   useEffect(() => {
-    if (mode === 'buyer') {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (mode !== 'buyer' || !sessionLoaded) {
+      return
+    }
+
+    if (!hasBuyerRole) {
+      const message = sessionError ?? 'Buyer access requires a buyer account.'
+
+      void Promise.resolve().then(() => {
+        setBuyerWallet(null)
+        setBuyerWalletError(message)
+        setBuyerWalletLoaded(true)
+        setBuyerPools([])
+        setBuyerPoolsError(message)
+        setBuyerPoolsLoaded(true)
+        setBuyerSessions([])
+        setBuyerSessionsError(message)
+        setBuyerSessionsLoaded(true)
+        setBuyerTransactions([])
+        setBuyerSpentLast7dUsdCents(0)
+        setBuyerTransactionsError(message)
+        setBuyerTransactionsLoaded(true)
+      })
+      return
+    }
+
+    void Promise.resolve().then(() => {
       void loadBuyerWallet()
       void loadBuyerPools()
       void loadBuyerSessions()
       void loadBuyerTransactions()
-    }
-  }, [mode])
+    })
+  }, [mode, sessionLoaded, hasBuyerRole, sessionError])
 
+  const fallbackMode = hasSupplierRole ? 'seller' : hasBuyerRole ? 'buyer' : null
   const isSeller   = mode === 'seller'
+  const isAdmin    = mode === 'admin'
   const isConsole  = route === 'console'
-  const isSettings = route === 'settings'
   const isWallet   = route === 'wallet'
   const buyerLogSessions = buyerSessions.map((session) => Object.freeze({
     id: session.id,
@@ -503,7 +642,23 @@ export default function DashboardPage() {
     : '—'
   const buyerStartedSessions = buyerSessionsLoaded && !buyerSessionsError ? String(buyerSessions.length) : '—'
   const buyerAveragePrice = buyerPoolsLoaded && !buyerPoolsError ? buyerAveragePoolPrice : '—'
-  const topbarTitle = isConsole ? 'API console' : isSettings ? 'Settings' : isWallet ? 'Wallet' : isSeller ? 'Selling' : 'Browse'
+  const topbarTitle = isAdmin
+    ? 'Control Plane'
+    : isConsole
+      ? 'API console'
+      : isWallet
+        ? 'Wallet'
+        : isSeller
+          ? route === 'accounts'
+            ? 'Accounts'
+            : route === 'sessions'
+              ? 'Logs'
+              : route === 'earnings'
+                ? 'Earnings'
+                : 'Selling'
+          : route === 'sessions'
+            ? 'My logs'
+            : 'Browse'
   const dashboardEyebrow = isSeller ? 'Seller overview' : 'Find tokens · pay-as-you-go'
   const dashboardHeading = isSeller ? 'Seller workspace' : 'What are you launching today?'
 
@@ -559,29 +714,368 @@ export default function DashboardPage() {
     }
   }
 
+  function renderDashboardHeader(input: Readonly<{
+    eyebrow: string
+    heading: string
+    description: ReactNode
+    action?: ReactNode
+  }>) {
+    return (
+      <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', marginBottom: 24, gap: 24 }}>
+        <div>
+          <div className="eyebrow" style={{ marginBottom: 6 }}>
+            {input.eyebrow}
+          </div>
+          <h1 style={{ fontFamily: 'var(--font-display)', fontWeight: 600, fontSize: 36, letterSpacing: '-0.02em', margin: 0, color: 'var(--fg-1)' }}>
+            {input.heading}
+          </h1>
+          <div style={{ fontFamily: 'var(--font-body)', fontSize: 15, color: 'var(--fg-2)', marginTop: 6 }}>
+            {input.description}
+          </div>
+        </div>
+
+        {input.action}
+      </div>
+    )
+  }
+
+  function renderStatsGrid() {
+    return (
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16, marginBottom: 28 }}>
+        {isSeller ? (
+          <>
+            <StatCard eyebrow="Balance"            value={sellerBalance} accent="sage" delta={supplierEarningsError ? 'unavailable' : ''} />
+            <StatCard eyebrow="Earned · 7d"        value={sellerEarnedLast7d} accent="sage" delta={supplierEarningsError ? 'unavailable' : ''} />
+            <StatCard eyebrow="Sessions hosted"    value={sellerHostedSessionsLast7d} delta={supplierEarningsError ? 'unavailable' : ''} />
+            <StatCard eyebrow="Platform fee · 7d"  value={sellerPlatformFeeLast7d} delta={supplierEarningsError ? 'unavailable' : ''} />
+          </>
+        ) : (
+          <>
+            <StatCard eyebrow="Wallet"             value={buyerWalletBalance}   accent="moon" delta={buyerWalletError ? 'unavailable' : ''} />
+            <StatCard eyebrow="Spent · 7d"         value={buyerSpentLast7d}                  delta={buyerTransactionsError ? 'unavailable' : ''} />
+            <StatCard eyebrow="Sessions started"   value={buyerStartedSessions} suffix="recent" delta={buyerSessionsError ? 'unavailable' : ''} />
+            <StatCard eyebrow="Avg. price · 1k"    value={buyerAveragePrice}                 delta={buyerPoolsError ? 'unavailable' : ''} />
+          </>
+        )}
+      </div>
+    )
+  }
+
+  function renderAccountsContent() {
+    if (isSeller) {
+      if (supplierAccounts.length > 0) {
+        return (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+            {supplierAccounts.map((account) => (
+              <SupplierAccountCard key={account.id} account={account} />
+            ))}
+          </div>
+        )
+      }
+
+      return (
+        <div className="card" style={{ textAlign: 'center', padding: '32px 24px', color: 'var(--fg-2)' }}>
+          <div style={{ fontFamily: 'var(--font-display)', fontWeight: 600, fontSize: 16, color: 'var(--fg-1)', marginBottom: 6 }}>
+            {supplierAccountsLoaded ? 'No accounts connected yet' : 'Loading your accounts…'}
+          </div>
+          {supplierAccountsLoaded && (
+            <div style={{ fontSize: 13 }}>
+              Connect a provider account to start renting out your quota.
+            </div>
+          )}
+        </div>
+      )
+    }
+
+    if (buyerPoolsError) {
+      return (
+        <div className="card" role="alert" style={{ textAlign: 'center', padding: '32px 24px', color: 'var(--ember-500)' }}>
+          {buyerPoolsError}
+        </div>
+      )
+    }
+
+    if (buyerPools.length > 0) {
+      return (
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+          {buyerPools.map((pool) => (
+            <AccountCard
+              key={pool.tier}
+              account={Object.freeze({
+                id: pool.tier,
+                provider: pool.label,
+                status: pool.status,
+                inputUsdCentsPer1k: pool.inputUsdCentsPer1k,
+                outputUsdCentsPer1k: pool.outputUsdCentsPer1k,
+                availableAccountCount: pool.availableAccountCount,
+              })}
+              mode="buyer"
+              onAction={handleAccountAction}
+              isActionPending={selectingBuyerPoolTier === pool.tier}
+              isSelected={buyerWallet?.selectedTier === pool.tier}
+            />
+          ))}
+        </div>
+      )
+    }
+
+    return (
+      <div className="card" style={{ textAlign: 'center', padding: '32px 24px', color: 'var(--fg-2)' }}>
+        <div style={{ fontFamily: 'var(--font-display)', fontWeight: 600, fontSize: 16, color: 'var(--fg-1)', marginBottom: 6 }}>
+          {buyerPoolsLoaded ? 'No pools available yet' : 'Loading available pools…'}
+        </div>
+        {buyerPoolsLoaded && (
+          <div style={{ fontSize: 13 }}>
+            Healthy supplier accounts will appear here as soon as they are ready.
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  function renderSessionsContent() {
+    if (isSeller && supplierSessionsError) {
+      return (
+        <div className="card" role="alert" style={{ textAlign: 'center', padding: '32px 24px', color: 'var(--ember-500)' }}>
+          Could not load recent hosted sessions.
+        </div>
+      )
+    }
+
+    if (!isSeller && buyerSessionsError) {
+      return (
+        <div className="card" role="alert" style={{ textAlign: 'center', padding: '32px 24px', color: 'var(--ember-500)' }}>
+          {buyerSessionsError}
+        </div>
+      )
+    }
+
+    if (isSeller && sessions.length === 0) {
+      return (
+        <div className="card" style={{ textAlign: 'center', padding: '32px 24px', color: 'var(--fg-2)' }}>
+          <div style={{ fontFamily: 'var(--font-display)', fontWeight: 600, fontSize: 16, color: 'var(--fg-1)', marginBottom: 6 }}>
+            {supplierSessionsLoaded ? 'No recent hosted sessions yet' : 'Loading recent hosted sessions…'}
+          </div>
+          {supplierSessionsLoaded && (
+            <div style={{ fontSize: 13 }}>
+              Completed buyer requests will appear here after your first hosted session.
+            </div>
+          )}
+        </div>
+      )
+    }
+
+    if (!isSeller && sessions.length === 0) {
+      return (
+        <div className="card" style={{ textAlign: 'center', padding: '32px 24px', color: 'var(--fg-2)' }}>
+          <div style={{ fontFamily: 'var(--font-display)', fontWeight: 600, fontSize: 16, color: 'var(--fg-1)', marginBottom: 6 }}>
+            {buyerSessionsLoaded ? 'No recent sessions yet' : 'Loading recent sessions…'}
+          </div>
+          {buyerSessionsLoaded && (
+            <div style={{ fontSize: 13 }}>
+              Completed buyer requests will appear here after your first session.
+            </div>
+          )}
+        </div>
+      )
+    }
+
+    return <LogsTable sessions={sessions} mode={isSeller ? 'seller' : 'buyer'} />
+  }
+
+  function renderDashboardOverview() {
+    return (
+      <>
+        {renderDashboardHeader({
+          eyebrow: dashboardEyebrow,
+          heading: dashboardHeading,
+          description: isSeller ? (
+            supplierEarningsError ? (
+              <>Seller earnings data is temporarily unavailable.</>
+            ) : (
+              <>{sellerActiveAccountLabel} <span style={{ color: 'var(--money-positive)', fontWeight: 500 }}>{sellerEarnedLast7d}</span> earned this week.</>
+            )
+          ) : buyerPoolsError ? (
+            <>{buyerPoolsError}</>
+          ) : (
+            <>{buyerPoolsLoaded ? openBuyerPools.length : '—'} pools open right now. Average output price <span style={{ fontFamily: 'var(--font-mono)' }}>{buyerAveragePoolPrice} / 1k</span>.</>
+          ),
+          action: isSeller ? (
+            <button className="btn btn-primary" onClick={() => setDrawerOpen(true)}>
+              <Icon name="plus" size={14} /> Connect an account
+            </button>
+          ) : (
+            <button className="btn btn-primary" onClick={() => setRoute('console')}>
+              <Icon name="zap" size={14} /> Quick start
+            </button>
+          ),
+        })}
+
+        {renderStatsGrid()}
+
+        <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 24 }}>
+          <div>
+            <div className="section-head">
+              <h2>{isSeller ? 'Your accounts' : 'Available accounts'}</h2>
+            </div>
+            {renderAccountsContent()}
+
+            <div className="section-head" style={{ marginTop: 32 }}>
+              <h2>Recent sessions</h2>
+            </div>
+            {renderSessionsContent()}
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            {!isSeller && (
+              <BuyerWalletPanel
+                walletLoaded={buyerWalletLoaded}
+                walletBalance={buyerWalletBalance}
+                walletError={buyerWalletError}
+                selectedTier={buyerWallet?.selectedTier ?? null}
+                transactions={buyerTransactions}
+                transactionsLoaded={buyerTransactionsLoaded}
+                transactionsError={buyerTransactionsError}
+              />
+            )}
+          </div>
+        </div>
+      </>
+    )
+  }
+
+  function renderFocusedDashboardView() {
+    if (isSeller && route === 'accounts') {
+      return (
+        <>
+          {renderDashboardHeader({
+            eyebrow: 'Seller accounts',
+            heading: 'Your accounts',
+            description: <>Connect and monitor provider accounts available for routing.</>,
+            action: (
+              <button className="btn btn-primary" onClick={() => setDrawerOpen(true)}>
+                <Icon name="plus" size={14} /> Connect an account
+              </button>
+            ),
+          })}
+          <div style={{ maxWidth: 920 }}>
+            {renderAccountsContent()}
+          </div>
+        </>
+      )
+    }
+
+    if (isSeller && route === 'sessions') {
+      return (
+        <>
+          {renderDashboardHeader({
+            eyebrow: 'Seller logs',
+            heading: 'Hosted sessions',
+            description: <>Recent buyer requests served by your connected accounts.</>,
+          })}
+          <div style={{ maxWidth: 920 }}>
+            {renderSessionsContent()}
+          </div>
+        </>
+      )
+    }
+
+    if (isSeller && route === 'earnings') {
+      return (
+        <>
+          {renderDashboardHeader({
+            eyebrow: 'Seller earnings',
+            heading: 'Earnings',
+            description: supplierEarningsError ? (
+              <>Seller earnings data is temporarily unavailable.</>
+            ) : (
+              <>Track payable balance, hosted sessions, and platform fees for the last seven days.</>
+            ),
+          })}
+          {renderStatsGrid()}
+        </>
+      )
+    }
+
+    if (!isSeller && route === 'browse') {
+      return (
+        <>
+          {renderDashboardHeader({
+            eyebrow: 'Buyer pools',
+            heading: 'Browse pools',
+            description: buyerPoolsError ? (
+              <>{buyerPoolsError}</>
+            ) : (
+              <>Choose an available pool before sending gateway traffic.</>
+            ),
+            action: (
+              <button className="btn btn-primary" onClick={() => setRoute('console')}>
+                <Icon name="zap" size={14} /> Quick start
+              </button>
+            ),
+          })}
+          <div style={{ maxWidth: 920 }}>
+            <div className="section-head">
+              <h2>Available accounts</h2>
+            </div>
+            {renderAccountsContent()}
+          </div>
+        </>
+      )
+    }
+
+    if (!isSeller && route === 'sessions') {
+      return (
+        <>
+          {renderDashboardHeader({
+            eyebrow: 'Buyer logs',
+            heading: 'My logs',
+            description: <>Recent gateway requests made with your buyer account.</>,
+          })}
+          <div style={{ maxWidth: 920 }}>
+            <div className="section-head">
+              <h2>Recent sessions</h2>
+            </div>
+            {renderSessionsContent()}
+          </div>
+        </>
+      )
+    }
+
+    return renderDashboardOverview()
+  }
+
   return (
     <div className="app-shell">
-      <Sidebar active={route} mode={mode} onNavigate={setRoute} onModeChange={handleModeChange} />
+      <Sidebar
+        active={route}
+        mode={mode}
+        showSellerMode={hasSupplierRole || !sessionLoaded}
+        showBuyerMode={hasBuyerRole || !sessionLoaded}
+        hasAdminRole={hasAdminRole}
+        onNavigate={setRoute}
+        onModeChange={handleModeChange}
+      />
 
       <div className="app-main">
         <TopBar
           title={topbarTitle}
-          balance={isSeller ? sellerBalance : buyerWalletBalance}
+          balance={isAdmin ? 'Admin' : isSeller ? sellerBalance : buyerWalletBalance}
           mode={mode}
         />
 
         <div className="app-content">
-          {isConsole ? <ApiConsole /> : isSettings ? (
-            <section className="card" aria-labelledby="account-settings-heading" style={{ maxWidth: 760 }}>
-              <div className="eyebrow" style={{ marginBottom: 8 }}>Account</div>
-              <h1 id="account-settings-heading" style={{ margin: '0 0 8px', fontFamily: 'var(--font-display)', fontSize: 32, color: 'var(--fg-1)' }}>
-                Account settings
-              </h1>
-              <p style={{ margin: 0, color: 'var(--fg-2)', fontSize: 14 }}>
-                Profile and account preferences will be managed here. API keys live in API Console.
-              </p>
-            </section>
-          ) : isWallet ? (
+          {isAdmin ? (
+            <AdminControlPlane
+              embedded
+              onBackToDashboard={fallbackMode === null
+                ? undefined
+                : () => {
+                  setMode(fallbackMode)
+                  setRoute('overview')
+                }}
+            />
+          ) : isConsole ? <ApiConsole /> : isWallet ? (
             <div style={{ maxWidth: 760 }}>
               <BuyerWalletPanel
                 walletLoaded={buyerWalletLoaded}
@@ -593,174 +1087,7 @@ export default function DashboardPage() {
                 transactionsError={buyerTransactionsError}
               />
             </div>
-          ) : (
-          <>
-          <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', marginBottom: 24, gap: 24 }}>
-            <div>
-              <div className="eyebrow" style={{ marginBottom: 6 }}>
-                {dashboardEyebrow}
-              </div>
-              <h1 style={{ fontFamily: 'var(--font-display)', fontWeight: 600, fontSize: 36, letterSpacing: '-0.02em', margin: 0, color: 'var(--fg-1)' }}>
-                {dashboardHeading}
-              </h1>
-              <div style={{ fontFamily: 'var(--font-body)', fontSize: 15, color: 'var(--fg-2)', marginTop: 6 }}>
-                {isSeller ? (
-                  supplierEarningsError ? (
-                    <>Seller earnings data is temporarily unavailable.</>
-                  ) : (
-                    <>{sellerActiveAccountLabel} <span style={{ color: 'var(--money-positive)', fontWeight: 500 }}>{sellerEarnedLast7d}</span> earned this week.</>
-                  )
-                ) : buyerPoolsError ? (
-                  <>Available pool data is temporarily unavailable.</>
-                ) : (
-                  <>{buyerPoolsLoaded ? openBuyerPools.length : '—'} pools open right now. Average output price <span style={{ fontFamily: 'var(--font-mono)' }}>{buyerAveragePoolPrice} / 1k</span>.</>
-                )}
-              </div>
-            </div>
-
-            {isSeller ? (
-              <button className="btn btn-primary" onClick={() => setDrawerOpen(true)}>
-                <Icon name="plus" size={14} /> Connect an account
-              </button>
-            ) : (
-              <button className="btn btn-primary" onClick={() => setRoute('console')}>
-                <Icon name="zap" size={14} /> Quick start
-              </button>
-            )}
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16, marginBottom: 28 }}>
-            {isSeller ? (
-              <>
-                <StatCard eyebrow="Balance"            value={sellerBalance} accent="sage" delta={supplierEarningsError ? 'unavailable' : ''} />
-                <StatCard eyebrow="Earned · 7d"        value={sellerEarnedLast7d} accent="sage" delta={supplierEarningsError ? 'unavailable' : ''} />
-                <StatCard eyebrow="Sessions hosted"    value={sellerHostedSessionsLast7d} delta={supplierEarningsError ? 'unavailable' : ''} />
-                <StatCard eyebrow="Platform fee · 7d"  value={sellerPlatformFeeLast7d} delta={supplierEarningsError ? 'unavailable' : ''} />
-              </>
-            ) : (
-              <>
-                <StatCard eyebrow="Wallet"             value={buyerWalletBalance}   accent="moon" delta={buyerWalletError ? 'unavailable' : ''} />
-                <StatCard eyebrow="Spent · 7d"         value={buyerSpentLast7d}                  delta={buyerTransactionsError ? 'unavailable' : ''} />
-                <StatCard eyebrow="Sessions started"   value={buyerStartedSessions} suffix="recent" delta={buyerSessionsError ? 'unavailable' : ''} />
-                <StatCard eyebrow="Avg. price · 1k"    value={buyerAveragePrice}                 delta={buyerPoolsError ? 'unavailable' : ''} />
-              </>
-            )}
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 24 }}>
-            <div>
-              <div className="section-head">
-                <h2>{isSeller ? 'Your accounts' : 'Available accounts'}</h2>
-              </div>
-              {isSeller ? (
-                supplierAccounts.length > 0 ? (
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-                    {supplierAccounts.map((account) => (
-                      <SupplierAccountCard key={account.id} account={account} />
-                    ))}
-                  </div>
-                ) : (
-                  <div className="card" style={{ textAlign: 'center', padding: '32px 24px', color: 'var(--fg-2)' }}>
-                    <div style={{ fontFamily: 'var(--font-display)', fontWeight: 600, fontSize: 16, color: 'var(--fg-1)', marginBottom: 6 }}>
-                      {supplierAccountsLoaded ? 'No accounts connected yet' : 'Loading your accounts…'}
-                    </div>
-                    {supplierAccountsLoaded && (
-                      <div style={{ fontSize: 13 }}>
-                        Connect a provider account to start renting out your quota.
-                      </div>
-                    )}
-                  </div>
-                )
-              ) : buyerPoolsError ? (
-                <div className="card" role="alert" style={{ textAlign: 'center', padding: '32px 24px', color: 'var(--ember-500)' }}>
-                  Could not load available pools.
-                </div>
-              ) : buyerPools.length > 0 ? (
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-                  {buyerPools.map((pool) => (
-                    <AccountCard
-                      key={pool.tier}
-                      account={Object.freeze({
-                        id: pool.tier,
-                        provider: pool.label,
-                        status: pool.status,
-                        inputUsdCentsPer1k: pool.inputUsdCentsPer1k,
-                        outputUsdCentsPer1k: pool.outputUsdCentsPer1k,
-                        availableAccountCount: pool.availableAccountCount,
-                      })}
-                      mode={mode}
-                      onAction={handleAccountAction}
-                      isActionPending={selectingBuyerPoolTier === pool.tier}
-                    />
-                  ))}
-                </div>
-              ) : (
-                <div className="card" style={{ textAlign: 'center', padding: '32px 24px', color: 'var(--fg-2)' }}>
-                  <div style={{ fontFamily: 'var(--font-display)', fontWeight: 600, fontSize: 16, color: 'var(--fg-1)', marginBottom: 6 }}>
-                    {buyerPoolsLoaded ? 'No pools available yet' : 'Loading available pools…'}
-                  </div>
-                  {buyerPoolsLoaded && (
-                    <div style={{ fontSize: 13 }}>
-                      Healthy supplier accounts will appear here as soon as they are ready.
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="section-head" style={{ marginTop: 32 }}>
-                <h2>Recent sessions</h2>
-              </div>
-              {isSeller && supplierSessionsError ? (
-                <div className="card" role="alert" style={{ textAlign: 'center', padding: '32px 24px', color: 'var(--ember-500)' }}>
-                  Could not load recent hosted sessions.
-                </div>
-              ) : !isSeller && buyerSessionsError ? (
-                <div className="card" role="alert" style={{ textAlign: 'center', padding: '32px 24px', color: 'var(--ember-500)' }}>
-                  Could not load recent sessions.
-                </div>
-              ) : isSeller && sessions.length === 0 ? (
-                <div className="card" style={{ textAlign: 'center', padding: '32px 24px', color: 'var(--fg-2)' }}>
-                  <div style={{ fontFamily: 'var(--font-display)', fontWeight: 600, fontSize: 16, color: 'var(--fg-1)', marginBottom: 6 }}>
-                    {supplierSessionsLoaded ? 'No recent hosted sessions yet' : 'Loading recent hosted sessions…'}
-                  </div>
-                  {supplierSessionsLoaded && (
-                    <div style={{ fontSize: 13 }}>
-                      Completed buyer requests will appear here after your first hosted session.
-                    </div>
-                  )}
-                </div>
-              ) : !isSeller && sessions.length === 0 ? (
-                <div className="card" style={{ textAlign: 'center', padding: '32px 24px', color: 'var(--fg-2)' }}>
-                  <div style={{ fontFamily: 'var(--font-display)', fontWeight: 600, fontSize: 16, color: 'var(--fg-1)', marginBottom: 6 }}>
-                    {buyerSessionsLoaded ? 'No recent sessions yet' : 'Loading recent sessions…'}
-                  </div>
-                  {buyerSessionsLoaded && (
-                    <div style={{ fontSize: 13 }}>
-                      Completed buyer requests will appear here after your first session.
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <LogsTable sessions={sessions} mode={mode} />
-              )}
-            </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-              {!isSeller && (
-                <BuyerWalletPanel
-                  walletLoaded={buyerWalletLoaded}
-                  walletBalance={buyerWalletBalance}
-                  walletError={buyerWalletError}
-                  selectedTier={buyerWallet?.selectedTier ?? null}
-                  transactions={buyerTransactions}
-                  transactionsLoaded={buyerTransactionsLoaded}
-                  transactionsError={buyerTransactionsError}
-                />
-              )}
-            </div>
-          </div>
-          </>
-          )}
+          ) : renderFocusedDashboardView()}
         </div>
       </div>
 

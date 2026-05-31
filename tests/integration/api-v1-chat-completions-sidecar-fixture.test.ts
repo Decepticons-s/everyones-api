@@ -137,6 +137,12 @@ function createRepositoryMock(supplierAccount: SupplierAccountLookup): Pick<Supp
     }),
     listSupplierAccountsByUserId: vi.fn(async () => Object.freeze([])),
     listAdminSupplierAccounts: vi.fn(async () => Object.freeze([])),
+    updateAdminSupplierAccountPoolSettings: vi.fn(async () => {
+      throw new Error('not_implemented_for_test')
+    }),
+    deleteAdminSupplierAccount: vi.fn(async () => {
+      throw new Error('not_implemented_for_test')
+    }),
     markSupplierHealthChecking: vi.fn(async () => {
       throw new Error('not_implemented_for_test')
     }),

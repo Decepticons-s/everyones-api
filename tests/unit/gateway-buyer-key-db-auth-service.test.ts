@@ -37,6 +37,7 @@ describe('gateway buyer key db auth service', () => {
     const createBuyerApiKey = vi.fn<BuyerApiKeyRepository['createBuyerApiKey']>()
     const listByBuyerUserId = vi.fn<BuyerApiKeyRepository['listByBuyerUserId']>()
     const revokeForBuyer = vi.fn<BuyerApiKeyRepository['revokeForBuyer']>()
+    const deleteForBuyer = vi.fn<BuyerApiKeyRepository['deleteForBuyer']>()
     const updateSelectedTier = vi.fn<BuyerApiKeyRepository['updateSelectedTier']>()
 
     const repository: BuyerApiKeyRepository = Object.freeze({
@@ -45,6 +46,7 @@ describe('gateway buyer key db auth service', () => {
       findActiveForVerificationByPrefix,
       findActiveByBuyerUserId,
       revokeForBuyer,
+      deleteForBuyer,
       updateSelectedTier,
     })
 

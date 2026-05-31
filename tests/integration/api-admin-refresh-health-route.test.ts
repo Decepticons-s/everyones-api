@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { createSessionCookieValue, SESSION_COOKIE_NAME } from '@/modules/auth/session'
 import {
   assertEntriesDoNotContainExactValues,
   assertEntriesDoNotContainSubstrings,
@@ -32,6 +33,16 @@ import {
 const MAX_REQUEST_BODY_BYTES = 65_536
 const OVERSIZED_BODY_BYTES = MAX_REQUEST_BODY_BYTES + 1
 const VALID_SUPPLIER_ACCOUNT_ID = '40000000-0000-0000-0000-000000000001'
+const ADMIN_USER_ID = '10000000-0000-4000-8000-000000000001'
+const SESSION_SECRET = 'a'.repeat(32)
+
+function createAdminSessionCookieHeader(): string {
+  return `${SESSION_COOKIE_NAME}=${createSessionCookieValue(['admin'], SESSION_SECRET, ADMIN_USER_ID)}`
+}
+
+function createBuyerSessionCookieHeader(): string {
+  return `${SESSION_COOKIE_NAME}=${createSessionCookieValue(['buyer'], SESSION_SECRET, ADMIN_USER_ID)}`
+}
 
 const getByteLength = (value: string): number => {
   return new TextEncoder().encode(value).length
@@ -111,6 +122,8 @@ import { POST, resetAdminManualHealthRefreshRateLimitStateForTests } from '../..
 
 describe('admin refresh health API route', () => {
   beforeEach(() => {
+    vi.stubEnv('AUTH_SESSION_SECRET', SESSION_SECRET)
+
     mocks.refreshHealthByAccountId.mockReset()
     mocks.createDatabasePool.mockReset()
     mocks.withDatabaseClient.mockReset()
@@ -121,7 +134,7 @@ describe('admin refresh health API route', () => {
     mocks.loadConfig.mockReturnValue({
       databaseUrl: 'postgres://test',
       redisUrl: 'redis://test',
-      authSessionSecret: 'a'.repeat(32),
+      authSessionSecret: SESSION_SECRET,
       nodeEnv: 'test',
       cliproxySidecar: null,
     })
@@ -138,7 +151,6 @@ describe('admin refresh health API route', () => {
       return await callback(Object.freeze({ query: vi.fn() }))
     })
 
-    vi.stubEnv('ADMIN_TRIGGER_TOKEN', 'expected-token')
     resetAdminManualHealthRefreshRateLimitStateForTests()
   })
 
@@ -185,14 +197,13 @@ describe('admin refresh health API route', () => {
     }
   })
 
-  test('returns unauthorized when ADMIN_TRIGGER_TOKEN is missing, emits sanitized audit, and does not allocate resources', async () => {
-    vi.stubEnv('ADMIN_TRIGGER_TOKEN', '')
+  test('returns unauthorized for a non-admin session, emits sanitized audit, and does not allocate resources', async () => {
 
     const stdoutWrite = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
     const request = new NextRequest('http://localhost/api/admin/supplier-accounts/refresh-health', {
       method: 'POST',
       headers: {
-        authorization: 'Bearer expected-token',
+        cookie: createBuyerSessionCookieHeader(),
         'content-type': 'application/json',
       },
       body: JSON.stringify({ supplierAccountId: '40000000-0000-0000-0000-000000000001' }),
@@ -202,7 +213,7 @@ describe('admin refresh health API route', () => {
       const response = await POST(request)
       const body = await response.json()
 
-      expect(response.status).toBe(401)
+      expect(response.status).toBe(403)
       expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
 
       const stdoutOutput = stdoutWrite.mock.calls
@@ -235,7 +246,7 @@ describe('admin refresh health API route', () => {
     const request = new NextRequest('http://localhost/api/admin/supplier-accounts/refresh-health', {
       method: 'POST',
       headers: {
-        authorization: 'Bearer expected-token',
+        cookie: createAdminSessionCookieHeader(),
         'content-type': 'application/json',
       },
       body: '{',
@@ -259,7 +270,7 @@ describe('admin refresh health API route', () => {
     const request = new NextRequest('http://localhost/api/admin/supplier-accounts/refresh-health', {
       method: 'POST',
       headers: {
-        authorization: 'Bearer expected-token',
+        cookie: createAdminSessionCookieHeader(),
         'content-type': 'application/json',
         'content-length': String(OVERSIZED_BODY_BYTES),
       },
@@ -293,7 +304,7 @@ describe('admin refresh health API route', () => {
     const request = new NextRequest('http://localhost/api/admin/supplier-accounts/refresh-health', {
       method: 'POST',
       headers: {
-        authorization: 'Bearer expected-token',
+        cookie: createAdminSessionCookieHeader(),
         'content-type': 'application/json',
         'content-length': String(getByteLength(bodyPayload) - 1),
       },
@@ -326,7 +337,7 @@ describe('admin refresh health API route', () => {
     const request = new NextRequest('http://localhost/api/admin/supplier-accounts/refresh-health', {
       method: 'POST',
       headers: {
-        authorization: 'Bearer expected-token',
+        cookie: createAdminSessionCookieHeader(),
         'content-type': 'application/json',
       },
       body: createOversizedValidJsonBody(),
@@ -358,7 +369,7 @@ describe('admin refresh health API route', () => {
     const request = new NextRequest('http://localhost/api/admin/supplier-accounts/refresh-health', {
       method: 'POST',
       headers: {
-        authorization: 'Bearer expected-token',
+        cookie: createAdminSessionCookieHeader(),
         'content-type': 'application/json',
       },
       body: JSON.stringify({
@@ -394,7 +405,7 @@ describe('admin refresh health API route', () => {
     const request = new NextRequest('http://localhost/api/admin/supplier-accounts/refresh-health', {
       method: 'POST',
       headers: {
-        authorization: 'Bearer expected-token',
+        cookie: createAdminSessionCookieHeader(),
         'content-type': 'application/json',
       },
       body: JSON.stringify({ supplierAccountId: 'not-a-uuid' }),
@@ -443,7 +454,7 @@ describe('admin refresh health API route', () => {
       new NextRequest('http://localhost/api/admin/supplier-accounts/refresh-health', {
         method: 'POST',
         headers: {
-          authorization: 'Bearer expected-token',
+          cookie: createAdminSessionCookieHeader(),
           'content-type': 'application/json',
         },
         body: JSON.stringify({ supplierAccountId: '40000000-0000-0000-0000-000000000001' }),
@@ -511,7 +522,7 @@ describe('admin refresh health API route', () => {
     const request = new NextRequest('http://localhost/api/admin/supplier-accounts/refresh-health', {
       method: 'POST',
       headers: {
-        authorization: 'Bearer expected-token',
+        cookie: createAdminSessionCookieHeader(),
         'content-type': 'application/json',
       },
       body: JSON.stringify({ supplierAccountId: '40000000-0000-0000-0000-000000000001' }),
@@ -586,7 +597,7 @@ describe('admin refresh health API route', () => {
       cause: {
         token: 'sensitive-bearer-token-bait',
         headers: {
-          authorization: 'Bearer expected-token',
+          cookie: createAdminSessionCookieHeader(),
           'set-cookie': 'sensitive-set-cookie-bait',
         },
       },
@@ -608,7 +619,7 @@ describe('admin refresh health API route', () => {
     const request = new NextRequest('http://localhost/api/admin/supplier-accounts/refresh-health', {
       method: 'POST',
       headers: {
-        authorization: 'Bearer expected-token',
+        cookie: createAdminSessionCookieHeader(),
         'content-type': 'application/json',
       },
       body: JSON.stringify({ supplierAccountId: '40000000-0000-0000-0000-000000000001' }),
@@ -696,7 +707,7 @@ describe('admin refresh health API route', () => {
     mocks.loadConfig.mockReturnValue({
       databaseUrl: 'postgres://test',
       redisUrl: 'redis://test',
-      authSessionSecret: 'a'.repeat(32),
+      authSessionSecret: SESSION_SECRET,
       nodeEnv: 'test',
       cliproxySidecar: cliproxySidecarConfig,
     })
@@ -712,7 +723,7 @@ describe('admin refresh health API route', () => {
     const request = new NextRequest('http://localhost/api/admin/supplier-accounts/refresh-health', {
       method: 'POST',
       headers: {
-        authorization: 'Bearer expected-token',
+        cookie: createAdminSessionCookieHeader(),
         'content-type': 'application/json',
       },
       body: JSON.stringify({ supplierAccountId }),
@@ -774,7 +785,7 @@ describe('admin refresh health API route', () => {
     const request = new NextRequest('http://localhost/api/admin/supplier-accounts/refresh-health', {
       method: 'POST',
       headers: {
-        authorization: 'Bearer expected-token',
+        cookie: createAdminSessionCookieHeader(),
         'content-type': 'application/json',
       },
       body: JSON.stringify({ supplierAccountId }),

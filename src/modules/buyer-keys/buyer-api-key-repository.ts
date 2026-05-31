@@ -69,12 +69,18 @@ export type RevokeBuyerApiKeyInput = Readonly<{
   keyId: string
 }>
 
+export type DeleteBuyerApiKeyInput = Readonly<{
+  buyerUserId: string
+  keyId: string
+}>
+
 export type BuyerApiKeyRepository = Readonly<{
   createBuyerApiKey: (input: CreateBuyerApiKeyInput) => Promise<BuyerApiKeyRecord>
   listByBuyerUserId: (buyerUserId: string) => Promise<readonly BuyerApiKeyRecord[]>
   findActiveForVerificationByPrefix: (keyPrefix: string) => Promise<BuyerApiKeyVerificationRecord | null>
   findActiveByBuyerUserId: (buyerUserId: string) => Promise<BuyerApiKeyRecord | null>
   revokeForBuyer: (input: RevokeBuyerApiKeyInput) => Promise<boolean>
+  deleteForBuyer: (input: DeleteBuyerApiKeyInput) => Promise<boolean>
   updateSelectedTier: (buyerApiKeyId: string, tier: string) => Promise<void>
 }>
 
@@ -172,6 +178,19 @@ SET status = 'revoked', revoked_at = NOW(), updated_at = NOW()
 WHERE id = $1
   AND buyer_user_id = $2
   AND status = 'active'
+RETURNING id
+`,
+        [input.keyId, input.buyerUserId],
+      )
+
+      return result.rows.length > 0
+    },
+    deleteForBuyer: async (input) => {
+      const result = await client.query<{ id: string }>(
+        `
+DELETE FROM buyer_api_keys
+WHERE id = $1
+  AND buyer_user_id = $2
 RETURNING id
 `,
         [input.keyId, input.buyerUserId],

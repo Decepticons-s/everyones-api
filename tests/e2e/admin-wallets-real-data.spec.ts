@@ -44,7 +44,7 @@ test('admin page renders wallet visibility from the real admin wallets API', asy
   })
 
   await page.goto(`/api/auth/dev-session?roles=admin&userId=${ADMIN_USER_ID}`)
-  await page.goto('/admin')
+  await page.goto('/dashboard')
 
   const region = page.getByRole('region', { name: 'Billing & wallets' })
   await expect(region.getByRole('heading', { name: 'Billing & wallets' })).toBeVisible()
@@ -66,7 +66,7 @@ test('admin page shows a safe wallet visibility error', async ({ page }) => {
   })
 
   await page.goto(`/api/auth/dev-session?roles=admin&userId=${ADMIN_USER_ID}`)
-  await page.goto('/admin')
+  await page.goto('/dashboard')
 
   const region = page.getByRole('region', { name: 'Billing & wallets' })
   await expect(region.getByRole('alert')).toContainText('Could not load wallets.')

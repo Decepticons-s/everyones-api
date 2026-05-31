@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
+import { createSessionCookieValue, SESSION_COOKIE_NAME } from '@/modules/auth/session'
 import type { DatabaseClient } from '@/modules/database/postgres'
 
 type PoolShape = Readonly<{ end: () => Promise<void> }>
@@ -10,6 +11,8 @@ type BillingRepositoryMock = Readonly<{
 }>
 
 const buyerUserId = '10000000-0000-4000-8000-000000000777'
+const adminUserId = '10000000-0000-4000-8000-000000000001'
+const sessionSecret = 'a'.repeat(32)
 const databaseClient = Object.freeze({ query: vi.fn() }) as unknown as DatabaseClient
 
 const mocks = vi.hoisted(() => {
@@ -46,11 +49,23 @@ function createBillingRepositoryMock(): BillingRepositoryMock {
   return billingRepository
 }
 
-function createTopUpRequest(token: string, amountUsdCents = 5000): NextRequest {
+function createTopUpRequest(roles: readonly ('admin' | 'buyer' | 'supplier')[], amountUsdCents = 5000): NextRequest {
+  const cookieValue = createSessionCookieValue(roles, sessionSecret, adminUserId)
+
   return new NextRequest('http://localhost/api/admin/wallets/topup', {
     method: 'POST',
     headers: {
-      authorization: `Bearer ${token}`,
+      cookie: `${SESSION_COOKIE_NAME}=${cookieValue}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ buyerUserId, amountUsdCents }),
+  })
+}
+
+function createUnauthenticatedTopUpRequest(amountUsdCents = 5000): NextRequest {
+  return new NextRequest('http://localhost/api/admin/wallets/topup', {
+    method: 'POST',
+    headers: {
       'content-type': 'application/json',
     },
     body: JSON.stringify({ buyerUserId, amountUsdCents }),
@@ -59,7 +74,7 @@ function createTopUpRequest(token: string, amountUsdCents = 5000): NextRequest {
 
 describe('POST /api/admin/wallets/topup', () => {
   beforeEach(() => {
-    vi.stubEnv('ADMIN_TRIGGER_TOKEN', 'expected-token')
+    vi.stubEnv('AUTH_SESSION_SECRET', sessionSecret)
     mocks.poolEnd.mockClear()
     mocks.loadConfig.mockClear()
     mocks.createDatabasePool.mockClear()
@@ -77,14 +92,14 @@ describe('POST /api/admin/wallets/topup', () => {
 
   test('rate limits repeated unauthorized attempts before database allocation', async () => {
     for (let index = 0; index < 3; index += 1) {
-      const response = await POST(createTopUpRequest('wrong-token'))
+      const response = await POST(createUnauthenticatedTopUpRequest())
       const body = await response.json()
 
       expect(response.status).toBe(401)
-      expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
+      expect(body).toEqual({ success: false, data: null, error: 'unauthenticated' })
     }
 
-    const limitedResponse = await POST(createTopUpRequest('wrong-token'))
+    const limitedResponse = await POST(createUnauthenticatedTopUpRequest())
     const limitedBody = await limitedResponse.json()
 
     expect(limitedResponse.status).toBe(429)
@@ -93,18 +108,18 @@ describe('POST /api/admin/wallets/topup', () => {
     expect(mocks.withDatabaseClient).not.toHaveBeenCalled()
   })
 
-  test('rate limits repeated authorized top-up attempts by buyer id', async () => {
+  test('rate limits repeated authorized top-up attempts by admin session', async () => {
     const billingRepository = createBillingRepositoryMock()
 
     for (let index = 0; index < 30; index += 1) {
-      const response = await POST(createTopUpRequest('expected-token'))
+      const response = await POST(createTopUpRequest(['admin']))
       const body = await response.json()
 
       expect(response.status).toBe(200)
       expect(body).toEqual({ success: true, data: { balanceUsdCents: 15000 } })
     }
 
-    const limitedResponse = await POST(createTopUpRequest('expected-token'))
+    const limitedResponse = await POST(createTopUpRequest(['admin']))
     const limitedBody = await limitedResponse.json()
 
     expect(limitedResponse.status).toBe(429)

@@ -67,7 +67,7 @@ function isCreateKeyResponse(value: unknown): value is Readonly<{ success: true;
   return isBuyerApiKey(data.key) && typeof data.plaintextKey === 'string'
 }
 
-function isRevokeKeyResponse(value: unknown): value is Readonly<{ success: true; data: Readonly<{ revoked: true }> }> {
+function isDeleteKeyResponse(value: unknown): value is Readonly<{ success: true; data: Readonly<{ deleted: true }> }> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return false
   }
@@ -77,7 +77,7 @@ function isRevokeKeyResponse(value: unknown): value is Readonly<{ success: true;
     return false
   }
 
-  return (body.data as { revoked?: unknown }).revoked === true
+  return (body.data as { deleted?: unknown }).deleted === true
 }
 
 function formatDateTime(value: string | null): string {
@@ -95,15 +95,17 @@ function formatDateTime(value: string | null): string {
 
 interface BuyerApiKeysPanelProps {
   onActivity?: () => void
+  onKeyCreated?: (plaintextKey: string) => void
+  onKeyDeleted?: () => void
 }
 
-export function BuyerApiKeysPanel({ onActivity }: BuyerApiKeysPanelProps = {}) {
+export function BuyerApiKeysPanel({ onActivity, onKeyCreated, onKeyDeleted }: BuyerApiKeysPanelProps = {}) {
   const [keys, setKeys] = useState<readonly BuyerApiKey[]>([])
   const [keyName, setKeyName] = useState('')
   const [createdPlaintextKey, setCreatedPlaintextKey] = useState<string | null>(null)
   const [isLoaded, setIsLoaded] = useState(false)
   const [isCreating, setIsCreating] = useState(false)
-  const [revokingKeyId, setRevokingKeyId] = useState<string | null>(null)
+  const [deletingKeyId, setDeletingKeyId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [status, setStatus] = useState<string | null>(null)
 
@@ -174,8 +176,9 @@ export function BuyerApiKeysPanel({ onActivity }: BuyerApiKeysPanelProps = {}) {
 
       setKeys((currentKeys) => [body.data.key, ...currentKeys.filter((key) => key.id !== body.data.key.id)])
       setCreatedPlaintextKey(body.data.plaintextKey)
+      onKeyCreated?.(body.data.plaintextKey)
       setKeyName('')
-      setStatus('API key created.')
+      setStatus('API key created and activated in the console.')
     } catch {
       setError('Could not create API key.')
     } finally {
@@ -183,32 +186,36 @@ export function BuyerApiKeysPanel({ onActivity }: BuyerApiKeysPanelProps = {}) {
     }
   }
 
-  async function handleRevokeKey(keyId: string): Promise<void> {
+  async function handleDeleteKey(keyId: string): Promise<void> {
+    if (!window.confirm('Permanently delete this API key? Existing external clients using it will stop working.')) {
+      return
+    }
+
     onActivity?.()
     setError(null)
     setStatus(null)
-    setRevokingKeyId(keyId)
+    setDeletingKeyId(keyId)
 
     try {
-      const response = await fetch('/api/buyer/api-keys/revoke', {
-        method: 'POST',
+      const response = await fetch('/api/buyer/api-keys', {
+        method: 'DELETE',
         headers: Object.freeze({ Accept: 'application/json', 'Content-Type': 'application/json' }),
         body: JSON.stringify(Object.freeze({ keyId })),
       })
       const body: unknown = await response.json().catch(() => null)
 
-      if (!response.ok || !isRevokeKeyResponse(body)) {
-        setError('Could not revoke API key.')
+      if (!response.ok || !isDeleteKeyResponse(body)) {
+        setError('Could not delete API key.')
         return
       }
 
-      const revokedAt = new Date().toISOString()
-      setKeys((currentKeys) => currentKeys.map((key) => key.id === keyId ? Object.freeze({ ...key, status: 'revoked', revokedAt }) : key))
-      setStatus('API key revoked.')
+      setKeys((currentKeys) => currentKeys.filter((key) => key.id !== keyId))
+      onKeyDeleted?.()
+      setStatus('API key deleted.')
     } catch {
-      setError('Could not revoke API key.')
+      setError('Could not delete API key.')
     } finally {
-      setRevokingKeyId(null)
+      setDeletingKeyId(null)
     }
   }
 
@@ -231,7 +238,7 @@ export function BuyerApiKeysPanel({ onActivity }: BuyerApiKeysPanelProps = {}) {
       <div className="eyebrow" style={{ marginBottom: 8 }}>Buyer credentials</div>
       <h2 style={{ margin: '0 0 8px', fontFamily: 'var(--font-display)', fontSize: 28, color: 'var(--fg-1)' }}>API keys</h2>
       <p style={{ margin: '0 0 20px', color: 'var(--fg-2)', fontSize: 14 }}>
-        Generate production buyer keys for OpenAI-compatible requests. Plaintext keys are shown once.
+        Generate production buyer keys for OpenAI-compatible requests. Plaintext keys are shown once and the newest key is activated in the console automatically.
       </p>
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 12, alignItems: 'end', marginBottom: 16 }}>
@@ -288,8 +295,8 @@ export function BuyerApiKeysPanel({ onActivity }: BuyerApiKeysPanelProps = {}) {
                   <td style={{ padding: '12px 12px 12px 0', color: 'var(--fg-2)' }}>{formatDateTime(key.lastUsedAt)}</td>
                   <td style={{ padding: '12px 12px 12px 0', color: key.status === 'active' ? 'var(--money-positive)' : 'var(--fg-2)' }}>{key.status}</td>
                   <td style={{ padding: '12px 0' }}>
-                    <button className="btn btn-secondary btn-sm" type="button" onClick={() => void handleRevokeKey(key.id)} disabled={key.status !== 'active' || revokingKeyId === key.id}>
-                      {revokingKeyId === key.id ? 'Revoking…' : 'Revoke'}
+                    <button className="btn btn-secondary btn-sm" type="button" onClick={() => void handleDeleteKey(key.id)} disabled={deletingKeyId === key.id}>
+                      {deletingKeyId === key.id ? 'Deleting…' : 'Delete'}
                     </button>
                   </td>
                 </tr>

@@ -73,18 +73,17 @@ test('buyer Quick start opens the API console from the dashboard', async ({ page
   await expect(page.getByText('/api/v1/chat/completions')).toBeVisible()
 })
 
-test('buyer Settings stays separate from API key management', async ({ page }) => {
+test('buyer sidebar omits unused account settings', async ({ page }) => {
   await mockBuyerDashboardReads(page)
 
   await page.goto(`/api/auth/dev-session?roles=buyer&userId=${BUYER_USER_ID}`)
   await page.goto('/dashboard')
   await page.getByRole('button', { name: 'Buyer' }).click()
-  await page.getByRole('button', { name: 'Settings' }).click()
 
-  await expect(page.getByRole('heading', { name: 'Account settings' })).toBeVisible()
-  await expect(page.getByText('API keys live in API Console.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Settings' })).not.toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Account settings' })).not.toBeVisible()
   await expect(page.getByRole('region', { name: 'API keys' })).not.toBeVisible()
-  await expect(page.getByRole('heading', { name: 'What are you launching today?' })).not.toBeVisible()
+  await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible()
 })
 
 test('buyer API console can clear an in-memory buyer API key', async ({ page }) => {

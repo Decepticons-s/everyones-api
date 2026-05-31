@@ -30,6 +30,7 @@ interface AccountCardProps {
   account: Account
   mode: Mode
   isActionPending?: boolean
+  isSelected?: boolean
   onAction?: (type: 'reauth' | 'launch', account: Account) => void
 }
 
@@ -53,13 +54,22 @@ function isSellerAccount(account: Account, mode: Mode): account is SellerAccount
   return mode === 'seller'
 }
 
-export function AccountCard({ account, mode, isActionPending = false, onAction }: AccountCardProps) {
+export function AccountCard({ account, mode, isActionPending = false, isSelected = false, onAction }: AccountCardProps) {
   const dotColor = PROVIDER_COLORS[account.provider] ?? 'var(--fg-3)'
   const statusClass = STATUS_CLASS[account.status] ?? 'pill pill-idle'
   const isSeller = isSellerAccount(account, mode)
 
   return (
-    <div className="card card-tight" style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
+    <div
+      className="card card-tight"
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 0,
+        borderColor: !isSeller && isSelected ? 'var(--money-positive)' : undefined,
+        boxShadow: !isSeller && isSelected ? '0 0 0 1px var(--money-positive)' : undefined,
+      }}
+    >
       {/* Header row */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
         <div style={{ width: 28, height: 28, borderRadius: '999px', background: dotColor, flexShrink: 0 }} />
@@ -80,7 +90,7 @@ export function AccountCard({ account, mode, isActionPending = false, onAction }
       {isSeller ? (
         <SellerBody account={account as SellerAccount} onAction={(type) => onAction?.(type, account)} />
       ) : (
-        <BuyerBody account={account as BuyerAccount} isActionPending={isActionPending} onAction={() => onAction?.('launch', account)} />
+        <BuyerBody account={account as BuyerAccount} isActionPending={isActionPending} isSelected={isSelected} onAction={() => onAction?.('launch', account)} />
       )}
     </div>
   )
@@ -120,7 +130,7 @@ function SellerBody({ account, onAction }: { account: SellerAccount; onAction: (
   )
 }
 
-function BuyerBody({ account, isActionPending, onAction }: { account: BuyerAccount; isActionPending: boolean; onAction: () => void }) {
+function BuyerBody({ account, isActionPending, isSelected, onAction }: { account: BuyerAccount; isActionPending: boolean; isSelected: boolean; onAction: () => void }) {
   const outputPrice = `$${(account.outputUsdCentsPer1k / 100).toLocaleString('en-US', Object.freeze({ minimumFractionDigits: 2, maximumFractionDigits: 2 }))}`
   const inputPrice = `$${(account.inputUsdCentsPer1k / 100).toLocaleString('en-US', Object.freeze({ minimumFractionDigits: 2, maximumFractionDigits: 2 }))}`
   const isLaunchable = account.availableAccountCount > 0
@@ -146,7 +156,7 @@ function BuyerBody({ account, isActionPending, onAction }: { account: BuyerAccou
       </div>
       <div style={{ marginTop: 14 }}>
         <button className="btn btn-primary btn-sm" style={{ width: '100%', justifyContent: 'center' }} onClick={onAction} disabled={isLaunchDisabled}>
-          <Icon name="zap" size={13} /> {isActionPending ? 'Selecting…' : isLaunchable ? 'Start session' : 'Unavailable'}
+          <Icon name={isSelected ? 'shield-check' : 'zap'} size={13} /> {isActionPending ? 'Selecting…' : isSelected ? 'Selected pool' : isLaunchable ? 'Select pool' : 'Unavailable'}
         </button>
       </div>
     </>

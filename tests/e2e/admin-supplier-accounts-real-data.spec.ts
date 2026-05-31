@@ -52,7 +52,7 @@ test('admin page renders supplier account visibility from the real admin API', a
   })
 
   await page.goto(`/api/auth/dev-session?roles=admin&userId=${ADMIN_USER_ID}`)
-  await page.goto('/admin')
+  await page.goto('/dashboard')
 
   const region = page.getByRole('region', { name: 'Supplier account visibility' })
   await expect(region.getByRole('heading', { name: 'Supplier account visibility' })).toBeVisible()
@@ -77,7 +77,7 @@ test('admin page shows a safe supplier account visibility error', async ({ page 
   })
 
   await page.goto(`/api/auth/dev-session?roles=admin&userId=${ADMIN_USER_ID}`)
-  await page.goto('/admin')
+  await page.goto('/dashboard')
 
   const region = page.getByRole('region', { name: 'Supplier account visibility' })
   await expect(region.getByRole('alert')).toContainText('Could not load supplier accounts.')

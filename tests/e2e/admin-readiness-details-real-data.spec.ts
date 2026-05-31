@@ -53,7 +53,7 @@ test('admin page renders operator readiness details from the real admin readines
   })
 
   await page.goto(`/api/auth/dev-session?roles=admin&userId=${ADMIN_USER_ID}`)
-  await page.goto('/admin')
+  await page.goto('/dashboard')
 
   const region = page.getByRole('region', { name: 'Operator readiness details' })
   await expect(region.getByRole('heading', { name: 'Operator readiness details' })).toBeVisible()
@@ -80,7 +80,7 @@ test('admin page shows a safe operator readiness error', async ({ page }) => {
   })
 
   await page.goto(`/api/auth/dev-session?roles=admin&userId=${ADMIN_USER_ID}`)
-  await page.goto('/admin')
+  await page.goto('/dashboard')
 
   const region = page.getByRole('region', { name: 'Operator readiness details' })
   await expect(region.getByRole('alert')).toContainText('Could not load operator readiness details.')

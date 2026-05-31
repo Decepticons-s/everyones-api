@@ -23,15 +23,6 @@ function resolveErrorMessage(status: number): string {
 }
 
 async function resolvePostLoginRedirect(): Promise<string> {
-  try {
-    const res = await fetch('/api/auth/me')
-    if (!res.ok) return '/dashboard'
-    const data = (await res.json()) as { roles?: string[] }
-    const roles = data.roles ?? []
-    if (roles.includes('admin')) return '/admin'
-  } catch {
-    // fall through to default
-  }
   return '/dashboard'
 }
 

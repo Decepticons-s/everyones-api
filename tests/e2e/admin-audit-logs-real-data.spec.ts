@@ -46,7 +46,7 @@ test('admin page renders audit log visibility from the real admin audit logs API
   })
 
   await page.goto(`/api/auth/dev-session?roles=admin&userId=${ADMIN_USER_ID}`)
-  await page.goto('/admin')
+  await page.goto('/dashboard')
 
   const region = page.getByRole('region', { name: 'Audit log visibility' })
   await expect(region.getByRole('heading', { name: 'Audit log visibility' })).toBeVisible()
@@ -68,7 +68,7 @@ test('admin page shows a safe audit log visibility error', async ({ page }) => {
   })
 
   await page.goto(`/api/auth/dev-session?roles=admin&userId=${ADMIN_USER_ID}`)
-  await page.goto('/admin')
+  await page.goto('/dashboard')
 
   const region = page.getByRole('region', { name: 'Audit log visibility' })
   await expect(region.getByRole('alert')).toContainText('Could not load audit logs.')

@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { createSessionCookieValue, SESSION_COOKIE_NAME } from '@/modules/auth/session'
 import {
   assertEntriesDoNotContainExactValues,
   assertEntriesDoNotContainSubstrings,
@@ -8,6 +9,17 @@ import {
   isObjectRecord,
   isCanonicalUuidLikeString,
 } from './helpers/audit-log-test-helpers'
+
+const ADMIN_USER_ID = '10000000-0000-4000-8000-000000000001'
+const SESSION_SECRET = 'a'.repeat(32)
+
+function createAdminSessionCookieHeader(): string {
+  return `${SESSION_COOKIE_NAME}=${createSessionCookieValue(['admin'], SESSION_SECRET, ADMIN_USER_ID)}`
+}
+
+function createBuyerSessionCookieHeader(): string {
+  return `${SESSION_COOKIE_NAME}=${createSessionCookieValue(['buyer'], SESSION_SECRET, ADMIN_USER_ID)}`
+}
 
 const mocks = vi.hoisted(() => ({
   reconcileConnectionCompletionBySessionId: vi.fn(),
@@ -526,6 +538,8 @@ describe('admin reconcile completion API route', () => {
   })
 
   beforeEach(() => {
+    vi.stubEnv('AUTH_SESSION_SECRET', SESSION_SECRET)
+
     mocks.reconcileConnectionCompletionBySessionId.mockReset()
     mocks.createDatabasePool.mockReset()
     mocks.withDatabaseClient.mockReset()
@@ -535,7 +549,7 @@ describe('admin reconcile completion API route', () => {
     vi.mocked(loadConfig).mockReturnValue({
       databaseUrl: 'postgres://test',
       redisUrl: 'redis://test',
-      authSessionSecret: 'a'.repeat(32),
+      authSessionSecret: SESSION_SECRET,
       nodeEnv: 'test',
       cliproxySidecar: null,
     })
@@ -552,7 +566,6 @@ describe('admin reconcile completion API route', () => {
       return await callback(Object.freeze({ query: vi.fn() }))
     })
 
-    vi.stubEnv('ADMIN_TRIGGER_TOKEN', 'expected-token')
     resetAdminManualReconcileRateLimitStateForTests()
   })
 
@@ -598,14 +611,13 @@ describe('admin reconcile completion API route', () => {
     }
   })
 
-  test('returns unauthorized when ADMIN_TRIGGER_TOKEN is missing, emits sanitized audit, and does not allocate resources', async () => {
-    vi.stubEnv('ADMIN_TRIGGER_TOKEN', '')
+  test('returns unauthorized for a non-admin session, emits sanitized audit, and does not allocate resources', async () => {
 
     const stdoutWrite = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
     const request = new NextRequest('http://localhost/api/admin/supplier-connector-sessions/reconcile-completion', {
       method: 'POST',
       headers: {
-        authorization: 'Bearer expected-token',
+        cookie: createBuyerSessionCookieHeader(),
         'content-type': 'application/json',
       },
       body: JSON.stringify({ connectorSessionId: '40000000-0000-0000-0000-000000000001' }),
@@ -615,7 +627,7 @@ describe('admin reconcile completion API route', () => {
       const response = await POST(request)
       const body = await response.json()
 
-      expect(response.status).toBe(401)
+      expect(response.status).toBe(403)
       expect(body).toEqual({ success: false, data: null, error: 'unauthorized' })
 
       const stdoutOutput = stdoutWrite.mock.calls
@@ -650,15 +662,15 @@ describe('admin reconcile completion API route', () => {
       new NextRequest('http://localhost/api/admin/supplier-connector-sessions/reconcile-completion', {
         method: 'POST',
         headers: {
-          authorization: 'Bearer wrong-token',
+          cookie: createBuyerSessionCookieHeader(),
           'content-type': 'application/json',
         },
         body: JSON.stringify({ connectorSessionId: '40000000-0000-0000-0000-000000000001' }),
       })
 
-    expect((await POST(buildRequest())).status).toBe(401)
-    expect((await POST(buildRequest())).status).toBe(401)
-    expect((await POST(buildRequest())).status).toBe(401)
+    expect((await POST(buildRequest())).status).toBe(403)
+    expect((await POST(buildRequest())).status).toBe(403)
+    expect((await POST(buildRequest())).status).toBe(403)
 
     const fourthResponse = await POST(buildRequest())
     const fourthBody = await fourthResponse.json()
@@ -676,7 +688,7 @@ describe('admin reconcile completion API route', () => {
     const request = new NextRequest('http://localhost/api/admin/supplier-connector-sessions/reconcile-completion', {
       method: 'POST',
       headers: {
-        authorization: 'Bearer expected-token',
+        cookie: createAdminSessionCookieHeader(),
         'content-type': 'application/json',
       },
       body: '{',
@@ -700,7 +712,7 @@ describe('admin reconcile completion API route', () => {
     const request = new NextRequest('http://localhost/api/admin/supplier-connector-sessions/reconcile-completion', {
       method: 'POST',
       headers: {
-        authorization: 'Bearer expected-token',
+        cookie: createAdminSessionCookieHeader(),
         'content-type': 'application/json',
         'content-length': String(OVERSIZED_BODY_BYTES),
       },
@@ -742,7 +754,7 @@ describe('admin reconcile completion API route', () => {
     const request = new NextRequest('http://localhost/api/admin/supplier-connector-sessions/reconcile-completion', {
       method: 'POST',
       headers: {
-        authorization: 'Bearer expected-token',
+        cookie: createAdminSessionCookieHeader(),
         'content-type': 'application/json',
         'content-length': String(getByteLength(bodyPayload) - 1),
       },
@@ -783,7 +795,7 @@ describe('admin reconcile completion API route', () => {
     const request = new NextRequest('http://localhost/api/admin/supplier-connector-sessions/reconcile-completion', {
       method: 'POST',
       headers: {
-        authorization: 'Bearer expected-token',
+        cookie: createAdminSessionCookieHeader(),
         'content-type': 'application/json',
       },
       body: createOversizedValidJsonBody(),
@@ -823,7 +835,7 @@ describe('admin reconcile completion API route', () => {
     const request = new NextRequest('http://localhost/api/admin/supplier-connector-sessions/reconcile-completion', {
       method: 'POST',
       headers: {
-        authorization: 'Bearer expected-token',
+        cookie: createAdminSessionCookieHeader(),
         'content-type': 'application/json',
       },
       body: JSON.stringify({
@@ -876,7 +888,7 @@ describe('admin reconcile completion API route', () => {
     const request = new NextRequest('http://localhost/api/admin/supplier-connector-sessions/reconcile-completion', {
       method: 'POST',
       headers: {
-        authorization: 'Bearer expected-token',
+        cookie: createAdminSessionCookieHeader(),
         'content-type': 'application/json',
       },
       body: JSON.stringify({ connectorSessionId: 'not-a-uuid' }),
@@ -918,7 +930,7 @@ describe('admin reconcile completion API route', () => {
       new NextRequest('http://localhost/api/admin/supplier-connector-sessions/reconcile-completion', {
         method: 'POST',
         headers: {
-          authorization: index % 2 === 0 ? 'bearer   expected-token' : 'Bearer expected-token',
+          cookie: createAdminSessionCookieHeader(),
           'content-type': 'application/json',
           'x-forwarded-for': `198.51.100.${index}`,
         },
@@ -999,7 +1011,7 @@ describe('admin reconcile completion API route', () => {
       new NextRequest('http://localhost/api/admin/supplier-connector-sessions/reconcile-completion', {
         method: 'POST',
         headers: {
-          authorization: 'Bearer expected-token',
+          cookie: createAdminSessionCookieHeader(),
           'content-type': 'application/json',
         },
         body: JSON.stringify({ connectorSessionId: '40000000-0000-0000-0000-000000000001' }),
@@ -1057,7 +1069,7 @@ describe('admin reconcile completion API route', () => {
     const request = new NextRequest('http://localhost/api/admin/supplier-connector-sessions/reconcile-completion', {
       method: 'POST',
       headers: {
-        authorization: 'Bearer expected-token',
+        cookie: createAdminSessionCookieHeader(),
         'content-type': 'application/json',
       },
       body: JSON.stringify({ connectorSessionId: '40000000-0000-0000-0000-000000000001' }),
@@ -1169,7 +1181,7 @@ describe('admin reconcile completion API route', () => {
     const request = new NextRequest('http://localhost/api/admin/supplier-connector-sessions/reconcile-completion', {
       method: 'POST',
       headers: {
-        authorization: 'Bearer expected-token',
+        cookie: createAdminSessionCookieHeader(),
         'content-type': 'application/json',
       },
       body: JSON.stringify({ connectorSessionId: '40000000-0000-0000-0000-000000000001' }),
@@ -1250,7 +1262,7 @@ describe('admin reconcile completion API route', () => {
     const request = new NextRequest('http://localhost/api/admin/supplier-connector-sessions/reconcile-completion', {
       method: 'POST',
       headers: {
-        authorization: 'Bearer expected-token',
+        cookie: createAdminSessionCookieHeader(),
         'content-type': 'application/json',
       },
       body: JSON.stringify({ connectorSessionId }),
