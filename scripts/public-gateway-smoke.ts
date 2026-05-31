@@ -5,6 +5,7 @@ type SmokeCheck =
   | Readonly<{ name: 'cpa-router-protected-endpoints'; status: 'ok' }>
   | Readonly<{ name: 'gateway-models'; status: 'ok'; modelCount: number; smokeModelListed: boolean }>
   | Readonly<{ name: 'gateway-chat-completions'; status: 'ok'; contentLength: number }>
+  | Readonly<{ name: 'gateway-chat-completions-stream'; status: 'ok'; eventCount: number; contentLength: number }>
 
 export type PublicGatewaySmokeEnv = Readonly<{
   buyerBaseUrl: string
@@ -59,6 +60,7 @@ export async function runPublicGatewaySmoke(dependencies: PublicGatewaySmokeDepe
 
   checks.push(await checkGatewayModels(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayChatCompletions(fetchImplementation, dependencies.env))
+  checks.push(await checkGatewayStreamingChatCompletions(fetchImplementation, dependencies.env))
 
   return Object.freeze({
     status: 'ok' as const,
@@ -178,6 +180,43 @@ async function checkGatewayChatCompletions(fetchImplementation: typeof fetch, en
   })
 }
 
+async function checkGatewayStreamingChatCompletions(fetchImplementation: typeof fetch, env: PublicGatewaySmokeEnv): Promise<SmokeCheck> {
+  const response = await request(fetchImplementation, `${env.buyerBaseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: Object.freeze({
+      ...createBuyerHeaders(env.buyerApiKey),
+      accept: 'text/event-stream',
+      'content-type': 'application/json',
+    }),
+    body: JSON.stringify({
+      model: env.smokeModel,
+      messages: [{ role: 'user', content: env.smokePrompt }],
+      stream: true,
+    }),
+  })
+
+  if (response.status !== 200) {
+    throw new Error('Public gateway streaming chat completions smoke failed.')
+  }
+
+  const contentType = response.headers.get('content-type')?.toLowerCase() ?? ''
+  if (!contentType.startsWith('text/event-stream')) {
+    throw new Error('Public gateway streaming chat completions smoke was not SSE.')
+  }
+
+  const sse = parseSseDataEvents(await readBoundedResponseText(response))
+  if (!sse.done || sse.content.length === 0 || sse.eventCount === 0) {
+    throw new Error('Public gateway streaming chat completions smoke returned an unexpected payload.')
+  }
+
+  return Object.freeze({
+    name: 'gateway-chat-completions-stream' as const,
+    status: 'ok' as const,
+    eventCount: sse.eventCount,
+    contentLength: sse.content.length,
+  })
+}
+
 async function request(fetchImplementation: typeof fetch, url: string, init: RequestInit): Promise<Response> {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
@@ -251,6 +290,58 @@ function readFirstChatContent(body: unknown): string | null {
   }
 
   return typeof firstChoice.message.content === 'string' ? firstChoice.message.content : null
+}
+
+function parseSseDataEvents(rawBody: string): Readonly<{ eventCount: number; content: string; done: boolean }> {
+  const chunks: string[] = []
+  let eventCount = 0
+  let done = false
+  const normalizedBody = rawBody.replace(/\r\n/gu, '\n').replace(/\r/gu, '\n')
+
+  for (const eventBlock of normalizedBody.split(/\n\n/u)) {
+    const dataLines = eventBlock
+      .split(/\n/u)
+      .map((line) => line.trimEnd())
+      .filter((line) => line.startsWith('data:'))
+
+    if (dataLines.length === 0) {
+      continue
+    }
+
+    eventCount += 1
+    const data = dataLines.map((line) => line.slice('data:'.length).trimStart()).join('\n')
+    if (data === '[DONE]') {
+      done = true
+      continue
+    }
+
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(data) as unknown
+    } catch {
+      throw new Error('Public gateway streaming chat completions smoke returned malformed SSE JSON.')
+    }
+
+    const delta = readFirstChatDeltaContent(parsed)
+    if (delta !== null) {
+      chunks.push(delta)
+    }
+  }
+
+  return Object.freeze({ eventCount, content: chunks.join(''), done })
+}
+
+function readFirstChatDeltaContent(body: unknown): string | null {
+  if (!isPlainObject(body) || !Array.isArray(body.choices) || body.choices.length === 0) {
+    return null
+  }
+
+  const firstChoice = body.choices[0]
+  if (!isPlainObject(firstChoice) || !isPlainObject(firstChoice.delta)) {
+    return null
+  }
+
+  return typeof firstChoice.delta.content === 'string' ? firstChoice.delta.content : null
 }
 
 function readRequiredEnvValue(env: Readonly<Record<string, string | undefined>>, name: 'BUYER_BASE_URL' | 'BUYER_API_KEY' | 'SMOKE_MODEL'): string {

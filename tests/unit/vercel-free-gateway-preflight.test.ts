@@ -158,4 +158,131 @@ describe('vercel free gateway preflight', () => {
       redisSatisfiedBy: null,
     })
   })
+
+  test('blocks when a required Vercel env name exists but is empty in the pulled production env snapshot', async () => {
+    const runCommand = vi.fn<VercelFreeGatewayPreflightCommandRunner>(async (command, args) => {
+      if (command === 'vercel' && args.join(' ') === 'env ls') {
+        return requiredEnvList.join('\n')
+      }
+
+      if (command === 'vercel' && args.join(' ') === 'integration installations') {
+        return 'Neon\nUpstash'
+      }
+
+      throw new Error(`unexpected command ${command} ${args.join(' ')}`)
+    })
+
+    const result = await runVercelFreeGatewayPreflight({
+      env: {},
+      runCommand,
+      readVercelEnvSnapshot: async () => Object.freeze({
+        presentNames: new Set(requiredEnvList),
+        emptyNames: new Set(['CPA_ROUTER_BASE_URL']),
+      }),
+      fetch: vi.fn<FetchStub>() as typeof fetch,
+    })
+
+    expect(result.status).toBe('blocked')
+    expect(result.checks).toContainEqual({
+      name: 'vercel-env',
+      status: 'blocked',
+      missing: ['CPA_ROUTER_BASE_URL'],
+      redisSatisfiedBy: 'KV_URL',
+    })
+  })
+
+  test('does not treat a partial pulled env snapshot as authoritative for env presence', async () => {
+    const runCommand = vi.fn<VercelFreeGatewayPreflightCommandRunner>(async (command, args) => {
+      if (command === 'vercel' && args.join(' ') === 'env ls') {
+        return requiredEnvList.join('\n')
+      }
+
+      if (command === 'vercel' && args.join(' ') === 'integration installations') {
+        return 'Neon\nUpstash'
+      }
+
+      throw new Error(`unexpected command ${command} ${args.join(' ')}`)
+    })
+
+    const result = await runVercelFreeGatewayPreflight({
+      env: {},
+      runCommand,
+      readVercelEnvSnapshot: async () => Object.freeze({
+        presentNames: new Set(['CPA_ROUTER_BASE_URL']),
+        emptyNames: new Set<string>(),
+      }),
+      fetch: vi.fn<FetchStub>() as typeof fetch,
+    })
+
+    expect(result.checks).toContainEqual({
+      name: 'vercel-env',
+      status: 'ok',
+      missing: [],
+      redisSatisfiedBy: 'KV_URL',
+    })
+  })
+
+  test('does not treat encrypted Vercel env values as empty when env pull redacts them', async () => {
+    const runCommand = vi.fn<VercelFreeGatewayPreflightCommandRunner>(async (command, args) => {
+      if (command === 'vercel' && args.join(' ') === 'env ls') {
+        return requiredEnvList.map((name) => `${name} Encrypted Production 1m ago`).join('\n')
+      }
+
+      if (command === 'vercel' && args.join(' ') === 'integration installations') {
+        return 'Neon\nUpstash'
+      }
+
+      throw new Error(`unexpected command ${command} ${args.join(' ')}`)
+    })
+
+    const result = await runVercelFreeGatewayPreflight({
+      env: {},
+      runCommand,
+      readVercelEnvSnapshot: async () => Object.freeze({
+        presentNames: new Set(requiredEnvList),
+        emptyNames: new Set(requiredEnvList),
+      }),
+      fetch: vi.fn<FetchStub>() as typeof fetch,
+    })
+
+    expect(result.checks).toContainEqual({
+      name: 'vercel-env',
+      status: 'ok',
+      missing: [],
+      redisSatisfiedBy: 'KV_URL',
+    })
+  })
+
+  test('runs Vercel CLI env listing before pulling a production env snapshot', async () => {
+    let snapshotStarted = false
+    const runCommand = vi.fn<VercelFreeGatewayPreflightCommandRunner>(async (command, args) => {
+      if (command === 'vercel' && args.join(' ') === 'env ls') {
+        await Promise.resolve()
+        return snapshotStarted ? '' : requiredEnvList.join('\n')
+      }
+
+      if (command === 'vercel' && args.join(' ') === 'integration installations') {
+        return 'Neon\nUpstash'
+      }
+
+      throw new Error(`unexpected command ${command} ${args.join(' ')}`)
+    })
+
+    const result = await runVercelFreeGatewayPreflight({
+      env: {},
+      runCommand,
+      readVercelEnvSnapshot: async () => {
+        snapshotStarted = true
+        return null
+      },
+      fetch: vi.fn<FetchStub>() as typeof fetch,
+    })
+
+    expect(result.checks).toContainEqual({
+      name: 'vercel-env',
+      status: 'ok',
+      missing: [],
+      redisSatisfiedBy: 'KV_URL',
+    })
+  })
 })

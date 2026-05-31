@@ -1,4 +1,7 @@
 import { execFile } from 'node:child_process'
+import { chmod, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { promisify } from 'node:util'
 
 import { loadEnvConfig } from '@next/env'
@@ -23,6 +26,12 @@ type VercelFreeGatewayPreflightDependencies = Readonly<{
   env?: Readonly<Record<string, string | undefined>>
   runCommand?: VercelFreeGatewayPreflightCommandRunner
   fetch?: typeof fetch
+  readVercelEnvSnapshot?: (runCommand: VercelFreeGatewayPreflightCommandRunner) => Promise<VercelEnvSnapshot | null>
+}>
+
+type VercelEnvSnapshot = Readonly<{
+  presentNames: ReadonlySet<string>
+  emptyNames: ReadonlySet<string>
 }>
 
 const execFileAsync = promisify(execFile)
@@ -50,12 +59,11 @@ export async function runVercelFreeGatewayPreflight(
   const fetchImplementation = dependencies.fetch ?? fetch
   const checks: PreflightCheck[] = []
 
-  const [envListOutput, marketplaceOutput] = await Promise.all([
-    runCommand('vercel', ['env', 'ls']).catch(() => ''),
-    runCommand('vercel', ['integration', 'installations']).catch(() => ''),
-  ])
+  const envListOutput = await runCommand('vercel', ['env', 'ls']).catch(() => '')
+  const marketplaceOutput = await runCommand('vercel', ['integration', 'installations']).catch(() => '')
+  const envSnapshot = await (dependencies.readVercelEnvSnapshot ?? readVercelEnvSnapshotDefault)(runCommand).catch(() => null)
 
-  checks.push(checkVercelEnv(envListOutput))
+  checks.push(checkVercelEnv(envListOutput, envSnapshot))
   checks.push(checkMarketplaceStorage(marketplaceOutput))
   checks.push(...(await checkGateway(fetchImplementation, env.GATEWAY_ORIGIN)))
   checks.push(...(await checkCpaRouter(fetchImplementation, env.CPA_ROUTER_BASE_URL)))
@@ -74,10 +82,17 @@ export function serializeVercelFreeGatewayPreflightResult(result: VercelFreeGate
   return JSON.stringify(result, null, 2)
 }
 
-function checkVercelEnv(output: string): PreflightCheck {
-  const envNames = extractKnownEnvNames(output)
-  const redisSatisfiedBy = envNames.has('REDIS_URL') ? 'REDIS_URL' : envNames.has('KV_URL') ? 'KV_URL' : null
-  const missing = REQUIRED_ENV_NAMES.filter((name) => !envNames.has(name))
+function checkVercelEnv(output: string, snapshot: VercelEnvSnapshot | null): PreflightCheck {
+  const listedEnvNames = extractKnownEnvNames(output)
+  const encryptedListedEnvNames = extractKnownEncryptedEnvNames(output)
+  const envNames = new Set(listedEnvNames)
+  for (const name of snapshot?.presentNames ?? []) {
+    envNames.add(name)
+  }
+  const emptyNames = new Set(Array.from(snapshot?.emptyNames ?? []).filter((name) => !encryptedListedEnvNames.has(name)))
+  const hasNonEmptyEnv = (name: string): boolean => envNames.has(name) && !emptyNames.has(name)
+  const redisSatisfiedBy = hasNonEmptyEnv('REDIS_URL') ? 'REDIS_URL' : hasNonEmptyEnv('KV_URL') ? 'KV_URL' : null
+  const missing = REQUIRED_ENV_NAMES.filter((name) => !hasNonEmptyEnv(name))
   const missingWithRedis = redisSatisfiedBy === null ? [...missing, 'REDIS_URL or KV_URL'] : missing
 
   return Object.freeze({
@@ -91,6 +106,17 @@ function checkVercelEnv(output: string): PreflightCheck {
 function extractKnownEnvNames(output: string): Set<string> {
   const knownNames = new Set<string>([...REQUIRED_ENV_NAMES, 'REDIS_URL', 'KV_URL'])
   return new Set(Array.from(knownNames).filter((name) => new RegExp(`(?:^|\\s)${escapeRegExp(name)}(?:\\s|$)`).test(output)))
+}
+
+function extractKnownEncryptedEnvNames(output: string): Set<string> {
+  const knownNames = new Set<string>([...REQUIRED_ENV_NAMES, 'REDIS_URL', 'KV_URL'])
+  return new Set(
+    Array.from(knownNames).filter((name) =>
+      output
+        .split(/\r?\n/u)
+        .some((line) => new RegExp(`^\\s*${escapeRegExp(name)}\\s+Encrypted(?:\\s|$)`).test(line)),
+    ),
+  )
 }
 
 function checkMarketplaceStorage(output: string): PreflightCheck {
@@ -298,6 +324,63 @@ async function runCommandDefault(command: string, args: readonly string[]): Prom
     maxBuffer: 1024 * 1024,
   })
   return `${result.stdout}${result.stderr}`
+}
+
+async function readVercelEnvSnapshotDefault(runCommand: VercelFreeGatewayPreflightCommandRunner): Promise<VercelEnvSnapshot | null> {
+  const directory = await mkdtemp(join(tmpdir(), 'everyones-vercel-env-'))
+  await chmod(directory, 0o700).catch(() => undefined)
+  const outputPath = join(directory, '.env.production.local')
+
+  try {
+    await runCommand('vercel', ['env', 'pull', outputPath, '--environment=production', '--yes'])
+    const contents = await readFile(outputPath, 'utf8')
+    const snapshot = parseVercelEnvSnapshot(contents)
+    if (snapshot.presentNames.size > 0 && snapshot.presentNames.size === snapshot.emptyNames.size) {
+      return null
+    }
+    return snapshot
+  } finally {
+    await rm(directory, { recursive: true, force: true }).catch(() => undefined)
+  }
+}
+
+function parseVercelEnvSnapshot(contents: string): VercelEnvSnapshot {
+  const presentNames = new Set<string>()
+  const emptyNames = new Set<string>()
+  const knownNames = new Set<string>([...REQUIRED_ENV_NAMES, 'REDIS_URL', 'KV_URL'])
+
+  for (const rawLine of contents.split(/\r?\n/u)) {
+    const line = rawLine.trim()
+    if (!line || line.startsWith('#')) {
+      continue
+    }
+
+    const separatorIndex = line.indexOf('=')
+    if (separatorIndex <= 0) {
+      continue
+    }
+
+    const name = line.slice(0, separatorIndex)
+    if (!knownNames.has(name)) {
+      continue
+    }
+
+    const rawValue = line.slice(separatorIndex + 1)
+    presentNames.add(name)
+    if (isEmptyDotenvValue(rawValue)) {
+      emptyNames.add(name)
+    }
+  }
+
+  return Object.freeze({
+    presentNames: Object.freeze(presentNames),
+    emptyNames: Object.freeze(emptyNames),
+  })
+}
+
+function isEmptyDotenvValue(rawValue: string): boolean {
+  const value = rawValue.trim()
+  return value === '' || value === '""' || value === "''"
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

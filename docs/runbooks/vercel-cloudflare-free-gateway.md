@@ -218,6 +218,7 @@ Expected result:
 - `cpa-router-protected-endpoints` is `ok`.
 - `gateway-models` is `ok`.
 - `gateway-chat-completions` is `ok`.
+- `gateway-chat-completions-stream` is `ok`.
 
 If this passes, the client values are:
 
@@ -237,4 +238,5 @@ Minimum acceptance evidence:
 - Vercel `/api/ready` returned only a public high-level status.
 - Real buyer key listed models through Vercel.
 - Real buyer key completed a non-stream chat request through Vercel and local Docker CPA.
+- Real buyer key completed an SSE streaming chat request through Vercel and local Docker CPA.
 - Buyer wallet or usage ledger changed after the smoke request.

@@ -22,9 +22,17 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
+function sseResponse(events: readonly string[], status = 200): Response {
+  return new Response(events.join(''), {
+    status,
+    headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+  })
+}
+
 describe('public gateway smoke script', () => {
   test('reads required buyer base URL, API key, and model without leaking the key in serialized output', async () => {
     const env = readPublicGatewaySmokeEnv(baseSmokeEnv)
+    let chatRequestCount = 0
     const fetchMock = vi.fn<FetchStub>(async (input, init) => {
       const url = input.toString()
 
@@ -34,16 +42,30 @@ describe('public gateway smoke script', () => {
       }
 
       if (url === 'https://gateway.example.com/api/v1/chat/completions') {
+        chatRequestCount += 1
         expect(init?.method).toBe('POST')
         expect(init?.headers).toEqual(expect.objectContaining({ authorization: `Bearer ${baseSmokeEnv.BUYER_API_KEY}` }))
-        expect(JSON.parse(init?.body as string)).toEqual({
+
+        const body = JSON.parse(init?.body as string)
+        expect(body).toMatchObject({
           model: 'gpt-5.5',
           messages: [{ role: 'user', content: 'Reply with one short sentence.' }],
-          stream: false,
+          stream: chatRequestCount === 2,
         })
-        return jsonResponse({
-          choices: [{ message: { content: 'Gateway smoke passed.' } }],
-        })
+
+        if (chatRequestCount === 1) {
+          return jsonResponse({
+            choices: [{ message: { content: 'Gateway smoke passed.' } }],
+          })
+        }
+
+        expect(init?.headers).toEqual(expect.objectContaining({ accept: 'text/event-stream' }))
+        return sseResponse([
+          'data: {"choices":[{"delta":{"role":"assistant"},"finish_reason":null}]}\n\n',
+          'data: {"choices":[{"delta":{"content":"stream ok"},"finish_reason":null}]}\n\n',
+          'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+          'data: [DONE]\n\n',
+        ])
       }
 
       throw new Error(`unexpected URL ${url}`)
@@ -56,8 +78,9 @@ describe('public gateway smoke script', () => {
     expect(result.checks).toEqual([
       { name: 'gateway-models', status: 'ok', modelCount: 1, smokeModelListed: true },
       { name: 'gateway-chat-completions', status: 'ok', contentLength: 21 },
+      { name: 'gateway-chat-completions-stream', status: 'ok', eventCount: 4, contentLength: 9 },
     ])
-    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
     expect(serialized).not.toContain(baseSmokeEnv.BUYER_API_KEY)
   })
 
@@ -66,7 +89,7 @@ describe('public gateway smoke script', () => {
       ...baseSmokeEnv,
       CPA_ROUTER_BASE_URL: 'https://cpa-router.example.com/',
     })
-    const fetchMock = vi.fn<FetchStub>(async (input) => {
+    const fetchMock = vi.fn<FetchStub>(async (input, init) => {
       const url = input.toString()
 
       if (url === 'https://cpa-router.example.com/health') {
@@ -82,6 +105,13 @@ describe('public gateway smoke script', () => {
       }
 
       if (url === 'https://gateway.example.com/api/v1/chat/completions') {
+        const body = JSON.parse(init?.body as string)
+        if (body.stream === true) {
+          return sseResponse([
+            'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":null}]}\r\n\r\n',
+            'data: [DONE]\r\n\r\n',
+          ])
+        }
         return jsonResponse({ choices: [{ message: { content: 'ok' } }] })
       }
 
