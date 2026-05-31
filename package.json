@@ -26,7 +26,8 @@
     "db:migrate": "tsx scripts/migrate.ts up",
     "db:rollback": "tsx scripts/migrate.ts down",
     "db:check": "tsx scripts/migrate.ts check",
-    "seed:admin": "tsx scripts/seed-admin.ts"
+    "seed:admin": "tsx scripts/seed-admin.ts",
+    "buyer:create-funded-key": "tsx scripts/create-funded-buyer-key.ts"
   },
   "dependencies": {
     "@next/env": "16.2.4",

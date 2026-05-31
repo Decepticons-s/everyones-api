@@ -175,6 +175,26 @@ Use the browser UI or admin flow, not `dev-buyer-bootstrap`, for production acce
 3. Return to buyer dashboard and generate an API key.
 4. Save the one-time plaintext key in a secure local shell variable only.
 
+For operator acceptance against the hosted DB, the same real DB path can be run from a secure shell without `dev-buyer-bootstrap`:
+
+```bash
+FUNDED_BUYER_EMAIL=<buyer-email> \
+FUNDED_BUYER_MIN_BALANCE_USD_CENTS=10000 \
+APP_ORIGIN=https://<your-vercel-app-host> \
+npm run buyer:create-funded-key
+```
+
+Optional inputs:
+
+- `FUNDED_BUYER_PASSWORD=<strong-password>`: if omitted for a new buyer, the script generates one and writes it to the local secret output file.
+- `FUNDED_BUYER_DISPLAY_NAME=<display-name>`
+- `FUNDED_BUYER_KEY_NAME=<key-name>`
+- `FUNDED_BUYER_BASE_URL=https://<your-vercel-app-host>/api/v1`: overrides `APP_ORIGIN`.
+- `FUNDED_BUYER_OUTPUT_PATH=.local/generated-funded-buyer.json`: must resolve inside `.local`.
+- `FUNDED_BUYER_RESET_EXISTING_PASSWORD=true`: only use when intentionally rotating an existing buyer password.
+
+The script creates or reuses an active buyer, ensures the USD buyer wallet balance is at least `FUNDED_BUYER_MIN_BALANCE_USD_CENTS`, creates a fresh active buyer API key, and writes the plaintext key to a mode `0600` file under `.local`. Its stdout reports only safe metadata such as the buyer email, baseURL, key prefix, balance, and secret file path.
+
 ## 7. Run Real Public Gateway Smoke
 
 This smoke calls the deployed gateway and real upstream path. It does not mock API routes and does not print the buyer key.
