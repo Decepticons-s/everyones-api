@@ -1,0 +1,161 @@
+import { describe, expect, test, vi } from 'vitest'
+
+import {
+  runVercelFreeGatewayPreflight,
+  serializeVercelFreeGatewayPreflightResult,
+  type VercelFreeGatewayPreflightCommandRunner,
+} from '../../scripts/vercel-free-gateway-preflight'
+
+type FetchStub = (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => Promise<Response>
+
+const requiredEnvList = [
+  'DATABASE_URL',
+  'KV_URL',
+  'AUTH_SESSION_SECRET',
+  'APP_ORIGIN',
+  'BUYER_API_KEY_TRUSTED_ORIGINS',
+  'CPA_ROUTER_BASE_URL',
+  'CPA_ROUTER_PUBLIC_TUNNEL_ALLOWED',
+  'CPA_ROUTER_INTERNAL_BEARER_TOKEN',
+  'ADMIN_EMAIL',
+  'ADMIN_PASSWORD',
+  'ADMIN_TRIGGER_TOKEN',
+  'DEV_BUYER_BOOTSTRAP_ENABLED',
+]
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
+describe('vercel free gateway preflight', () => {
+  test('reports missing Vercel storage and env names without leaking raw command output', async () => {
+    const runCommand = vi.fn<VercelFreeGatewayPreflightCommandRunner>(async (command, args) => {
+      if (command === 'vercel' && args.join(' ') === 'env ls') {
+        return 'DATABASE_URL Encrypted Production secret-database-url\nKV_URL Encrypted Production secret-redis-url'
+      }
+
+      if (command === 'vercel' && args.join(' ') === 'integration installations') {
+        return '> No marketplace installations found. secret-installation-token'
+      }
+
+      throw new Error(`unexpected command ${command} ${args.join(' ')}`)
+    })
+    const fetchMock = vi.fn<FetchStub>(async (input) => {
+      const url = input.toString()
+      if (url === 'https://gateway.example.com/api/health') {
+        return jsonResponse({ status: 'ok' })
+      }
+      if (url === 'https://gateway.example.com/api/ready') {
+        return jsonResponse({ status: 'degraded' }, 503)
+      }
+      throw new Error(`unexpected URL ${url}`)
+    })
+
+    const result = await runVercelFreeGatewayPreflight({
+      env: { GATEWAY_ORIGIN: 'https://gateway.example.com' },
+      runCommand,
+      fetch: fetchMock as typeof fetch,
+    })
+    const serialized = serializeVercelFreeGatewayPreflightResult(result)
+
+    expect(result.status).toBe('blocked')
+    expect(result.checks).toContainEqual({
+      name: 'vercel-env',
+      status: 'blocked',
+      missing: expect.arrayContaining(['AUTH_SESSION_SECRET', 'CPA_ROUTER_BASE_URL']),
+      redisSatisfiedBy: 'KV_URL',
+    })
+    expect(result.checks).toContainEqual({
+      name: 'vercel-marketplace-storage',
+      status: 'blocked',
+      missing: ['Neon', 'Upstash'],
+    })
+    expect(result.checks).toContainEqual({
+      name: 'gateway-readiness',
+      status: 'blocked',
+      httpStatus: 503,
+      publicStatus: 'degraded',
+    })
+    expect(serialized).not.toContain('secret-database-url')
+    expect(serialized).not.toContain('secret-redis-url')
+    expect(serialized).not.toContain('secret-installation-token')
+  })
+
+  test('passes when Vercel env, marketplace storage, gateway, and CPA tunnel checks are ready', async () => {
+    const runCommand = vi.fn<VercelFreeGatewayPreflightCommandRunner>(async (command, args) => {
+      if (command === 'vercel' && args.join(' ') === 'env ls') {
+        return requiredEnvList.join('\n')
+      }
+
+      if (command === 'vercel' && args.join(' ') === 'integration installations') {
+        return 'Neon\nUpstash'
+      }
+
+      throw new Error(`unexpected command ${command} ${args.join(' ')}`)
+    })
+    const fetchMock = vi.fn<FetchStub>(async (input) => {
+      const url = input.toString()
+      if (url === 'https://gateway.example.com/api/health') {
+        return jsonResponse({ status: 'ok' })
+      }
+      if (url === 'https://gateway.example.com/api/ready') {
+        return jsonResponse({ status: 'ready' })
+      }
+      if (url === 'https://cpa.example.com/health') {
+        return jsonResponse({ ok: true, service: 'cpa-router' })
+      }
+      if (url === 'https://cpa.example.com/supplier-accounts/refresh-health') {
+        return jsonResponse({ error: 'unauthorized' }, 401)
+      }
+      throw new Error(`unexpected URL ${url}`)
+    })
+
+    const result = await runVercelFreeGatewayPreflight({
+      env: {
+        GATEWAY_ORIGIN: 'https://gateway.example.com/',
+        CPA_ROUTER_BASE_URL: 'https://cpa.example.com/',
+      },
+      runCommand,
+      fetch: fetchMock as typeof fetch,
+    })
+
+    expect(result.status).toBe('ready')
+    expect(result.nextSteps).toContain('Run npm run gateway:smoke with a funded buyer key.')
+    expect(result.checks).toContainEqual({
+      name: 'cpa-router-protected-endpoints',
+      status: 'ok',
+      httpStatus: 401,
+    })
+  })
+
+  test('blocks when neither REDIS_URL nor KV_URL appears in Vercel env names', async () => {
+    const runCommand = vi.fn<VercelFreeGatewayPreflightCommandRunner>(async (command, args) => {
+      if (command === 'vercel' && args.join(' ') === 'env ls') {
+        return requiredEnvList.filter((name) => name !== 'KV_URL').join('\n')
+      }
+
+      if (command === 'vercel' && args.join(' ') === 'integration installations') {
+        return 'Neon\nUpstash'
+      }
+
+      throw new Error(`unexpected command ${command} ${args.join(' ')}`)
+    })
+
+    const result = await runVercelFreeGatewayPreflight({
+      env: {},
+      runCommand,
+      fetch: vi.fn<FetchStub>() as typeof fetch,
+    })
+
+    expect(result.status).toBe('blocked')
+    expect(result.checks).toContainEqual({
+      name: 'vercel-env',
+      status: 'blocked',
+      missing: ['REDIS_URL or KV_URL'],
+      redisSatisfiedBy: null,
+    })
+  })
+})

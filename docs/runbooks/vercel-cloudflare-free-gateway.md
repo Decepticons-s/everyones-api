@@ -156,6 +156,16 @@ curl -sS -i https://<your-vercel-app-host>/api/v1/models \
 
 Expected: readiness is HTTP 200 or 503 with only high-level status; invalid model auth returns HTTP 401 or rate-limited if deliberately overloaded.
 
+Run the secret-safe free gateway preflight before creating a real buyer key:
+
+```bash
+GATEWAY_ORIGIN=https://<your-vercel-app-host> \
+CPA_ROUTER_BASE_URL=https://<your-cpa-router-tunnel-host> \
+npm run gateway:preflight
+```
+
+Expected before final smoke: Vercel env, marketplace storage, gateway health/readiness, CPA router health, and CPA protected endpoint checks are all `ok`. This command reports env names and HTTP status only; it must not print secret values.
+
 ## 6. Create a Real Buyer Key
 
 Use the browser UI or admin flow, not `dev-buyer-bootstrap`, for production acceptance:
