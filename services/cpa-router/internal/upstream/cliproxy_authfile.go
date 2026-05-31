@@ -41,6 +41,7 @@ func AuthToAuthFile(record *coreauth.Auth) (supplier.AuthFile, bool) {
 	}
 
 	return supplier.AuthFile{
+		ID:          record.ID,
 		Name:        name,
 		Provider:    record.Provider,
 		Email:       firstNonEmpty(metadataString(record.Metadata, "email"), record.Attributes["email"], record.Attributes["account_email"], record.Label),

@@ -70,7 +70,7 @@ Attach the deployment target identifier, operator name, exact command, exit code
 
 ### Ordered gates
 
-1. Confirm required env names are present in the secure staging shell: `NODE_ENV`, `DATABASE_URL`, `REDIS_URL`, `AUTH_SESSION_SECRET`, sidecar `CLIPROXY_*` smoke/config names, and admin seed names if seeding is required.
+1. Confirm required env names are present in the secure staging shell: `NODE_ENV`, `DATABASE_URL`, Redis env (`REDIS_URL` or Vercel Upstash `KV_URL`), `AUTH_SESSION_SECRET`, sidecar `CLIPROXY_*` smoke/config names, and admin seed names if seeding is required.
 2. Run local deterministic gates before touching staging state: `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build`.
 3. Run non-mutating migration preflight: `npm run db:check`.
 4. Apply migrations only after isolated staging DB, backup/snapshot, and rollback owner are confirmed: `npm run db:migrate`.
@@ -164,8 +164,8 @@ If any gate fails:
 | startConnection smoke | none | `CLIPROXY_SIDECAR_BASE_URL`, `CLIPROXY_SIDECAR_SUPPLIER_USER_ID`, `CLIPROXY_SIDECAR_PROVIDER` unset or `openai` |
 | completeConnection smoke | `CLIPROXY_SIDECAR_COMPLETE_SMOKE_AUTH_READY=1` | `CLIPROXY_SIDECAR_BASE_URL`, `CLIPROXY_SIDECAR_SUPPLIER_USER_ID`, `CLIPROXY_SIDECAR_COMPLETE_CONNECTOR_SESSION_REF`, `CLIPROXY_SIDECAR_PROVIDER` unset or `openai` |
 | connector executeStreamingRequest smoke | `CLIPROXY_SIDECAR_STREAM_SMOKE=1` | `CLIPROXY_SIDECAR_BASE_URL`, `CLIPROXY_SIDECAR_SUPPLIER_ACCOUNT_ID`, `CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF`, `CLIPROXY_SIDECAR_STREAM_MODEL`, `CLIPROXY_SIDECAR_PROVIDER` unset or `openai` |
-| public gateway bootstrap-to-models (`GET /api/v1/models`) | `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1` | `CLIPROXY_SIDECAR_BASE_URL`, `CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF`, `CLIPROXY_SIDECAR_STREAM_MODEL`, `CLIPROXY_SIDECAR_PROVIDER` unset or `openai`, `DATABASE_URL`, `REDIS_URL`, `AUTH_SESSION_SECRET` (length >= 32) |
-| public gateway bootstrap-to-chat (non-stream) | `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1` | `CLIPROXY_SIDECAR_BASE_URL`, `CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF`, `CLIPROXY_SIDECAR_STREAM_MODEL`, `CLIPROXY_SIDECAR_PROVIDER` unset or `openai`, `DATABASE_URL`, `REDIS_URL`, `AUTH_SESSION_SECRET` (length >= 32) |
+| public gateway bootstrap-to-models (`GET /api/v1/models`) | `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1` | `CLIPROXY_SIDECAR_BASE_URL`, `CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF`, `CLIPROXY_SIDECAR_STREAM_MODEL`, `CLIPROXY_SIDECAR_PROVIDER` unset or `openai`, `DATABASE_URL`, Redis env (`REDIS_URL` or `KV_URL`), `AUTH_SESSION_SECRET` (length >= 32) |
+| public gateway bootstrap-to-chat (non-stream) | `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1` | `CLIPROXY_SIDECAR_BASE_URL`, `CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF`, `CLIPROXY_SIDECAR_STREAM_MODEL`, `CLIPROXY_SIDECAR_PROVIDER` unset or `openai`, `DATABASE_URL`, Redis env (`REDIS_URL` or `KV_URL`), `AUTH_SESSION_SECRET` (length >= 32) |
 | public gateway bootstrap-to-chat (SSE stream) | `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1`, `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_STREAM_SMOKE=1` | Same as public gateway non-stream |
 | operator readiness (`GET /api/ready`) sanitized sidecar readiness evidence | `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1` | Same required env as public gateway non-stream |
 
@@ -195,6 +195,8 @@ export CLIPROXY_SIDECAR_STREAM_MODEL="<stream-model>"
 
 export DATABASE_URL="<database-url>"
 export REDIS_URL="<redis-url>"
+# Or use Vercel Upstash Marketplace fallback:
+# export KV_URL="<upstash-kv-url>"
 export AUTH_SESSION_SECRET="<32-plus-char-secret>"
 
 npm test -- tests/integration/cliproxy-sidecar-real-smoke.test.ts

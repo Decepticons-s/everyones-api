@@ -20,6 +20,7 @@ import (
 	cliphandlers "github.com/router-for-me/CLIProxyAPI/v7/sdk/api/handlers"
 	cliproxy "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy"
 	clipconfig "github.com/router-for-me/CLIProxyAPI/v7/sdk/config"
+	_ "github.com/router-for-me/CLIProxyAPI/v7/sdk/translator/builtin"
 )
 
 func main() {

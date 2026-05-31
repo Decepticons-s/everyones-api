@@ -225,12 +225,59 @@ func TestConnectionManagerRejectsRefreshHealthProviderMismatch(t *testing.T) {
 	}
 }
 
+func TestConnectionManagerStreamsWithRuntimeAuthIDForConnectorAccountRef(t *testing.T) {
+	backend := &fakeOAuthBackend{
+		filesByCall: [][]AuthFile{{
+			{ID: "runtime-auth-id-1", Name: "codex-user-plus.json", Provider: "codex", Status: "active"},
+		}},
+	}
+	manager := NewConnectionManager(backend, ConnectionManagerOptions{})
+
+	events, err := manager.StreamChatCompletions(context.Background(), StreamChatCompletionsRequest{
+		SupplierAccountID:   "supplier-account-1",
+		ConnectorAccountRef: "codex-user-plus.json",
+		AuthID:              "codex-user-plus.json",
+		ExecutionSessionID:  "execution-session-1",
+		Provider:            ProviderOpenAI,
+		Model:               "gpt-5.3-codex",
+		Messages:            []ChatMessage{{Role: "user", Content: "hello"}},
+	})
+	if err != nil {
+		t.Fatalf("stream chat completions: %v", err)
+	}
+	for range events {
+	}
+
+	if backend.streamRequest.AuthID != "runtime-auth-id-1" {
+		t.Fatalf("expected runtime auth ID, got %q", backend.streamRequest.AuthID)
+	}
+}
+
+func TestConnectionManagerRejectsStreamWhenConnectorAccountRefDoesNotMatchAuthFile(t *testing.T) {
+	backend := &fakeOAuthBackend{filesByCall: [][]AuthFile{{{ID: "runtime-auth-id-1", Name: "codex-user-plus.json", Provider: "codex"}}}}
+	manager := NewConnectionManager(backend, ConnectionManagerOptions{})
+
+	_, err := manager.StreamChatCompletions(context.Background(), StreamChatCompletionsRequest{
+		SupplierAccountID:   "supplier-account-1",
+		ConnectorAccountRef: "missing.json",
+		AuthID:              "missing.json",
+		ExecutionSessionID:  "execution-session-1",
+		Provider:            ProviderOpenAI,
+		Model:               "gpt-5.3-codex",
+		Messages:            []ChatMessage{{Role: "user", Content: "hello"}},
+	})
+	if !errors.Is(err, ErrAccountNotFound) {
+		t.Fatalf("expected account not found error, got %v", err)
+	}
+}
+
 type fakeOAuthBackend struct {
-	authURL     AuthURL
-	status      AuthStatus
-	models      []string
-	filesByCall [][]AuthFile
-	listCalls   int
+	authURL       AuthURL
+	status        AuthStatus
+	models        []string
+	filesByCall   [][]AuthFile
+	listCalls     int
+	streamRequest StreamChatCompletionsRequest
 }
 
 func (backend *fakeOAuthBackend) RequestAuthURL(context.Context, Provider) (AuthURL, error) {
@@ -252,4 +299,11 @@ func (backend *fakeOAuthBackend) ListAuthFiles(context.Context) ([]AuthFile, err
 
 func (backend *fakeOAuthBackend) ListInferenceModels(context.Context) ([]string, error) {
 	return append([]string(nil), backend.models...), nil
+}
+
+func (backend *fakeOAuthBackend) StreamChatCompletions(_ context.Context, request StreamChatCompletionsRequest) (<-chan StreamEvent, error) {
+	backend.streamRequest = request
+	events := make(chan StreamEvent)
+	close(events)
+	return events, nil
 }

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +13,7 @@ import (
 	cliphandlers "github.com/router-for-me/CLIProxyAPI/v7/sdk/api/handlers"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
 	clipconfig "github.com/router-for-me/CLIProxyAPI/v7/sdk/config"
+	sdktranslator "github.com/router-for-me/CLIProxyAPI/v7/sdk/translator"
 )
 
 func TestApplyCLIProxyConfigUsesRouterConfig(t *testing.T) {
@@ -41,10 +44,43 @@ func TestValidateInternalBearerTokenRequiresSafeToken(t *testing.T) {
 	}
 }
 
+func TestCPARouterLoadsBuiltInTranslators(t *testing.T) {
+	rawRequest := []byte(`{"model":"gpt-5.3-codex","messages":[{"role":"user","content":"hello"}],"stream":true}`)
+
+	translated := sdktranslator.TranslateRequest(
+		sdktranslator.FormatOpenAI,
+		sdktranslator.FormatCodex,
+		"gpt-5.3-codex",
+		rawRequest,
+		true,
+	)
+
+	var body map[string]any
+	if err := json.Unmarshal(translated, &body); err != nil {
+		t.Fatalf("translated request is not valid JSON: %v", err)
+	}
+
+	if _, exists := body["messages"]; exists {
+		t.Fatalf("translated Codex request must not retain chat messages: %s", string(translated))
+	}
+
+	if input, ok := body["input"].([]any); !ok || len(input) == 0 {
+		t.Fatalf("translated Codex request must include non-empty input: %s", string(translated))
+	}
+
+	if body["store"] != false {
+		t.Fatalf("translated Codex request must set store=false: %s", string(translated))
+	}
+}
+
 func TestRegisterCPARouterEndpointsMountsHealthAndStreaming(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
-	baseHandler := cliphandlers.NewBaseAPIHandlers(&clipconfig.SDKConfig{}, coreauth.NewManager(nil, nil, nil))
+	authManager := coreauth.NewManager(nil, nil, nil)
+	if _, err := authManager.Register(context.Background(), &coreauth.Auth{ID: "auth-1", FileName: "account-1", Provider: "codex", Status: coreauth.StatusActive}); err != nil {
+		t.Fatalf("register auth fixture: %v", err)
+	}
+	baseHandler := cliphandlers.NewBaseAPIHandlers(&clipconfig.SDKConfig{}, authManager)
 	registerCPARouterEndpoints(engine, baseHandler, config.Config{AuthFilesDir: t.TempDir(), InternalBearerToken: "internal-token"})
 
 	healthRequest := httptest.NewRequest(http.MethodGet, "/health", nil)

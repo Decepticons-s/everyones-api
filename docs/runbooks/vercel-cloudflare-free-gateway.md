@@ -71,11 +71,32 @@ Expected: health returns HTTP 200; protected POST returns HTTP 401.
 
 ## 3. Configure Vercel Environment
 
-Set these values in Vercel. Use real secret values only in Vercel or a secure local shell, never in docs or chat.
+Link the local checkout to the existing Vercel project:
+
+```bash
+vercel link --yes --project everyones-api
+```
+
+Provision free hosted storage through Vercel Marketplace:
+
+```bash
+vercel integration add neon --plan free_v3 --name everyones-api-postgres \
+  -m region=sin1 -m auth=false
+
+vercel integration add upstash/upstash-kv --plan free --name everyones-api-redis \
+  -m primaryRegion=sin1 -m prodPack=false -m autoUpgrade=false -m eviction=true
+```
+
+If either command returns `integration_terms_acceptance_required`, open the provided Vercel URL, review and accept the provider terms in your own Vercel account, then rerun the same command. Do not let an agent accept legal or billing terms for you.
+
+Neon should inject `DATABASE_URL`. Upstash may inject `KV_URL` rather than `REDIS_URL`; the app uses `REDIS_URL` first and falls back to `KV_URL`.
+
+Set or confirm these values in Vercel. Use real secret values only in Vercel or a secure local shell, never in docs or chat.
 
 ```bash
 DATABASE_URL=<hosted-postgres-url>
-REDIS_URL=<hosted-redis-url>
+REDIS_URL=<hosted-redis-url-or-leave-unset-when-KV_URL-is-present>
+KV_URL=<upstash-redis-url-if-provisioned-by-marketplace>
 AUTH_SESSION_SECRET=<strong-random-secret>
 APP_ORIGIN=https://<your-vercel-app-host>
 BUYER_API_KEY_TRUSTED_ORIGINS=https://<your-vercel-app-host>
@@ -94,13 +115,14 @@ DEV_BUYER_BOOTSTRAP_ENABLED=false
 
 Important constraints:
 
+- `DATABASE_URL` and either `REDIS_URL` or `KV_URL` must exist in Vercel before `/api/ready` can become ready.
 - `CPA_ROUTER_BASE_URL` must be a bare HTTPS origin with no path, query, hash, or credentials.
 - `CPA_ROUTER_PUBLIC_TUNNEL_ALLOWED=true` is only for the Vercel-to-local-Docker tunnel path.
 - Buyer clients must never use the CPA router tunnel URL. Their baseURL is the Vercel gateway URL ending in `/api/v1`.
 
 ## 4. Migrate and Seed Against Hosted DB
 
-Run these from a secure shell where `DATABASE_URL`, `REDIS_URL`, and admin env names point at the hosted environment.
+Run these from a secure shell where `DATABASE_URL`, Redis env (`REDIS_URL` or `KV_URL`), and admin env names point at the hosted environment.
 
 ```bash
 npm run db:check

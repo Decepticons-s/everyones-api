@@ -4,7 +4,8 @@ import type { AuthorizationUrlAllowlistEntry, CLIProxySidecarConfig } from '@/mo
 
 const envSchema = z.object({
   DATABASE_URL: z.string().min(1),
-  REDIS_URL: z.string().min(1),
+  REDIS_URL: z.string().min(1).optional(),
+  KV_URL: z.string().min(1).optional(),
   AUTH_SESSION_SECRET: z.string().min(32),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   CLIPROXY_SIDECAR_BASE_URL: z.string().optional(),
@@ -17,6 +18,14 @@ const envSchema = z.object({
   // Opt-in to allow HTTP for internal service URLs (e.g. Docker bridge networks).
   // Never set this when the sidecar URL is reachable from public networks.
   CLIPROXY_SIDECAR_ALLOW_HTTP: z.enum(['true', 'false']).optional().transform((v) => v === 'true'),
+}).superRefine((env, ctx) => {
+  if (!env.REDIS_URL && !env.KV_URL) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['REDIS_URL'],
+      message: 'REDIS_URL or KV_URL is required',
+    })
+  }
 })
 
 export type AppConfig = Readonly<{
@@ -37,7 +46,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   try {
     return Object.freeze({
       databaseUrl: result.data.DATABASE_URL,
-      redisUrl: result.data.REDIS_URL,
+      redisUrl: result.data.REDIS_URL ?? result.data.KV_URL ?? '',
       authSessionSecret: result.data.AUTH_SESSION_SECRET,
       nodeEnv: result.data.NODE_ENV,
       cliproxySidecar: createCLIProxySidecarConfig(result.data),

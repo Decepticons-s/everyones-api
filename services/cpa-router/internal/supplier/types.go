@@ -128,6 +128,7 @@ type AuthURL struct {
 }
 
 type AuthFile struct {
+	ID          string
 	Name        string
 	Provider    string
 	Email       string

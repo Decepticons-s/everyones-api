@@ -26,3 +26,4 @@ scripts/claude-autopilot-loop.sh
 scripts/claude-autopilot-once.sh
 scripts/claude-autopilot-precommit-guard.sh
 .claude/scheduled_tasks.lock
+.vercel

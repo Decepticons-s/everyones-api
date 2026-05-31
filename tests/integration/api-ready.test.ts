@@ -45,4 +45,22 @@ describe('ready API', () => {
     expect(body).not.toHaveProperty('dependencies')
     expect(body).not.toHaveProperty('supplierConnector')
   })
+
+  test('fails closed with public degraded status when readiness checks throw', async () => {
+    const stderrWrite = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    getReadinessMock.mockRejectedValueOnce(new Error('DATABASE_URL=postgres://secret-sentinel'))
+
+    try {
+      const response = await GET()
+      const body = await response.json()
+
+      expect(response.status).toBe(503)
+      expect(body).toEqual({ status: 'degraded' })
+      expect(JSON.stringify(body)).not.toContain('secret-sentinel')
+      expect(stderrWrite).toHaveBeenCalledWith(expect.stringContaining('api_ready_unavailable'))
+      expect(stderrWrite).toHaveBeenCalledWith(expect.not.stringContaining('secret-sentinel'))
+    } finally {
+      stderrWrite.mockRestore()
+    }
+  })
 })

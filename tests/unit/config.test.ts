@@ -7,6 +7,10 @@ const baseEnv = Object.freeze({
   REDIS_URL: 'redis://localhost:6379',
   AUTH_SESSION_SECRET: 'a'.repeat(32),
 })
+const baseEnvWithoutRedisUrl = Object.freeze({
+  DATABASE_URL: baseEnv.DATABASE_URL,
+  AUTH_SESSION_SECRET: baseEnv.AUTH_SESSION_SECRET,
+})
 
 const sidecarEnv = Object.freeze({
   ...baseEnv,
@@ -26,6 +30,35 @@ describe('environment config', () => {
     expect(config.databaseUrl).toBe('postgres://postgres:postgres@localhost:5432/everyones_api')
     expect(config.redisUrl).toBe('redis://localhost:6379')
     expect(Object.isFrozen(config)).toBe(true)
+  })
+
+  test('uses Vercel Upstash KV_URL as the Redis URL fallback', () => {
+    const config = loadConfig({
+      ...baseEnvWithoutRedisUrl,
+      KV_URL: 'rediss://synthetic-upstash.example.com:6379',
+      NODE_ENV: 'production',
+    })
+
+    expect(config.redisUrl).toBe('rediss://synthetic-upstash.example.com:6379')
+  })
+
+  test('prefers explicit REDIS_URL over Vercel Upstash KV_URL', () => {
+    const config = loadConfig({
+      ...baseEnv,
+      KV_URL: 'rediss://synthetic-upstash.example.com:6379',
+      NODE_ENV: 'production',
+    })
+
+    expect(config.redisUrl).toBe('redis://localhost:6379')
+  })
+
+  test('fails fast when neither REDIS_URL nor Vercel Upstash KV_URL is configured', () => {
+    expect(() =>
+      loadConfig({
+        ...baseEnvWithoutRedisUrl,
+        NODE_ENV: 'production',
+      }),
+    ).toThrow(/REDIS_URL or KV_URL/)
   })
 
   test('loads validated CLIProxy sidecar config when present', () => {

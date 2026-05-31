@@ -244,7 +244,31 @@ func (manager *connectionManager) StreamChatCompletions(ctx context.Context, req
 	if !ok || backend == nil {
 		return nil, ErrConnectorUnavailable
 	}
-	return backend.StreamChatCompletions(ctx, request)
+
+	files, err := manager.backend.ListAuthFiles(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list auth files: %w", err)
+	}
+
+	var matched *AuthFile
+	for index := range files {
+		if files[index].Name == request.ConnectorAccountRef && authFileMatchesProvider(files[index], request.Provider) {
+			matched = &files[index]
+			break
+		}
+	}
+	if matched == nil {
+		return nil, ErrAccountNotFound
+	}
+
+	runtimeAuthID := strings.TrimSpace(matched.ID)
+	if runtimeAuthID == "" {
+		runtimeAuthID = request.AuthID
+	}
+	routedRequest := request
+	routedRequest.AuthID = runtimeAuthID
+
+	return backend.StreamChatCompletions(ctx, routedRequest)
 }
 
 func (manager *connectionManager) pruneExpiredSessionsLocked(now time.Time) {
