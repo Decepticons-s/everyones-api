@@ -4,7 +4,11 @@ import { NextRequest, NextResponse } from 'next/server'
 
 import { POST as postChatCompletions } from '../chat/completions/route'
 import {
+  convertOpenAiSseEventBlockToResponsesSseEvents,
   createChatCompletionRequestFromResponsesRequest,
+  createOpenAiResponsesSseErrorEvent,
+  createOpenAiResponsesSseStartEvents,
+  createOpenAiResponsesSseStopEvents,
   createOpenAiResponsesResponseFromChatCompletion,
   normalizeGatewayResponsesRequest,
   type OpenAiResponsesSourceChatCompletion,
@@ -212,6 +216,182 @@ function assertTestEnvironment(): void {
   }
 }
 
+function createStreamingResponsesResponse(
+  chatCompletionsResponse: Response,
+  input: Readonly<{ id: string; messageId: string; model: string; createdAt: number }>,
+): NextResponse {
+  if (chatCompletionsResponse.body === null) {
+    return createFailureResponse(503, 'upstream_unavailable')
+  }
+
+  const sourceBody = chatCompletionsResponse.body
+  const encoder = new TextEncoder()
+  const decoder = new TextDecoder()
+  let sourceReader: ReadableStreamDefaultReader<Uint8Array> | null = null
+
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const reader = sourceBody.getReader()
+      sourceReader = reader
+      let bufferedText = ''
+      let totalBytes = 0
+      let sequenceNumber = 1
+      let outputText = ''
+      let completed = false
+
+      const enqueueEvent = (event: string): void => {
+        controller.enqueue(encoder.encode(event))
+      }
+      const completeOnce = (): void => {
+        if (completed) {
+          return
+        }
+
+        const stopEvents = createOpenAiResponsesSseStopEvents(
+          Object.freeze({
+            id: input.id,
+            messageId: input.messageId,
+            model: input.model,
+            createdAt: input.createdAt,
+            outputText,
+            sequenceNumber,
+          }),
+        )
+        for (const event of stopEvents.events) {
+          enqueueEvent(event)
+        }
+        sequenceNumber = stopEvents.nextSequenceNumber
+        completed = true
+      }
+
+      void (async () => {
+        try {
+          const startEvents = createOpenAiResponsesSseStartEvents(input)
+          for (const event of startEvents.events) {
+            enqueueEvent(event)
+          }
+          sequenceNumber = startEvents.nextSequenceNumber
+
+          while (!completed) {
+            const readResult = await reader.read()
+            if (readResult.done) {
+              break
+            }
+
+            totalBytes += readResult.value.byteLength
+            if (totalBytes > RESPONSES_ROUTE_MAX_REQUEST_BODY_BYTES) {
+              await reader.cancel().catch(() => undefined)
+              throw new Error('upstream_unavailable')
+            }
+
+            bufferedText += decoder.decode(readResult.value, { stream: true })
+            bufferedText = processOpenAiResponsesSseBuffer(
+              bufferedText,
+              input.messageId,
+              () => sequenceNumber,
+              (converted) => {
+                for (const event of converted.events) {
+                  enqueueEvent(event)
+                }
+                sequenceNumber = converted.nextSequenceNumber
+                outputText += converted.outputTextDelta
+                if (outputText.length > RESPONSES_ROUTE_MAX_REQUEST_BODY_BYTES) {
+                  throw new Error('upstream_unavailable')
+                }
+                if (converted.terminal) {
+                  completeOnce()
+                  return true
+                }
+                return false
+              },
+          )
+        }
+
+        if (completed) {
+          await sourceReader.cancel().catch(() => undefined)
+        }
+
+        if (!completed) {
+          bufferedText += decoder.decode()
+          bufferedText = processOpenAiResponsesSseBuffer(
+              bufferedText,
+              input.messageId,
+              () => sequenceNumber,
+              (converted) => {
+                for (const event of converted.events) {
+                  enqueueEvent(event)
+                }
+                sequenceNumber = converted.nextSequenceNumber
+                outputText += converted.outputTextDelta
+                if (outputText.length > RESPONSES_ROUTE_MAX_REQUEST_BODY_BYTES) {
+                  throw new Error('upstream_unavailable')
+                }
+                if (converted.terminal) {
+                  completeOnce()
+                  return true
+                }
+                return false
+              },
+            )
+          }
+
+          if (!completed || bufferedText.trim().length > 0) {
+            enqueueEvent(createOpenAiResponsesSseErrorEvent(sequenceNumber))
+          }
+        } catch {
+          if (!completed) {
+            enqueueEvent(createOpenAiResponsesSseErrorEvent(sequenceNumber))
+          }
+        } finally {
+          controller.close()
+        }
+      })()
+    },
+    async cancel() {
+      await sourceReader?.cancel().catch(() => undefined)
+    },
+  })
+
+  return new NextResponse(stream, {
+    status: 200,
+    headers: Object.freeze({
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+    }),
+  })
+}
+
+type OpenAiResponsesSseBlockConversion = ReturnType<typeof convertOpenAiSseEventBlockToResponsesSseEvents>
+
+function processOpenAiResponsesSseBuffer(
+  bufferedText: string,
+  messageId: string,
+  getSequenceNumber: () => number,
+  handleBlock: (converted: OpenAiResponsesSseBlockConversion) => boolean,
+): string {
+  let workingText = bufferedText.replace(/\r\n/gu, '\n').replace(/\r/gu, '\n')
+
+  while (true) {
+    const separatorIndex = workingText.indexOf('\n\n')
+    if (separatorIndex === -1) {
+      return workingText
+    }
+
+    const eventBlock = workingText.slice(0, separatorIndex)
+    workingText = workingText.slice(separatorIndex + 2)
+    const converted = convertOpenAiSseEventBlockToResponsesSseEvents(
+      Object.freeze({
+        eventBlock,
+        messageId,
+        sequenceNumber: getSequenceNumber(),
+      }),
+    )
+    if (handleBlock(converted)) {
+      return ''
+    }
+  }
+}
+
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const chatCompletionsPoster = getChatCompletionsPoster()
 
@@ -261,6 +441,26 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return createSanitizedDelegatedFailureResponse(chatCompletionsResponse.status)
   }
 
+  const responseId = `resp_${randomUUID()}`
+  const messageId = `msg_${randomUUID()}`
+
+  if (normalizedRequest.value.stream) {
+    const contentType = chatCompletionsResponse.headers.get('content-type')?.toLowerCase() ?? ''
+    if (!contentType.startsWith('text/event-stream')) {
+      return createFailureResponse(503, 'upstream_unavailable')
+    }
+
+    return createStreamingResponsesResponse(
+      chatCompletionsResponse,
+      Object.freeze({
+        id: responseId,
+        messageId,
+        model: normalizedRequest.value.model,
+        createdAt: Math.floor(Date.now() / 1000),
+      }),
+    )
+  }
+
   let chatCompletionsBody: unknown
   try {
     chatCompletionsBody = await chatCompletionsResponse.json()
@@ -274,8 +474,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   const responsesBody = createOpenAiResponsesResponseFromChatCompletion(
     Object.freeze({
-      id: `resp_${randomUUID()}`,
-      messageId: `msg_${randomUUID()}`,
+      id: responseId,
+      messageId,
       chatCompletion: chatCompletionsBody,
     }),
   )

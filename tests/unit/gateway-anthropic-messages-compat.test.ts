@@ -94,6 +94,35 @@ describe('gateway anthropic messages compatibility', () => {
     )
   })
 
+  test('accepts text-only Anthropic content blocks used by SDK clients', () => {
+    const normalized = normalizeGatewayAnthropicMessagesRequest(
+      Object.freeze({
+        model: 'claude-3-5-sonnet',
+        messages: Object.freeze([
+          Object.freeze({
+            role: 'user',
+            content: Object.freeze([
+              Object.freeze({ type: 'text', text: ' Say hello. ' }),
+              Object.freeze({ type: 'text', text: ' Then stop. ' }),
+            ]),
+          }),
+        ]),
+      }),
+    )
+
+    expect(normalized).toEqual(
+      Object.freeze({
+        ok: true,
+        value: Object.freeze({
+          model: 'claude-3-5-sonnet',
+          system: null,
+          messages: Object.freeze([Object.freeze({ role: 'user', content: 'Say hello.\nThen stop.' })]),
+          stream: false,
+        }),
+      }),
+    )
+  })
+
   test('normalizes streaming Anthropic Messages input and converts OpenAI SSE to Anthropic SSE events', () => {
     const normalized = normalizeGatewayAnthropicMessagesRequest(
       Object.freeze({
@@ -203,7 +232,7 @@ describe('gateway anthropic messages compatibility', () => {
         Object.freeze({
           model: 'claude-3-5-sonnet',
           messages: Object.freeze([
-            Object.freeze({ role: 'user', content: Object.freeze([Object.freeze({ type: 'text', text: 'hi' })]) }),
+            Object.freeze({ role: 'user', content: Object.freeze([Object.freeze({ type: 'image', source: Object.freeze({}) })]) }),
           ]),
         }),
       ),

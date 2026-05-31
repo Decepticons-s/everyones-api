@@ -84,6 +84,33 @@ function createResponsesRequest(body: Readonly<Record<string, unknown>>, authori
   })
 }
 
+function delay(ms: number): Promise<'timeout'> {
+  return new Promise((resolve) => {
+    setTimeout(() => resolve('timeout'), ms)
+  })
+}
+
+async function readStreamTextUntil(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  predicate: (text: string) => boolean,
+): Promise<string> {
+  const decoder = new TextDecoder()
+  const chunks: string[] = []
+
+  while (true) {
+    const readResult = await reader.read()
+    if (readResult.done) {
+      return chunks.join('') + decoder.decode()
+    }
+
+    chunks.push(decoder.decode(readResult.value, { stream: true }))
+    const text = chunks.join('')
+    if (predicate(text)) {
+      return text
+    }
+  }
+}
+
 describe('api v1 responses route', () => {
   beforeEach(() => {
     mocks.loadConfig.mockReset()
@@ -293,6 +320,163 @@ describe('api v1 responses route', () => {
     expect(body.output_text).toBe('partial answer')
     expect(body.usage).toEqual({ input_tokens: 7, output_tokens: 4, total_tokens: 11 })
     expect(serializedBody).not.toContain('chatcmpl_internal_should_not_escape')
+  })
+
+  test('streams Responses SSE events through marketplace chat execution', async () => {
+    const authenticate = vi.fn(async ({ model }: { model: string }) =>
+      Object.freeze({
+        ok: true,
+        model,
+        buyerApiKeyId: 'buyer-key-id',
+        buyerUserId: 'buyer-user-id',
+        selectedTier: 'pro',
+      }),
+    )
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(Object.freeze({ authenticate }))
+
+    const expectedChatBody = Object.freeze({
+      model: 'gpt-5.5',
+      messages: Object.freeze([Object.freeze({ role: 'user', content: 'Reply with hello.' })]),
+      stream: true,
+    })
+
+    const supplierRouteResolver = vi.fn(async () =>
+      Object.freeze({
+        supplierUserId: 'supplier-user-id',
+        supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
+      }),
+    )
+    setV1ChatCompletionsSupplierRouteResolverForTests(supplierRouteResolver)
+
+    const gatewayHandler = vi.fn<InjectedGatewayHandler>(async () =>
+      Object.freeze({
+        success: true,
+        data: Object.freeze({
+          frames: Object.freeze([
+            Object.freeze({ type: 'delta' as const, delta: 'hel' }),
+            Object.freeze({ type: 'usage' as const, promptTokens: 3, completionTokens: 2 }),
+            Object.freeze({ type: 'delta' as const, delta: 'lo' }),
+            Object.freeze({ type: 'done' as const }),
+          ]),
+        }),
+      }),
+    )
+    setV1ChatCompletionsGatewayHandlerForTests(gatewayHandler)
+
+    const response = await POST(createResponsesRequest(Object.freeze({ model: ' gpt-5.5 ', input: ' Reply with hello. ', stream: true })))
+    const bodyText = await response.text()
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toContain('text/event-stream')
+    expect(bodyText).toContain('event: response.created')
+    expect(bodyText).toContain('event: response.output_item.added')
+    expect(bodyText).toContain('event: response.content_part.added')
+    expect(bodyText).toContain('event: response.output_text.delta')
+    expect(bodyText).toContain('"delta":"hel"')
+    expect(bodyText).toContain('"delta":"lo"')
+    expect(bodyText).toContain('event: response.output_text.done')
+    expect(bodyText).toContain('"text":"hello"')
+    expect(bodyText).toContain('event: response.completed')
+    expect(bodyText).not.toContain('[DONE]')
+    expect(bodyText).not.toContain('auth-id')
+    expect(bodyText).not.toContain('supplier-account-id')
+    expect(bodyText).not.toContain('executionSessionId')
+    expect(bodyText).not.toContain('connectorAccountRef')
+    expect(bodyText).not.toContain('encryptedCredentialRef')
+    expect(bodyText).not.toContain('Bearer')
+    expect(authenticate).toHaveBeenCalledWith({ presentedKey: 'eak_valid', model: 'gpt-5.5' })
+    expect(supplierRouteResolver).toHaveBeenCalledWith(
+      Object.freeze({
+        tier: 'pro',
+        model: 'gpt-5.5',
+        rawBody: expectedChatBody,
+        buyerApiKeyId: 'buyer-key-id',
+        buyerUserId: 'buyer-user-id',
+      }),
+    )
+    expect(gatewayHandler).toHaveBeenCalledWith(expect.objectContaining({ rawBody: expectedChatBody }))
+  })
+
+  test('returns streaming Responses response before delegated OpenAI SSE closes', async () => {
+    const encoder = new TextEncoder()
+    const upstreamControllerRef: { current: ReadableStreamDefaultController<Uint8Array> | null } = { current: null }
+    const getUpstreamController = (): ReadableStreamDefaultController<Uint8Array> => {
+      if (upstreamControllerRef.current === null) {
+        throw new Error('expected_upstream_controller')
+      }
+      return upstreamControllerRef.current
+    }
+    const upstreamStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        upstreamControllerRef.current = controller
+        controller.enqueue(
+          encoder.encode(
+            'data: {"object":"chat.completion.chunk","choices":[{"delta":{"role":"assistant"},"finish_reason":null}]}\n\n',
+          ),
+        )
+      },
+    })
+
+    setV1ResponsesChatCompletionsPosterForTests(async () =>
+      new NextResponse(upstreamStream, {
+        status: 200,
+        headers: Object.freeze({ 'content-type': 'text/event-stream; charset=utf-8' }),
+      }),
+    )
+
+    const postPromise = POST(createResponsesRequest(Object.freeze({ model: 'gpt-5.5', input: 'Reply briefly.', stream: true })))
+    const earlyResult = await Promise.race([
+      postPromise.then((response) => Object.freeze({ status: 'returned' as const, response })),
+      delay(50).then(() => Object.freeze({ status: 'timeout' as const })),
+    ])
+
+    if (earlyResult.status === 'timeout') {
+      getUpstreamController().enqueue(
+        encoder.encode(
+          'data: {"object":"chat.completion.chunk","choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+        ),
+      )
+      getUpstreamController().close()
+      await postPromise.catch(() => undefined)
+    }
+
+    expect(earlyResult.status).toBe('returned')
+    if (earlyResult.status !== 'returned') {
+      return
+    }
+
+    const response = earlyResult.response
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toContain('text/event-stream')
+
+    const reader = response.body?.getReader()
+    if (!reader) {
+      throw new Error('expected_responses_stream_body')
+    }
+
+    const preludeText = await readStreamTextUntil(reader, (text) => text.includes('event: response.content_part.added'))
+    expect(preludeText).toContain('event: response.created')
+    expect(preludeText).toContain('event: response.output_item.added')
+
+    getUpstreamController().enqueue(
+      encoder.encode('data: {"object":"chat.completion.chunk","choices":[{"delta":{"content":"ok"},"finish_reason":null}]}\n\n'),
+    )
+    const deltaText = await readStreamTextUntil(reader, (text) => text.includes('"delta":"ok"'))
+    expect(deltaText).toContain('event: response.output_text.delta')
+
+    getUpstreamController().enqueue(
+      encoder.encode(
+        'data: {"object":"chat.completion.chunk","choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+      ),
+    )
+    getUpstreamController().close()
+
+    const completionText = await readStreamTextUntil(reader, (text) => text.includes('event: response.completed'))
+    expect(completionText).toContain('event: response.output_text.done')
+    expect(completionText).toContain('"text":"ok"')
+    expect(completionText).toContain('event: response.completed')
+    expect(`${preludeText}${deltaText}${completionText}`).not.toContain('auth-id')
   })
 
   test('sanitizes delegated non-200 chat responses before returning', async () => {

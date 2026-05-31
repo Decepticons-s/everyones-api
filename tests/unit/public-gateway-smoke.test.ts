@@ -33,6 +33,7 @@ describe('public gateway smoke script', () => {
   test('reads required buyer base URL, API key, and model without leaking the key in serialized output', async () => {
     const env = readPublicGatewaySmokeEnv(baseSmokeEnv)
     let chatRequestCount = 0
+    let responsesRequestCount = 0
     let messagesRequestCount = 0
     const fetchMock = vi.fn<FetchStub>(async (input, init) => {
       const url = input.toString()
@@ -70,6 +71,7 @@ describe('public gateway smoke script', () => {
       }
 
       if (url === 'https://gateway.example.com/api/v1/responses') {
+        responsesRequestCount += 1
         expect(init?.method).toBe('POST')
         expect(init?.headers).toEqual(
           expect.objectContaining({
@@ -82,8 +84,20 @@ describe('public gateway smoke script', () => {
         expect(body).toEqual({
           model: 'gpt-5.5',
           input: 'Reply with one short sentence.',
-          stream: false,
+          stream: responsesRequestCount === 2,
         })
+
+        if (responsesRequestCount === 2) {
+          expect(init?.headers).toEqual(expect.objectContaining({ accept: 'text/event-stream' }))
+          return sseResponse([
+            'event: response.created\ndata: {"type":"response.created","response":{"id":"resp_test","object":"response","created_at":1780260000,"status":"in_progress","model":"gpt-5.5","output":[]},"sequence_number":1}\n\n',
+            'event: response.output_item.added\ndata: {"type":"response.output_item.added","output_index":0,"item":{"id":"msg_test","type":"message","status":"in_progress","role":"assistant","content":[]},"sequence_number":2}\n\n',
+            'event: response.content_part.added\ndata: {"type":"response.content_part.added","item_id":"msg_test","output_index":0,"content_index":0,"part":{"type":"output_text","text":"","annotations":[]},"sequence_number":3}\n\n',
+            'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","item_id":"msg_test","output_index":0,"content_index":0,"delta":"stream responses ok","sequence_number":4}\n\n',
+            'event: response.output_text.done\ndata: {"type":"response.output_text.done","item_id":"msg_test","output_index":0,"content_index":0,"text":"stream responses ok","sequence_number":5}\n\n',
+            'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_test","object":"response","created_at":1780260000,"status":"completed","model":"gpt-5.5","output":[],"output_text":"stream responses ok"},"sequence_number":6}\n\n',
+          ])
+        }
 
         return jsonResponse({
           id: 'resp_test',
@@ -152,10 +166,11 @@ describe('public gateway smoke script', () => {
       { name: 'gateway-chat-completions', status: 'ok', contentLength: 21 },
       { name: 'gateway-chat-completions-stream', status: 'ok', eventCount: 4, contentLength: 9 },
       { name: 'gateway-responses', status: 'ok', contentLength: 23 },
+      { name: 'gateway-responses-stream', status: 'ok', eventCount: 6, contentLength: 19 },
       { name: 'gateway-anthropic-messages', status: 'ok', contentLength: 23 },
       { name: 'gateway-anthropic-messages-stream', status: 'ok', eventCount: 6, contentLength: 18 },
     ])
-    expect(fetchMock).toHaveBeenCalledTimes(6)
+    expect(fetchMock).toHaveBeenCalledTimes(7)
     expect(serialized).not.toContain(baseSmokeEnv.BUYER_API_KEY)
   })
 
@@ -191,6 +206,13 @@ describe('public gateway smoke script', () => {
       }
 
       if (url === 'https://gateway.example.com/api/v1/responses') {
+        const body = JSON.parse(init?.body as string)
+        if (body.stream === true) {
+          return sseResponse([
+            'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","item_id":"msg_test","output_index":0,"content_index":0,"delta":"ok","sequence_number":1}\r\n\r\n',
+            'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_test","object":"response","created_at":1780260000,"status":"completed","model":"gpt-5.5","output":[],"output_text":"ok"},"sequence_number":2}\r\n\r\n',
+          ])
+        }
         return jsonResponse({
           object: 'response',
           status: 'completed',

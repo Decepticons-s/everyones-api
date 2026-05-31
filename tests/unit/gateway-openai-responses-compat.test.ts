@@ -3,6 +3,7 @@ import { describe, expect, test } from 'vitest'
 import {
   createChatCompletionRequestFromResponsesRequest,
   createOpenAiResponsesResponseFromChatCompletion,
+  createOpenAiResponsesSseEventsFromOpenAiSse,
   normalizeGatewayResponsesRequest,
 } from '@/modules/gateway/gateway-openai-responses-compat'
 
@@ -48,6 +49,44 @@ describe('gateway openai responses compatibility', () => {
     expect(Object.isFrozen(chatRequest)).toBe(true)
   })
 
+  test('normalizes streaming Responses input into streaming chat completion request semantics', () => {
+    const normalized = normalizeGatewayResponsesRequest(
+      Object.freeze({
+        model: 'gpt-5.5',
+        input: 'stream hello',
+        stream: true,
+      }),
+    )
+
+    expect(normalized).toEqual(
+      Object.freeze({
+        ok: true,
+        value: Object.freeze({
+          model: 'gpt-5.5',
+          input: 'stream hello',
+          stream: true,
+        }),
+      }),
+    )
+
+    if (!normalized.ok) {
+      throw new Error('expected responses request to normalize')
+    }
+
+    expect(createChatCompletionRequestFromResponsesRequest(normalized.value)).toEqual(
+      Object.freeze({
+        model: 'gpt-5.5',
+        stream: true,
+        messages: Object.freeze([
+          Object.freeze({
+            role: 'user',
+            content: 'stream hello',
+          }),
+        ]),
+      }),
+    )
+  })
+
   test('rejects unsupported Responses input shapes before chat mapping', () => {
     expect(normalizeGatewayResponsesRequest(Object.freeze({ model: 'gpt-5.5', input: '', stream: false }))).toEqual(
       Object.freeze({ ok: false, errorCode: 'gateway_responses_input_blank' }),
@@ -55,8 +94,8 @@ describe('gateway openai responses compatibility', () => {
     expect(normalizeGatewayResponsesRequest(Object.freeze({ model: 'gpt-5.5', input: ['hi'] }))).toEqual(
       Object.freeze({ ok: false, errorCode: 'gateway_responses_input_not_string' }),
     )
-    expect(normalizeGatewayResponsesRequest(Object.freeze({ model: 'gpt-5.5', input: 'hi', stream: true }))).toEqual(
-      Object.freeze({ ok: false, errorCode: 'gateway_responses_stream_unsupported' }),
+    expect(normalizeGatewayResponsesRequest(Object.freeze({ model: 'gpt-5.5', input: 'hi', stream: 'yes' }))).toEqual(
+      Object.freeze({ ok: false, errorCode: 'gateway_responses_stream_not_boolean' }),
     )
     expect(normalizeGatewayResponsesRequest(Object.freeze({ model: 'gpt-5.5', input: 'hi', tools: [] }))).toEqual(
       Object.freeze({ ok: false, errorCode: 'gateway_responses_unsupported_top_level_field' }),
@@ -120,5 +159,52 @@ describe('gateway openai responses compatibility', () => {
       }),
     )
     expect(JSON.stringify(response)).not.toContain('chatcmpl_auth-id_should_not_escape')
+  })
+
+  test('formats OpenAI chat SSE as text-only Responses stream events', () => {
+    const events = createOpenAiResponsesSseEventsFromOpenAiSse(
+      Object.freeze({
+        id: 'resp_test_123',
+        messageId: 'msg_test_123',
+        model: 'gpt-5.5',
+        createdAt: 1_700_000_000,
+        openAiSseBody: [
+          'data: {"object":"chat.completion.chunk","choices":[{"delta":{"role":"assistant"},"finish_reason":null}]}\n\n',
+          'data: {"object":"chat.completion.chunk","choices":[{"delta":{"content":"hel"},"finish_reason":null}]}\n\n',
+          'data: {"object":"chat.completion.chunk","choices":[{"delta":{"content":"lo"},"finish_reason":null}]}\n\n',
+          'data: {"object":"chat.completion.chunk","choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+          'data: [DONE]\n\n',
+        ].join(''),
+      }),
+    )
+    const body = events.join('')
+
+    expect(body).toContain('event: response.created')
+    expect(body).toContain('event: response.output_item.added')
+    expect(body).toContain('event: response.content_part.added')
+    expect(body).toContain('event: response.output_text.delta')
+    expect(body).toContain('"delta":"hel"')
+    expect(body).toContain('"delta":"lo"')
+    expect(body).toContain('event: response.output_text.done')
+    expect(body).toContain('"text":"hello"')
+    expect(body).toContain('event: response.content_part.done')
+    expect(body).toContain('event: response.output_item.done')
+    expect(body).toContain('event: response.completed')
+    expect(body).not.toContain('[DONE]')
+    expect(body).not.toContain('chatcmpl_')
+  })
+
+  test('rejects malformed OpenAI chat SSE before formatting Responses stream', () => {
+    expect(() =>
+      createOpenAiResponsesSseEventsFromOpenAiSse(
+        Object.freeze({
+          id: 'resp_test_123',
+          messageId: 'msg_test_123',
+          model: 'gpt-5.5',
+          createdAt: 1_700_000_000,
+          openAiSseBody: 'data: {"object":"unexpected"}\n\n',
+        }),
+      ),
+    ).toThrow('upstream_unavailable')
   })
 })

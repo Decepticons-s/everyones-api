@@ -174,9 +174,10 @@ If any gate fails:
 | public gateway bootstrap-to-chat (non-stream) | `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1` | `CLIPROXY_SIDECAR_BASE_URL`, `CLIPROXY_SIDECAR_CONNECTOR_ACCOUNT_REF`, `CLIPROXY_SIDECAR_STREAM_MODEL`, `CLIPROXY_SIDECAR_PROVIDER` unset or `openai`, `DATABASE_URL`, Redis env (`REDIS_URL` or `KV_URL`), `AUTH_SESSION_SECRET` (length >= 32) |
 | public gateway bootstrap-to-chat (SSE stream) | `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1`, `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_STREAM_SMOKE=1` | Same as public gateway non-stream |
 | public gateway bootstrap-to-responses (non-stream) | `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1` | Same as public gateway non-stream |
+| public gateway bootstrap-to-responses (SSE stream) | `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1`, `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_STREAM_SMOKE=1` | Same as public gateway non-stream |
 | operator readiness (`GET /api/ready`) sanitized sidecar readiness evidence | `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1` | Same required env as public gateway non-stream |
 
-Note: `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1` runs public-gateway models, non-stream chat, and non-stream Responses smoke tests. SSE coverage requires the additional `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_STREAM_SMOKE=1` gate.
+Note: `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1` runs public-gateway models, non-stream chat, and non-stream Responses smoke tests. SSE coverage for chat and Responses requires the additional `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_STREAM_SMOKE=1` gate.
 
 Validation constraints:
 - `CLIPROXY_SIDECAR_BASE_URL` must be loopback-only and use `http` or `https`.

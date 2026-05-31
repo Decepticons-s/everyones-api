@@ -4,8 +4,11 @@ import { NextRequest, NextResponse } from 'next/server'
 
 import { POST as postChatCompletions } from '../chat/completions/route'
 import {
+  convertOpenAiSseEventBlockToAnthropicMessageEvents,
+  createAnthropicMessageSseErrorEvent,
   createAnthropicMessageResponseFromChatCompletion,
-  createAnthropicMessageSseEventsFromOpenAiSse,
+  createAnthropicMessageSseStartEvents,
+  createAnthropicMessageSseStopEvents,
   createChatCompletionRequestFromAnthropicMessagesRequest,
   normalizeGatewayAnthropicMessagesRequest,
   type AnthropicMessagesSourceChatCompletion,
@@ -233,42 +236,128 @@ async function readRequestBodyTextWithinLimit(request: NextRequest): Promise<Rea
   }
 }
 
-async function readResponseBodyTextWithinLimit(response: Response): Promise<ReadRequestBodyTextResult> {
-  if (response.body === null) {
-    return Object.freeze({ ok: true, text: '' })
-  }
-
-  const reader = response.body.getReader()
-  const decoder = new TextDecoder()
-  const chunks: string[] = []
-  let totalBytes = 0
-
-  try {
-    while (true) {
-      const readResult = await reader.read()
-      if (readResult.done) {
-        break
-      }
-
-      totalBytes += readResult.value.byteLength
-      if (totalBytes > MESSAGES_ROUTE_MAX_REQUEST_BODY_BYTES) {
-        await reader.cancel().catch(() => undefined)
-        return Object.freeze({ ok: false })
-      }
-
-      chunks.push(decoder.decode(readResult.value, { stream: true }))
-    }
-
-    chunks.push(decoder.decode())
-    return Object.freeze({ ok: true, text: chunks.join('') })
-  } catch {
-    return Object.freeze({ ok: false })
-  }
-}
-
 function assertTestEnvironment(): void {
   if (process.env.NODE_ENV !== 'test') {
     throw new Error('v1 messages test hooks are only available when NODE_ENV=test')
+  }
+}
+
+function createStreamingAnthropicMessagesResponse(
+  chatCompletionsResponse: Response,
+  input: Readonly<{ id: string; model: string }>,
+): NextResponse {
+  if (chatCompletionsResponse.body === null) {
+    return createFailureResponse(503, 'upstream_unavailable')
+  }
+
+  const sourceBody = chatCompletionsResponse.body
+  const encoder = new TextEncoder()
+  const decoder = new TextDecoder()
+  let sourceReader: ReadableStreamDefaultReader<Uint8Array> | null = null
+
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const reader = sourceBody.getReader()
+      sourceReader = reader
+      let bufferedText = ''
+      let totalBytes = 0
+      let completed = false
+
+      const enqueueEvent = (event: string): void => {
+        controller.enqueue(encoder.encode(event))
+      }
+      const completeOnce = (): void => {
+        if (completed) {
+          return
+        }
+
+        for (const event of createAnthropicMessageSseStopEvents()) {
+          enqueueEvent(event)
+        }
+        completed = true
+      }
+
+      void (async () => {
+        try {
+          for (const event of createAnthropicMessageSseStartEvents(input)) {
+            enqueueEvent(event)
+          }
+
+          while (!completed) {
+            const readResult = await reader.read()
+            if (readResult.done) {
+              break
+            }
+
+            totalBytes += readResult.value.byteLength
+            if (totalBytes > MESSAGES_ROUTE_MAX_REQUEST_BODY_BYTES) {
+              await reader.cancel().catch(() => undefined)
+              throw new Error('upstream_unavailable')
+            }
+
+          bufferedText += decoder.decode(readResult.value, { stream: true })
+          bufferedText = processOpenAiSseBuffer(bufferedText, enqueueEvent, completeOnce)
+        }
+
+        if (completed) {
+          await sourceReader.cancel().catch(() => undefined)
+        }
+
+        if (!completed) {
+          bufferedText += decoder.decode()
+          bufferedText = processOpenAiSseBuffer(bufferedText, enqueueEvent, completeOnce)
+        }
+
+          if (!completed || bufferedText.trim().length > 0) {
+            enqueueEvent(createAnthropicMessageSseErrorEvent())
+          }
+        } catch {
+          if (!completed) {
+            enqueueEvent(createAnthropicMessageSseErrorEvent())
+          }
+        } finally {
+          controller.close()
+        }
+      })()
+    },
+    async cancel() {
+      await sourceReader?.cancel().catch(() => undefined)
+    },
+  })
+
+  return new NextResponse(stream, {
+    status: 200,
+    headers: Object.freeze({
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+    }),
+  })
+}
+
+function processOpenAiSseBuffer(
+  bufferedText: string,
+  enqueueEvent: (event: string) => void,
+  completeOnce: () => void,
+): string {
+  let workingText = bufferedText.replace(/\r\n/gu, '\n').replace(/\r/gu, '\n')
+
+  while (true) {
+    const separatorIndex = workingText.indexOf('\n\n')
+    if (separatorIndex === -1) {
+      return workingText
+    }
+
+    const eventBlock = workingText.slice(0, separatorIndex)
+    workingText = workingText.slice(separatorIndex + 2)
+    const converted = convertOpenAiSseEventBlockToAnthropicMessageEvents(eventBlock)
+    for (const event of converted.events) {
+      enqueueEvent(event)
+    }
+
+    if (converted.terminal) {
+      completeOnce()
+      return ''
+    }
   }
 }
 
@@ -333,42 +422,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       return createFailureResponse(503, 'upstream_unavailable')
     }
 
-    const openAiSseBody = await readResponseBodyTextWithinLimit(chatCompletionsResponse)
-    if (!openAiSseBody.ok) {
-      return createFailureResponse(503, 'upstream_unavailable')
-    }
-
-    let messagesSseEvents: readonly string[]
-    try {
-      messagesSseEvents = createAnthropicMessageSseEventsFromOpenAiSse(
-        Object.freeze({
-          id: `msg_${randomUUID()}`,
-          model: normalizedRequest.value.model,
-          openAiSseBody: openAiSseBody.text,
-        }),
-      )
-    } catch {
-      return createFailureResponse(503, 'upstream_unavailable')
-    }
-
-    const encoder = new TextEncoder()
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        for (const event of messagesSseEvents) {
-          controller.enqueue(encoder.encode(event))
-        }
-
-        controller.close()
-      },
-    })
-
-    return new NextResponse(stream, {
-      status: 200,
-      headers: Object.freeze({
-        'content-type': 'text/event-stream; charset=utf-8',
-        'cache-control': 'no-cache, no-transform',
+    return createStreamingAnthropicMessagesResponse(
+      chatCompletionsResponse,
+      Object.freeze({
+        id: `msg_${randomUUID()}`,
+        model: normalizedRequest.value.model,
       }),
-    })
+    )
   }
 
   let chatCompletionsBody: unknown

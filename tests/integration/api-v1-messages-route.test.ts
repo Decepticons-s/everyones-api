@@ -124,6 +124,33 @@ function createRawMessagesRequest({
   })
 }
 
+function delay(ms: number): Promise<'timeout'> {
+  return new Promise((resolve) => {
+    setTimeout(() => resolve('timeout'), ms)
+  })
+}
+
+async function readStreamTextUntil(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  predicate: (text: string) => boolean,
+): Promise<string> {
+  const decoder = new TextDecoder()
+  const chunks: string[] = []
+
+  while (true) {
+    const readResult = await reader.read()
+    if (readResult.done) {
+      return chunks.join('') + decoder.decode()
+    }
+
+    chunks.push(decoder.decode(readResult.value, { stream: true }))
+    const text = chunks.join('')
+    if (predicate(text)) {
+      return text
+    }
+  }
+}
+
 describe('api v1 messages route', () => {
   beforeEach(() => {
     mocks.loadConfig.mockReset()
@@ -226,7 +253,7 @@ describe('api v1 messages route', () => {
         Object.freeze({
           model: 'claude-3-5-sonnet',
           messages: Object.freeze([
-            Object.freeze({ role: 'user', content: Object.freeze([Object.freeze({ type: 'text', text: 'hi' })]) }),
+            Object.freeze({ role: 'user', content: Object.freeze([Object.freeze({ type: 'image', source: Object.freeze({}) })]) }),
           ]),
         }),
       ),
@@ -456,6 +483,94 @@ describe('api v1 messages route', () => {
     expect(supplierRouteResolver).toHaveBeenCalledWith(expect.objectContaining({ model: 'claude-3-5-sonnet' }))
     expect(gatewayHandler).toHaveBeenCalledWith(expect.objectContaining({ rawBody: expect.objectContaining({ stream: true }) }))
     expect(authenticate).toHaveBeenCalledWith({ presentedKey: 'eak_valid', model: 'claude-3-5-sonnet' })
+  })
+
+  test('returns streaming Anthropic Messages response before delegated OpenAI SSE closes', async () => {
+    const encoder = new TextEncoder()
+    const upstreamControllerRef: { current: ReadableStreamDefaultController<Uint8Array> | null } = { current: null }
+    const getUpstreamController = (): ReadableStreamDefaultController<Uint8Array> => {
+      if (upstreamControllerRef.current === null) {
+        throw new Error('expected_upstream_controller')
+      }
+      return upstreamControllerRef.current
+    }
+    const upstreamStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        upstreamControllerRef.current = controller
+        controller.enqueue(
+          encoder.encode(
+            'data: {"object":"chat.completion.chunk","choices":[{"delta":{"role":"assistant"},"finish_reason":null}]}\n\n',
+          ),
+        )
+      },
+    })
+
+    setV1MessagesChatCompletionsPosterForTests(async () =>
+      new NextResponse(upstreamStream, {
+        status: 200,
+        headers: Object.freeze({ 'content-type': 'text/event-stream; charset=utf-8' }),
+      }),
+    )
+
+    const postPromise = POST(
+      createAnthropicApiKeyMessagesRequest(
+        Object.freeze({
+          ...VALID_MESSAGES_BODY,
+          stream: true,
+        }),
+      ),
+    )
+    const earlyResult = await Promise.race([
+      postPromise.then((response) => Object.freeze({ status: 'returned' as const, response })),
+      delay(50).then(() => Object.freeze({ status: 'timeout' as const })),
+    ])
+
+    if (earlyResult.status === 'timeout') {
+      getUpstreamController().enqueue(
+        encoder.encode(
+          'data: {"object":"chat.completion.chunk","choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+        ),
+      )
+      getUpstreamController().close()
+      await postPromise.catch(() => undefined)
+    }
+
+    expect(earlyResult.status).toBe('returned')
+    if (earlyResult.status !== 'returned') {
+      return
+    }
+
+    const response = earlyResult.response
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toContain('text/event-stream')
+
+    const reader = response.body?.getReader()
+    if (!reader) {
+      throw new Error('expected_messages_stream_body')
+    }
+
+    const preludeText = await readStreamTextUntil(reader, (text) => text.includes('event: content_block_start'))
+    expect(preludeText).toContain('event: message_start')
+    expect(preludeText).toContain('event: content_block_start')
+
+    getUpstreamController().enqueue(
+      encoder.encode('data: {"object":"chat.completion.chunk","choices":[{"delta":{"content":"he"},"finish_reason":null}]}\n\n'),
+    )
+    const deltaText = await readStreamTextUntil(reader, (text) => text.includes('"type":"text_delta","text":"he"'))
+    expect(deltaText).toContain('event: content_block_delta')
+
+    getUpstreamController().enqueue(
+      encoder.encode(
+        'data: {"object":"chat.completion.chunk","choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+      ),
+    )
+    getUpstreamController().close()
+
+    const completionText = await readStreamTextUntil(reader, (text) => text.includes('event: message_stop'))
+    expect(completionText).toContain('event: content_block_stop')
+    expect(completionText).toContain('event: message_delta')
+    expect(completionText).toContain('event: message_stop')
+    expect(`${preludeText}${deltaText}${completionText}`).not.toContain('auth-id')
   })
 
   test('sanitizes delegated non-200 chat responses before returning', async () => {

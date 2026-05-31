@@ -7,6 +7,7 @@ type SmokeCheck =
   | Readonly<{ name: 'gateway-chat-completions'; status: 'ok'; contentLength: number }>
   | Readonly<{ name: 'gateway-chat-completions-stream'; status: 'ok'; eventCount: number; contentLength: number }>
   | Readonly<{ name: 'gateway-responses'; status: 'ok'; contentLength: number }>
+  | Readonly<{ name: 'gateway-responses-stream'; status: 'ok'; eventCount: number; contentLength: number }>
   | Readonly<{ name: 'gateway-anthropic-messages'; status: 'ok'; contentLength: number }>
   | Readonly<{ name: 'gateway-anthropic-messages-stream'; status: 'ok'; eventCount: number; contentLength: number }>
 
@@ -67,6 +68,7 @@ export async function runPublicGatewaySmoke(dependencies: PublicGatewaySmokeDepe
   checks.push(await checkGatewayChatCompletions(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayStreamingChatCompletions(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayResponses(fetchImplementation, dependencies.env))
+  checks.push(await checkGatewayStreamingResponses(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayAnthropicMessages(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayStreamingAnthropicMessages(fetchImplementation, dependencies.env))
 
@@ -256,6 +258,43 @@ async function checkGatewayResponses(fetchImplementation: typeof fetch, env: Pub
   })
 }
 
+async function checkGatewayStreamingResponses(fetchImplementation: typeof fetch, env: PublicGatewaySmokeEnv): Promise<SmokeCheck> {
+  const response = await request(fetchImplementation, `${env.buyerBaseUrl}/responses`, {
+    method: 'POST',
+    headers: Object.freeze({
+      ...createBuyerHeaders(env.buyerApiKey),
+      accept: 'text/event-stream',
+      'content-type': 'application/json',
+    }),
+    body: JSON.stringify({
+      model: env.smokeModel,
+      input: env.smokePrompt,
+      stream: true,
+    }),
+  })
+
+  if (response.status !== 200) {
+    throw new Error('Public gateway streaming Responses smoke failed.')
+  }
+
+  const contentType = response.headers.get('content-type')?.toLowerCase() ?? ''
+  if (!contentType.startsWith('text/event-stream')) {
+    throw new Error('Public gateway streaming Responses smoke was not SSE.')
+  }
+
+  const sse = parseResponsesSseEvents(await readBoundedResponseText(response))
+  if (!sse.done || sse.content.length === 0 || sse.eventCount === 0) {
+    throw new Error('Public gateway streaming Responses smoke returned an unexpected payload.')
+  }
+
+  return Object.freeze({
+    name: 'gateway-responses-stream' as const,
+    status: 'ok' as const,
+    eventCount: sse.eventCount,
+    contentLength: sse.content.length,
+  })
+}
+
 async function checkGatewayAnthropicMessages(fetchImplementation: typeof fetch, env: PublicGatewaySmokeEnv): Promise<SmokeCheck> {
   const response = await request(fetchImplementation, `${env.buyerBaseUrl}/messages`, {
     method: 'POST',
@@ -412,6 +451,50 @@ function readResponsesOutputText(body: unknown): string | null {
   }
 
   return typeof body.output_text === 'string' && body.output_text.length > 0 ? body.output_text : null
+}
+
+function parseResponsesSseEvents(rawBody: string): Readonly<{ eventCount: number; content: string; done: boolean }> {
+  const chunks: string[] = []
+  let eventCount = 0
+  let done = false
+  const normalizedBody = rawBody.replace(/\r\n/gu, '\n').replace(/\r/gu, '\n')
+
+  for (const eventBlock of normalizedBody.split(/\n\n/u)) {
+    const dataLines = eventBlock
+      .split(/\n/u)
+      .map((line) => line.trimEnd())
+      .filter((line) => line.startsWith('data:'))
+
+    if (dataLines.length === 0) {
+      continue
+    }
+
+    eventCount += 1
+    const data = dataLines.map((line) => line.slice('data:'.length).trimStart()).join('\n')
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(data) as unknown
+    } catch {
+      throw new Error('Public gateway streaming Responses smoke returned malformed SSE JSON.')
+    }
+
+    if (!isPlainObject(parsed) || typeof parsed.type !== 'string') {
+      throw new Error('Public gateway streaming Responses smoke returned an unexpected SSE event.')
+    }
+
+    if (parsed.type === 'response.output_text.delta') {
+      if (typeof parsed.delta === 'string') {
+        chunks.push(parsed.delta)
+      }
+      continue
+    }
+
+    if (parsed.type === 'response.completed') {
+      done = true
+    }
+  }
+
+  return Object.freeze({ eventCount, content: chunks.join(''), done })
 }
 
 function parseSseDataEvents(rawBody: string): Readonly<{ eventCount: number; content: string; done: boolean }> {

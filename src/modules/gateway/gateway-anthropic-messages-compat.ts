@@ -108,6 +108,16 @@ export type CreateAnthropicMessageSseEventsFromOpenAiSseInput = Readonly<{
   openAiSseBody: string
 }>
 
+export type CreateAnthropicMessageSseStartEventsInput = Readonly<{
+  id: string
+  model: string
+}>
+
+export type ConvertOpenAiSseEventBlockToAnthropicMessageEventsResult = Readonly<{
+  events: readonly string[]
+  terminal: boolean
+}>
+
 export function normalizeGatewayAnthropicMessagesRequest(rawBody: unknown): GatewayAnthropicMessagesParseResult {
   if (!isPlainJsonObject(rawBody)) {
     return Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_body_not_object' as const })
@@ -170,31 +180,23 @@ export function normalizeGatewayAnthropicMessagesRequest(rawBody: unknown): Gate
       return Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_message_role_invalid' as const })
     }
 
-    if (hasOwn(message, 'content') && (Array.isArray(message.content) || isPlainJsonObject(message.content))) {
-      return Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_unsupported_content_shape' as const })
-    }
-
     if (hasUnsupportedMessageField(message)) {
       return Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_unsupported_message_field' as const })
     }
 
-    if (!hasOwn(message, 'content') || typeof message.content !== 'string') {
+    if (!hasOwn(message, 'content')) {
       return Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_message_content_not_string' as const })
     }
 
-    const normalizedContent = message.content.trim()
-    if (normalizedContent.length === 0) {
-      return Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_message_content_blank' as const })
-    }
-
-    if (normalizedContent.length > GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH) {
-      return Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_message_content_too_long' as const })
+    const normalizedContent = normalizeAnthropicMessageContent(message.content)
+    if (!normalizedContent.ok) {
+      return Object.freeze({ ok: false, errorCode: normalizedContent.errorCode })
     }
 
     normalizedMessages.push(
       Object.freeze({
         role: message.role,
-        content: normalizedContent,
+        content: normalizedContent.value,
       }),
     )
   }
@@ -271,10 +273,27 @@ export function createAnthropicMessageResponseFromChatCompletion(
 export function createAnthropicMessageSseEventsFromOpenAiSse(
   input: CreateAnthropicMessageSseEventsFromOpenAiSseInput,
 ): readonly string[] {
-  const deltaTexts = parseOpenAiSseDeltaTexts(input.openAiSseBody)
-  const events: string[] = []
+  const events: string[] = [...createAnthropicMessageSseStartEvents(input)]
+  let sawTerminal = false
+  const normalizedBody = input.openAiSseBody.replace(/\r\n/gu, '\n').replace(/\r/gu, '\n')
 
-  events.push(
+  for (const eventBlock of normalizedBody.split(/\n\n/u)) {
+    const converted = convertOpenAiSseEventBlockToAnthropicMessageEvents(eventBlock)
+    events.push(...converted.events)
+    sawTerminal = sawTerminal || converted.terminal
+  }
+
+  if (!sawTerminal) {
+    throw new Error('upstream_unavailable')
+  }
+
+  events.push(...createAnthropicMessageSseStopEvents())
+
+  return Object.freeze(events)
+}
+
+export function createAnthropicMessageSseStartEvents(input: CreateAnthropicMessageSseStartEventsInput): readonly string[] {
+  return Object.freeze([
     createSseEvent('message_start', Object.freeze({
       type: 'message_start' as const,
       message: Object.freeze({
@@ -288,36 +307,82 @@ export function createAnthropicMessageSseEventsFromOpenAiSse(
         usage: Object.freeze({ input_tokens: 0, output_tokens: 0 }),
       }),
     })),
-  )
-  events.push(
     createSseEvent('content_block_start', Object.freeze({
       type: 'content_block_start' as const,
       index: 0,
       content_block: Object.freeze({ type: 'text' as const, text: '' }),
     })),
-  )
+  ])
+}
 
-  for (const text of deltaTexts) {
+export function convertOpenAiSseEventBlockToAnthropicMessageEvents(
+  rawEventBlock: string,
+): ConvertOpenAiSseEventBlockToAnthropicMessageEventsResult {
+  const dataLines = rawEventBlock
+    .replace(/\r\n/gu, '\n')
+    .replace(/\r/gu, '\n')
+    .split(/\n/u)
+    .map((line) => line.trimEnd())
+    .filter((line) => line.startsWith('data:'))
+
+  if (dataLines.length === 0) {
+    return Object.freeze({ events: Object.freeze([]), terminal: false })
+  }
+
+  const data = dataLines.map((line) => line.slice('data:'.length).trimStart()).join('\n')
+  if (data === '[DONE]') {
+    return Object.freeze({ events: Object.freeze([]), terminal: true })
+  }
+
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(data) as unknown
+  } catch {
+    throw new Error('upstream_unavailable')
+  }
+
+  if (!isOpenAiChatCompletionChunk(parsed)) {
+    throw new Error('upstream_unavailable')
+  }
+
+  const firstChoice = parsed.choices[0]
+  const events: string[] = []
+  if (typeof firstChoice?.delta.content === 'string') {
     events.push(
       createSseEvent('content_block_delta', Object.freeze({
         type: 'content_block_delta' as const,
         index: 0,
-        delta: Object.freeze({ type: 'text_delta' as const, text }),
+        delta: Object.freeze({ type: 'text_delta' as const, text: firstChoice.delta.content }),
       })),
     )
   }
 
-  events.push(createSseEvent('content_block_stop', Object.freeze({ type: 'content_block_stop' as const, index: 0 })))
-  events.push(
+  return Object.freeze({
+    events: Object.freeze(events),
+    terminal: firstChoice?.finish_reason === 'stop',
+  })
+}
+
+export function createAnthropicMessageSseStopEvents(): readonly string[] {
+  return Object.freeze([
+    createSseEvent('content_block_stop', Object.freeze({ type: 'content_block_stop' as const, index: 0 })),
     createSseEvent('message_delta', Object.freeze({
       type: 'message_delta' as const,
       delta: Object.freeze({ stop_reason: 'end_turn' as const, stop_sequence: null }),
       usage: Object.freeze({ output_tokens: 0 }),
     })),
-  )
-  events.push(createSseEvent('message_stop', Object.freeze({ type: 'message_stop' as const })))
+    createSseEvent('message_stop', Object.freeze({ type: 'message_stop' as const })),
+  ])
+}
 
-  return Object.freeze(events)
+export function createAnthropicMessageSseErrorEvent(): string {
+  return createSseEvent('error', Object.freeze({
+    type: 'error' as const,
+    error: Object.freeze({
+      type: 'api_error' as const,
+      message: 'upstream_unavailable',
+    }),
+  }))
 }
 
 function hasUnsupportedTopLevelField(rawBody: Record<string, unknown>): boolean {
@@ -348,6 +413,54 @@ type NormalizeOptionalSystemResult =
   | Readonly<{ ok: true; value: string | null }>
   | Readonly<{ ok: false; errorCode: 'gateway_anthropic_messages_system_not_string' | 'gateway_anthropic_messages_system_blank' | 'gateway_anthropic_messages_system_too_long' }>
 
+type NormalizeAnthropicMessageContentResult =
+  | Readonly<{ ok: true; value: string }>
+  | Readonly<{
+      ok: false
+      errorCode:
+        | 'gateway_anthropic_messages_unsupported_content_shape'
+        | 'gateway_anthropic_messages_message_content_not_string'
+        | 'gateway_anthropic_messages_message_content_blank'
+        | 'gateway_anthropic_messages_message_content_too_long'
+    }>
+
+function normalizeAnthropicMessageContent(content: unknown): NormalizeAnthropicMessageContentResult {
+  if (typeof content === 'string') {
+    return normalizeAnthropicTextContent(content)
+  }
+
+  if (!Array.isArray(content)) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_message_content_not_string' as const })
+  }
+
+  const textBlocks: string[] = []
+  for (const block of content) {
+    if (!isPlainJsonObject(block) || block.type !== 'text' || typeof block.text !== 'string') {
+      return Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_unsupported_content_shape' as const })
+    }
+
+    const text = block.text.trim()
+    if (text.length > 0) {
+      textBlocks.push(text)
+    }
+  }
+
+  return normalizeAnthropicTextContent(textBlocks.join('\n'))
+}
+
+function normalizeAnthropicTextContent(rawText: string): NormalizeAnthropicMessageContentResult {
+  const normalizedContent = rawText.trim()
+  if (normalizedContent.length === 0) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_message_content_blank' as const })
+  }
+
+  if (normalizedContent.length > GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_message_content_too_long' as const })
+  }
+
+  return Object.freeze({ ok: true, value: normalizedContent })
+}
+
 function normalizeOptionalSystem(rawBody: Record<string, unknown>): NormalizeOptionalSystemResult {
   if (!hasOwn(rawBody, 'system')) {
     return Object.freeze({ ok: true, value: null })
@@ -375,55 +488,6 @@ function isValidMaxTokens(value: unknown): boolean {
 
 function createSseEvent(eventName: string, data: unknown): string {
   return `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`
-}
-
-function parseOpenAiSseDeltaTexts(rawBody: string): readonly string[] {
-  const normalizedBody = rawBody.replace(/\r\n/gu, '\n').replace(/\r/gu, '\n')
-  const deltaTexts: string[] = []
-  let sawDone = false
-
-  for (const eventBlock of normalizedBody.split(/\n\n/u)) {
-    const dataLines = eventBlock
-      .split(/\n/u)
-      .map((line) => line.trimEnd())
-      .filter((line) => line.startsWith('data:'))
-
-    if (dataLines.length === 0) {
-      continue
-    }
-
-    const data = dataLines.map((line) => line.slice('data:'.length).trimStart()).join('\n')
-    if (data === '[DONE]') {
-      sawDone = true
-      continue
-    }
-
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(data) as unknown
-    } catch {
-      throw new Error('upstream_unavailable')
-    }
-
-    if (!isOpenAiChatCompletionChunk(parsed)) {
-      throw new Error('upstream_unavailable')
-    }
-
-    const firstChoice = parsed.choices[0]
-    if (typeof firstChoice?.delta.content === 'string') {
-      deltaTexts.push(firstChoice.delta.content)
-    }
-
-    if (firstChoice?.finish_reason === 'stop') {
-      sawDone = true
-    }
-  }
-
-  if (!sawDone) {
-    throw new Error('upstream_unavailable')
-  }
-
-  return Object.freeze(deltaTexts)
 }
 
 function isOpenAiChatCompletionChunk(value: unknown): value is AnthropicMessagesSourceChatCompletionChunk {
