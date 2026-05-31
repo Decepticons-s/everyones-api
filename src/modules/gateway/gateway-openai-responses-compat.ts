@@ -5,7 +5,23 @@ import {
   type GatewayChatCompletionsMessage,
   type GatewayChatCompletionsRequest,
 } from '@/modules/gateway/gateway-chat-completions-request-contract'
-const GATEWAY_RESPONSES_SUPPORTED_TOP_LEVEL_FIELDS = Object.freeze(['model', 'input', 'stream', 'instructions'] as const)
+const GATEWAY_RESPONSES_SUPPORTED_TOP_LEVEL_FIELDS = Object.freeze([
+  'model',
+  'input',
+  'stream',
+  'instructions',
+] as const)
+const GATEWAY_RESPONSES_CODEX_TEXT_FALLBACK_FIELDS = Object.freeze([
+  'client_metadata',
+  'include',
+  'parallel_tool_calls',
+  'prompt_cache_key',
+  'reasoning',
+  'store',
+  'text',
+  'tool_choice',
+  'tools',
+] as const)
 const GATEWAY_RESPONSES_SUPPORTED_INPUT_MESSAGE_FIELDS = Object.freeze(['type', 'role', 'content'] as const)
 const GATEWAY_RESPONSES_INPUT_ROLES = Object.freeze(['user', 'assistant', 'system', 'developer'] as const)
 const GATEWAY_RESPONSES_INPUT_TEXT_TYPES = Object.freeze(['input_text', 'output_text'] as const)
@@ -698,15 +714,36 @@ function normalizeResponsesTextInput(
 }
 
 function hasUnsupportedTopLevelField(rawBody: Record<string, unknown>): boolean {
+  const isCodexTextFallback = isCodexTextFallbackRequest(rawBody)
+
   return Reflect.ownKeys(rawBody).some((key) => {
     if (typeof key !== 'string') {
       return true
     }
 
-    return !GATEWAY_RESPONSES_SUPPORTED_TOP_LEVEL_FIELDS.includes(
+    if (GATEWAY_RESPONSES_SUPPORTED_TOP_LEVEL_FIELDS.includes(
       key as (typeof GATEWAY_RESPONSES_SUPPORTED_TOP_LEVEL_FIELDS)[number],
+    )) {
+      return false
+    }
+
+    if (key === 'tools' && Array.isArray(rawBody.tools) && rawBody.tools.length === 0) {
+      return false
+    }
+
+    return !isCodexTextFallback || !GATEWAY_RESPONSES_CODEX_TEXT_FALLBACK_FIELDS.includes(
+      key as (typeof GATEWAY_RESPONSES_CODEX_TEXT_FALLBACK_FIELDS)[number],
     )
   })
+}
+
+function isCodexTextFallbackRequest(rawBody: Record<string, unknown>): boolean {
+  if (!hasOwn(rawBody, 'client_metadata') || !isPlainJsonObject(rawBody.client_metadata)) {
+    return false
+  }
+
+  const installationId = rawBody.client_metadata['x-codex-installation-id']
+  return typeof installationId === 'string' && installationId.trim().length > 0
 }
 
 function hasUnsupportedInputMessageField(message: Record<string, unknown>): boolean {

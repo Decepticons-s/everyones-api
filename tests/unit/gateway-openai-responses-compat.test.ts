@@ -160,6 +160,58 @@ describe('gateway openai responses compatibility', () => {
     )
   })
 
+  test('normalizes Codex CLI text fallback requests while dropping unsupported local tool metadata', () => {
+    const normalized = normalizeGatewayResponsesRequest(
+      Object.freeze({
+        model: 'gpt-5.5',
+        instructions: ` ${'system guidance '.repeat(900)} `,
+        input: Object.freeze([
+          Object.freeze({
+            type: 'message',
+            role: 'developer',
+            content: Object.freeze([Object.freeze({ type: 'input_text', text: ' Use a terse answer. ' })]),
+          }),
+          Object.freeze({
+            type: 'message',
+            role: 'user',
+            content: Object.freeze([Object.freeze({ type: 'input_text', text: ' Reply with exactly: gateway-ok ' })]),
+          }),
+        ]),
+        tools: Object.freeze([
+          Object.freeze({
+            type: 'function',
+            name: 'exec_command',
+            parameters: Object.freeze({ type: 'object' }),
+          }),
+        ]),
+        tool_choice: 'auto',
+        parallel_tool_calls: true,
+        reasoning: Object.freeze({ effort: 'medium' }),
+        store: false,
+        stream: true,
+        include: Object.freeze(['reasoning.encrypted_content']),
+        prompt_cache_key: 'cache-key',
+        text: Object.freeze({ verbosity: 'low' }),
+        client_metadata: Object.freeze({ 'x-codex-installation-id': 'test-installation' }),
+      }),
+    )
+
+    expect(normalized).toEqual(
+      Object.freeze({
+        ok: true,
+        value: Object.freeze({
+          model: 'gpt-5.5',
+          messages: Object.freeze([
+            Object.freeze({ role: 'system', content: 'system guidance '.repeat(900).trim() }),
+            Object.freeze({ role: 'system', content: 'Use a terse answer.' }),
+            Object.freeze({ role: 'user', content: 'Reply with exactly: gateway-ok' }),
+          ]),
+          stream: true,
+        }),
+      }),
+    )
+  })
+
   test('rejects unsupported Responses input shapes before chat mapping', () => {
     expect(normalizeGatewayResponsesRequest(Object.freeze({ model: 'gpt-5.5', input: '', stream: false }))).toEqual(
       Object.freeze({ ok: false, errorCode: 'gateway_responses_input_blank' }),
@@ -171,8 +223,24 @@ describe('gateway openai responses compatibility', () => {
       Object.freeze({ ok: false, errorCode: 'gateway_responses_stream_not_boolean' }),
     )
     expect(normalizeGatewayResponsesRequest(Object.freeze({ model: 'gpt-5.5', input: 'hi', tools: [] }))).toEqual(
-      Object.freeze({ ok: false, errorCode: 'gateway_responses_unsupported_top_level_field' }),
+      Object.freeze({
+        ok: true,
+        value: Object.freeze({
+          model: 'gpt-5.5',
+          messages: Object.freeze([Object.freeze({ role: 'user', content: 'hi' })]),
+          stream: false,
+        }),
+      }),
     )
+    expect(
+      normalizeGatewayResponsesRequest(
+        Object.freeze({
+          model: 'gpt-5.5',
+          input: 'hi',
+          tools: Object.freeze([Object.freeze({ type: 'function', name: 'unsupported' })]),
+        }),
+      ),
+    ).toEqual(Object.freeze({ ok: false, errorCode: 'gateway_responses_unsupported_top_level_field' }))
     expect(
       normalizeGatewayResponsesRequest(
         Object.freeze({

@@ -1,6 +1,6 @@
 export const GATEWAY_CHAT_COMPLETIONS_MAX_MODEL_LENGTH = 120
 export const GATEWAY_CHAT_COMPLETIONS_MAX_MESSAGES = 100
-export const GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH = 8_000
+export const GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH = 64_000
 
 const GATEWAY_CHAT_COMPLETIONS_ROLES = ['system', 'user', 'assistant'] as const
 const GATEWAY_CHAT_COMPLETIONS_SUPPORTED_TOP_LEVEL_FIELDS = Object.freeze(['model', 'messages', 'stream'] as const)

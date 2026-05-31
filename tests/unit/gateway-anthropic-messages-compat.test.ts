@@ -123,6 +123,52 @@ describe('gateway anthropic messages compatibility', () => {
     )
   })
 
+  test('normalizes Claude Code text fallback requests while dropping unsupported local tool metadata', () => {
+    const normalized = normalizeGatewayAnthropicMessagesRequest(
+      Object.freeze({
+        model: 'gpt-5.5',
+        system: Object.freeze([
+          Object.freeze({ type: 'text', text: ' x-anthropic-billing-header: cc_version=2.1.158 ' }),
+          Object.freeze({ type: 'text', text: ` ${'system guidance '.repeat(900)} ` }),
+        ]),
+        messages: Object.freeze([
+          Object.freeze({
+            role: 'user',
+            content: Object.freeze([
+              Object.freeze({ type: 'text', text: ' Reply with exactly: gateway-ok ' }),
+              Object.freeze({ type: 'text', text: ' No extra words. ' }),
+            ]),
+          }),
+        ]),
+        tools: Object.freeze([
+          Object.freeze({
+            name: 'Bash',
+            description: 'execute shell commands',
+            input_schema: Object.freeze({ type: 'object' }),
+          }),
+        ]),
+        metadata: Object.freeze({ user_id: 'safe-client-metadata' }),
+        max_tokens: 1024,
+        thinking: Object.freeze({ type: 'adaptive' }),
+        context_management: Object.freeze({ edits: Object.freeze([Object.freeze({ type: 'clear_thinking_20251015', keep: 'all' })]) }),
+        output_config: Object.freeze({ effort: 'high' }),
+        stream: true,
+      }),
+    )
+
+    expect(normalized).toEqual(
+      Object.freeze({
+        ok: true,
+        value: Object.freeze({
+          model: 'gpt-5.5',
+          system: `x-anthropic-billing-header: cc_version=2.1.158\n${'system guidance '.repeat(900).trim()}`,
+          messages: Object.freeze([Object.freeze({ role: 'user', content: 'Reply with exactly: gateway-ok\nNo extra words.' })]),
+          stream: true,
+        }),
+      }),
+    )
+  })
+
   test('normalizes streaming Anthropic Messages input and converts OpenAI SSE to Anthropic SSE events', () => {
     const normalized = normalizeGatewayAnthropicMessagesRequest(
       Object.freeze({
@@ -226,7 +272,17 @@ describe('gateway anthropic messages compatibility', () => {
           messages: Object.freeze([Object.freeze({ role: 'user', content: 'hi' })]),
         }),
       ),
-    ).toEqual(Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_unsupported_top_level_field' }))
+    ).toEqual(
+      Object.freeze({
+        ok: true,
+        value: Object.freeze({
+          model: 'claude-3-5-sonnet',
+          system: null,
+          messages: Object.freeze([Object.freeze({ role: 'user', content: 'hi' })]),
+          stream: false,
+        }),
+      }),
+    )
     expect(
       normalizeGatewayAnthropicMessagesRequest(
         Object.freeze({

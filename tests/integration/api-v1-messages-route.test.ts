@@ -67,6 +67,7 @@ import {
   resetV1MessagesRouteStateForTests,
   setV1MessagesChatCompletionsPosterForTests,
 } from '../../app/api/v1/messages/route'
+import { POST as POST_ALIAS } from '../../app/api/v1/v1/messages/route'
 
 type InjectedGatewayHandler = Parameters<typeof setV1ChatCompletionsGatewayHandlerForTests>[0]
 
@@ -248,7 +249,7 @@ describe('api v1 messages route', () => {
         headers: Object.freeze({ authorization: 'Bearer eak_valid', 'content-type': 'application/json' }),
       }),
       createMessagesRequest(Object.freeze({ ...VALID_MESSAGES_BODY, max_tokens: 0 })),
-      createMessagesRequest(Object.freeze({ ...VALID_MESSAGES_BODY, tools: Object.freeze([]) })),
+      createMessagesRequest(Object.freeze({ ...VALID_MESSAGES_BODY, stop_sequences: Object.freeze(['stop']) })),
       createMessagesRequest(
         Object.freeze({
           model: 'claude-3-5-sonnet',
@@ -420,6 +421,87 @@ describe('api v1 messages route', () => {
       content: [{ type: 'text', text: 'hello' }],
     })
     expect(authenticate).toHaveBeenCalledWith({ presentedKey: 'eak_valid', model: 'claude-3-5-sonnet' })
+  })
+
+  test('accepts Claude Code /v1/messages path appended to the buyer base URL alias', async () => {
+    const authenticate = vi.fn(async ({ model }: { model: string }) =>
+      Object.freeze({
+        ok: true,
+        model,
+        buyerApiKeyId: 'buyer-key-id',
+        buyerUserId: 'buyer-user-id',
+        selectedTier: 'pro',
+      }),
+    )
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(Object.freeze({ authenticate }))
+
+    const gatewayHandler = vi.fn<InjectedGatewayHandler>(async () =>
+      Object.freeze({
+        success: true,
+        data: Object.freeze({
+          frames: Object.freeze([
+            Object.freeze({ type: 'delta' as const, delta: 'alias ok' }),
+            Object.freeze({ type: 'usage' as const, promptTokens: 1, completionTokens: 1 }),
+            Object.freeze({ type: 'done' as const }),
+          ]),
+        }),
+      }),
+    )
+    setV1ChatCompletionsSupplierRouteResolverForTests(
+      vi.fn(async () =>
+        Object.freeze({
+          supplierUserId: 'supplier-user-id',
+          supplierAccountId: 'supplier-account-id',
+          authId: 'auth-id',
+        }),
+      ),
+    )
+    setV1ChatCompletionsGatewayHandlerForTests(gatewayHandler)
+
+    const response = await POST_ALIAS(
+      createAnthropicApiKeyMessagesRequest(
+        Object.freeze({
+          model: 'gpt-5.5',
+          system: Object.freeze([Object.freeze({ type: 'text', text: ' You are concise. ' })]),
+          messages: Object.freeze([
+            Object.freeze({
+              role: 'user',
+              content: Object.freeze([Object.freeze({ type: 'text', text: ' Reply with hello. ' })]),
+            }),
+          ]),
+          tools: Object.freeze([Object.freeze({ name: 'Bash', input_schema: Object.freeze({ type: 'object' }) })]),
+          thinking: Object.freeze({ type: 'adaptive' }),
+          context_management: Object.freeze({ edits: Object.freeze([]) }),
+          output_config: Object.freeze({ effort: 'high' }),
+          metadata: Object.freeze({ user_id: 'safe-client-metadata' }),
+          max_tokens: 1024,
+          stream: false,
+        }),
+        'eak_valid',
+        'http://localhost/api/v1/v1/messages?beta=true',
+      ),
+    )
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body).toMatchObject({
+      type: 'message',
+      role: 'assistant',
+      content: [{ type: 'text', text: 'alias ok' }],
+    })
+    expect(authenticate).toHaveBeenCalledWith({ presentedKey: 'eak_valid', model: 'gpt-5.5' })
+    expect(gatewayHandler).toHaveBeenCalledWith(
+      expect.objectContaining({
+        rawBody: Object.freeze({
+          model: 'gpt-5.5',
+          messages: Object.freeze([
+            Object.freeze({ role: 'system', content: 'You are concise.' }),
+            Object.freeze({ role: 'user', content: 'Reply with hello.' }),
+          ]),
+          stream: false,
+        }),
+      }),
+    )
   })
 
   test('streams Anthropic Messages SSE events through marketplace chat execution', async () => {

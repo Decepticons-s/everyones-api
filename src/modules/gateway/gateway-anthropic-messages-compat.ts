@@ -5,7 +5,19 @@ import {
   type GatewayChatCompletionsRequest,
 } from '@/modules/gateway/gateway-chat-completions-request-contract'
 
-const GATEWAY_ANTHROPIC_MESSAGES_SUPPORTED_TOP_LEVEL_FIELDS = Object.freeze(['model', 'messages', 'stream', 'system', 'max_tokens'] as const)
+const GATEWAY_ANTHROPIC_MESSAGES_SUPPORTED_TOP_LEVEL_FIELDS = Object.freeze([
+  'model',
+  'messages',
+  'stream',
+  'system',
+  'max_tokens',
+  'tools',
+  'tool_choice',
+  'metadata',
+  'thinking',
+  'context_management',
+  'output_config',
+] as const)
 const GATEWAY_ANTHROPIC_MESSAGES_SUPPORTED_MESSAGE_FIELDS = Object.freeze(['role', 'content'] as const)
 const GATEWAY_ANTHROPIC_MESSAGES_ROLES = Object.freeze(['user', 'assistant'] as const)
 const GATEWAY_ANTHROPIC_MESSAGES_MAX_TOKENS_LIMIT = 200_000
@@ -466,11 +478,31 @@ function normalizeOptionalSystem(rawBody: Record<string, unknown>): NormalizeOpt
     return Object.freeze({ ok: true, value: null })
   }
 
+  if (Array.isArray(rawBody.system)) {
+    const textBlocks: string[] = []
+    for (const block of rawBody.system) {
+      if (!isPlainJsonObject(block) || block.type !== 'text' || typeof block.text !== 'string') {
+        return Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_system_not_string' as const })
+      }
+
+      const text = block.text.trim()
+      if (text.length > 0) {
+        textBlocks.push(text)
+      }
+    }
+
+    return normalizeAnthropicSystemTextContent(textBlocks.join('\n'))
+  }
+
   if (typeof rawBody.system !== 'string') {
     return Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_system_not_string' as const })
   }
 
-  const normalizedSystem = rawBody.system.trim()
+  return normalizeAnthropicSystemTextContent(rawBody.system)
+}
+
+function normalizeAnthropicSystemTextContent(rawText: string): NormalizeOptionalSystemResult {
+  const normalizedSystem = rawText.trim()
   if (normalizedSystem.length === 0) {
     return Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_system_blank' as const })
   }

@@ -54,6 +54,11 @@ npm run gateway:smoke
 GATEWAY_ORIGIN="https://<gateway-host>" \
 CPA_ROUTER_BASE_URL="https://<cpa-router-tunnel-host>" \
 npm run gateway:preflight
+
+# Operator Claude Code text smoke, after a buyer key exists
+ANTHROPIC_BASE_URL="https://<gateway-host>/api/v1" \
+ANTHROPIC_API_KEY="<redacted-buyer-key>" \
+claude --bare --setting-sources local --model "<model-from-models-list>" -p "Reply with exactly: gateway-ok"
 ```
 
 ## Staging launch checklist

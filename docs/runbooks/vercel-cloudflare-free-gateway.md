@@ -222,6 +222,7 @@ Expected result:
 - `gateway-responses` is `ok` using `instructions` plus structured text-only `input_text` content.
 - `gateway-responses-stream` is `ok` using the same structured text-only Responses input shape.
 - `gateway-anthropic-messages` is `ok`.
+- `gateway-anthropic-messages-v1-alias` is `ok` using the Claude Code appended `/v1/messages` path.
 - `gateway-anthropic-messages-stream` is `ok`.
 
 If this passes, the client values are:
@@ -233,6 +234,10 @@ OPENAI_API_KEY=$BUYER_API_KEY
 ANTHROPIC_BASE_URL=$BUYER_BASE_URL
 ANTHROPIC_API_KEY=$BUYER_API_KEY
 ```
+
+For operator Claude Code smoke tests, use `claude --bare --setting-sources local` or clear first-party Anthropic settings that override environment variables. Claude Code appends `/v1/messages`; the gateway keeps `/api/v1/v1/messages` as an alias so `ANTHROPIC_BASE_URL=$BUYER_BASE_URL` works.
+
+Current client compatibility is text-only. Codex/Claude Code tool definitions may be accepted so simple text turns do not fail at request parsing, but the gateway does not yet implement Responses tool calls or Anthropic `tool_use` / `tool_result` loops.
 
 ## 8. Evidence To Record
 
@@ -249,5 +254,6 @@ Minimum acceptance evidence:
 - Real buyer key completed a non-stream Responses request through Vercel and local Docker CPA using `instructions` plus structured text-only `input_text` content.
 - Real buyer key completed a streaming Responses request through Vercel and local Docker CPA using the same structured text-only Responses input shape.
 - Real buyer key completed an Anthropic Messages request through Vercel and local Docker CPA using `x-api-key`.
+- Real buyer key completed an Anthropic Messages request through Vercel and local Docker CPA at the Claude Code appended `/v1/messages` path.
 - Real buyer key completed a streaming Anthropic Messages request through Vercel and local Docker CPA using `x-api-key`.
 - Buyer wallet or usage ledger changed after the smoke request.

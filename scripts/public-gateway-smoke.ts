@@ -9,6 +9,7 @@ type SmokeCheck =
   | Readonly<{ name: 'gateway-responses'; status: 'ok'; contentLength: number }>
   | Readonly<{ name: 'gateway-responses-stream'; status: 'ok'; eventCount: number; contentLength: number }>
   | Readonly<{ name: 'gateway-anthropic-messages'; status: 'ok'; contentLength: number }>
+  | Readonly<{ name: 'gateway-anthropic-messages-v1-alias'; status: 'ok'; contentLength: number }>
   | Readonly<{ name: 'gateway-anthropic-messages-stream'; status: 'ok'; eventCount: number; contentLength: number }>
 
 export type PublicGatewaySmokeEnv = Readonly<{
@@ -71,6 +72,7 @@ export async function runPublicGatewaySmoke(dependencies: PublicGatewaySmokeDepe
   checks.push(await checkGatewayResponses(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayStreamingResponses(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayAnthropicMessages(fetchImplementation, dependencies.env))
+  checks.push(await checkGatewayAnthropicMessagesV1Alias(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayStreamingAnthropicMessages(fetchImplementation, dependencies.env))
 
   return Object.freeze({
@@ -340,6 +342,41 @@ async function checkGatewayAnthropicMessages(fetchImplementation: typeof fetch, 
 
   return Object.freeze({
     name: 'gateway-anthropic-messages' as const,
+    status: 'ok' as const,
+    contentLength: content.length,
+  })
+}
+
+async function checkGatewayAnthropicMessagesV1Alias(fetchImplementation: typeof fetch, env: PublicGatewaySmokeEnv): Promise<SmokeCheck> {
+  const response = await request(fetchImplementation, `${env.buyerBaseUrl}/v1/messages`, {
+    method: 'POST',
+    headers: Object.freeze({
+      accept: 'application/json',
+      'anthropic-version': ANTHROPIC_VERSION,
+      'content-type': 'application/json',
+      'x-api-key': env.buyerApiKey,
+    }),
+    body: JSON.stringify({
+      model: env.smokeModel,
+      system: [{ type: 'text', text: ANTHROPIC_MESSAGES_SMOKE_SYSTEM }],
+      max_tokens: 64,
+      messages: [{ role: 'user', content: [{ type: 'text', text: env.smokePrompt }] }],
+      stream: false,
+    }),
+  })
+
+  if (response.status !== 200) {
+    throw new Error('Public gateway Anthropic Messages v1 alias smoke failed.')
+  }
+
+  const body = await readJson(response)
+  const content = readFirstAnthropicMessageText(body)
+  if (content === null) {
+    throw new Error('Public gateway Anthropic Messages v1 alias smoke returned an unexpected payload.')
+  }
+
+  return Object.freeze({
+    name: 'gateway-anthropic-messages-v1-alias' as const,
     status: 'ok' as const,
     contentLength: content.length,
   })

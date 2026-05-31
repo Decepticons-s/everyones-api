@@ -126,11 +126,30 @@ describe('public gateway smoke script', () => {
         })
       }
 
-      if (url === 'https://gateway.example.com/api/v1/messages') {
-        messagesRequestCount += 1
+      if (url === 'https://gateway.example.com/api/v1/messages' || url === 'https://gateway.example.com/api/v1/v1/messages') {
         expect(init?.method).toBe('POST')
         expect(init?.headers).toEqual(expect.objectContaining({ 'x-api-key': baseSmokeEnv.BUYER_API_KEY }))
         const body = JSON.parse(init?.body as string)
+        if (url === 'https://gateway.example.com/api/v1/v1/messages') {
+          expect(body).toEqual({
+            model: 'gpt-5.5',
+            system: [{ type: 'text', text: 'You are a concise smoke-test assistant.' }],
+            max_tokens: 64,
+            messages: [{ role: 'user', content: [{ type: 'text', text: 'Reply with one short sentence.' }] }],
+            stream: false,
+          })
+          return jsonResponse({
+            type: 'message',
+            role: 'assistant',
+            model: 'gpt-5.5',
+            content: [{ type: 'text', text: 'Alias smoke passed.' }],
+            stop_reason: 'end_turn',
+            stop_sequence: null,
+            usage: { input_tokens: 3, output_tokens: 4 },
+          })
+        }
+
+        messagesRequestCount += 1
         expect(body).toEqual({
           model: 'gpt-5.5',
           system: 'You are a concise smoke-test assistant.',
@@ -175,9 +194,10 @@ describe('public gateway smoke script', () => {
       { name: 'gateway-responses', status: 'ok', contentLength: 23 },
       { name: 'gateway-responses-stream', status: 'ok', eventCount: 6, contentLength: 19 },
       { name: 'gateway-anthropic-messages', status: 'ok', contentLength: 23 },
+      { name: 'gateway-anthropic-messages-v1-alias', status: 'ok', contentLength: 19 },
       { name: 'gateway-anthropic-messages-stream', status: 'ok', eventCount: 6, contentLength: 18 },
     ])
-    expect(fetchMock).toHaveBeenCalledTimes(7)
+    expect(fetchMock).toHaveBeenCalledTimes(8)
     expect(serialized).not.toContain(baseSmokeEnv.BUYER_API_KEY)
   })
 
@@ -240,6 +260,18 @@ describe('public gateway smoke script', () => {
             'event: message_stop\ndata: {"type":"message_stop"}\n\n',
           ])
         }
+        return jsonResponse({
+          type: 'message',
+          role: 'assistant',
+          model: 'gpt-5.5',
+          content: [{ type: 'text', text: 'ok' }],
+          stop_reason: 'end_turn',
+          stop_sequence: null,
+          usage: { input_tokens: 1, output_tokens: 1 },
+        })
+      }
+
+      if (url === 'https://gateway.example.com/api/v1/v1/messages') {
         return jsonResponse({
           type: 'message',
           role: 'assistant',
