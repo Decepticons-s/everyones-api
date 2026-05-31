@@ -6,6 +6,7 @@ type SmokeCheck =
   | Readonly<{ name: 'gateway-models'; status: 'ok'; modelCount: number; smokeModelListed: boolean }>
   | Readonly<{ name: 'gateway-chat-completions'; status: 'ok'; contentLength: number }>
   | Readonly<{ name: 'gateway-chat-completions-stream'; status: 'ok'; eventCount: number; contentLength: number }>
+  | Readonly<{ name: 'gateway-responses'; status: 'ok'; contentLength: number }>
   | Readonly<{ name: 'gateway-anthropic-messages'; status: 'ok'; contentLength: number }>
   | Readonly<{ name: 'gateway-anthropic-messages-stream'; status: 'ok'; eventCount: number; contentLength: number }>
 
@@ -65,6 +66,7 @@ export async function runPublicGatewaySmoke(dependencies: PublicGatewaySmokeDepe
   checks.push(await checkGatewayModels(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayChatCompletions(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayStreamingChatCompletions(fetchImplementation, dependencies.env))
+  checks.push(await checkGatewayResponses(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayAnthropicMessages(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayStreamingAnthropicMessages(fetchImplementation, dependencies.env))
 
@@ -223,6 +225,37 @@ async function checkGatewayStreamingChatCompletions(fetchImplementation: typeof 
   })
 }
 
+async function checkGatewayResponses(fetchImplementation: typeof fetch, env: PublicGatewaySmokeEnv): Promise<SmokeCheck> {
+  const response = await request(fetchImplementation, `${env.buyerBaseUrl}/responses`, {
+    method: 'POST',
+    headers: Object.freeze({
+      ...createBuyerHeaders(env.buyerApiKey),
+      'content-type': 'application/json',
+    }),
+    body: JSON.stringify({
+      model: env.smokeModel,
+      input: env.smokePrompt,
+      stream: false,
+    }),
+  })
+
+  if (response.status !== 200) {
+    throw new Error('Public gateway Responses smoke failed.')
+  }
+
+  const body = await readJson(response)
+  const outputText = readResponsesOutputText(body)
+  if (outputText === null) {
+    throw new Error('Public gateway Responses smoke returned an unexpected payload.')
+  }
+
+  return Object.freeze({
+    name: 'gateway-responses' as const,
+    status: 'ok' as const,
+    contentLength: outputText.length,
+  })
+}
+
 async function checkGatewayAnthropicMessages(fetchImplementation: typeof fetch, env: PublicGatewaySmokeEnv): Promise<SmokeCheck> {
   const response = await request(fetchImplementation, `${env.buyerBaseUrl}/messages`, {
     method: 'POST',
@@ -371,6 +404,14 @@ function readFirstChatContent(body: unknown): string | null {
   }
 
   return typeof firstChoice.message.content === 'string' ? firstChoice.message.content : null
+}
+
+function readResponsesOutputText(body: unknown): string | null {
+  if (!isPlainObject(body) || body.object !== 'response' || body.status !== 'completed') {
+    return null
+  }
+
+  return typeof body.output_text === 'string' && body.output_text.length > 0 ? body.output_text : null
 }
 
 function parseSseDataEvents(rawBody: string): Readonly<{ eventCount: number; content: string; done: boolean }> {

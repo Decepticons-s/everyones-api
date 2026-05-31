@@ -69,6 +69,42 @@ describe('public gateway smoke script', () => {
         ])
       }
 
+      if (url === 'https://gateway.example.com/api/v1/responses') {
+        expect(init?.method).toBe('POST')
+        expect(init?.headers).toEqual(
+          expect.objectContaining({
+            authorization: `Bearer ${baseSmokeEnv.BUYER_API_KEY}`,
+            'content-type': 'application/json',
+          }),
+        )
+
+        const body = JSON.parse(init?.body as string)
+        expect(body).toEqual({
+          model: 'gpt-5.5',
+          input: 'Reply with one short sentence.',
+          stream: false,
+        })
+
+        return jsonResponse({
+          id: 'resp_test',
+          object: 'response',
+          created_at: 1780260000,
+          status: 'completed',
+          model: 'gpt-5.5',
+          output: [
+            {
+              id: 'msg_test',
+              type: 'message',
+              status: 'completed',
+              role: 'assistant',
+              content: [{ type: 'output_text', text: 'Responses smoke passed.', annotations: [] }],
+            },
+          ],
+          output_text: 'Responses smoke passed.',
+          usage: { input_tokens: 3, output_tokens: 4, total_tokens: 7 },
+        })
+      }
+
       if (url === 'https://gateway.example.com/api/v1/messages') {
         messagesRequestCount += 1
         expect(init?.method).toBe('POST')
@@ -115,10 +151,11 @@ describe('public gateway smoke script', () => {
       { name: 'gateway-models', status: 'ok', modelCount: 1, smokeModelListed: true },
       { name: 'gateway-chat-completions', status: 'ok', contentLength: 21 },
       { name: 'gateway-chat-completions-stream', status: 'ok', eventCount: 4, contentLength: 9 },
+      { name: 'gateway-responses', status: 'ok', contentLength: 23 },
       { name: 'gateway-anthropic-messages', status: 'ok', contentLength: 23 },
       { name: 'gateway-anthropic-messages-stream', status: 'ok', eventCount: 6, contentLength: 18 },
     ])
-    expect(fetchMock).toHaveBeenCalledTimes(5)
+    expect(fetchMock).toHaveBeenCalledTimes(6)
     expect(serialized).not.toContain(baseSmokeEnv.BUYER_API_KEY)
   })
 
@@ -151,6 +188,15 @@ describe('public gateway smoke script', () => {
           ])
         }
         return jsonResponse({ choices: [{ message: { content: 'ok' } }] })
+      }
+
+      if (url === 'https://gateway.example.com/api/v1/responses') {
+        return jsonResponse({
+          object: 'response',
+          status: 'completed',
+          output_text: 'ok',
+          output: [],
+        })
       }
 
       if (url === 'https://gateway.example.com/api/v1/messages') {
