@@ -1,12 +1,12 @@
 # Smoke Gates and MVP E2E Acceptance Runbook
 
-**Last Updated:** 2026-04-30
+**Last Updated:** 2026-06-01
 
 ## Purpose
 
 This runbook provides operator-safe, copy-paste commands to validate:
 - Real sidecar integration smoke paths.
-- Public gateway smoke paths (models, non-stream chat, SSE stream, Anthropic Messages, and sanitized `/api/ready` sidecar readiness evidence).
+- Public gateway smoke paths (models, non-stream chat, SSE stream, structured text-only Responses, Anthropic Messages, and sanitized `/api/ready` sidecar readiness evidence).
 - Buyer-visible browser E2E acceptance path.
 
 Use this during docs-only/operator acceptance checks. Do not commit secrets or paste real tokens into shell history.
@@ -177,7 +177,7 @@ If any gate fails:
 | public gateway bootstrap-to-responses (SSE stream) | `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1`, `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_STREAM_SMOKE=1` | Same as public gateway non-stream |
 | operator readiness (`GET /api/ready`) sanitized sidecar readiness evidence | `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1` | Same required env as public gateway non-stream |
 
-Note: `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1` runs public-gateway models, non-stream chat, and non-stream Responses smoke tests. SSE coverage for chat and Responses requires the additional `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_STREAM_SMOKE=1` gate.
+Note: `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_SMOKE=1` runs public-gateway models, non-stream chat, and non-stream Responses smoke tests. Responses smoke uses `instructions` plus structured text-only `input_text` content, not only plain string input. SSE coverage for chat and Responses requires the additional `CLIPROXY_SIDECAR_PUBLIC_GATEWAY_STREAM_SMOKE=1` gate.
 
 Validation constraints:
 - `CLIPROXY_SIDECAR_BASE_URL` must be loopback-only and use `http` or `https`.

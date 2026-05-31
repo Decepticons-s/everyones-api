@@ -22,7 +22,12 @@ describe('gateway openai responses compatibility', () => {
         ok: true,
         value: Object.freeze({
           model: 'gpt-5.5',
-          input: 'Reply with hello.',
+          messages: Object.freeze([
+            Object.freeze({
+              role: 'user',
+              content: 'Reply with hello.',
+            }),
+          ]),
           stream: false,
         }),
       }),
@@ -63,7 +68,12 @@ describe('gateway openai responses compatibility', () => {
         ok: true,
         value: Object.freeze({
           model: 'gpt-5.5',
-          input: 'stream hello',
+          messages: Object.freeze([
+            Object.freeze({
+              role: 'user',
+              content: 'stream hello',
+            }),
+          ]),
           stream: true,
         }),
       }),
@@ -87,12 +97,75 @@ describe('gateway openai responses compatibility', () => {
     )
   })
 
+  test('normalizes Responses message arrays with instructions and text content parts', () => {
+    const normalized = normalizeGatewayResponsesRequest(
+      Object.freeze({
+        model: 'gpt-5.5',
+        instructions: ' Be concise. ',
+        input: Object.freeze([
+          Object.freeze({
+            type: 'message',
+            role: 'user',
+            content: Object.freeze([
+              Object.freeze({ type: 'input_text', text: ' First line. ' }),
+              Object.freeze({ type: 'input_text', text: ' Second line. ' }),
+            ]),
+          }),
+          Object.freeze({
+            type: 'message',
+            role: 'assistant',
+            content: Object.freeze([Object.freeze({ type: 'output_text', text: ' Prior answer. ' })]),
+          }),
+          Object.freeze({
+            type: 'message',
+            role: 'developer',
+            content: ' Developer note. ',
+          }),
+        ]),
+        stream: true,
+      }),
+    )
+
+    expect(normalized).toEqual(
+      Object.freeze({
+        ok: true,
+        value: Object.freeze({
+          model: 'gpt-5.5',
+          messages: Object.freeze([
+            Object.freeze({ role: 'system', content: 'Be concise.' }),
+            Object.freeze({ role: 'user', content: 'First line.\nSecond line.' }),
+            Object.freeze({ role: 'assistant', content: 'Prior answer.' }),
+            Object.freeze({ role: 'system', content: 'Developer note.' }),
+          ]),
+          stream: true,
+        }),
+      }),
+    )
+
+    if (!normalized.ok) {
+      throw new Error('expected responses request to normalize')
+    }
+
+    expect(createChatCompletionRequestFromResponsesRequest(normalized.value)).toEqual(
+      Object.freeze({
+        model: 'gpt-5.5',
+        stream: true,
+        messages: Object.freeze([
+          Object.freeze({ role: 'system', content: 'Be concise.' }),
+          Object.freeze({ role: 'user', content: 'First line.\nSecond line.' }),
+          Object.freeze({ role: 'assistant', content: 'Prior answer.' }),
+          Object.freeze({ role: 'system', content: 'Developer note.' }),
+        ]),
+      }),
+    )
+  })
+
   test('rejects unsupported Responses input shapes before chat mapping', () => {
     expect(normalizeGatewayResponsesRequest(Object.freeze({ model: 'gpt-5.5', input: '', stream: false }))).toEqual(
       Object.freeze({ ok: false, errorCode: 'gateway_responses_input_blank' }),
     )
     expect(normalizeGatewayResponsesRequest(Object.freeze({ model: 'gpt-5.5', input: ['hi'] }))).toEqual(
-      Object.freeze({ ok: false, errorCode: 'gateway_responses_input_not_string' }),
+      Object.freeze({ ok: false, errorCode: 'gateway_responses_input_message_not_object' }),
     )
     expect(normalizeGatewayResponsesRequest(Object.freeze({ model: 'gpt-5.5', input: 'hi', stream: 'yes' }))).toEqual(
       Object.freeze({ ok: false, errorCode: 'gateway_responses_stream_not_boolean' }),
@@ -100,6 +173,29 @@ describe('gateway openai responses compatibility', () => {
     expect(normalizeGatewayResponsesRequest(Object.freeze({ model: 'gpt-5.5', input: 'hi', tools: [] }))).toEqual(
       Object.freeze({ ok: false, errorCode: 'gateway_responses_unsupported_top_level_field' }),
     )
+    expect(
+      normalizeGatewayResponsesRequest(
+        Object.freeze({
+          model: 'gpt-5.5',
+          input: Object.freeze([
+            Object.freeze({
+              type: 'message',
+              role: 'user',
+              content: Object.freeze([Object.freeze({ type: 'input_image', image_url: 'https://example.com/image.png' })]),
+            }),
+          ]),
+        }),
+      ),
+    ).toEqual(Object.freeze({ ok: false, errorCode: 'gateway_responses_unsupported_input_content_type' }))
+    expect(
+      normalizeGatewayResponsesRequest(
+        Object.freeze({
+          model: 'gpt-5.5',
+          instructions: Object.freeze([{ type: 'input_text', text: 'hi' }]),
+          input: 'hi',
+        }),
+      ),
+    ).toEqual(Object.freeze({ ok: false, errorCode: 'gateway_responses_instructions_not_string' }))
   })
 
   test('formats chat completion output as sanitized Responses JSON without preserving chat internals', () => {

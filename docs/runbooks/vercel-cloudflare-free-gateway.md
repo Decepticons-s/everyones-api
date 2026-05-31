@@ -219,8 +219,8 @@ Expected result:
 - `gateway-models` is `ok`.
 - `gateway-chat-completions` is `ok`.
 - `gateway-chat-completions-stream` is `ok`.
-- `gateway-responses` is `ok`.
-- `gateway-responses-stream` is `ok`.
+- `gateway-responses` is `ok` using `instructions` plus structured text-only `input_text` content.
+- `gateway-responses-stream` is `ok` using the same structured text-only Responses input shape.
 - `gateway-anthropic-messages` is `ok`.
 - `gateway-anthropic-messages-stream` is `ok`.
 
@@ -246,8 +246,8 @@ Minimum acceptance evidence:
 - Real buyer key listed models through Vercel.
 - Real buyer key completed a non-stream chat request through Vercel and local Docker CPA.
 - Real buyer key completed an SSE streaming chat request through Vercel and local Docker CPA.
-- Real buyer key completed a non-stream Responses request through Vercel and local Docker CPA.
-- Real buyer key completed a streaming Responses request through Vercel and local Docker CPA.
+- Real buyer key completed a non-stream Responses request through Vercel and local Docker CPA using `instructions` plus structured text-only `input_text` content.
+- Real buyer key completed a streaming Responses request through Vercel and local Docker CPA using the same structured text-only Responses input shape.
 - Real buyer key completed an Anthropic Messages request through Vercel and local Docker CPA using `x-api-key`.
 - Real buyer key completed a streaming Anthropic Messages request through Vercel and local Docker CPA using `x-api-key`.
 - Buyer wallet or usage ledger changed after the smoke request.

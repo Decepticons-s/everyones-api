@@ -31,6 +31,7 @@ type PublicGatewaySmokeDependencies = Readonly<{
 }>
 
 const DEFAULT_SMOKE_PROMPT = 'Reply with one short sentence.'
+const RESPONSES_SMOKE_INSTRUCTIONS = 'You are a concise smoke-test assistant.'
 const ANTHROPIC_MESSAGES_SMOKE_SYSTEM = 'You are a concise smoke-test assistant.'
 const ANTHROPIC_VERSION = '2023-06-01'
 const REQUEST_TIMEOUT_MS = 30_000
@@ -236,7 +237,14 @@ async function checkGatewayResponses(fetchImplementation: typeof fetch, env: Pub
     }),
     body: JSON.stringify({
       model: env.smokeModel,
-      input: env.smokePrompt,
+      instructions: RESPONSES_SMOKE_INSTRUCTIONS,
+      input: [
+        {
+          type: 'message',
+          role: 'user',
+          content: [{ type: 'input_text', text: env.smokePrompt }],
+        },
+      ],
       stream: false,
     }),
   })
@@ -268,7 +276,14 @@ async function checkGatewayStreamingResponses(fetchImplementation: typeof fetch,
     }),
     body: JSON.stringify({
       model: env.smokeModel,
-      input: env.smokePrompt,
+      instructions: RESPONSES_SMOKE_INSTRUCTIONS,
+      input: [
+        {
+          type: 'message',
+          role: 'user',
+          content: [{ type: 'input_text', text: env.smokePrompt }],
+        },
+      ],
       stream: true,
     }),
   })

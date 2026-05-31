@@ -287,6 +287,83 @@ describe('api v1 responses route', () => {
     expect(serializedBody).not.toContain('Bearer')
   })
 
+  test('maps structured Responses text input items and instructions to marketplace chat semantics', async () => {
+    const authenticate = vi.fn(async ({ model }: { model: string }) =>
+      Object.freeze({
+        ok: true,
+        model,
+        buyerApiKeyId: 'buyer-key-id',
+        buyerUserId: 'buyer-user-id',
+        selectedTier: 'pro',
+      }),
+    )
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(Object.freeze({ authenticate }))
+
+    const expectedChatBody = Object.freeze({
+      model: 'gpt-5.5',
+      messages: Object.freeze([
+        Object.freeze({ role: 'system', content: 'Use short sentences.' }),
+        Object.freeze({ role: 'user', content: 'First request.\nSecond request.' }),
+        Object.freeze({ role: 'assistant', content: 'Prior answer.' }),
+      ]),
+      stream: false,
+    })
+
+    const supplierRouteResolver = vi.fn(async () =>
+      Object.freeze({
+        supplierUserId: 'supplier-user-id',
+        supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
+      }),
+    )
+    const gatewayHandler = vi.fn<InjectedGatewayHandler>(async () =>
+      Object.freeze({
+        success: true,
+        data: Object.freeze({
+          frames: Object.freeze([
+            Object.freeze({ type: 'delta' as const, delta: 'structured ok' }),
+            Object.freeze({ type: 'usage' as const, promptTokens: 9, completionTokens: 3 }),
+            Object.freeze({ type: 'done' as const }),
+          ]),
+        }),
+      }),
+    )
+    setV1ChatCompletionsSupplierRouteResolverForTests(supplierRouteResolver)
+    setV1ChatCompletionsGatewayHandlerForTests(gatewayHandler)
+
+    const response = await POST(
+      createResponsesRequest(
+        Object.freeze({
+          model: 'gpt-5.5',
+          instructions: ' Use short sentences. ',
+          input: Object.freeze([
+            Object.freeze({
+              type: 'message',
+              role: 'user',
+              content: Object.freeze([
+                Object.freeze({ type: 'input_text', text: ' First request. ' }),
+                Object.freeze({ type: 'input_text', text: ' Second request. ' }),
+              ]),
+            }),
+            Object.freeze({
+              type: 'message',
+              role: 'assistant',
+              content: Object.freeze([Object.freeze({ type: 'output_text', text: ' Prior answer. ' })]),
+            }),
+          ]),
+          stream: false,
+        }),
+      ),
+    )
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body.output_text).toBe('structured ok')
+    expect(supplierRouteResolver).toHaveBeenCalledWith(expect.objectContaining({ rawBody: expectedChatBody }))
+    expect(gatewayHandler).toHaveBeenCalledWith(expect.objectContaining({ rawBody: expectedChatBody }))
+    expect(JSON.stringify(body)).not.toContain('auth-id')
+  })
+
   test('accepts usable chat completions with non-stop finish reasons from the delegated gateway', async () => {
     setV1ResponsesChatCompletionsPosterForTests(async () =>
       NextResponse.json(

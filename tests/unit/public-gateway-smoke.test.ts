@@ -83,7 +83,14 @@ describe('public gateway smoke script', () => {
         const body = JSON.parse(init?.body as string)
         expect(body).toEqual({
           model: 'gpt-5.5',
-          input: 'Reply with one short sentence.',
+          instructions: 'You are a concise smoke-test assistant.',
+          input: [
+            {
+              type: 'message',
+              role: 'user',
+              content: [{ type: 'input_text', text: 'Reply with one short sentence.' }],
+            },
+          ],
           stream: responsesRequestCount === 2,
         })
 

@@ -1,13 +1,18 @@
 import {
+  GATEWAY_CHAT_COMPLETIONS_MAX_MESSAGES,
   GATEWAY_CHAT_COMPLETIONS_MAX_MODEL_LENGTH,
   GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH,
+  type GatewayChatCompletionsMessage,
   type GatewayChatCompletionsRequest,
 } from '@/modules/gateway/gateway-chat-completions-request-contract'
-const GATEWAY_RESPONSES_SUPPORTED_TOP_LEVEL_FIELDS = Object.freeze(['model', 'input', 'stream'] as const)
+const GATEWAY_RESPONSES_SUPPORTED_TOP_LEVEL_FIELDS = Object.freeze(['model', 'input', 'stream', 'instructions'] as const)
+const GATEWAY_RESPONSES_SUPPORTED_INPUT_MESSAGE_FIELDS = Object.freeze(['type', 'role', 'content'] as const)
+const GATEWAY_RESPONSES_INPUT_ROLES = Object.freeze(['user', 'assistant', 'system', 'developer'] as const)
+const GATEWAY_RESPONSES_INPUT_TEXT_TYPES = Object.freeze(['input_text', 'output_text'] as const)
 
 export type GatewayResponsesRequest = Readonly<{
   model: string
-  input: string
+  messages: ReadonlyArray<GatewayChatCompletionsMessage>
   stream: boolean
 }>
 
@@ -20,8 +25,21 @@ export const GATEWAY_RESPONSES_PARSE_ERROR_CODES = Object.freeze([
   'gateway_responses_model_too_long',
   'gateway_responses_input_missing',
   'gateway_responses_input_not_string',
+  'gateway_responses_input_not_supported',
   'gateway_responses_input_blank',
   'gateway_responses_input_too_long',
+  'gateway_responses_input_messages_empty',
+  'gateway_responses_input_messages_too_many',
+  'gateway_responses_input_message_not_object',
+  'gateway_responses_input_message_unsupported_field',
+  'gateway_responses_input_message_type_unsupported',
+  'gateway_responses_input_message_role_invalid',
+  'gateway_responses_input_message_content_missing',
+  'gateway_responses_unsupported_input_content_type',
+  'gateway_responses_input_message_content_blank',
+  'gateway_responses_instructions_not_string',
+  'gateway_responses_instructions_blank',
+  'gateway_responses_instructions_too_long',
   'gateway_responses_stream_not_boolean',
 ] as const)
 
@@ -152,21 +170,28 @@ export function normalizeGatewayResponsesRequest(rawBody: unknown): GatewayRespo
     return Object.freeze({ ok: false, errorCode: 'gateway_responses_model_too_long' as const })
   }
 
+  const normalizedInstructions = normalizeResponsesInstructions(rawBody)
+  if (!normalizedInstructions.ok) {
+    return Object.freeze({ ok: false, errorCode: normalizedInstructions.errorCode })
+  }
+
   if (!hasOwn(rawBody, 'input')) {
     return Object.freeze({ ok: false, errorCode: 'gateway_responses_input_missing' as const })
   }
 
-  if (typeof rawBody.input !== 'string') {
-    return Object.freeze({ ok: false, errorCode: 'gateway_responses_input_not_string' as const })
+  const normalizedMessages = normalizeResponsesInputMessages(rawBody.input)
+  if (!normalizedMessages.ok) {
+    return Object.freeze({ ok: false, errorCode: normalizedMessages.errorCode })
   }
 
-  const normalizedInput = rawBody.input.trim()
-  if (normalizedInput.length === 0) {
-    return Object.freeze({ ok: false, errorCode: 'gateway_responses_input_blank' as const })
+  const messages: GatewayChatCompletionsMessage[] = []
+  if (normalizedInstructions.value !== null) {
+    messages.push(Object.freeze({ role: 'system' as const, content: normalizedInstructions.value }))
   }
+  messages.push(...normalizedMessages.value)
 
-  if (normalizedInput.length > GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH) {
-    return Object.freeze({ ok: false, errorCode: 'gateway_responses_input_too_long' as const })
+  if (messages.length > GATEWAY_CHAT_COMPLETIONS_MAX_MESSAGES) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_responses_input_messages_too_many' as const })
   }
 
   let normalizedStream = false
@@ -181,7 +206,7 @@ export function normalizeGatewayResponsesRequest(rawBody: unknown): GatewayRespo
     ok: true,
     value: Object.freeze({
       model: normalizedModel,
-      input: normalizedInput,
+      messages: Object.freeze(messages),
       stream: normalizedStream,
     }),
   })
@@ -192,12 +217,7 @@ export function createChatCompletionRequestFromResponsesRequest(
 ): GatewayChatCompletionsRequest {
   return Object.freeze({
     model: request.model,
-    messages: Object.freeze([
-      Object.freeze({
-        role: 'user' as const,
-        content: request.input,
-      }),
-    ]),
+    messages: request.messages,
     stream: request.stream,
   })
 }
@@ -501,6 +521,182 @@ export function createOpenAiResponsesSseErrorEvent(sequenceNumber: number): stri
   )
 }
 
+type NormalizeResponsesInstructionsResult =
+  | Readonly<{ ok: true; value: string | null }>
+  | Readonly<{ ok: false; errorCode: 'gateway_responses_instructions_not_string' | 'gateway_responses_instructions_blank' | 'gateway_responses_instructions_too_long' }>
+
+type NormalizeResponsesInputMessagesResult =
+  | Readonly<{ ok: true; value: ReadonlyArray<GatewayChatCompletionsMessage> }>
+  | Readonly<{
+      ok: false
+      errorCode:
+        | 'gateway_responses_input_not_string'
+        | 'gateway_responses_input_blank'
+        | 'gateway_responses_input_too_long'
+        | 'gateway_responses_input_messages_empty'
+        | 'gateway_responses_input_messages_too_many'
+        | 'gateway_responses_input_message_not_object'
+        | 'gateway_responses_input_message_unsupported_field'
+        | 'gateway_responses_input_message_type_unsupported'
+        | 'gateway_responses_input_message_role_invalid'
+        | 'gateway_responses_input_message_content_missing'
+        | 'gateway_responses_unsupported_input_content_type'
+        | 'gateway_responses_input_message_content_blank'
+    }>
+
+type NormalizeResponsesInputTextResult =
+  | Readonly<{ ok: true; value: string }>
+  | Readonly<{
+      ok: false
+      errorCode:
+        | 'gateway_responses_input_not_string'
+        | 'gateway_responses_input_blank'
+        | 'gateway_responses_input_too_long'
+        | 'gateway_responses_input_message_content_missing'
+        | 'gateway_responses_unsupported_input_content_type'
+        | 'gateway_responses_input_message_content_blank'
+    }>
+
+function normalizeResponsesInstructions(rawBody: Record<string, unknown>): NormalizeResponsesInstructionsResult {
+  if (!hasOwn(rawBody, 'instructions')) {
+    return Object.freeze({ ok: true, value: null })
+  }
+
+  if (typeof rawBody.instructions !== 'string') {
+    return Object.freeze({ ok: false, errorCode: 'gateway_responses_instructions_not_string' as const })
+  }
+
+  const instructions = rawBody.instructions.trim()
+  if (instructions.length === 0) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_responses_instructions_blank' as const })
+  }
+
+  if (instructions.length > GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_responses_instructions_too_long' as const })
+  }
+
+  return Object.freeze({ ok: true, value: instructions })
+}
+
+function normalizeResponsesInputMessages(input: unknown): NormalizeResponsesInputMessagesResult {
+  if (typeof input === 'string') {
+    const normalizedInput = normalizeResponsesTextInput(input, 'gateway_responses_input_not_string')
+    if (!normalizedInput.ok) {
+      return normalizedInput
+    }
+
+    return Object.freeze({
+      ok: true,
+      value: Object.freeze([Object.freeze({ role: 'user' as const, content: normalizedInput.value })]),
+    })
+  }
+
+  if (!Array.isArray(input)) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_responses_input_not_string' as const })
+  }
+
+  if (input.length === 0) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_responses_input_messages_empty' as const })
+  }
+
+  if (input.length > GATEWAY_CHAT_COMPLETIONS_MAX_MESSAGES) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_responses_input_messages_too_many' as const })
+  }
+
+  const messages: GatewayChatCompletionsMessage[] = []
+  for (const message of input) {
+    const normalizedMessage = normalizeResponsesInputMessage(message)
+    if (!normalizedMessage.ok) {
+      return normalizedMessage
+    }
+    messages.push(normalizedMessage.value)
+  }
+
+  return Object.freeze({ ok: true, value: Object.freeze(messages) })
+}
+
+function normalizeResponsesInputMessage(
+  message: unknown,
+): Readonly<{ ok: true; value: GatewayChatCompletionsMessage }> | Exclude<NormalizeResponsesInputMessagesResult, { ok: true }> {
+  if (!isPlainJsonObject(message)) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_responses_input_message_not_object' as const })
+  }
+
+  if (hasUnsupportedInputMessageField(message)) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_responses_input_message_unsupported_field' as const })
+  }
+
+  if (hasOwn(message, 'type') && message.type !== 'message') {
+    return Object.freeze({ ok: false, errorCode: 'gateway_responses_input_message_type_unsupported' as const })
+  }
+
+  if (!hasOwn(message, 'role') || !isResponsesInputRole(message.role)) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_responses_input_message_role_invalid' as const })
+  }
+
+  if (!hasOwn(message, 'content')) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_responses_input_message_content_missing' as const })
+  }
+
+  const normalizedContent = normalizeResponsesTextInput(message.content, 'gateway_responses_input_message_content_missing')
+  if (!normalizedContent.ok) {
+    return normalizedContent
+  }
+
+  return Object.freeze({
+    ok: true,
+    value: Object.freeze({
+      role: mapResponsesInputRole(message.role),
+      content: normalizedContent.value,
+    }),
+  })
+}
+
+function normalizeResponsesTextInput(
+  rawContent: unknown,
+  nonStringErrorCode: 'gateway_responses_input_not_string' | 'gateway_responses_input_message_content_missing',
+): NormalizeResponsesInputTextResult {
+  if (typeof rawContent === 'string') {
+    const content = rawContent.trim()
+    if (content.length === 0) {
+      return Object.freeze({ ok: false, errorCode: 'gateway_responses_input_blank' as const })
+    }
+
+    if (content.length > GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH) {
+      return Object.freeze({ ok: false, errorCode: 'gateway_responses_input_too_long' as const })
+    }
+
+    return Object.freeze({ ok: true, value: content })
+  }
+
+  if (!Array.isArray(rawContent)) {
+    return Object.freeze({ ok: false, errorCode: nonStringErrorCode })
+  }
+
+  const textParts: string[] = []
+  for (const part of rawContent) {
+    if (!isPlainJsonObject(part) || !isResponsesInputTextType(part.type) || typeof part.text !== 'string') {
+      return Object.freeze({ ok: false, errorCode: 'gateway_responses_unsupported_input_content_type' as const })
+    }
+
+    const text = part.text.trim()
+    if (text.length > 0) {
+      textParts.push(text)
+    }
+  }
+
+  const joinedText = textParts.join('\n')
+  if (joinedText.length === 0) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_responses_input_message_content_blank' as const })
+  }
+
+  if (joinedText.length > GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_responses_input_too_long' as const })
+  }
+
+  return Object.freeze({ ok: true, value: joinedText })
+}
+
 function hasUnsupportedTopLevelField(rawBody: Record<string, unknown>): boolean {
   return Reflect.ownKeys(rawBody).some((key) => {
     if (typeof key !== 'string') {
@@ -509,6 +705,18 @@ function hasUnsupportedTopLevelField(rawBody: Record<string, unknown>): boolean 
 
     return !GATEWAY_RESPONSES_SUPPORTED_TOP_LEVEL_FIELDS.includes(
       key as (typeof GATEWAY_RESPONSES_SUPPORTED_TOP_LEVEL_FIELDS)[number],
+    )
+  })
+}
+
+function hasUnsupportedInputMessageField(message: Record<string, unknown>): boolean {
+  return Reflect.ownKeys(message).some((key) => {
+    if (typeof key !== 'string') {
+      return true
+    }
+
+    return !GATEWAY_RESPONSES_SUPPORTED_INPUT_MESSAGE_FIELDS.includes(
+      key as (typeof GATEWAY_RESPONSES_SUPPORTED_INPUT_MESSAGE_FIELDS)[number],
     )
   })
 }
@@ -541,6 +749,18 @@ function isPlainJsonObject(value: unknown): value is Record<string, unknown> {
 
   const prototype = Object.getPrototypeOf(value)
   return prototype === Object.prototype || prototype === null
+}
+
+function isResponsesInputRole(value: unknown): value is (typeof GATEWAY_RESPONSES_INPUT_ROLES)[number] {
+  return typeof value === 'string' && GATEWAY_RESPONSES_INPUT_ROLES.includes(value as (typeof GATEWAY_RESPONSES_INPUT_ROLES)[number])
+}
+
+function mapResponsesInputRole(role: (typeof GATEWAY_RESPONSES_INPUT_ROLES)[number]): GatewayChatCompletionsMessage['role'] {
+  return role === 'developer' ? 'system' : role
+}
+
+function isResponsesInputTextType(value: unknown): value is (typeof GATEWAY_RESPONSES_INPUT_TEXT_TYPES)[number] {
+  return typeof value === 'string' && GATEWAY_RESPONSES_INPUT_TEXT_TYPES.includes(value as (typeof GATEWAY_RESPONSES_INPUT_TEXT_TYPES)[number])
 }
 
 function hasOwn<T extends object>(value: T, key: PropertyKey): key is keyof T {
