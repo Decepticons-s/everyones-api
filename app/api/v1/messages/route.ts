@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { POST as postChatCompletions } from '../chat/completions/route'
 import {
   createAnthropicMessageResponseFromChatCompletion,
+  createAnthropicMessageSseEventsFromOpenAiSse,
   createChatCompletionRequestFromAnthropicMessagesRequest,
   normalizeGatewayAnthropicMessagesRequest,
   type AnthropicMessagesSourceChatCompletion,
@@ -232,6 +233,39 @@ async function readRequestBodyTextWithinLimit(request: NextRequest): Promise<Rea
   }
 }
 
+async function readResponseBodyTextWithinLimit(response: Response): Promise<ReadRequestBodyTextResult> {
+  if (response.body === null) {
+    return Object.freeze({ ok: true, text: '' })
+  }
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  const chunks: string[] = []
+  let totalBytes = 0
+
+  try {
+    while (true) {
+      const readResult = await reader.read()
+      if (readResult.done) {
+        break
+      }
+
+      totalBytes += readResult.value.byteLength
+      if (totalBytes > MESSAGES_ROUTE_MAX_REQUEST_BODY_BYTES) {
+        await reader.cancel().catch(() => undefined)
+        return Object.freeze({ ok: false })
+      }
+
+      chunks.push(decoder.decode(readResult.value, { stream: true }))
+    }
+
+    chunks.push(decoder.decode())
+    return Object.freeze({ ok: true, text: chunks.join('') })
+  } catch {
+    return Object.freeze({ ok: false })
+  }
+}
+
 function assertTestEnvironment(): void {
   if (process.env.NODE_ENV !== 'test') {
     throw new Error('v1 messages test hooks are only available when NODE_ENV=test')
@@ -291,6 +325,50 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   if (chatCompletionsResponse.status !== 200) {
     return createSanitizedDelegatedFailureResponse(chatCompletionsResponse.status)
+  }
+
+  if (normalizedRequest.value.stream) {
+    const contentType = chatCompletionsResponse.headers.get('content-type')?.toLowerCase() ?? ''
+    if (!contentType.startsWith('text/event-stream')) {
+      return createFailureResponse(503, 'upstream_unavailable')
+    }
+
+    const openAiSseBody = await readResponseBodyTextWithinLimit(chatCompletionsResponse)
+    if (!openAiSseBody.ok) {
+      return createFailureResponse(503, 'upstream_unavailable')
+    }
+
+    let messagesSseEvents: readonly string[]
+    try {
+      messagesSseEvents = createAnthropicMessageSseEventsFromOpenAiSse(
+        Object.freeze({
+          id: `msg_${randomUUID()}`,
+          model: normalizedRequest.value.model,
+          openAiSseBody: openAiSseBody.text,
+        }),
+      )
+    } catch {
+      return createFailureResponse(503, 'upstream_unavailable')
+    }
+
+    const encoder = new TextEncoder()
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const event of messagesSseEvents) {
+          controller.enqueue(encoder.encode(event))
+        }
+
+        controller.close()
+      },
+    })
+
+    return new NextResponse(stream, {
+      status: 200,
+      headers: Object.freeze({
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache, no-transform',
+      }),
+    })
   }
 
   let chatCompletionsBody: unknown

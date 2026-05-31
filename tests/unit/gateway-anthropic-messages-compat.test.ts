@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest'
 
 import {
   createAnthropicMessageResponseFromChatCompletion,
+  createAnthropicMessageSseEventsFromOpenAiSse,
   createChatCompletionRequestFromAnthropicMessagesRequest,
   normalizeGatewayAnthropicMessagesRequest,
 } from '@/modules/gateway/gateway-anthropic-messages-compat'
@@ -93,6 +94,67 @@ describe('gateway anthropic messages compatibility', () => {
     )
   })
 
+  test('normalizes streaming Anthropic Messages input and converts OpenAI SSE to Anthropic SSE events', () => {
+    const normalized = normalizeGatewayAnthropicMessagesRequest(
+      Object.freeze({
+        model: 'claude-3-5-sonnet',
+        messages: Object.freeze([Object.freeze({ role: 'user', content: 'hi' })]),
+        stream: true,
+      }),
+    )
+
+    expect(normalized).toEqual(
+      Object.freeze({
+        ok: true,
+        value: Object.freeze({
+          model: 'claude-3-5-sonnet',
+          system: null,
+          messages: Object.freeze([Object.freeze({ role: 'user', content: 'hi' })]),
+          stream: true,
+        }),
+      }),
+    )
+
+    if (!normalized.ok) {
+      throw new Error('expected messages request to normalize')
+    }
+
+    expect(createChatCompletionRequestFromAnthropicMessagesRequest(normalized.value)).toEqual(
+      Object.freeze({
+        model: 'claude-3-5-sonnet',
+        stream: true,
+        messages: Object.freeze([Object.freeze({ role: 'user', content: 'hi' })]),
+      }),
+    )
+
+    const events = createAnthropicMessageSseEventsFromOpenAiSse(
+      Object.freeze({
+        id: 'msg_test_123',
+        model: 'claude-3-5-sonnet',
+        openAiSseBody: [
+          'data: {"object":"chat.completion.chunk","choices":[{"delta":{"role":"assistant"},"finish_reason":null}]}\n\n',
+          'data: {"object":"chat.completion.chunk","choices":[{"delta":{"content":"he"},"finish_reason":null}]}\n\n',
+          'data: {"object":"chat.completion.chunk","choices":[{"delta":{"content":"llo"},"finish_reason":null}]}\n\n',
+          'data: {"object":"chat.completion.chunk","choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+          'data: [DONE]\n\n',
+        ].join(''),
+      }),
+    )
+
+    expect(events.map((event) => event.match(/^event: ([^\n]+)/)?.[1])).toEqual([
+      'message_start',
+      'content_block_start',
+      'content_block_delta',
+      'content_block_delta',
+      'content_block_stop',
+      'message_delta',
+      'message_stop',
+    ])
+    expect(events.join('')).toContain('"type":"text_delta","text":"he"')
+    expect(events.join('')).toContain('"type":"text_delta","text":"llo"')
+    expect(events.join('')).not.toContain('chat.completion.chunk')
+  })
+
   test('rejects unsupported Anthropic Messages shapes before chat mapping', () => {
     expect(
       normalizeGatewayAnthropicMessagesRequest(
@@ -104,10 +166,10 @@ describe('gateway anthropic messages compatibility', () => {
         Object.freeze({
           model: 'claude-3-5-sonnet',
           messages: Object.freeze([Object.freeze({ role: 'user', content: 'hi' })]),
-          stream: true,
+          stream: 'true',
         }),
       ),
-    ).toEqual(Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_stream_unsupported' }))
+    ).toEqual(Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_stream_not_boolean' }))
     expect(
       normalizeGatewayAnthropicMessagesRequest(
         Object.freeze({

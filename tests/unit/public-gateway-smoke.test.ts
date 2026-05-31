@@ -33,6 +33,7 @@ describe('public gateway smoke script', () => {
   test('reads required buyer base URL, API key, and model without leaking the key in serialized output', async () => {
     const env = readPublicGatewaySmokeEnv(baseSmokeEnv)
     let chatRequestCount = 0
+    let messagesRequestCount = 0
     const fetchMock = vi.fn<FetchStub>(async (input, init) => {
       const url = input.toString()
 
@@ -69,6 +70,7 @@ describe('public gateway smoke script', () => {
       }
 
       if (url === 'https://gateway.example.com/api/v1/messages') {
+        messagesRequestCount += 1
         expect(init?.method).toBe('POST')
         expect(init?.headers).toEqual(expect.objectContaining({ 'x-api-key': baseSmokeEnv.BUYER_API_KEY }))
         const body = JSON.parse(init?.body as string)
@@ -77,8 +79,20 @@ describe('public gateway smoke script', () => {
           system: 'You are a concise smoke-test assistant.',
           max_tokens: 64,
           messages: [{ role: 'user', content: 'Reply with one short sentence.' }],
-          stream: false,
+          stream: messagesRequestCount === 2,
         })
+
+        if (messagesRequestCount === 2) {
+          return sseResponse([
+            'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_test","type":"message","role":"assistant","content":[],"model":"gpt-5.5","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":0,"output_tokens":0}}}\n\n',
+            'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n',
+            'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"stream messages ok"}}\n\n',
+            'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n',
+            'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":0}}\n\n',
+            'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+          ])
+        }
+
         return jsonResponse({
           type: 'message',
           role: 'assistant',
@@ -102,8 +116,9 @@ describe('public gateway smoke script', () => {
       { name: 'gateway-chat-completions', status: 'ok', contentLength: 21 },
       { name: 'gateway-chat-completions-stream', status: 'ok', eventCount: 4, contentLength: 9 },
       { name: 'gateway-anthropic-messages', status: 'ok', contentLength: 23 },
+      { name: 'gateway-anthropic-messages-stream', status: 'ok', eventCount: 6, contentLength: 18 },
     ])
-    expect(fetchMock).toHaveBeenCalledTimes(4)
+    expect(fetchMock).toHaveBeenCalledTimes(5)
     expect(serialized).not.toContain(baseSmokeEnv.BUYER_API_KEY)
   })
 
@@ -139,6 +154,17 @@ describe('public gateway smoke script', () => {
       }
 
       if (url === 'https://gateway.example.com/api/v1/messages') {
+        const body = JSON.parse(init?.body as string)
+        if (body.stream === true) {
+          return sseResponse([
+            'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_test","type":"message","role":"assistant","content":[],"model":"gpt-5.5","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":0,"output_tokens":0}}}\n\n',
+            'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n',
+            'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}\n\n',
+            'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n',
+            'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":0}}\n\n',
+            'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+          ])
+        }
         return jsonResponse({
           type: 'message',
           role: 'assistant',

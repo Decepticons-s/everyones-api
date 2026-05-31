@@ -220,6 +220,7 @@ Expected result:
 - `gateway-chat-completions` is `ok`.
 - `gateway-chat-completions-stream` is `ok`.
 - `gateway-anthropic-messages` is `ok`.
+- `gateway-anthropic-messages-stream` is `ok`.
 
 If this passes, the client values are:
 
@@ -244,4 +245,5 @@ Minimum acceptance evidence:
 - Real buyer key completed a non-stream chat request through Vercel and local Docker CPA.
 - Real buyer key completed an SSE streaming chat request through Vercel and local Docker CPA.
 - Real buyer key completed an Anthropic Messages request through Vercel and local Docker CPA using `x-api-key`.
+- Real buyer key completed a streaming Anthropic Messages request through Vercel and local Docker CPA using `x-api-key`.
 - Buyer wallet or usage ledger changed after the smoke request.

@@ -220,7 +220,6 @@ describe('api v1 messages route', () => {
         body: `{"model":"claude-3-5-sonnet","messages":[{"role":"user","content":"${'a'.repeat(1_048_577)}"}]}`,
         headers: Object.freeze({ authorization: 'Bearer eak_valid', 'content-type': 'application/json' }),
       }),
-      createMessagesRequest(Object.freeze({ ...VALID_MESSAGES_BODY, stream: true })),
       createMessagesRequest(Object.freeze({ ...VALID_MESSAGES_BODY, max_tokens: 0 })),
       createMessagesRequest(Object.freeze({ ...VALID_MESSAGES_BODY, tools: Object.freeze([]) })),
       createMessagesRequest(
@@ -393,6 +392,69 @@ describe('api v1 messages route', () => {
       role: 'assistant',
       content: [{ type: 'text', text: 'hello' }],
     })
+    expect(authenticate).toHaveBeenCalledWith({ presentedKey: 'eak_valid', model: 'claude-3-5-sonnet' })
+  })
+
+  test('streams Anthropic Messages SSE events through marketplace chat execution', async () => {
+    const authenticate = vi.fn(async ({ model }: { model: string }) =>
+      Object.freeze({
+        ok: true,
+        model,
+        buyerApiKeyId: 'buyer-key-id',
+        buyerUserId: 'buyer-user-id',
+        selectedTier: 'pro',
+      }),
+    )
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(Object.freeze({ authenticate }))
+
+    const supplierRouteResolver = vi.fn(async () =>
+      Object.freeze({
+        supplierUserId: 'supplier-user-id',
+        supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
+      }),
+    )
+    setV1ChatCompletionsSupplierRouteResolverForTests(supplierRouteResolver)
+
+    const gatewayHandler = vi.fn<InjectedGatewayHandler>(async () =>
+      Object.freeze({
+        success: true,
+        data: Object.freeze({
+          frames: Object.freeze([
+            Object.freeze({ type: 'delta' as const, delta: 'hel' }),
+            Object.freeze({ type: 'usage' as const, promptTokens: 2, completionTokens: 1 }),
+            Object.freeze({ type: 'delta' as const, delta: 'lo' }),
+            Object.freeze({ type: 'done' as const }),
+          ]),
+        }),
+      }),
+    )
+    setV1ChatCompletionsGatewayHandlerForTests(gatewayHandler)
+
+    const response = await POST(
+      createAnthropicApiKeyMessagesRequest(
+        Object.freeze({
+          ...VALID_MESSAGES_BODY,
+          stream: true,
+        }),
+      ),
+    )
+    const bodyText = await response.text()
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toContain('text/event-stream')
+    expect(bodyText).toContain('event: message_start')
+    expect(bodyText).toContain('event: content_block_start')
+    expect(bodyText).toContain('event: content_block_delta')
+    expect(bodyText).toContain('"type":"text_delta","text":"hel"')
+    expect(bodyText).toContain('"type":"text_delta","text":"lo"')
+    expect(bodyText).toContain('event: message_delta')
+    expect(bodyText).toContain('event: message_stop')
+    expect(bodyText).not.toContain('auth-id')
+    expect(bodyText).not.toContain('supplier-account-id')
+    expect(bodyText).not.toContain('executionSessionId')
+    expect(supplierRouteResolver).toHaveBeenCalledWith(expect.objectContaining({ model: 'claude-3-5-sonnet' }))
+    expect(gatewayHandler).toHaveBeenCalledWith(expect.objectContaining({ rawBody: expect.objectContaining({ stream: true }) }))
     expect(authenticate).toHaveBeenCalledWith({ presentedKey: 'eak_valid', model: 'claude-3-5-sonnet' })
   })
 
