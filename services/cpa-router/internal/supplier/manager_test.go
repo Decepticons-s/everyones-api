@@ -79,6 +79,41 @@ func TestConnectionManagerCompletesNewAuthFile(t *testing.T) {
 	}
 }
 
+func TestConnectionManagerCompletesUpdatedExistingAuthFile(t *testing.T) {
+	now := time.Date(2026, 5, 21, 12, 0, 0, 0, time.UTC)
+	beforeOAuth := now.Add(-time.Hour)
+	backend := &fakeOAuthBackend{
+		authURL: AuthURL{URL: "https://connect.example.com/oauth?state=session-1", State: "session-1"},
+		status:  AuthStatusOK,
+		filesByCall: [][]AuthFile{
+			{{Name: "codex-existing-plus.json", Provider: "codex", Email: "user@example.com", PlanType: "PLUS", UpdatedAt: beforeOAuth}},
+			{{Name: "codex-existing-plus.json", Provider: "codex", Email: "user@example.com", PlanType: "PLUS", UpdatedAt: now}},
+		},
+	}
+	manager := NewConnectionManager(backend, ConnectionManagerOptions{
+		Now:           func() time.Time { return now },
+		NewSessionRef: func() (string, error) { return "connector-session-1", nil },
+	})
+
+	started, err := manager.StartConnection(context.Background(), StartConnectionRequest{SupplierUserID: "supplier-1", Provider: ProviderOpenAI})
+	if err != nil {
+		t.Fatalf("start connection: %v", err)
+	}
+
+	completed, err := manager.CompleteConnection(context.Background(), CompleteConnectionRequest{
+		SupplierUserID:      "supplier-1",
+		Provider:            ProviderOpenAI,
+		ConnectorSessionRef: started.ConnectorSessionRef,
+	})
+	if err != nil {
+		t.Fatalf("complete connection: %v", err)
+	}
+
+	if completed.ConnectorAccountRef != "codex-existing-plus.json" {
+		t.Fatalf("unexpected account ref: %q", completed.ConnectorAccountRef)
+	}
+}
+
 func TestConnectionManagerReturnsBusinessFailureWhenStatusIsWaiting(t *testing.T) {
 	backend := &fakeOAuthBackend{
 		authURL:     AuthURL{URL: "https://connect.example.com/oauth?state=session-1", State: "session-1"},

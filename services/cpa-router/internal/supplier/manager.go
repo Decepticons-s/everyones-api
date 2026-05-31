@@ -54,7 +54,7 @@ type pendingSession struct {
 	supplierUserID string
 	provider       Provider
 	state          string
-	knownFileNames map[string]struct{}
+	knownFiles     map[string]time.Time
 	createdAt      time.Time
 }
 
@@ -110,10 +110,10 @@ func (manager *connectionManager) StartConnection(ctx context.Context, request S
 		return StartConnectionResult{}, fmt.Errorf("request auth url: empty url or state")
 	}
 
-	knownFileNames := make(map[string]struct{}, len(files))
+	knownFiles := make(map[string]time.Time, len(files))
 	for _, file := range files {
 		if file.Name != "" {
-			knownFileNames[file.Name] = struct{}{}
+			knownFiles[file.Name] = file.UpdatedAt
 		}
 	}
 
@@ -131,7 +131,7 @@ func (manager *connectionManager) StartConnection(ctx context.Context, request S
 		supplierUserID: request.SupplierUserID,
 		provider:       request.Provider,
 		state:          authURL.State,
-		knownFileNames: knownFileNames,
+		knownFiles:     knownFiles,
 		createdAt:      now,
 	}
 
@@ -266,10 +266,11 @@ func (manager *connectionManager) pruneExpiredCompletedLocked(now time.Time) {
 func pickNewlyConnectedAuthFile(files []AuthFile, session pendingSession) *AuthFile {
 	candidates := make([]AuthFile, 0, len(files))
 	for _, file := range files {
-		if _, existed := session.knownFileNames[file.Name]; existed {
+		if !authFileMatchesProvider(file, session.provider) {
 			continue
 		}
-		if !authFileMatchesProvider(file, session.provider) {
+		knownUpdatedAt, existed := session.knownFiles[file.Name]
+		if existed && !file.UpdatedAt.After(knownUpdatedAt) {
 			continue
 		}
 		candidates = append(candidates, file)
