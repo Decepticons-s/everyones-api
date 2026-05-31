@@ -11,6 +11,7 @@ import (
 
 	"github.com/everyones-api/cpa-router/internal/supplier"
 	cliphandlers "github.com/router-for-me/CLIProxyAPI/v7/sdk/api/handlers"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
 )
 
 type CLIProxyStreamExecutor func(context.Context, string, string, []byte, string) (<-chan []byte, <-chan error)
@@ -124,7 +125,7 @@ func (backend *CLIProxyStreamingBackend) forwardStreamEvents(ctx context.Context
 		case <-ctx.Done():
 			return
 		case <-selectedAuthMismatch:
-			_ = emit(backend.upstreamFailedEvent(afterFirstToken))
+			_ = emit(backend.upstreamFailedEventWithCode("upstream_auth_selection_mismatch", afterFirstToken))
 			return
 		default:
 		}
@@ -133,7 +134,7 @@ func (backend *CLIProxyStreamingBackend) forwardStreamEvents(ctx context.Context
 		case <-ctx.Done():
 			return
 		case <-selectedAuthMismatch:
-			_ = emit(backend.upstreamFailedEvent(afterFirstToken))
+			_ = emit(backend.upstreamFailedEventWithCode("upstream_auth_selection_mismatch", afterFirstToken))
 			return
 		case chunk, ok := <-dataChan:
 			if !ok {
@@ -211,9 +212,12 @@ func (backend *CLIProxyStreamingBackend) upstreamFailedEvent(afterFirstToken boo
 }
 
 func (backend *CLIProxyStreamingBackend) upstreamFailedEventForError(err error, afterFirstToken bool) supplier.StreamEvent {
-	failureCode := "upstream_stream_failed"
-	if statusCode := statusCodeFromError(err); statusCode > 0 {
-		failureCode = "upstream_http_" + strconv.Itoa(statusCode)
+	return backend.upstreamFailedEventWithCode(failureCodeFromError(err), afterFirstToken)
+}
+
+func (backend *CLIProxyStreamingBackend) upstreamFailedEventWithCode(failureCode string, afterFirstToken bool) supplier.StreamEvent {
+	if strings.TrimSpace(failureCode) == "" {
+		failureCode = "upstream_stream_failed"
 	}
 	return supplier.StreamEvent{
 		Type:            "upstream_failed",
@@ -223,6 +227,40 @@ func (backend *CLIProxyStreamingBackend) upstreamFailedEventForError(err error, 
 		FailureCode:     failureCode,
 		SafeMessage:     "Upstream stream failed.",
 	}
+}
+
+func failureCodeFromError(err error) string {
+	if statusCode := statusCodeFromError(err); statusCode > 0 {
+		return "upstream_http_" + strconv.Itoa(statusCode)
+	}
+
+	var authErr *coreauth.Error
+	if errors.As(err, &authErr) && authErr != nil {
+		if code := safeFailureCodePart(authErr.Code); code != "" {
+			return "upstream_auth_" + code
+		}
+	}
+
+	return "upstream_stream_failed"
+}
+
+func safeFailureCodePart(value string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if value == "" {
+		return ""
+	}
+	var builder strings.Builder
+	for _, char := range value {
+		switch {
+		case char >= 'a' && char <= 'z':
+			builder.WriteRune(char)
+		case char >= '0' && char <= '9':
+			builder.WriteRune(char)
+		case char == '_' || char == '-':
+			builder.WriteByte('_')
+		}
+	}
+	return strings.Trim(builder.String(), "_")
 }
 
 type cliProxyExecutorError struct {
@@ -295,7 +333,15 @@ func copyMessages(messages []supplier.ChatMessage) []openAIChatMessage {
 }
 
 func parseSSEPayloads(chunk []byte) []string {
-	lines := strings.Split(string(chunk), "\n")
+	trimmedChunk := strings.TrimSpace(string(chunk))
+	if trimmedChunk == "" {
+		return nil
+	}
+	if strings.HasPrefix(trimmedChunk, "{") || trimmedChunk == "[DONE]" {
+		return []string{trimmedChunk}
+	}
+
+	lines := strings.Split(trimmedChunk, "\n")
 	payloads := make([]string, 0, len(lines))
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)

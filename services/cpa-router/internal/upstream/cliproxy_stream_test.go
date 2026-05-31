@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/everyones-api/cpa-router/internal/supplier"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v7/sdk/cliproxy/auth"
 )
 
 func TestCLIProxyStreamingBackendMapsPinnedStreamToConnectorEvents(t *testing.T) {
@@ -109,6 +110,41 @@ func TestCLIProxyStreamingBackendFailsClosedOnMalformedStreamPayload(t *testing.
 	}
 }
 
+func TestCLIProxyStreamingBackendParsesRawOpenAIStreamPayload(t *testing.T) {
+	now := time.Date(2026, 5, 21, 12, 0, 0, 0, time.UTC)
+	executor := func(context.Context, string, string, []byte, string) (<-chan []byte, <-chan error) {
+		data := make(chan []byte, 2)
+		data <- []byte("{\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}")
+		data <- []byte("{\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2,\"total_tokens\":5}}")
+		close(data)
+		errs := make(chan error)
+		close(errs)
+		return data, errs
+	}
+	backend := NewCLIProxyStreamingBackend(executor, CLIProxyStreamingBackendOptions{Now: func() time.Time { return now }})
+
+	eventChan, err := backend.StreamChatCompletions(context.Background(), supplier.StreamChatCompletionsRequest{
+		AuthID:             "auth-pinned-1",
+		ExecutionSessionID: "execution-session-1",
+		Model:              "gpt-5.5",
+		Messages:           []supplier.ChatMessage{{Role: "user", Content: "hello"}},
+	})
+	if err != nil {
+		t.Fatalf("StreamChatCompletions returned error: %v", err)
+	}
+
+	events := collectStreamEvents(eventChan)
+	if got := eventTypes(events); strings.Join(got, ",") != "first_token,chunk,usage_received,completed" {
+		t.Fatalf("unexpected event types: %v", got)
+	}
+	if events[1].Delta != "hello" {
+		t.Fatalf("unexpected delta: %#v", events[1])
+	}
+	if events[2].Usage == nil || events[2].Usage.BillableUnits != 5 {
+		t.Fatalf("unexpected usage event: %#v", events[2])
+	}
+}
+
 func TestCLIProxyStreamingBackendClassifiesHTTPStatusStreamErrorsSafely(t *testing.T) {
 	now := time.Date(2026, 5, 21, 12, 0, 0, 0, time.UTC)
 	executor := func(context.Context, string, string, []byte, string) (<-chan []byte, <-chan error) {
@@ -136,6 +172,41 @@ func TestCLIProxyStreamingBackendClassifiesHTTPStatusStreamErrorsSafely(t *testi
 		t.Fatalf("expected one upstream_failed event, got %#v", events)
 	}
 	if events[0].FailureCode != "upstream_http_401" || events[0].SafeMessage != "Upstream stream failed." {
+		t.Fatalf("unexpected safe failure event: %#v", events[0])
+	}
+	serialized := events[0].FailureCode + events[0].SafeMessage
+	if strings.Contains(serialized, "secret upstream body") || strings.Contains(serialized, "auth-pinned-1") {
+		t.Fatalf("stream failure leaked upstream details: %#v", events[0])
+	}
+}
+
+func TestCLIProxyStreamingBackendClassifiesAuthCodeStreamErrorsSafely(t *testing.T) {
+	now := time.Date(2026, 5, 21, 12, 0, 0, 0, time.UTC)
+	executor := func(context.Context, string, string, []byte, string) (<-chan []byte, <-chan error) {
+		data := make(chan []byte)
+		close(data)
+		errs := make(chan error, 1)
+		errs <- &coreauth.Error{Code: "auth_not_found", Message: "secret upstream body auth-pinned-1"}
+		close(errs)
+		return data, errs
+	}
+	backend := NewCLIProxyStreamingBackend(executor, CLIProxyStreamingBackendOptions{Now: func() time.Time { return now }})
+
+	eventChan, err := backend.StreamChatCompletions(context.Background(), supplier.StreamChatCompletionsRequest{
+		AuthID:             "auth-pinned-1",
+		ExecutionSessionID: "execution-session-1",
+		Model:              "gpt-5.5",
+		Messages:           []supplier.ChatMessage{{Role: "user", Content: "hello"}},
+	})
+	if err != nil {
+		t.Fatalf("StreamChatCompletions returned error: %v", err)
+	}
+
+	events := collectStreamEvents(eventChan)
+	if len(events) != 1 || events[0].Type != "upstream_failed" {
+		t.Fatalf("expected one upstream_failed event, got %#v", events)
+	}
+	if events[0].FailureCode != "upstream_auth_auth_not_found" || events[0].SafeMessage != "Upstream stream failed." {
 		t.Fatalf("unexpected safe failure event: %#v", events[0])
 	}
 	serialized := events[0].FailureCode + events[0].SafeMessage
