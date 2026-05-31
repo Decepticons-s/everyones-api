@@ -431,13 +431,25 @@ function isValidInternalId(value: unknown): value is string {
   return /^[A-Za-z0-9_-]{1,128}$/.test(value)
 }
 
+function isValidOpaqueInternalId(value: unknown): value is string {
+  if (typeof value !== 'string') {
+    return false
+  }
+
+  if (value.length === 0 || value.length > 512 || value.trim() !== value) {
+    return false
+  }
+
+  return /^[\x21-\x7E]+$/.test(value)
+}
+
 function isSupplierRouteResolutionResult(value: unknown): value is SupplierRouteResolutionResult {
   if (!isPlainObject(value)) {
     return false
   }
 
   const candidate = value as SupplierRouteShape
-  return isValidInternalId(candidate.supplierUserId) && isValidInternalId(candidate.supplierAccountId) && isValidInternalId(candidate.authId)
+  return isValidInternalId(candidate.supplierUserId) && isValidInternalId(candidate.supplierAccountId) && isValidOpaqueInternalId(candidate.authId)
 }
 
 function assertTestEnvironment(): void {

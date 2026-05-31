@@ -373,7 +373,7 @@ describe('api v1 chat completions route', () => {
       Object.freeze({
         supplierUserId: 'supplier-user-id',
         supplierAccountId: 'supplier-account-id',
-        authId: 'auth-id',
+        authId: 'codex.user@example.com',
       }),
     )
     setV1ChatCompletionsSupplierRouteResolverForTests(supplierRouteResolver)
@@ -418,11 +418,11 @@ describe('api v1 chat completions route', () => {
         selectedTier: 'pro',
         supplierUserId: 'supplier-user-id',
         supplierAccountId: 'supplier-account-id',
-        authId: 'auth-id',
+        authId: 'codex.user@example.com',
         executionSessionId: expect.stringMatching(/^[0-9a-f-]{36}$/),
       }),
     )
-    expect(JSON.stringify(body)).not.toContain('auth-id')
+    expect(JSON.stringify(body)).not.toContain('codex.user@example.com')
   })
 
   test('returns 503 when supplier route omits authId and does not call gateway handler', async () => {

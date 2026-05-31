@@ -42,6 +42,13 @@ npm run test:e2e -- tests/e2e/buyer-visible-flow.spec.ts
 
 # Supplier/operator visibility E2E
 npm run test:e2e -- tests/e2e/shell-routes.spec.ts
+
+# Real deployed gateway smoke, after a buyer key exists
+BUYER_BASE_URL="https://<gateway-host>/api/v1" \
+BUYER_API_KEY="<redacted-buyer-key>" \
+SMOKE_MODEL="<model-from-models-list>" \
+CPA_ROUTER_BASE_URL="https://<cpa-router-tunnel-host>" \
+npm run gateway:smoke
 ```
 
 ## Staging launch checklist
@@ -77,7 +84,8 @@ curl -sS -i https://<staging-host>/api/ready
 7. Run real sidecar smoke with the gate matrix below: `npm test -- tests/integration/cliproxy-sidecar-real-smoke.test.ts`.
 8. Run browser acceptance: `npm run test:e2e -- tests/e2e/buyer-visible-flow.spec.ts`.
 9. Run supplier/operator visibility acceptance: `npm run test:e2e -- tests/e2e/shell-routes.spec.ts`.
-10. Attach ingress body-size and edge/shared rate-limit evidence packs before unrestricted public traffic.
+10. Run deployed real gateway smoke with a funded buyer key: `npm run gateway:smoke`.
+11. Attach ingress body-size and edge/shared rate-limit evidence packs before unrestricted public traffic.
 
 ### Mutating command cautions
 

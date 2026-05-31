@@ -213,6 +213,42 @@ describe('environment config', () => {
     ).toThrow(/cpa-router base URL must target an internal host/)
   })
 
+  test('loads explicit HTTPS cpa-router public tunnel runtime for Vercel gateway deployments', () => {
+    const config = loadConfig({
+      ...baseEnv,
+      NODE_ENV: 'production',
+      CPA_ROUTER_BASE_URL: 'https://cpa-router.example.com',
+      CPA_ROUTER_INTERNAL_BEARER_TOKEN: 'synthetic-cpa-router-token',
+      CPA_ROUTER_PUBLIC_TUNNEL_ALLOWED: 'true',
+    })
+
+    expect(config.cliproxySidecar).toEqual({
+      baseUrl: 'https://cpa-router.example.com',
+      timeoutMs: 5000,
+      managementBaseUrl: 'https://cpa-router.example.com',
+      managementBearerToken: 'synthetic-cpa-router-token',
+      streamingBaseUrl: 'https://cpa-router.example.com',
+      streamingBearerToken: 'synthetic-cpa-router-token',
+      authorizationUrlAllowlist: [
+        { protocol: 'https:', hostname: 'auth.openai.com', pathPrefix: '/' },
+        { protocol: 'https:', hostname: 'claude.ai', pathPrefix: '/' },
+        { protocol: 'https:', hostname: 'accounts.google.com', pathPrefix: '/' },
+      ],
+    })
+  })
+
+  test('fails fast when cpa-router public tunnel opt-in uses HTTP', () => {
+    expect(() =>
+      loadConfig({
+        ...baseEnv,
+        NODE_ENV: 'production',
+        CPA_ROUTER_BASE_URL: 'http://cpa-router.example.com',
+        CPA_ROUTER_INTERNAL_BEARER_TOKEN: 'synthetic-cpa-router-token',
+        CPA_ROUTER_PUBLIC_TUNNEL_ALLOWED: 'true',
+      }),
+    ).toThrow(/cpa-router public tunnel base URL must use HTTPS/)
+  })
+
   test.each([
     'ws://cpa-router:8080',
     'http://user:pass@cpa-router:8080',

@@ -13,6 +13,7 @@ const envSchema = z.object({
   CLIPROXY_SIDECAR_BEARER_TOKEN: z.string().trim().min(1).refine((value) => !/[\r\n]/.test(value), 'must not contain CR or LF').optional(),
   CPA_ROUTER_BASE_URL: z.string().optional(),
   CPA_ROUTER_INTERNAL_BEARER_TOKEN: z.string().trim().min(1).refine((value) => !/[\r\n]/.test(value), 'must not contain CR or LF').optional(),
+  CPA_ROUTER_PUBLIC_TUNNEL_ALLOWED: z.enum(['true', 'false']).optional().transform((v) => v === 'true'),
   // Opt-in to allow HTTP for internal service URLs (e.g. Docker bridge networks).
   // Never set this when the sidecar URL is reachable from public networks.
   CLIPROXY_SIDECAR_ALLOW_HTTP: z.enum(['true', 'false']).optional().transform((v) => v === 'true'),
@@ -73,7 +74,8 @@ function createCLIProxySidecarConfig(env: ParsedEnv): CLIProxySidecarConfig | nu
   }
 
   const allowHttp = env.CLIPROXY_SIDECAR_ALLOW_HTTP === true
-  const cpaRouterBaseUrl = env.CPA_ROUTER_BASE_URL ? parseCpaRouterBaseUrl(env.CPA_ROUTER_BASE_URL) : null
+  const allowPublicTunnel = env.CPA_ROUTER_PUBLIC_TUNNEL_ALLOWED === true
+  const cpaRouterBaseUrl = env.CPA_ROUTER_BASE_URL ? parseCpaRouterBaseUrl(env.CPA_ROUTER_BASE_URL, allowPublicTunnel) : null
 
   if (hasLegacySidecarConfig) {
     if (!env.CLIPROXY_SIDECAR_BASE_URL || !env.CLIPROXY_SIDECAR_TIMEOUT_MS || !env.CLIPROXY_AUTHORIZATION_URL_ALLOWLIST) {
@@ -144,15 +146,19 @@ function parseSidecarBaseUrl(baseUrl: string, nodeEnv: ParsedEnv['NODE_ENV'], al
   return parsedUrl.toString().replace(/\/$/, '')
 }
 
-function parseCpaRouterBaseUrl(baseUrl: string): string {
+function parseCpaRouterBaseUrl(baseUrl: string, allowPublicTunnel: boolean): string {
   const parsedUrl = new URL(baseUrl)
 
   if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
     throw new Error('cpa-router base URL protocol is not supported')
   }
 
-  if (!isInternalCpaRouterHostname(parsedUrl.hostname)) {
+  if (!isInternalCpaRouterHostname(parsedUrl.hostname) && !allowPublicTunnel) {
     throw new Error('cpa-router base URL must target an internal host')
+  }
+
+  if (!isInternalCpaRouterHostname(parsedUrl.hostname) && parsedUrl.protocol !== 'https:') {
+    throw new Error('cpa-router public tunnel base URL must use HTTPS')
   }
 
   if (parsedUrl.username || parsedUrl.password || parsedUrl.search || parsedUrl.hash) {

@@ -93,7 +93,9 @@ type GatewayChatCompletionsServiceDependencies = Readonly<{
 }>
 
 const INTERNAL_ID_PATTERN = /^[A-Za-z0-9_-]+$/
+const OPAQUE_INTERNAL_ID_PATTERN = /^[\x21-\x7E]+$/
 const MAX_RAW_LIFECYCLE_STREAM_EVENTS = 10_000
+const MAX_OPAQUE_INTERNAL_ID_LENGTH = 512
 
 function isValidInternalId(value: unknown): value is string {
   if (typeof value !== 'string') {
@@ -109,6 +111,22 @@ function isValidInternalId(value: unknown): value is string {
   }
 
   return INTERNAL_ID_PATTERN.test(value)
+}
+
+function isValidOpaqueInternalId(value: unknown): value is string {
+  if (typeof value !== 'string') {
+    return false
+  }
+
+  if (value.length === 0 || value.length > MAX_OPAQUE_INTERNAL_ID_LENGTH) {
+    return false
+  }
+
+  if (value !== value.trim()) {
+    return false
+  }
+
+  return OPAQUE_INTERNAL_ID_PATTERN.test(value)
 }
 
 function mapLifecycleStreamToInternalFrames(
@@ -213,7 +231,7 @@ export function createGatewayChatCompletionsService(
         })
       }
 
-      if (!isValidInternalId(input.authId) || !isValidInternalId(input.executionSessionId)) {
+      if (!isValidOpaqueInternalId(input.authId) || !isValidInternalId(input.executionSessionId)) {
         return Object.freeze({
           ok: false,
           errorCode: 'gateway_upstream_failed',
@@ -248,7 +266,7 @@ export function createGatewayChatCompletionsService(
         })
       }
 
-      if (!isValidInternalId(input.authId) || !isValidInternalId(input.executionSessionId)) {
+      if (!isValidOpaqueInternalId(input.authId) || !isValidInternalId(input.executionSessionId)) {
         return Object.freeze({
           ok: false,
           errorCode: 'gateway_upstream_failed',

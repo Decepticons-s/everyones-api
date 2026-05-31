@@ -1,0 +1,337 @@
+import { loadEnvConfig } from '@next/env'
+
+type SmokeCheck =
+  | Readonly<{ name: 'cpa-router-health'; status: 'ok' }>
+  | Readonly<{ name: 'cpa-router-protected-endpoints'; status: 'ok' }>
+  | Readonly<{ name: 'gateway-models'; status: 'ok'; modelCount: number; smokeModelListed: boolean }>
+  | Readonly<{ name: 'gateway-chat-completions'; status: 'ok'; contentLength: number }>
+
+export type PublicGatewaySmokeEnv = Readonly<{
+  buyerBaseUrl: string
+  buyerApiKey: string
+  smokeModel: string
+  smokePrompt: string
+  cpaRouterBaseUrl: string | null
+}>
+
+export type PublicGatewaySmokeResult = Readonly<{
+  status: 'ok'
+  checks: readonly SmokeCheck[]
+  nextStep: string
+}>
+
+type PublicGatewaySmokeDependencies = Readonly<{
+  env: PublicGatewaySmokeEnv
+  fetch?: typeof fetch
+}>
+
+const DEFAULT_SMOKE_PROMPT = 'Reply with one short sentence.'
+const REQUEST_TIMEOUT_MS = 30_000
+const MAX_RESPONSE_BODY_BYTES = 128 * 1024
+const NEXT_STEP_MESSAGE = 'Use BUYER_BASE_URL and BUYER_API_KEY as the client baseURL/key after this smoke passes.'
+
+export function readPublicGatewaySmokeEnv(env: Readonly<Record<string, string | undefined>> = process.env): PublicGatewaySmokeEnv {
+  const buyerBaseUrl = readRequiredEnvValue(env, 'BUYER_BASE_URL')
+  const buyerApiKey = readRequiredEnvValue(env, 'BUYER_API_KEY')
+  const smokeModel = readRequiredEnvValue(env, 'SMOKE_MODEL')
+  const smokePrompt = (env.SMOKE_PROMPT ?? DEFAULT_SMOKE_PROMPT).trim() || DEFAULT_SMOKE_PROMPT
+  const cpaRouterBaseUrl = (env.CPA_ROUTER_BASE_URL ?? '').trim()
+
+  assertSafeBearerToken(buyerApiKey, 'BUYER_API_KEY')
+
+  return Object.freeze({
+    buyerBaseUrl: normalizeBuyerBaseUrl(buyerBaseUrl),
+    buyerApiKey,
+    smokeModel,
+    smokePrompt,
+    cpaRouterBaseUrl: cpaRouterBaseUrl ? normalizeCpaRouterBaseUrl(cpaRouterBaseUrl) : null,
+  })
+}
+
+export async function runPublicGatewaySmoke(dependencies: PublicGatewaySmokeDependencies): Promise<PublicGatewaySmokeResult> {
+  const fetchImplementation = dependencies.fetch ?? fetch
+  const checks: SmokeCheck[] = []
+
+  if (dependencies.env.cpaRouterBaseUrl !== null) {
+    checks.push(await checkCpaRouterHealth(fetchImplementation, dependencies.env.cpaRouterBaseUrl))
+    checks.push(await checkCpaRouterProtectedEndpoints(fetchImplementation, dependencies.env.cpaRouterBaseUrl))
+  }
+
+  checks.push(await checkGatewayModels(fetchImplementation, dependencies.env))
+  checks.push(await checkGatewayChatCompletions(fetchImplementation, dependencies.env))
+
+  return Object.freeze({
+    status: 'ok' as const,
+    checks: Object.freeze(checks),
+    nextStep: NEXT_STEP_MESSAGE,
+  })
+}
+
+export function serializePublicGatewaySmokeResult(result: PublicGatewaySmokeResult): string {
+  return JSON.stringify(result, null, 2)
+}
+
+export function sanitizePublicGatewaySmokeError(error: unknown, sensitiveValues: readonly string[]): Error {
+  const rawMessage = error instanceof Error ? error.message : String(error)
+  const exactRedactedMessage = sensitiveValues
+    .filter((value) => value.length > 0)
+    .reduce((message, sensitiveValue) => message.replaceAll(sensitiveValue, '[REDACTED]'), rawMessage)
+  const tokenLikeRedactedMessage = exactRedactedMessage.replace(
+    /authorization|cookie|bearer|access[_-]?token|refresh[_-]?token|api(?:_|-|\s)?key|secret/gi,
+    '[REDACTED]',
+  )
+
+  return new Error(tokenLikeRedactedMessage.replace(/eak_[A-Za-z0-9_-]+/g, '[REDACTED]'))
+}
+
+async function checkCpaRouterHealth(fetchImplementation: typeof fetch, cpaRouterBaseUrl: string): Promise<SmokeCheck> {
+  const response = await request(fetchImplementation, `${cpaRouterBaseUrl}/health`, {
+    method: 'GET',
+    headers: Object.freeze({ accept: 'application/json' }),
+  })
+
+  if (response.status !== 200) {
+    throw new Error('CPA router health smoke failed.')
+  }
+
+  const body = await readJson(response)
+  if (!isPlainObject(body) || body.ok !== true || body.service !== 'cpa-router') {
+    throw new Error('CPA router health smoke returned an unexpected payload.')
+  }
+
+  return Object.freeze({ name: 'cpa-router-health' as const, status: 'ok' as const })
+}
+
+async function checkCpaRouterProtectedEndpoints(fetchImplementation: typeof fetch, cpaRouterBaseUrl: string): Promise<SmokeCheck> {
+  const response = await request(fetchImplementation, `${cpaRouterBaseUrl}/supplier-accounts/refresh-health`, {
+    method: 'POST',
+    headers: Object.freeze({ 'content-type': 'application/json', accept: 'application/json' }),
+    body: '{}',
+  })
+
+  if (response.status !== 401) {
+    throw new Error('CPA router protected endpoint smoke expected HTTP 401 without bearer auth.')
+  }
+
+  return Object.freeze({ name: 'cpa-router-protected-endpoints' as const, status: 'ok' as const })
+}
+
+async function checkGatewayModels(fetchImplementation: typeof fetch, env: PublicGatewaySmokeEnv): Promise<SmokeCheck> {
+  const response = await request(fetchImplementation, `${env.buyerBaseUrl}/models`, {
+    method: 'GET',
+    headers: createBuyerHeaders(env.buyerApiKey),
+  })
+
+  if (response.status !== 200) {
+    throw new Error('Public gateway models smoke failed.')
+  }
+
+  const body = await readJson(response)
+  if (!isPlainObject(body) || body.object !== 'list' || !Array.isArray(body.data)) {
+    throw new Error('Public gateway models smoke returned an unexpected payload.')
+  }
+
+  const models = body.data
+    .filter((candidate): candidate is Readonly<{ id: string }> => isPlainObject(candidate) && typeof candidate.id === 'string')
+    .map((candidate) => candidate.id)
+
+  if (models.length === 0) {
+    throw new Error('Public gateway models smoke returned no models.')
+  }
+
+  return Object.freeze({
+    name: 'gateway-models' as const,
+    status: 'ok' as const,
+    modelCount: models.length,
+    smokeModelListed: models.includes(env.smokeModel),
+  })
+}
+
+async function checkGatewayChatCompletions(fetchImplementation: typeof fetch, env: PublicGatewaySmokeEnv): Promise<SmokeCheck> {
+  const response = await request(fetchImplementation, `${env.buyerBaseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: Object.freeze({
+      ...createBuyerHeaders(env.buyerApiKey),
+      'content-type': 'application/json',
+    }),
+    body: JSON.stringify({
+      model: env.smokeModel,
+      messages: [{ role: 'user', content: env.smokePrompt }],
+      stream: false,
+    }),
+  })
+
+  if (response.status !== 200) {
+    throw new Error('Public gateway chat completions smoke failed.')
+  }
+
+  const body = await readJson(response)
+  const content = readFirstChatContent(body)
+  if (content === null) {
+    throw new Error('Public gateway chat completions smoke returned an unexpected payload.')
+  }
+
+  return Object.freeze({
+    name: 'gateway-chat-completions' as const,
+    status: 'ok' as const,
+    contentLength: content.length,
+  })
+}
+
+async function request(fetchImplementation: typeof fetch, url: string, init: RequestInit): Promise<Response> {
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+
+  try {
+    return await fetchImplementation(url, Object.freeze({ ...init, signal: controller.signal }))
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
+function createBuyerHeaders(buyerApiKey: string): HeadersInit {
+  return Object.freeze({
+    authorization: `Bearer ${buyerApiKey}`,
+    accept: 'application/json',
+  })
+}
+
+async function readJson(response: Response): Promise<unknown> {
+  const contentType = response.headers.get('content-type')?.toLowerCase() ?? ''
+  if (!contentType.startsWith('application/json')) {
+    throw new Error('Smoke response was not JSON.')
+  }
+
+  const text = await readBoundedResponseText(response)
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    throw new Error('Smoke response was malformed JSON.')
+  }
+}
+
+async function readBoundedResponseText(response: Response): Promise<string> {
+  const reader = response.body?.getReader()
+  if (!reader) {
+    return ''
+  }
+
+  const chunks: Uint8Array[] = []
+  let byteLength = 0
+
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) {
+      const body = new Uint8Array(byteLength)
+      let offset = 0
+      for (const chunk of chunks) {
+        body.set(chunk, offset)
+        offset += chunk.byteLength
+      }
+      return new TextDecoder().decode(body)
+    }
+
+    byteLength += value.byteLength
+    if (byteLength > MAX_RESPONSE_BODY_BYTES) {
+      await reader.cancel()
+      throw new Error('Smoke response body exceeded the safety limit.')
+    }
+    chunks.push(value)
+  }
+}
+
+function readFirstChatContent(body: unknown): string | null {
+  if (!isPlainObject(body) || !Array.isArray(body.choices) || body.choices.length === 0) {
+    return null
+  }
+
+  const firstChoice = body.choices[0]
+  if (!isPlainObject(firstChoice) || !isPlainObject(firstChoice.message)) {
+    return null
+  }
+
+  return typeof firstChoice.message.content === 'string' ? firstChoice.message.content : null
+}
+
+function readRequiredEnvValue(env: Readonly<Record<string, string | undefined>>, name: 'BUYER_BASE_URL' | 'BUYER_API_KEY' | 'SMOKE_MODEL'): string {
+  const value = (env[name] ?? '').trim()
+  if (!value) {
+    throw new Error(`${name} is required.`)
+  }
+
+  return value
+}
+
+function normalizeBuyerBaseUrl(rawBaseUrl: string): string {
+  const parsedUrl = parseSafeHttpUrl(rawBaseUrl, 'BUYER_BASE_URL')
+  const normalizedPathname = parsedUrl.pathname.replace(/\/+$/, '')
+  if (!normalizedPathname) {
+    throw new Error('BUYER_BASE_URL must include the API prefix, for example https://app.example.com/api/v1.')
+  }
+  parsedUrl.pathname = normalizedPathname
+
+  return parsedUrl.toString().replace(/\/$/, '')
+}
+
+function normalizeCpaRouterBaseUrl(rawBaseUrl: string): string {
+  const parsedUrl = parseSafeHttpUrl(rawBaseUrl, 'CPA_ROUTER_BASE_URL')
+  if (parsedUrl.protocol === 'http:' && !isLocalhost(parsedUrl.hostname)) {
+    throw new Error('CPA_ROUTER_BASE_URL must use HTTPS unless it targets localhost.')
+  }
+  if (parsedUrl.pathname !== '/' && parsedUrl.pathname !== '') {
+    throw new Error('CPA_ROUTER_BASE_URL must not include a path.')
+  }
+  parsedUrl.pathname = ''
+
+  return parsedUrl.toString().replace(/\/$/, '')
+}
+
+function parseSafeHttpUrl(rawUrl: string, envName: 'BUYER_BASE_URL' | 'CPA_ROUTER_BASE_URL'): URL {
+  let parsedUrl: URL
+  try {
+    parsedUrl = new URL(rawUrl)
+  } catch {
+    throw new Error(`${envName} must be a valid URL.`)
+  }
+
+  if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+    throw new Error(`${envName} must use HTTP or HTTPS.`)
+  }
+
+  if (parsedUrl.username || parsedUrl.password || parsedUrl.search || parsedUrl.hash) {
+    throw new Error(`${envName} must not include credentials, query, or hash.`)
+  }
+
+  return parsedUrl
+}
+
+function assertSafeBearerToken(value: string, envName: string): void {
+  if (value !== value.trim() || /[\r\n]/u.test(value)) {
+    throw new Error(`${envName} is invalid.`)
+  }
+}
+
+function isLocalhost(hostname: string): boolean {
+  const normalizedHostname = hostname.toLowerCase()
+  return normalizedHostname === 'localhost' || normalizedHostname === '127.0.0.1' || normalizedHostname === '[::1]' || normalizedHostname === '::1'
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+async function main(): Promise<void> {
+  loadEnvConfig(process.cwd())
+  const env = readPublicGatewaySmokeEnv()
+  const result = await runPublicGatewaySmoke({ env })
+  process.stdout.write(`${serializePublicGatewaySmokeResult(result)}\n`)
+}
+
+if (process.argv[1]?.endsWith('public-gateway-smoke.ts')) {
+  main().catch((error: unknown) => {
+    const sensitiveValues = [process.env.BUYER_API_KEY ?? '']
+    const safeError = sanitizePublicGatewaySmokeError(error, sensitiveValues)
+    process.stderr.write(`${safeError.message}\n`)
+    process.exit(1)
+  })
+}

@@ -191,7 +191,40 @@ npx cloudflared tunnel --url http://localhost:3000
 
 这会给你一个公开的 `https://xxx.trycloudflare.com` URL。
 
-### 3. 环境变量配置
+### 3. Vercel 网站 + 本机 Docker CPA Router（免费混合方案）
+
+这个方案让 Vercel 上的 Next.js gateway 继续负责 buyer key、计费、限流和路由选择；本机 Docker 只暴露受保护的 `cpa-router` 给 Vercel 调用。不要把 PostgreSQL 或 Redis 通过 tunnel 暴露到公网。
+
+本机 Docker 侧：
+```bash
+docker compose up -d postgres redis cpa-router
+cloudflared tunnel --url http://localhost:8080
+```
+
+Vercel 环境变量侧：
+```bash
+CPA_ROUTER_BASE_URL=https://<your-cpa-router-tunnel-host>
+CPA_ROUTER_PUBLIC_TUNNEL_ALLOWED=true
+CPA_ROUTER_INTERNAL_BEARER_TOKEN=<same-strong-token-as-local-docker>
+```
+
+要求：
+- `CPA_ROUTER_BASE_URL` 必须是没有 path/query/hash 的 HTTPS URL。
+- `CPA_ROUTER_INTERNAL_BEARER_TOKEN` 必须和本机 Docker `cpa-router` 使用同一个强随机值。
+- `cpa-router` 的 supplier/data endpoints 仍要求 internal bearer；public buyer 不应该直接拿这个 tunnel URL 当 baseURL 使用。
+- Buyer 客户端的 baseURL 仍然是 marketplace gateway，例如 `https://<your-vercel-app>/api/v1` 或你公开的 Next.js gateway tunnel。
+
+完整操作顺序见 `docs/runbooks/vercel-cloudflare-free-gateway.md`。拿到真实 buyer key 后，用下面的非 mock smoke 验证公网 gateway：
+
+```bash
+BUYER_BASE_URL=https://<your-vercel-app>/api/v1 \
+BUYER_API_KEY=<buyer-key> \
+SMOKE_MODEL=<model-from-models-list> \
+CPA_ROUTER_BASE_URL=https://<your-cpa-router-tunnel-host> \
+npm run gateway:smoke
+```
+
+### 4. 环境变量配置
 
 生产环境必须配置：
 ```bash

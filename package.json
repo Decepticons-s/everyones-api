@@ -14,6 +14,7 @@
     "test:e2e": "playwright test",
     "test:coverage": "vitest run --coverage",
     "docker:smoke": "scripts/docker-compose-launch-smoke.sh",
+    "gateway:smoke": "tsx scripts/public-gateway-smoke.ts",
     "cpa-router:ingest-oauth-callback": "tsx scripts/cpa-router-oauth-callback-ingest.ts",
     "cpa-router:supplier-management-smoke": "tsx scripts/cpa-router-supplier-management-smoke.ts",
     "cliproxy:upstream:check": "tsx scripts/cliproxy-upstream-workflow.ts check",

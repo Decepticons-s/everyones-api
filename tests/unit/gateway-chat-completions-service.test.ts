@@ -244,7 +244,7 @@ describe('gateway chat completions service', () => {
       },
       supplierUserId: 'user-2',
       supplierAccountId: 'account-2',
-      authId: 'auth-2',
+      authId: 'codex.user@example.com',
       executionSessionId: 'execution-session-2',
     })
 
@@ -257,7 +257,7 @@ describe('gateway chat completions service', () => {
     expect(executeInternalStreamingRequest).toHaveBeenCalledWith({
       supplierUserId: 'user-2',
       supplierAccountId: 'account-2',
-      authId: 'auth-2',
+      authId: 'codex.user@example.com',
       executionSessionId: 'execution-session-2',
       model: 'gpt-5.5',
       messages: [

@@ -1,0 +1,184 @@
+# Vercel + Cloudflare Tunnel + Local Docker Free Gateway Runbook
+
+Last updated: 2026-06-01
+
+## Purpose
+
+This is the free hybrid deployment path for the MVP:
+
+```text
+Buyer client
+  -> Vercel Next.js gateway /api/v1
+  -> hosted Postgres + hosted Redis
+  -> Cloudflare Tunnel
+  -> local Docker cpa-router
+  -> provider OAuth accounts
+```
+
+Do not expose local Postgres or Redis through Cloudflare Tunnel. Vercel must use a hosted Postgres and Redis endpoint. The tunnel is only for `cpa-router`.
+
+## Required Files
+
+- App runtime: `src/config/env.ts`
+- Docker services: `docker-compose.yml`
+- Local env example: `.env.docker.example`
+- General env example: `.env.example`
+- Public smoke script: `scripts/public-gateway-smoke.ts`
+
+## 1. Prepare Local Docker CPA Router
+
+Create `.env.docker` from `.env.docker.example` and set real values locally. Do not commit it.
+
+```bash
+docker compose --env-file .env.docker up -d --build cpa-router
+curl -sS -i http://127.0.0.1:8080/health
+```
+
+Expected: HTTP 200 with `service` equal to `cpa-router`.
+
+Confirm protected routes reject requests without the internal bearer:
+
+```bash
+curl -sS -i -X POST http://127.0.0.1:8080/supplier-accounts/refresh-health \
+  -H 'content-type: application/json' \
+  -d '{}'
+```
+
+Expected: HTTP 401.
+
+## 2. Expose Only CPA Router Through Cloudflare Tunnel
+
+Quick tunnel for one test session:
+
+```bash
+cloudflared tunnel --url http://localhost:8080
+```
+
+Use the emitted HTTPS URL as `CPA_ROUTER_BASE_URL` in Vercel. Quick tunnel URLs change after restart. For a stable test group, use a named tunnel and a real hostname, but still point it only at local port `8080`.
+
+Verify the public tunnel before deploying Vercel:
+
+```bash
+export CPA_ROUTER_BASE_URL=https://<your-cpa-router-tunnel-host>
+
+curl -sS -i "$CPA_ROUTER_BASE_URL/health"
+curl -sS -i -X POST "$CPA_ROUTER_BASE_URL/supplier-accounts/refresh-health" \
+  -H 'content-type: application/json' \
+  -d '{}'
+```
+
+Expected: health returns HTTP 200; protected POST returns HTTP 401.
+
+## 3. Configure Vercel Environment
+
+Set these values in Vercel. Use real secret values only in Vercel or a secure local shell, never in docs or chat.
+
+```bash
+DATABASE_URL=<hosted-postgres-url>
+REDIS_URL=<hosted-redis-url>
+AUTH_SESSION_SECRET=<strong-random-secret>
+APP_ORIGIN=https://<your-vercel-app-host>
+BUYER_API_KEY_TRUSTED_ORIGINS=https://<your-vercel-app-host>
+
+CPA_ROUTER_BASE_URL=https://<your-cpa-router-tunnel-host>
+CPA_ROUTER_PUBLIC_TUNNEL_ALLOWED=true
+CPA_ROUTER_INTERNAL_BEARER_TOKEN=<same-token-as-local-docker-cpa-router>
+
+ADMIN_EMAIL=<admin-email>
+ADMIN_PASSWORD=<admin-password>
+ADMIN_DISPLAY_NAME=Admin
+ADMIN_TRIGGER_TOKEN=<strong-random-token>
+
+DEV_BUYER_BOOTSTRAP_ENABLED=false
+```
+
+Important constraints:
+
+- `CPA_ROUTER_BASE_URL` must be a bare HTTPS origin with no path, query, hash, or credentials.
+- `CPA_ROUTER_PUBLIC_TUNNEL_ALLOWED=true` is only for the Vercel-to-local-Docker tunnel path.
+- Buyer clients must never use the CPA router tunnel URL. Their baseURL is the Vercel gateway URL ending in `/api/v1`.
+
+## 4. Migrate and Seed Against Hosted DB
+
+Run these from a secure shell where `DATABASE_URL`, `REDIS_URL`, and admin env names point at the hosted environment.
+
+```bash
+npm run db:check
+npm run db:migrate
+npm run seed:admin
+```
+
+`db:migrate` changes schema. Confirm the hosted DB target before running it.
+
+## 5. Deploy Vercel
+
+For a preview deployment:
+
+```bash
+vercel deploy
+```
+
+For production:
+
+```bash
+vercel deploy --prod
+```
+
+After deployment:
+
+```bash
+curl -sS -i https://<your-vercel-app-host>/api/ready
+curl -sS -i https://<your-vercel-app-host>/api/v1/models \
+  -H 'Authorization: Bearer invalid-test-token'
+```
+
+Expected: readiness is HTTP 200 or 503 with only high-level status; invalid model auth returns HTTP 401 or rate-limited if deliberately overloaded.
+
+## 6. Create a Real Buyer Key
+
+Use the browser UI or admin flow, not `dev-buyer-bootstrap`, for production acceptance:
+
+1. Register or log in as a buyer.
+2. Log in as admin and top up the buyer wallet.
+3. Return to buyer dashboard and generate an API key.
+4. Save the one-time plaintext key in a secure local shell variable only.
+
+## 7. Run Real Public Gateway Smoke
+
+This smoke calls the deployed gateway and real upstream path. It does not mock API routes and does not print the buyer key.
+
+```bash
+export BUYER_BASE_URL=https://<your-vercel-app-host>/api/v1
+export BUYER_API_KEY=<buyer-key>
+export SMOKE_MODEL=<model-from-models-list>
+export CPA_ROUTER_BASE_URL=https://<your-cpa-router-tunnel-host>
+
+npm run gateway:smoke
+```
+
+Expected result:
+
+- `cpa-router-health` is `ok`.
+- `cpa-router-protected-endpoints` is `ok`.
+- `gateway-models` is `ok`.
+- `gateway-chat-completions` is `ok`.
+
+If this passes, the client values are:
+
+```bash
+OPENAI_BASE_URL=$BUYER_BASE_URL
+OPENAI_API_KEY=$BUYER_API_KEY
+```
+
+## 8. Evidence To Record
+
+Record command names, timestamps, deployment URL, git commit, and pass/fail summaries. Do not record secret values.
+
+Minimum acceptance evidence:
+
+- Docker `cpa-router` health passed locally.
+- Cloudflare tunnel health passed and protected POST returned 401 without bearer.
+- Vercel `/api/ready` returned only a public high-level status.
+- Real buyer key listed models through Vercel.
+- Real buyer key completed a non-stream chat request through Vercel and local Docker CPA.
+- Buyer wallet or usage ledger changed after the smoke request.
