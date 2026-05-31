@@ -1,6 +1,8 @@
 import { expect, type Page, test } from '@playwright/test'
 
 const BUYER_USER_ID = '10000000-0000-4000-8000-000000000777'
+const BUYER_API_KEY_ID = '70000000-0000-4000-8000-000000000777'
+const PLAINTEXT_KEY = 'test-browser-session-key'
 
 const walletSuccess = Object.freeze({
   success: true,
@@ -26,10 +28,19 @@ const transactionsSuccess = Object.freeze({
   data: Object.freeze({ spentLast7dUsdCents: 42, transactions: [] }),
 })
 
-const apiKeysSuccess = Object.freeze({
-  success: true,
-  data: Object.freeze({ keys: [] }),
-})
+function createBuyerApiKey(name: string | null) {
+  return Object.freeze({
+    id: BUYER_API_KEY_ID,
+    buyerUserId: BUYER_USER_ID,
+    keyPrefix: 'eak_testBr',
+    name,
+    status: 'active',
+    selectedTier: 'pro',
+    createdAt: '2026-05-30T00:00:00.000Z',
+    lastUsedAt: null,
+    revokedAt: null,
+  })
+}
 
 async function mockBuyerDashboardReads(page: Page): Promise<void> {
   await page.route('/api/buyer/wallet', async (route) => {
@@ -49,8 +60,43 @@ async function mockBuyerDashboardReads(page: Page): Promise<void> {
   })
 
   await page.route('/api/buyer/api-keys', async (route) => {
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(apiKeysSuccess) })
+    const request = route.request()
+    if (request.method() === 'GET') {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { keys: [] } }) })
+      return
+    }
+
+    if (request.method() === 'POST') {
+      const body = request.postDataJSON() as { name?: unknown }
+      const name = typeof body.name === 'string' && body.name.trim().length > 0 ? body.name.trim() : null
+      await route.fulfill({
+        status: 201,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, data: { key: createBuyerApiKey(name), plaintextKey: PLAINTEXT_KEY } }),
+      })
+      return
+    }
+
+    if (request.method() === 'DELETE') {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { deleted: true } }) })
+      return
+    }
+
+    await route.fallback()
   })
+}
+
+async function openBuyerConsole(page: Page): Promise<void> {
+  await page.goto(`/api/auth/dev-session?roles=buyer&userId=${BUYER_USER_ID}`)
+  await page.goto('/dashboard')
+  await page.getByRole('button', { name: 'Buyer' }).click()
+  await page.getByRole('button', { name: 'Console' }).click()
+  await expect(page.getByRole('heading', { name: 'API console' })).toBeVisible()
+}
+
+async function generateConsoleKey(page: Page): Promise<void> {
+  await page.getByLabel('Key name').fill('Production integration')
+  await page.getByRole('button', { name: 'Generate key' }).click()
 }
 
 test('buyer Quick start opens the API console from the dashboard', async ({ page }) => {
@@ -66,11 +112,11 @@ test('buyer Quick start opens the API console from the dashboard', async ({ page
   await expect(page.getByRole('heading', { name: 'API console' })).toBeVisible()
   await expect(page.getByText('Generate production keys and test the gateway with a buyer key.')).toBeVisible()
   await expect(page.getByRole('region', { name: 'API keys' })).toBeVisible()
-  await expect(page.getByText('Dev / MVP test key')).not.toBeVisible()
-  await expect(page.getByLabel('Bootstrap token')).not.toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Credentials' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Buyer pool selector' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Model' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Chat completion' })).toBeVisible()
   await expect(page.getByText('/api/v1/chat/completions')).toBeVisible()
+  await expect(page.getByText('Dev / MVP test key')).not.toBeVisible()
 })
 
 test('buyer sidebar omits unused account settings', async ({ page }) => {
@@ -86,7 +132,7 @@ test('buyer sidebar omits unused account settings', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible()
 })
 
-test('buyer API console can clear an in-memory buyer API key', async ({ page }) => {
+test('buyer API console deletes a generated key and clears active console state', async ({ page }) => {
   await mockBuyerDashboardReads(page)
 
   await page.route('/api/v1/models', async (route) => {
@@ -105,88 +151,23 @@ test('buyer API console can clear an in-memory buyer API key', async ({ page }) 
     })
   })
 
-  await page.goto(`/api/auth/dev-session?roles=buyer&userId=${BUYER_USER_ID}`)
-  await page.goto('/dashboard')
-  await page.getByRole('button', { name: 'Buyer' }).click()
-  await page.getByRole('button', { name: 'Console' }).click()
-
-  await page.getByLabel('Buyer API key').fill('test-browser-session-key')
-  await page.getByRole('button', { name: 'Load' }).click()
+  await openBuyerConsole(page)
+  await generateConsoleKey(page)
   await expect(page.getByLabel('Selected model')).toHaveValue('test-model')
   await page.getByLabel('Prompt').fill('Sensitive prompt text')
   await page.getByRole('button', { name: 'Send request' }).click()
   await expect(page.getByText('Sensitive response text.', { exact: true }).first()).toBeVisible()
 
-  await page.getByRole('button', { name: 'Clear key' }).click()
+  page.once('dialog', async (dialog) => {
+    await dialog.accept()
+  })
+  await page.getByRole('button', { name: 'Delete' }).click()
 
-  await expect(page.getByLabel('Buyer API key')).toHaveValue('')
   await expect(page.getByLabel('Selected model')).toBeDisabled()
   await expect(page.getByLabel('Prompt')).toHaveValue('')
-  await expect(page.locator('body')).not.toContainText('test-browser-session-key')
+  await expect(page.locator('body')).not.toContainText(PLAINTEXT_KEY)
   await expect(page.locator('body')).not.toContainText('Sensitive prompt text')
   await expect(page.locator('body')).not.toContainText('Sensitive response text.')
-})
-
-test('buyer API console clears the pasted key only after real inactivity', async ({ page }) => {
-  await page.clock.install()
-  await mockBuyerDashboardReads(page)
-
-  await page.route('/api/v1/models', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ data: [Object.freeze({ id: 'test-model' })] }),
-    })
-  })
-
-  await page.goto(`/api/auth/dev-session?roles=buyer&userId=${BUYER_USER_ID}`)
-  await page.goto('/dashboard')
-  await page.getByRole('button', { name: 'Buyer' }).click()
-  await page.getByRole('button', { name: 'Console' }).click()
-
-  await page.getByLabel('Buyer API key').fill('test-browser-session-key')
-  await page.getByRole('button', { name: 'Load' }).click()
-  await expect(page.getByLabel('Selected model')).toHaveValue('test-model')
-
-  await page.clock.fastForward(4 * 60 * 1000)
-  await page.getByLabel('Prompt').fill('Still actively editing')
-  await page.clock.fastForward(4 * 60 * 1000)
-  await expect(page.getByLabel('Buyer API key')).toHaveValue('test-browser-session-key')
-
-  await page.clock.fastForward(2 * 60 * 1000)
-  await expect(page.getByLabel('Buyer API key')).toHaveValue('')
-  await expect(page.getByLabel('Selected model')).toBeDisabled()
-  await expect(page.getByLabel('Prompt')).toHaveValue('')
-})
-
-test('buyer API console keeps the pasted key while managing formal keys', async ({ page }) => {
-  await page.clock.install()
-  await mockBuyerDashboardReads(page)
-
-  await page.route('/api/v1/models', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ data: [Object.freeze({ id: 'test-model' })] }),
-    })
-  })
-
-  await page.goto(`/api/auth/dev-session?roles=buyer&userId=${BUYER_USER_ID}`)
-  await page.goto('/dashboard')
-  await page.getByRole('button', { name: 'Buyer' }).click()
-  await page.getByRole('button', { name: 'Console' }).click()
-
-  await page.getByLabel('Buyer API key').fill('test-browser-session-key')
-  await page.getByRole('button', { name: 'Load' }).click()
-  await expect(page.getByLabel('Selected model')).toHaveValue('test-model')
-
-  await page.clock.fastForward(4 * 60 * 1000)
-  await page.getByLabel('Key name').fill('Production integration')
-  await page.clock.fastForward(4 * 60 * 1000)
-  await expect(page.getByLabel('Buyer API key')).toHaveValue('test-browser-session-key')
-
-  await page.clock.fastForward(2 * 60 * 1000)
-  await expect(page.getByLabel('Buyer API key')).toHaveValue('')
 })
 
 test('buyer API console redacts sensitive fields from successful chat raw JSON', async ({ page }) => {
@@ -218,13 +199,8 @@ test('buyer API console redacts sensitive fields from successful chat raw JSON',
     })
   })
 
-  await page.goto(`/api/auth/dev-session?roles=buyer&userId=${BUYER_USER_ID}`)
-  await page.goto('/dashboard')
-  await page.getByRole('button', { name: 'Buyer' }).click()
-  await page.getByRole('button', { name: 'Console' }).click()
-
-  await page.getByLabel('Buyer API key').fill('test-browser-session-key')
-  await page.getByRole('button', { name: 'Load' }).click()
+  await openBuyerConsole(page)
+  await generateConsoleKey(page)
   await expect(page.getByLabel('Selected model')).toHaveValue('test-model')
 
   await page.getByLabel('Prompt').fill('Say hello')

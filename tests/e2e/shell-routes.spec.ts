@@ -139,7 +139,7 @@ test('buyer and supplier roles can access dashboard but not admin', async ({ pag
   await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible()
   await expectNoWorkspaceTextLeaks(page)
 
-  await page.goto('/dashboard')
+  await page.goto('/admin')
   await expect(page).toHaveURL(/\/forbidden/)
 
   await page.goto(`/api/auth/dev-session?roles=supplier&userId=${SUPPLIER_USER_ID}`)
@@ -148,7 +148,7 @@ test('buyer and supplier roles can access dashboard but not admin', async ({ pag
   await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible()
   await expectNoWorkspaceTextLeaks(page)
 
-  await page.goto('/dashboard')
+  await page.goto('/admin')
   await expect(page).toHaveURL(/\/forbidden/)
 })
 
@@ -161,8 +161,8 @@ test('admin can access dashboard and admin workspaces', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible()
   await expectNoWorkspaceTextLeaks(page)
 
-  await page.goto('/dashboard')
-  await expect(page).toHaveURL(/\/admin/)
+  await page.goto('/admin')
+  await expect(page).toHaveURL(/\/dashboard/)
   await expect(page.getByRole('button', { name: 'Log out' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Platform overview' })).toBeVisible()
   await expectNoWorkspaceTextLeaks(page)

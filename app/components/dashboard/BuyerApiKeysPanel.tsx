@@ -210,6 +210,7 @@ export function BuyerApiKeysPanel({ onActivity, onKeyCreated, onKeyDeleted }: Bu
       }
 
       setKeys((currentKeys) => currentKeys.filter((key) => key.id !== keyId))
+      setCreatedPlaintextKey(null)
       onKeyDeleted?.()
       setStatus('API key deleted.')
     } catch {

@@ -268,6 +268,8 @@ export function ApiConsole() {
     setApiKey('')
     setModels([])
     setSelectedModel('')
+    setPrompt('')
+    setModelError(null)
     setChatError(null)
     setChatResult(null)
   }

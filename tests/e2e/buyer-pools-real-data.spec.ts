@@ -103,7 +103,7 @@ test('dashboard buyer pool launch selects the clicked tier and refreshes data', 
   await page.goto('/dashboard')
 
   await page.getByRole('button', { name: 'Buyer' }).click()
-  await page.locator('.card').filter({ hasText: 'Plus pool' }).getByRole('button', { name: 'Start session' }).click()
+  await page.locator('.card').filter({ hasText: 'Plus pool' }).getByRole('button', { name: 'Select pool' }).click()
 
   await expect.poll(() => postedTiers).toEqual(['plus'])
   await expect.poll(() => walletRequestCount).toBeGreaterThan(1)
@@ -146,7 +146,7 @@ test('dashboard buyer pool launch asks for an API key when none exists', async (
   await page.goto('/dashboard')
 
   await page.getByRole('button', { name: 'Buyer' }).click()
-  await page.locator('.card').filter({ hasText: 'Plus pool' }).getByRole('button', { name: 'Start session' }).click()
+  await page.locator('.card').filter({ hasText: 'Plus pool' }).getByRole('button', { name: 'Select pool' }).click()
 
   await expect(page.getByText('Create an API key in Console before starting a session.')).toBeVisible()
 })
@@ -185,7 +185,7 @@ test('dashboard buyer pool launch shows a safe error when tier selection fails',
   await page.goto('/dashboard')
 
   await page.getByRole('button', { name: 'Buyer' }).click()
-  await page.locator('.card').filter({ hasText: 'Plus pool' }).getByRole('button', { name: 'Start session' }).click()
+  await page.locator('.card').filter({ hasText: 'Plus pool' }).getByRole('button', { name: 'Select pool' }).click()
 
   await expect(page.getByText('Could not select that pool.')).toBeVisible()
   await expect(page.locator('body')).not.toContainText('database password leaked')
@@ -238,6 +238,6 @@ test('dashboard buyer available accounts show a safe error when pools fail to lo
 
   await page.getByRole('button', { name: 'Buyer' }).click()
 
-  await expect(page.getByText('Could not load available pools.')).toBeVisible()
+  await expect(page.getByRole('alert').filter({ hasText: 'Could not load available pools.' })).toBeVisible()
   await expect(page.locator('body')).not.toContainText('upstream_unavailable')
 })
