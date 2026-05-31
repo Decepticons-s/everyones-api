@@ -85,6 +85,7 @@ func (backend *CLIProxyStreamingBackend) StreamChatCompletions(ctx context.Conte
 		Model:    request.Model,
 		Messages: copyMessages(request.Messages),
 		Stream:   true,
+		Store:    false,
 	})
 	if err != nil {
 		return nil, err
@@ -259,6 +260,7 @@ type openAIChatCompletionsRequest struct {
 	Model    string              `json:"model"`
 	Messages []openAIChatMessage `json:"messages"`
 	Stream   bool                `json:"stream"`
+	Store    bool                `json:"store"`
 }
 
 type openAIChatMessage struct {

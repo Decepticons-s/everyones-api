@@ -69,6 +69,9 @@ func TestCLIProxyStreamingBackendMapsPinnedStreamToConnectorEvents(t *testing.T)
 	if forwardedBody["model"] != "gpt-5.5" || forwardedBody["stream"] != true {
 		t.Fatalf("unexpected forwarded body: %#v", forwardedBody)
 	}
+	if store, ok := forwardedBody["store"].(bool); !ok || store {
+		t.Fatalf("expected forwarded body to force store=false, got %#v", forwardedBody["store"])
+	}
 	serializedBody := string(captured.rawJSON)
 	if strings.Contains(serializedBody, "auth-pinned-1") || strings.Contains(serializedBody, "execution-session-1") || strings.Contains(serializedBody, "connector-account-1") {
 		t.Fatalf("forwarded upstream body leaked internal identifiers: %s", serializedBody)
