@@ -6,6 +6,7 @@ type SmokeCheck =
   | Readonly<{ name: 'gateway-models'; status: 'ok'; modelCount: number; smokeModelListed: boolean }>
   | Readonly<{ name: 'gateway-chat-completions'; status: 'ok'; contentLength: number }>
   | Readonly<{ name: 'gateway-chat-completions-stream'; status: 'ok'; eventCount: number; contentLength: number }>
+  | Readonly<{ name: 'gateway-anthropic-messages'; status: 'ok'; contentLength: number }>
 
 export type PublicGatewaySmokeEnv = Readonly<{
   buyerBaseUrl: string
@@ -27,6 +28,8 @@ type PublicGatewaySmokeDependencies = Readonly<{
 }>
 
 const DEFAULT_SMOKE_PROMPT = 'Reply with one short sentence.'
+const ANTHROPIC_MESSAGES_SMOKE_SYSTEM = 'You are a concise smoke-test assistant.'
+const ANTHROPIC_VERSION = '2023-06-01'
 const REQUEST_TIMEOUT_MS = 30_000
 const MAX_RESPONSE_BODY_BYTES = 128 * 1024
 const NEXT_STEP_MESSAGE = 'Use BUYER_BASE_URL and BUYER_API_KEY as the client baseURL/key after this smoke passes.'
@@ -61,6 +64,7 @@ export async function runPublicGatewaySmoke(dependencies: PublicGatewaySmokeDepe
   checks.push(await checkGatewayModels(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayChatCompletions(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayStreamingChatCompletions(fetchImplementation, dependencies.env))
+  checks.push(await checkGatewayAnthropicMessages(fetchImplementation, dependencies.env))
 
   return Object.freeze({
     status: 'ok' as const,
@@ -217,6 +221,41 @@ async function checkGatewayStreamingChatCompletions(fetchImplementation: typeof 
   })
 }
 
+async function checkGatewayAnthropicMessages(fetchImplementation: typeof fetch, env: PublicGatewaySmokeEnv): Promise<SmokeCheck> {
+  const response = await request(fetchImplementation, `${env.buyerBaseUrl}/messages`, {
+    method: 'POST',
+    headers: Object.freeze({
+      accept: 'application/json',
+      'anthropic-version': ANTHROPIC_VERSION,
+      'content-type': 'application/json',
+      'x-api-key': env.buyerApiKey,
+    }),
+    body: JSON.stringify({
+      model: env.smokeModel,
+      system: ANTHROPIC_MESSAGES_SMOKE_SYSTEM,
+      max_tokens: 64,
+      messages: [{ role: 'user', content: env.smokePrompt }],
+      stream: false,
+    }),
+  })
+
+  if (response.status !== 200) {
+    throw new Error('Public gateway Anthropic Messages smoke failed.')
+  }
+
+  const body = await readJson(response)
+  const content = readFirstAnthropicMessageText(body)
+  if (content === null) {
+    throw new Error('Public gateway Anthropic Messages smoke returned an unexpected payload.')
+  }
+
+  return Object.freeze({
+    name: 'gateway-anthropic-messages' as const,
+    status: 'ok' as const,
+    contentLength: content.length,
+  })
+}
+
 async function request(fetchImplementation: typeof fetch, url: string, init: RequestInit): Promise<Response> {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
@@ -342,6 +381,19 @@ function readFirstChatDeltaContent(body: unknown): string | null {
   }
 
   return typeof firstChoice.delta.content === 'string' ? firstChoice.delta.content : null
+}
+
+function readFirstAnthropicMessageText(body: unknown): string | null {
+  if (!isPlainObject(body) || body.type !== 'message' || body.role !== 'assistant' || !Array.isArray(body.content)) {
+    return null
+  }
+
+  const firstContent = body.content[0]
+  if (!isPlainObject(firstContent) || firstContent.type !== 'text') {
+    return null
+  }
+
+  return typeof firstContent.text === 'string' ? firstContent.text : null
 }
 
 function readRequiredEnvValue(env: Readonly<Record<string, string | undefined>>, name: 'BUYER_BASE_URL' | 'BUYER_API_KEY' | 'SMOKE_MODEL'): string {

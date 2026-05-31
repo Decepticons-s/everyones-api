@@ -24,6 +24,7 @@ describe('gateway anthropic messages compatibility', () => {
         ok: true,
         value: Object.freeze({
           model: 'claude-3-5-sonnet',
+          system: null,
           messages: Object.freeze([
             Object.freeze({ role: 'user', content: 'Say hello.' }),
             Object.freeze({ role: 'assistant', content: 'Hello.' }),
@@ -53,6 +54,45 @@ describe('gateway anthropic messages compatibility', () => {
     expect(Object.isFrozen(chatRequest)).toBe(true)
   })
 
+  test('accepts common non-stream Anthropic fields used by Messages clients', () => {
+    const normalized = normalizeGatewayAnthropicMessagesRequest(
+      Object.freeze({
+        model: 'claude-3-5-sonnet',
+        system: ' You are a concise assistant. ',
+        max_tokens: 64,
+        messages: Object.freeze([Object.freeze({ role: 'user', content: 'hi' })]),
+        stream: false,
+      }),
+    )
+
+    expect(normalized).toEqual(
+      Object.freeze({
+        ok: true,
+        value: Object.freeze({
+          model: 'claude-3-5-sonnet',
+          system: 'You are a concise assistant.',
+          messages: Object.freeze([Object.freeze({ role: 'user', content: 'hi' })]),
+          stream: false,
+        }),
+      }),
+    )
+
+    if (!normalized.ok) {
+      throw new Error('expected messages request to normalize')
+    }
+
+    expect(createChatCompletionRequestFromAnthropicMessagesRequest(normalized.value)).toEqual(
+      Object.freeze({
+        model: 'claude-3-5-sonnet',
+        stream: false,
+        messages: Object.freeze([
+          Object.freeze({ role: 'system', content: 'You are a concise assistant.' }),
+          Object.freeze({ role: 'user', content: 'hi' }),
+        ]),
+      }),
+    )
+  })
+
   test('rejects unsupported Anthropic Messages shapes before chat mapping', () => {
     expect(
       normalizeGatewayAnthropicMessagesRequest(
@@ -76,7 +116,17 @@ describe('gateway anthropic messages compatibility', () => {
           messages: Object.freeze([Object.freeze({ role: 'user', content: 'hi' })]),
         }),
       ),
-    ).toEqual(Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_unsupported_top_level_field' }))
+    ).toEqual(
+      Object.freeze({
+        ok: true,
+        value: Object.freeze({
+          model: 'claude-3-5-sonnet',
+          system: 'You are helpful.',
+          messages: Object.freeze([Object.freeze({ role: 'user', content: 'hi' })]),
+          stream: false,
+        }),
+      }),
+    )
     expect(
       normalizeGatewayAnthropicMessagesRequest(
         Object.freeze({
@@ -112,7 +162,26 @@ describe('gateway anthropic messages compatibility', () => {
           messages: Object.freeze([Object.freeze({ role: 'user', content: 'hi' })]),
         }),
       ),
-    ).toEqual(Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_unsupported_top_level_field' }))
+    ).toEqual(
+      Object.freeze({
+        ok: true,
+        value: Object.freeze({
+          model: 'claude-3-5-sonnet',
+          system: null,
+          messages: Object.freeze([Object.freeze({ role: 'user', content: 'hi' })]),
+          stream: false,
+        }),
+      }),
+    )
+    expect(
+      normalizeGatewayAnthropicMessagesRequest(
+        Object.freeze({
+          model: 'claude-3-5-sonnet',
+          max_tokens: 0,
+          messages: Object.freeze([Object.freeze({ role: 'user', content: 'hi' })]),
+        }),
+      ),
+    ).toEqual(Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_max_tokens_invalid' }))
   })
 
   test('formats chat completion output as sanitized Anthropic Messages JSON', () => {

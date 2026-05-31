@@ -6,7 +6,7 @@
 
 This runbook provides operator-safe, copy-paste commands to validate:
 - Real sidecar integration smoke paths.
-- Public gateway smoke paths (models, non-stream chat, SSE stream, and sanitized `/api/ready` sidecar readiness evidence).
+- Public gateway smoke paths (models, non-stream chat, SSE stream, Anthropic Messages, and sanitized `/api/ready` sidecar readiness evidence).
 - Buyer-visible browser E2E acceptance path.
 
 Use this during docs-only/operator acceptance checks. Do not commit secrets or paste real tokens into shell history.

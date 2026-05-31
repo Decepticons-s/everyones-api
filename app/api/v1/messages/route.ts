@@ -51,6 +51,19 @@ const parseBearerToken = (authorizationHeader: string | null): string | null => 
   return token && token.trim().length > 0 ? token : null
 }
 
+const parseAnthropicApiKey = (apiKeyHeader: string | null): string | null => {
+  const apiKey = apiKeyHeader?.trim()
+  if (!apiKey || /[\s,]/u.test(apiKey)) {
+    return null
+  }
+
+  return apiKey
+}
+
+const readPresentedKey = (headers: Headers): string | null => {
+  return parseBearerToken(headers.get('authorization')) ?? parseAnthropicApiKey(headers.get('x-api-key'))
+}
+
 const isSupportedJsonRequestContentType = (contentTypeHeader: string | null): boolean => {
   if (contentTypeHeader === null) {
     return false
@@ -60,9 +73,9 @@ const isSupportedJsonRequestContentType = (contentTypeHeader: string | null): bo
   return mediaType?.trim().toLowerCase() === 'application/json'
 }
 
-function hasRequiredBetaParam(request: NextRequest): boolean {
+function hasAllowedBetaParam(request: NextRequest): boolean {
   const betaValues = new URL(request.url).searchParams.getAll('beta')
-  return betaValues.length === 1 && betaValues[0] === 'true'
+  return betaValues.length === 0 || (betaValues.length === 1 && betaValues[0] === 'true')
 }
 
 function isValidContentLengthHeader(contentLengthHeader: string | null): boolean {
@@ -82,11 +95,19 @@ function isValidContentLengthHeader(contentLengthHeader: string | null): boolean
   return contentLength <= MESSAGES_ROUTE_MAX_REQUEST_BODY_BYTES
 }
 
-function createChatCompletionsRequest(request: NextRequest, rawBody: Readonly<Record<string, unknown>>): NextRequest {
+function createChatCompletionsRequest(
+  request: NextRequest,
+  rawBody: Readonly<Record<string, unknown>>,
+  presentedKey: string | null = null,
+): NextRequest {
   const body = JSON.stringify(rawBody)
   const headers = new Headers(request.headers)
   headers.set('content-type', 'application/json')
   headers.set('content-length', String(new TextEncoder().encode(body).length))
+  headers.delete('x-api-key')
+  if (presentedKey !== null) {
+    headers.set('authorization', `Bearer ${presentedKey}`)
+  }
 
   return new NextRequest(new URL('/api/v1/chat/completions', request.url), {
     method: 'POST',
@@ -220,11 +241,12 @@ function assertTestEnvironment(): void {
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const chatCompletionsPoster = getChatCompletionsPoster()
 
-  if (!hasRequiredBetaParam(request)) {
+  if (!hasAllowedBetaParam(request)) {
     return createFailureResponse(400, 'invalid_request')
   }
 
-  if (parseBearerToken(request.headers.get('authorization')) === null) {
+  const presentedKey = readPresentedKey(request.headers)
+  if (presentedKey === null) {
     return await chatCompletionsPoster(createAuthOnlyChatRequest(request))
   }
 
@@ -257,6 +279,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const chatCompletionsRequest = createChatCompletionsRequest(
     request,
     createChatCompletionRequestFromAnthropicMessagesRequest(normalizedRequest.value),
+    presentedKey,
   )
 
   let chatCompletionsResponse: NextResponse

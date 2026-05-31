@@ -5,9 +5,10 @@ import {
   type GatewayChatCompletionsRequest,
 } from '@/modules/gateway/gateway-chat-completions-request-contract'
 
-const GATEWAY_ANTHROPIC_MESSAGES_SUPPORTED_TOP_LEVEL_FIELDS = Object.freeze(['model', 'messages', 'stream'] as const)
+const GATEWAY_ANTHROPIC_MESSAGES_SUPPORTED_TOP_LEVEL_FIELDS = Object.freeze(['model', 'messages', 'stream', 'system', 'max_tokens'] as const)
 const GATEWAY_ANTHROPIC_MESSAGES_SUPPORTED_MESSAGE_FIELDS = Object.freeze(['role', 'content'] as const)
 const GATEWAY_ANTHROPIC_MESSAGES_ROLES = Object.freeze(['user', 'assistant'] as const)
+const GATEWAY_ANTHROPIC_MESSAGES_MAX_TOKENS_LIMIT = 200_000
 
 type GatewayAnthropicMessagesRole = (typeof GATEWAY_ANTHROPIC_MESSAGES_ROLES)[number]
 
@@ -18,6 +19,7 @@ export type GatewayAnthropicMessagesMessage = Readonly<{
 
 export type GatewayAnthropicMessagesRequest = Readonly<{
   model: string
+  system: string | null
   messages: readonly GatewayAnthropicMessagesMessage[]
   stream: false
 }>
@@ -42,6 +44,10 @@ export const GATEWAY_ANTHROPIC_MESSAGES_PARSE_ERROR_CODES = Object.freeze([
   'gateway_anthropic_messages_message_content_too_long',
   'gateway_anthropic_messages_stream_not_boolean',
   'gateway_anthropic_messages_stream_unsupported',
+  'gateway_anthropic_messages_system_not_string',
+  'gateway_anthropic_messages_system_blank',
+  'gateway_anthropic_messages_system_too_long',
+  'gateway_anthropic_messages_max_tokens_invalid',
 ] as const)
 
 export type GatewayAnthropicMessagesParseErrorCode = (typeof GATEWAY_ANTHROPIC_MESSAGES_PARSE_ERROR_CODES)[number]
@@ -115,6 +121,15 @@ export function normalizeGatewayAnthropicMessagesRequest(rawBody: unknown): Gate
     return Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_model_too_long' as const })
   }
 
+  const normalizedSystem = normalizeOptionalSystem(rawBody)
+  if (!normalizedSystem.ok) {
+    return Object.freeze({ ok: false, errorCode: normalizedSystem.errorCode })
+  }
+
+  if (hasOwn(rawBody, 'max_tokens') && !isValidMaxTokens(rawBody.max_tokens)) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_max_tokens_invalid' as const })
+  }
+
   if (!hasOwn(rawBody, 'messages')) {
     return Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_messages_missing' as const })
   }
@@ -185,6 +200,7 @@ export function normalizeGatewayAnthropicMessagesRequest(rawBody: unknown): Gate
     ok: true,
     value: Object.freeze({
       model: normalizedModel,
+      system: normalizedSystem.value,
       messages: Object.freeze(normalizedMessages),
       stream: false as const,
     }),
@@ -194,16 +210,19 @@ export function normalizeGatewayAnthropicMessagesRequest(rawBody: unknown): Gate
 export function createChatCompletionRequestFromAnthropicMessagesRequest(
   request: GatewayAnthropicMessagesRequest,
 ): GatewayChatCompletionsRequest {
-  const messages = request.messages.map((message) =>
-    Object.freeze({
-      role: message.role,
-      content: message.content,
-    }),
-  )
+  const messages: GatewayChatCompletionsRequest['messages'] = Object.freeze([
+    ...(request.system === null ? [] : [Object.freeze({ role: 'system' as const, content: request.system })]),
+    ...request.messages.map((message) =>
+      Object.freeze({
+        role: message.role,
+        content: message.content,
+      }),
+    ),
+  ])
 
   return Object.freeze({
     model: request.model,
-    messages: Object.freeze(messages),
+    messages,
     stream: false,
   })
 }
@@ -260,6 +279,35 @@ function hasUnsupportedMessageField(message: Record<string, unknown>): boolean {
       key as (typeof GATEWAY_ANTHROPIC_MESSAGES_SUPPORTED_MESSAGE_FIELDS)[number],
     )
   })
+}
+
+type NormalizeOptionalSystemResult =
+  | Readonly<{ ok: true; value: string | null }>
+  | Readonly<{ ok: false; errorCode: 'gateway_anthropic_messages_system_not_string' | 'gateway_anthropic_messages_system_blank' | 'gateway_anthropic_messages_system_too_long' }>
+
+function normalizeOptionalSystem(rawBody: Record<string, unknown>): NormalizeOptionalSystemResult {
+  if (!hasOwn(rawBody, 'system')) {
+    return Object.freeze({ ok: true, value: null })
+  }
+
+  if (typeof rawBody.system !== 'string') {
+    return Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_system_not_string' as const })
+  }
+
+  const normalizedSystem = rawBody.system.trim()
+  if (normalizedSystem.length === 0) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_system_blank' as const })
+  }
+
+  if (normalizedSystem.length > GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_system_too_long' as const })
+  }
+
+  return Object.freeze({ ok: true, value: normalizedSystem })
+}
+
+function isValidMaxTokens(value: unknown): boolean {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= GATEWAY_ANTHROPIC_MESSAGES_MAX_TOKENS_LIMIT
 }
 
 function isPlainJsonObject(value: unknown): value is Record<string, unknown> {

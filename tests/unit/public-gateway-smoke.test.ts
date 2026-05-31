@@ -68,6 +68,28 @@ describe('public gateway smoke script', () => {
         ])
       }
 
+      if (url === 'https://gateway.example.com/api/v1/messages') {
+        expect(init?.method).toBe('POST')
+        expect(init?.headers).toEqual(expect.objectContaining({ 'x-api-key': baseSmokeEnv.BUYER_API_KEY }))
+        const body = JSON.parse(init?.body as string)
+        expect(body).toEqual({
+          model: 'gpt-5.5',
+          system: 'You are a concise smoke-test assistant.',
+          max_tokens: 64,
+          messages: [{ role: 'user', content: 'Reply with one short sentence.' }],
+          stream: false,
+        })
+        return jsonResponse({
+          type: 'message',
+          role: 'assistant',
+          model: 'gpt-5.5',
+          content: [{ type: 'text', text: 'Anthropic smoke passed.' }],
+          stop_reason: 'end_turn',
+          stop_sequence: null,
+          usage: { input_tokens: 3, output_tokens: 4 },
+        })
+      }
+
       throw new Error(`unexpected URL ${url}`)
     })
 
@@ -79,8 +101,9 @@ describe('public gateway smoke script', () => {
       { name: 'gateway-models', status: 'ok', modelCount: 1, smokeModelListed: true },
       { name: 'gateway-chat-completions', status: 'ok', contentLength: 21 },
       { name: 'gateway-chat-completions-stream', status: 'ok', eventCount: 4, contentLength: 9 },
+      { name: 'gateway-anthropic-messages', status: 'ok', contentLength: 23 },
     ])
-    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(fetchMock).toHaveBeenCalledTimes(4)
     expect(serialized).not.toContain(baseSmokeEnv.BUYER_API_KEY)
   })
 
@@ -113,6 +136,18 @@ describe('public gateway smoke script', () => {
           ])
         }
         return jsonResponse({ choices: [{ message: { content: 'ok' } }] })
+      }
+
+      if (url === 'https://gateway.example.com/api/v1/messages') {
+        return jsonResponse({
+          type: 'message',
+          role: 'assistant',
+          model: 'gpt-5.5',
+          content: [{ type: 'text', text: 'ok' }],
+          stop_reason: 'end_turn',
+          stop_sequence: null,
+          usage: { input_tokens: 1, output_tokens: 1 },
+        })
       }
 
       throw new Error(`unexpected URL ${url}`)

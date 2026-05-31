@@ -219,12 +219,16 @@ Expected result:
 - `gateway-models` is `ok`.
 - `gateway-chat-completions` is `ok`.
 - `gateway-chat-completions-stream` is `ok`.
+- `gateway-anthropic-messages` is `ok`.
 
 If this passes, the client values are:
 
 ```bash
 OPENAI_BASE_URL=$BUYER_BASE_URL
 OPENAI_API_KEY=$BUYER_API_KEY
+
+ANTHROPIC_BASE_URL=$BUYER_BASE_URL
+ANTHROPIC_API_KEY=$BUYER_API_KEY
 ```
 
 ## 8. Evidence To Record
@@ -239,4 +243,5 @@ Minimum acceptance evidence:
 - Real buyer key listed models through Vercel.
 - Real buyer key completed a non-stream chat request through Vercel and local Docker CPA.
 - Real buyer key completed an SSE streaming chat request through Vercel and local Docker CPA.
+- Real buyer key completed an Anthropic Messages request through Vercel and local Docker CPA using `x-api-key`.
 - Buyer wallet or usage ledger changed after the smoke request.

@@ -92,6 +92,22 @@ function createMessagesRequest(
   })
 }
 
+function createAnthropicApiKeyMessagesRequest(
+  body: Readonly<Record<string, unknown>>,
+  apiKey = 'eak_valid',
+  url = 'http://localhost/api/v1/messages',
+): NextRequest {
+  return new NextRequest(url, {
+    method: 'POST',
+    headers: Object.freeze({
+      'x-api-key': apiKey,
+      'content-type': 'application/json',
+      'content-length': VALID_JSON_CONTENT_LENGTH,
+    }),
+    body: JSON.stringify(body),
+  })
+}
+
 function createRawMessagesRequest({
   body,
   headers,
@@ -160,17 +176,15 @@ describe('api v1 messages route', () => {
     )
   })
 
-  test('requires beta=true before auth, DB, or downstream delegation', async () => {
+  test('rejects explicit beta=false before auth, DB, or downstream delegation', async () => {
     const poster = vi.fn(async () => NextResponse.json(Object.freeze({ success: false, data: null, error: 'sentinel' }), { status: 503 }))
     setV1MessagesChatCompletionsPosterForTests(poster)
 
-    for (const url of ['http://localhost/api/v1/messages', 'http://localhost/api/v1/messages?beta=false']) {
-      const response = await POST(createMessagesRequest(VALID_MESSAGES_BODY, 'Bearer eak_valid', url))
-      const body = await response.json()
+    const response = await POST(createMessagesRequest(VALID_MESSAGES_BODY, 'Bearer eak_valid', 'http://localhost/api/v1/messages?beta=false'))
+    const body = await response.json()
 
-      expect(response.status).toBe(400)
-      expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
-    }
+    expect(response.status).toBe(400)
+    expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
 
     expect(poster).not.toHaveBeenCalled()
     expect(mocks.createDatabasePool).not.toHaveBeenCalled()
@@ -207,7 +221,7 @@ describe('api v1 messages route', () => {
         headers: Object.freeze({ authorization: 'Bearer eak_valid', 'content-type': 'application/json' }),
       }),
       createMessagesRequest(Object.freeze({ ...VALID_MESSAGES_BODY, stream: true })),
-      createMessagesRequest(Object.freeze({ ...VALID_MESSAGES_BODY, max_tokens: 64 })),
+      createMessagesRequest(Object.freeze({ ...VALID_MESSAGES_BODY, max_tokens: 0 })),
       createMessagesRequest(Object.freeze({ ...VALID_MESSAGES_BODY, tools: Object.freeze([]) })),
       createMessagesRequest(
         Object.freeze({
@@ -244,7 +258,10 @@ describe('api v1 messages route', () => {
 
     const expectedChatBody = Object.freeze({
       model: 'claude-3-5-sonnet',
-      messages: Object.freeze([Object.freeze({ role: 'user', content: 'Reply with hello.' })]),
+      messages: Object.freeze([
+        Object.freeze({ role: 'system', content: 'You are concise.' }),
+        Object.freeze({ role: 'user', content: 'Reply with hello.' }),
+      ]),
       stream: false,
     })
 
@@ -276,6 +293,8 @@ describe('api v1 messages route', () => {
       createMessagesRequest(
         Object.freeze({
           model: ' claude-3-5-sonnet ',
+          system: ' You are concise. ',
+          max_tokens: 64,
           messages: Object.freeze([Object.freeze({ role: 'user', content: ' Reply with hello. ' })]),
           stream: false,
         }),
@@ -327,6 +346,54 @@ describe('api v1 messages route', () => {
     expect(serializedBody).not.toContain('encryptedCredentialRef')
     expect(serializedBody).not.toContain('Bearer')
     expect(serializedBody).not.toContain('max_tokens')
+  })
+
+  test('accepts Anthropic x-api-key auth for Messages clients', async () => {
+    const authenticate = vi.fn(async ({ model }: { model: string }) =>
+      Object.freeze({
+        ok: true,
+        model,
+        buyerApiKeyId: 'buyer-key-id',
+        buyerUserId: 'buyer-user-id',
+        selectedTier: 'pro',
+      }),
+    )
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(Object.freeze({ authenticate }))
+
+    setV1ChatCompletionsSupplierRouteResolverForTests(
+      vi.fn(async () =>
+        Object.freeze({
+          supplierUserId: 'supplier-user-id',
+          supplierAccountId: 'supplier-account-id',
+          authId: 'auth-id',
+        }),
+      ),
+    )
+    setV1ChatCompletionsGatewayHandlerForTests(
+      vi.fn<InjectedGatewayHandler>(async () =>
+        Object.freeze({
+          success: true,
+          data: Object.freeze({
+            frames: Object.freeze([
+              Object.freeze({ type: 'delta' as const, delta: 'hello' }),
+              Object.freeze({ type: 'usage' as const, promptTokens: 1, completionTokens: 1 }),
+              Object.freeze({ type: 'done' as const }),
+            ]),
+          }),
+        }),
+      ),
+    )
+
+    const response = await POST(createAnthropicApiKeyMessagesRequest(VALID_MESSAGES_BODY, 'eak_valid'))
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body).toMatchObject({
+      type: 'message',
+      role: 'assistant',
+      content: [{ type: 'text', text: 'hello' }],
+    })
+    expect(authenticate).toHaveBeenCalledWith({ presentedKey: 'eak_valid', model: 'claude-3-5-sonnet' })
   })
 
   test('sanitizes delegated non-200 chat responses before returning', async () => {
