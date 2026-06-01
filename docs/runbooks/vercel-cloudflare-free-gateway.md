@@ -111,6 +111,7 @@ BUYER_API_KEY_TRUSTED_ORIGINS=https://<your-vercel-app-host>
 
 CPA_ROUTER_BASE_URL=https://<your-cpa-router-tunnel-host>
 CPA_ROUTER_PUBLIC_TUNNEL_ALLOWED=true
+CPA_ROUTER_QUICK_TUNNEL_ACCEPTANCE_ALLOWED=false
 CPA_ROUTER_INTERNAL_BEARER_TOKEN=<same-token-as-local-docker-cpa-router>
 
 ADMIN_EMAIL=<admin-email>
@@ -126,6 +127,7 @@ Important constraints:
 - `DATABASE_URL` and either `REDIS_URL` or `KV_URL` must exist in Vercel before `/api/ready` can become ready.
 - `CPA_ROUTER_BASE_URL` must be a bare HTTPS origin with no path, query, hash, or credentials.
 - `CPA_ROUTER_PUBLIC_TUNNEL_ALLOWED=true` is only for the Vercel-to-local-Docker tunnel path.
+- `CPA_ROUTER_QUICK_TUNNEL_ACCEPTANCE_ALLOWED=true` is only for a short smoke window with `*.trycloudflare.com`; leave it unset or `false` for production readiness.
 - Buyer clients must never use the CPA router tunnel URL. Their baseURL is the Vercel gateway URL ending in `/api/v1`.
 
 ## 4. Migrate and Seed Against Hosted DB
@@ -175,6 +177,14 @@ npm run gateway:preflight
 ```
 
 Expected before final smoke: Vercel env, marketplace storage, gateway health/readiness, CPA router health, and CPA protected endpoint checks are all `ok`. This command reports env names and HTTP status only; it must not print secret values.
+
+If `CPA_ROUTER_BASE_URL` points at `*.trycloudflare.com`, preflight blocks on `cpa-router-tunnel-durability` by default. That is intentional: quick tunnel URLs are temporary. For a one-off acceptance window only, run the preflight and smoke with:
+
+```bash
+CPA_ROUTER_QUICK_TUNNEL_ACCEPTANCE_ALLOWED=true
+```
+
+Do not keep that override for the durable production gate. Replace the quick tunnel with a named Cloudflare tunnel and stable hostname.
 
 ## 6. Create a Real Buyer Key
 

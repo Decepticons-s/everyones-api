@@ -15,6 +15,7 @@ const envSchema = z.object({
   CPA_ROUTER_BASE_URL: z.string().optional(),
   CPA_ROUTER_INTERNAL_BEARER_TOKEN: z.string().trim().min(1).refine((value) => !/[\r\n]/.test(value), 'must not contain CR or LF').optional(),
   CPA_ROUTER_PUBLIC_TUNNEL_ALLOWED: z.enum(['true', 'false']).optional().transform((v) => v === 'true'),
+  CPA_ROUTER_QUICK_TUNNEL_ACCEPTANCE_ALLOWED: z.enum(['true', 'false']).optional().transform((v) => v === 'true'),
   // Opt-in to allow HTTP for internal service URLs (e.g. Docker bridge networks).
   // Never set this when the sidecar URL is reachable from public networks.
   CLIPROXY_SIDECAR_ALLOW_HTTP: z.enum(['true', 'false']).optional().transform((v) => v === 'true'),
@@ -84,7 +85,10 @@ function createCLIProxySidecarConfig(env: ParsedEnv): CLIProxySidecarConfig | nu
 
   const allowHttp = env.CLIPROXY_SIDECAR_ALLOW_HTTP === true
   const allowPublicTunnel = env.CPA_ROUTER_PUBLIC_TUNNEL_ALLOWED === true
-  const cpaRouterBaseUrl = env.CPA_ROUTER_BASE_URL ? parseCpaRouterBaseUrl(env.CPA_ROUTER_BASE_URL, allowPublicTunnel) : null
+  const allowQuickTunnelAcceptance = env.CPA_ROUTER_QUICK_TUNNEL_ACCEPTANCE_ALLOWED === true
+  const cpaRouterBaseUrl = env.CPA_ROUTER_BASE_URL
+    ? parseCpaRouterBaseUrl(env.CPA_ROUTER_BASE_URL, allowPublicTunnel, env.NODE_ENV, allowQuickTunnelAcceptance)
+    : null
 
   if (hasLegacySidecarConfig) {
     if (!env.CLIPROXY_SIDECAR_BASE_URL || !env.CLIPROXY_SIDECAR_TIMEOUT_MS || !env.CLIPROXY_AUTHORIZATION_URL_ALLOWLIST) {
@@ -155,7 +159,12 @@ function parseSidecarBaseUrl(baseUrl: string, nodeEnv: ParsedEnv['NODE_ENV'], al
   return parsedUrl.toString().replace(/\/$/, '')
 }
 
-function parseCpaRouterBaseUrl(baseUrl: string, allowPublicTunnel: boolean): string {
+function parseCpaRouterBaseUrl(
+  baseUrl: string,
+  allowPublicTunnel: boolean,
+  nodeEnv: ParsedEnv['NODE_ENV'],
+  allowQuickTunnelAcceptance: boolean,
+): string {
   const parsedUrl = new URL(baseUrl)
 
   if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
@@ -168,6 +177,10 @@ function parseCpaRouterBaseUrl(baseUrl: string, allowPublicTunnel: boolean): str
 
   if (!isInternalCpaRouterHostname(parsedUrl.hostname) && parsedUrl.protocol !== 'https:') {
     throw new Error('cpa-router public tunnel base URL must use HTTPS')
+  }
+
+  if (nodeEnv === 'production' && isCloudflareQuickTunnelHostname(parsedUrl.hostname) && !allowQuickTunnelAcceptance) {
+    throw new Error('cpa-router quick Cloudflare tunnel is only allowed for temporary acceptance')
   }
 
   if (parsedUrl.username || parsedUrl.password || parsedUrl.search || parsedUrl.hash) {
@@ -275,6 +288,10 @@ function isTrustedHttpSidecarHostname(hostname: string): boolean {
   const normalizedHostname = hostname.toLowerCase()
 
   return normalizedHostname === 'sidecar' || isInternalCpaRouterHostname(normalizedHostname)
+}
+
+function isCloudflareQuickTunnelHostname(hostname: string): boolean {
+  return hostname.toLowerCase().endsWith('.trycloudflare.com')
 }
 
 function isLocalhost(hostname: string): boolean {

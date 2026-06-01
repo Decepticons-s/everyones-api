@@ -270,6 +270,31 @@ describe('environment config', () => {
     })
   })
 
+  test('fails fast when production cpa-router public tunnel uses a Cloudflare quick tunnel by default', () => {
+    expect(() =>
+      loadConfig({
+        ...baseEnv,
+        NODE_ENV: 'production',
+        CPA_ROUTER_BASE_URL: 'https://temporary-acceptance.trycloudflare.com',
+        CPA_ROUTER_INTERNAL_BEARER_TOKEN: 'synthetic-cpa-router-token',
+        CPA_ROUTER_PUBLIC_TUNNEL_ALLOWED: 'true',
+      }),
+    ).toThrow(/cpa-router quick Cloudflare tunnel is only allowed for temporary acceptance/)
+  })
+
+  test('loads a production Cloudflare quick tunnel only with the temporary acceptance override', () => {
+    const config = loadConfig({
+      ...baseEnv,
+      NODE_ENV: 'production',
+      CPA_ROUTER_BASE_URL: 'https://temporary-acceptance.trycloudflare.com',
+      CPA_ROUTER_INTERNAL_BEARER_TOKEN: 'synthetic-cpa-router-token',
+      CPA_ROUTER_PUBLIC_TUNNEL_ALLOWED: 'true',
+      CPA_ROUTER_QUICK_TUNNEL_ACCEPTANCE_ALLOWED: 'true',
+    })
+
+    expect(config.cliproxySidecar?.baseUrl).toBe('https://temporary-acceptance.trycloudflare.com')
+  })
+
   test('fails fast when cpa-router public tunnel opt-in uses HTTP', () => {
     expect(() =>
       loadConfig({

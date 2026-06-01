@@ -178,6 +178,102 @@ describe('vercel free gateway preflight', () => {
     })
   })
 
+  test('blocks a Cloudflare quick tunnel unless temporary acceptance is explicit', async () => {
+    const runCommand = vi.fn<VercelFreeGatewayPreflightCommandRunner>(async (command, args) => {
+      if (command === 'vercel' && args.join(' ') === 'env ls') {
+        return requiredEnvList.join('\n')
+      }
+
+      if (command === 'vercel' && args.join(' ') === 'integration installations') {
+        return 'Neon\nUpstash'
+      }
+
+      throw new Error(`unexpected command ${command} ${args.join(' ')}`)
+    })
+    const fetchMock = vi.fn<FetchStub>(async (input) => {
+      const url = input.toString()
+      if (url === 'https://gateway.example.com/api/health') {
+        return jsonResponse({ status: 'ok' })
+      }
+      if (url === 'https://gateway.example.com/api/ready') {
+        return jsonResponse({ status: 'ready' })
+      }
+      if (url === 'https://temporary-acceptance.trycloudflare.com/health') {
+        return jsonResponse({ ok: true, service: 'cpa-router' })
+      }
+      if (url === 'https://temporary-acceptance.trycloudflare.com/supplier-accounts/refresh-health') {
+        return jsonResponse({ error: 'unauthorized' }, 401)
+      }
+      throw new Error(`unexpected URL ${url}`)
+    })
+
+    const result = await runVercelFreeGatewayPreflight({
+      env: {
+        GATEWAY_ORIGIN: 'https://gateway.example.com',
+        CPA_ROUTER_BASE_URL: 'https://temporary-acceptance.trycloudflare.com',
+      },
+      runCommand,
+      fetch: fetchMock as typeof fetch,
+    })
+
+    expect(result.status).toBe('blocked')
+    expect(result.checks).toContainEqual({
+      name: 'cpa-router-tunnel-durability',
+      status: 'blocked',
+      mode: 'cloudflare-quick',
+    })
+    expect(result.nextSteps).toContain(
+      'Replace the Cloudflare quick tunnel with a named/durable tunnel, or set CPA_ROUTER_QUICK_TUNNEL_ACCEPTANCE_ALLOWED=true only for a temporary acceptance smoke.',
+    )
+  })
+
+  test('allows a Cloudflare quick tunnel for explicit temporary acceptance smoke', async () => {
+    const runCommand = vi.fn<VercelFreeGatewayPreflightCommandRunner>(async (command, args) => {
+      if (command === 'vercel' && args.join(' ') === 'env ls') {
+        return requiredEnvList.join('\n')
+      }
+
+      if (command === 'vercel' && args.join(' ') === 'integration installations') {
+        return 'Neon\nUpstash'
+      }
+
+      throw new Error(`unexpected command ${command} ${args.join(' ')}`)
+    })
+    const fetchMock = vi.fn<FetchStub>(async (input) => {
+      const url = input.toString()
+      if (url === 'https://gateway.example.com/api/health') {
+        return jsonResponse({ status: 'ok' })
+      }
+      if (url === 'https://gateway.example.com/api/ready') {
+        return jsonResponse({ status: 'ready' })
+      }
+      if (url === 'https://temporary-acceptance.trycloudflare.com/health') {
+        return jsonResponse({ ok: true, service: 'cpa-router' })
+      }
+      if (url === 'https://temporary-acceptance.trycloudflare.com/supplier-accounts/refresh-health') {
+        return jsonResponse({ error: 'unauthorized' }, 401)
+      }
+      throw new Error(`unexpected URL ${url}`)
+    })
+
+    const result = await runVercelFreeGatewayPreflight({
+      env: {
+        GATEWAY_ORIGIN: 'https://gateway.example.com',
+        CPA_ROUTER_BASE_URL: 'https://temporary-acceptance.trycloudflare.com',
+        CPA_ROUTER_QUICK_TUNNEL_ACCEPTANCE_ALLOWED: 'true',
+      },
+      runCommand,
+      fetch: fetchMock as typeof fetch,
+    })
+
+    expect(result.status).toBe('ready')
+    expect(result.checks).toContainEqual({
+      name: 'cpa-router-tunnel-durability',
+      status: 'ok',
+      mode: 'cloudflare-quick-acceptance',
+    })
+  })
+
   test('blocks when neither REDIS_URL nor KV_URL appears in Vercel env names', async () => {
     const runCommand = vi.fn<VercelFreeGatewayPreflightCommandRunner>(async (command, args) => {
       if (command === 'vercel' && args.join(' ') === 'env ls') {

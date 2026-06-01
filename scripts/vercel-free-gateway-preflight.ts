@@ -11,6 +11,7 @@ type PreflightCheck =
   | Readonly<{ name: 'vercel-marketplace-storage'; status: 'ok' | 'blocked'; missing: readonly ('Neon' | 'Upstash')[] }>
   | Readonly<{ name: 'gateway-health'; status: 'ok' | 'blocked' | 'skipped'; httpStatus?: number; publicStatus?: string }>
   | Readonly<{ name: 'gateway-readiness'; status: 'ok' | 'blocked' | 'skipped'; httpStatus?: number; publicStatus?: string }>
+  | Readonly<{ name: 'cpa-router-tunnel-durability'; status: 'ok' | 'blocked' | 'skipped'; mode?: CpaRouterTunnelMode }>
   | Readonly<{ name: 'cpa-router-health'; status: 'ok' | 'blocked' | 'skipped'; httpStatus?: number }>
   | Readonly<{ name: 'cpa-router-protected-endpoints'; status: 'ok' | 'blocked' | 'skipped'; httpStatus?: number }>
 
@@ -33,6 +34,8 @@ type VercelEnvSnapshot = Readonly<{
   presentNames: ReadonlySet<string>
   emptyNames: ReadonlySet<string>
 }>
+
+type CpaRouterTunnelMode = 'internal' | 'cloudflare-quick' | 'cloudflare-quick-acceptance' | 'cloudflare-named' | 'public-durable-candidate'
 
 const execFileAsync = promisify(execFile)
 const REQUEST_TIMEOUT_MS = 20_000
@@ -70,6 +73,7 @@ export async function runVercelFreeGatewayPreflight(
   checks.push(checkVercelEnv(envListOutput, envSnapshot))
   checks.push(checkMarketplaceStorage(marketplaceOutput))
   checks.push(...(await checkGateway(fetchImplementation, env.GATEWAY_ORIGIN)))
+  checks.push(checkCpaRouterTunnelDurability(env.CPA_ROUTER_BASE_URL, env.CPA_ROUTER_QUICK_TUNNEL_ACCEPTANCE_ALLOWED === 'true'))
   checks.push(...(await checkCpaRouter(fetchImplementation, env.CPA_ROUTER_BASE_URL)))
 
   const blockedChecks = checks.filter((check) => check.status === 'blocked')
@@ -136,6 +140,34 @@ function checkMarketplaceStorage(output: string): PreflightCheck {
     name: 'vercel-marketplace-storage' as const,
     status: missing.length === 0 ? 'ok' as const : 'blocked' as const,
     missing: Object.freeze(missing),
+  })
+}
+
+function checkCpaRouterTunnelDurability(rawCpaRouterBaseUrl: string | undefined, allowQuickTunnelAcceptance: boolean): PreflightCheck {
+  const cpaRouterBaseUrl = normalizeOrigin(rawCpaRouterBaseUrl)
+  if (cpaRouterBaseUrl === null) {
+    return Object.freeze({ name: 'cpa-router-tunnel-durability' as const, status: 'skipped' as const })
+  }
+
+  const hostname = new URL(cpaRouterBaseUrl).hostname.toLowerCase()
+  if (isInternalCpaRouterHostname(hostname)) {
+    return Object.freeze({ name: 'cpa-router-tunnel-durability' as const, status: 'ok' as const, mode: 'internal' as const })
+  }
+  if (isCloudflareQuickTunnelHostname(hostname)) {
+    return Object.freeze({
+      name: 'cpa-router-tunnel-durability' as const,
+      status: allowQuickTunnelAcceptance ? 'ok' as const : 'blocked' as const,
+      mode: allowQuickTunnelAcceptance ? 'cloudflare-quick-acceptance' as const : 'cloudflare-quick' as const,
+    })
+  }
+  if (isCloudflareNamedTunnelHostname(hostname)) {
+    return Object.freeze({ name: 'cpa-router-tunnel-durability' as const, status: 'ok' as const, mode: 'cloudflare-named' as const })
+  }
+
+  return Object.freeze({
+    name: 'cpa-router-tunnel-durability' as const,
+    status: 'ok' as const,
+    mode: 'public-durable-candidate' as const,
   })
 }
 
@@ -207,6 +239,7 @@ function createNextSteps(checks: readonly PreflightCheck[]): readonly string[] {
   const envCheck = checks.find((check): check is Extract<PreflightCheck, { name: 'vercel-env' }> => check.name === 'vercel-env')
   const marketplaceCheck = checks.find((check): check is Extract<PreflightCheck, { name: 'vercel-marketplace-storage' }> => check.name === 'vercel-marketplace-storage')
   const gatewayReadiness = checks.find((check): check is Extract<PreflightCheck, { name: 'gateway-readiness' }> => check.name === 'gateway-readiness')
+  const cpaTunnelDurability = checks.find((check): check is Extract<PreflightCheck, { name: 'cpa-router-tunnel-durability' }> => check.name === 'cpa-router-tunnel-durability')
   const cpaHealth = checks.find((check): check is Extract<PreflightCheck, { name: 'cpa-router-health' }> => check.name === 'cpa-router-health')
 
   if (marketplaceCheck?.status === 'blocked') {
@@ -217,6 +250,9 @@ function createNextSteps(checks: readonly PreflightCheck[]): readonly string[] {
   }
   if (gatewayReadiness?.status === 'blocked') {
     steps.push('Redeploy after Vercel env and hosted storage are ready, then rerun this preflight.')
+  }
+  if (cpaTunnelDurability?.status === 'blocked') {
+    steps.push('Replace the Cloudflare quick tunnel with a named/durable tunnel, or set CPA_ROUTER_QUICK_TUNNEL_ACCEPTANCE_ALLOWED=true only for a temporary acceptance smoke.')
   }
   if (cpaHealth?.status === 'blocked') {
     steps.push('Restart local Docker cpa-router and Cloudflare Tunnel, then rerun this preflight with CPA_ROUTER_BASE_URL.')
@@ -320,6 +356,24 @@ function normalizeOrigin(rawUrl: string | undefined): string | null {
   parsedUrl.pathname = ''
 
   return parsedUrl.toString().replace(/\/$/, '')
+}
+
+function isInternalCpaRouterHostname(hostname: string): boolean {
+  const normalizedHostname = hostname.toLowerCase()
+
+  return normalizedHostname === 'cpa-router' || isLocalhost(normalizedHostname)
+}
+
+function isCloudflareQuickTunnelHostname(hostname: string): boolean {
+  return hostname.toLowerCase().endsWith('.trycloudflare.com')
+}
+
+function isCloudflareNamedTunnelHostname(hostname: string): boolean {
+  return hostname.toLowerCase().endsWith('.cfargotunnel.com')
+}
+
+function isLocalhost(hostname: string): boolean {
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]'
 }
 
 async function runCommandDefault(command: string, args: readonly string[]): Promise<string> {
