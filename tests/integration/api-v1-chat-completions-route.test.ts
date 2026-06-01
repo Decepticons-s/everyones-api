@@ -1636,12 +1636,32 @@ describe('api v1 chat completions route', () => {
     expect(mocks.createDatabasePool).toHaveBeenCalledTimes(1)
   })
 
-  test('returns strict 400 for unsupported OpenAI tool/function fields before DB/auth/downstream', async () => {
+  test('accepts OpenAI tool metadata and tool-result transcript through the authenticated gateway path', async () => {
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+      Object.freeze({
+        authenticate: vi.fn(async () =>
+          Object.freeze({
+            ok: true,
+            model: 'gpt-4.1',
+            buyerApiKeyId: 'buyer-key-id',
+            buyerUserId: 'buyer-user-id',
+            selectedTier: 'plus',
+          }),
+        ),
+      }),
+    )
+    setV1ChatCompletionsSupplierRouteResolverForTests(async () =>
+      Object.freeze({
+        supplierUserId: 'supplier-user-id',
+        supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
+      }),
+    )
     const injectedGatewayHandler = vi.fn<InjectedGatewayHandler>(async () => {
       return Object.freeze({
         success: true,
         data: Object.freeze({
-          frames: Object.freeze([Object.freeze({ type: 'done' })]),
+          frames: Object.freeze([Object.freeze({ type: 'delta', delta: 'ok' }), Object.freeze({ type: 'done' })]),
         }),
       })
     })
@@ -1656,21 +1676,28 @@ describe('api v1 chat completions route', () => {
       },
       body: JSON.stringify({
         model: 'gpt-4.1',
-        messages: [{ role: 'user', content: 'hi' }],
+        messages: [
+          { role: 'user', content: 'hi' },
+          {
+            role: 'assistant',
+            content: null,
+            tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'lookup', arguments: '{"query":"cwd"}' } }],
+          },
+          { role: 'tool', tool_call_id: 'call_1', content: '/tmp/project' },
+        ],
         tools: [{ type: 'function', function: { name: 'lookup' } }],
+        tool_choice: 'auto',
       }),
     })
 
     const response = await POST(request)
-    const body = await response.json()
 
-    expect(response.status).toBe(400)
+    expect(response.status).toBe(200)
     expect(response.headers.get('www-authenticate')).toBeNull()
     expect(response.headers.get('content-type') ?? '').toContain('application/json')
     expect(response.headers.get('content-type') ?? '').not.toContain('text/event-stream')
-    expect(body).toEqual({ success: false, data: null, error: 'invalid_request' })
-    expect(mocks.createDatabasePool).not.toHaveBeenCalled()
-    expect(injectedGatewayHandler).not.toHaveBeenCalled()
+    expect(mocks.createDatabasePool).toHaveBeenCalledTimes(1)
+    expect(injectedGatewayHandler).toHaveBeenCalledTimes(1)
   })
 
   test('returns strict 400 for unsupported unknown top-level request field before DB/auth/downstream', async () => {

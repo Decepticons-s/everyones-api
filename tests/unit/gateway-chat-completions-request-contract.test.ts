@@ -82,6 +82,43 @@ describe('gateway chat completions request contract', () => {
     expect(Object.isFrozen(result.value.messages[0])).toBe(true)
   })
 
+  test('normalizes OpenAI chat tool-call transcripts into safe text messages', () => {
+    const result = normalizeGatewayChatCompletionsRequest({
+      model: 'gpt-4o-mini',
+      tools: Object.freeze([Object.freeze({ type: 'function', function: Object.freeze({ name: 'exec_command' }) })]),
+      tool_choice: 'auto',
+      parallel_tool_calls: true,
+      messages: Object.freeze([
+        Object.freeze({ role: 'user', content: 'Check the workspace.' }),
+        Object.freeze({
+          role: 'assistant',
+          content: null,
+          tool_calls: Object.freeze([
+            Object.freeze({
+              id: ' call_123 ',
+              type: 'function',
+              function: Object.freeze({ name: ' exec_command ', arguments: ' { "cmd": "pwd" } ' }),
+            }),
+          ]),
+        }),
+        Object.freeze({ role: 'tool', tool_call_id: ' call_123 ', content: ' /Users/leo/everyones-api ' }),
+      ]),
+    })
+
+    expect(result).toEqual({
+      ok: true,
+      value: {
+        model: 'gpt-4o-mini',
+        stream: false,
+        messages: [
+          { role: 'user', content: 'Check the workspace.' },
+          { role: 'assistant', content: 'Tool call exec_command (call_123):\n{ "cmd": "pwd" }' },
+          { role: 'user', content: 'Tool result call_123:\n/Users/leo/everyones-api' },
+        ],
+      },
+    })
+  })
+
   test.each([
     [null, 'gateway_chat_completions_body_not_object'],
     [undefined, 'gateway_chat_completions_body_not_object'],
@@ -145,7 +182,7 @@ describe('gateway chat completions request contract', () => {
     const cases: Array<{ body: unknown; errorCode: GatewayChatCompletionsParseErrorCode }> = [
       {
         body: { model: 'gpt-4o-mini', messages: [{ role: 'tool', content: 'hello' }] },
-        errorCode: 'gateway_chat_completions_message_role_invalid',
+        errorCode: 'gateway_chat_completions_unsupported_openai_tools_or_functions',
       },
       {
         body: { model: 'gpt-4o-mini', messages: [{ role: 'user', content: 7 }] },
@@ -257,11 +294,9 @@ describe('gateway chat completions request contract', () => {
   })
 
   test.each([
-    ['tools', Object.freeze([{ type: 'function', function: Object.freeze({ name: 'x' }) }])],
-    ['tool_choice', 'auto'],
     ['functions', Object.freeze([Object.freeze({ name: 'x' })])],
     ['function_call', 'auto'],
-  ])('rejects unsupported top-level OpenAI tool/function field: %s', (unsupportedKey, unsupportedValue) => {
+  ])('rejects unsupported legacy top-level OpenAI function field: %s', (unsupportedKey, unsupportedValue) => {
     const result = normalizeGatewayChatCompletionsRequest({
       model: 'gpt-4o-mini',
       messages: [{ role: 'user', content: 'hello' }],
@@ -309,6 +344,7 @@ describe('gateway chat completions request contract', () => {
     ['top_logprobs', 3],
     ['logit_bias', Object.freeze({ '42': 100 })],
     ['stream_options', Object.freeze({ include_usage: true })],
+    ['parallel_tool_calls', 'yes'],
   ])('rejects unsupported unknown top-level field: %s', (unsupportedKey, unsupportedValue) => {
     const result = normalizeGatewayChatCompletionsRequest({
       model: 'gpt-4o-mini',
@@ -339,7 +375,7 @@ describe('gateway chat completions request contract', () => {
 
     expect(withTools).toEqual({
       ok: false,
-      errorCode: 'gateway_chat_completions_unsupported_openai_tools_or_functions',
+      errorCode: 'gateway_chat_completions_unsupported_top_level_field',
     })
     expect(withResponseFormat).toEqual({
       ok: false,
@@ -348,11 +384,9 @@ describe('gateway chat completions request contract', () => {
   })
 
   test.each([
-    ['tool_calls', Object.freeze([Object.freeze({ id: 'call_1', type: 'function', function: Object.freeze({ name: 'x', arguments: '{}' }) })])],
     ['function_call', Object.freeze({ name: 'x', arguments: '{}' })],
-    ['tool_call_id', 'call_1'],
     ['name', 'legacy-function-name'],
-  ])('rejects unsupported message-level OpenAI tool/function field: %s', (unsupportedKey, unsupportedValue) => {
+  ])('rejects unsupported legacy message-level OpenAI function field: %s', (unsupportedKey, unsupportedValue) => {
     const result = normalizeGatewayChatCompletionsRequest({
       model: 'gpt-4o-mini',
       messages: [
@@ -413,7 +447,7 @@ describe('gateway chat completions request contract', () => {
     })
   })
 
-  test('keeps message-level OpenAI tool/function precedence over unsupported unknown message fields', () => {
+  test('keeps message-level OpenAI tool parse precedence over unsupported unknown message fields', () => {
     const result = normalizeGatewayChatCompletionsRequest({
       model: 'gpt-4o-mini',
       messages: [
@@ -428,7 +462,7 @@ describe('gateway chat completions request contract', () => {
 
     expect(result).toEqual({
       ok: false,
-      errorCode: 'gateway_chat_completions_unsupported_openai_tools_or_functions',
+      errorCode: 'gateway_chat_completions_unsupported_message_field',
     })
   })
 })

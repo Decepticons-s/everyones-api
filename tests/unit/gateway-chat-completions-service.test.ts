@@ -278,6 +278,52 @@ describe('gateway chat completions service', () => {
     expect(Object.isFrozen(result)).toBe(true)
   })
 
+  test('delegates OpenAI chat tool-call transcripts as normalized text messages', () => {
+    const lifecycleStream: AsyncIterable<ConnectorStreamEvent> = {
+      async *[Symbol.asyncIterator](): AsyncIterableIterator<ConnectorStreamEvent> {
+        yield { type: 'completed', occurredAt: '2026-01-01T00:00:01.000Z' }
+      },
+    }
+    const executeInternalStreamingRequest = vi.fn(() => lifecycleStream)
+    const service = createGatewayChatCompletionsService({
+      lifecycleService: Object.freeze({
+        executeInternalStreamingRequest,
+      }) satisfies GatewayLifecycleServiceDependency,
+    })
+
+    const result = service.handleInternalRequest({
+      rawBody: {
+        model: 'gpt-5.5',
+        tools: [{ type: 'function', function: { name: 'exec_command' } }],
+        tool_choice: 'auto',
+        messages: [
+          { role: 'user', content: 'Check cwd.' },
+          {
+            role: 'assistant',
+            content: null,
+            tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'exec_command', arguments: '{"cmd":"pwd"}' } }],
+          },
+          { role: 'tool', tool_call_id: 'call_1', content: '/Users/leo/everyones-api' },
+        ],
+      },
+      supplierUserId: 'user-2',
+      supplierAccountId: 'account-2',
+      authId: 'auth-id',
+      executionSessionId: 'execution-session-2',
+    })
+
+    expect(result.ok).toBe(true)
+    expect(executeInternalStreamingRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messages: [
+          { role: 'user', content: 'Check cwd.' },
+          { role: 'assistant', content: 'Tool call exec_command (call_1):\n{"cmd":"pwd"}' },
+          { role: 'user', content: 'Tool result call_1:\n/Users/leo/everyones-api' },
+        ],
+      }),
+    )
+  })
+
   test('maps first_token to null and usage_received to usage frame in returned stream', async () => {
     const lifecycleStream = {
       async *[Symbol.asyncIterator](): AsyncIterableIterator<ConnectorStreamEvent> {
