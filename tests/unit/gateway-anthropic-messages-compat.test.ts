@@ -169,6 +169,74 @@ describe('gateway anthropic messages compatibility', () => {
     )
   })
 
+  test('normalizes Claude Code dynamic system messages embedded in the transcript', () => {
+    const normalized = normalizeGatewayAnthropicMessagesRequest(
+      Object.freeze({
+        model: 'gpt-5.5',
+        system: Object.freeze([
+          Object.freeze({ type: 'text', text: ' Static Claude Code system prompt. ' }),
+        ]),
+        messages: Object.freeze([
+          Object.freeze({
+            role: 'user',
+            content: Object.freeze([
+              Object.freeze({ type: 'text', text: ' Reply with exactly: gateway-ok ' }),
+              Object.freeze({ type: 'text', text: ' No extra words. ' }),
+            ]),
+          }),
+          Object.freeze({
+            role: 'system',
+            content: ' cwd=/Users/leo/project\nplatform=darwin ',
+          }),
+        ]),
+        tools: Object.freeze([
+          Object.freeze({
+            name: 'Bash',
+            description: 'execute shell commands',
+            input_schema: Object.freeze({ type: 'object' }),
+          }),
+        ]),
+        metadata: Object.freeze({ user_id: 'safe-client-metadata' }),
+        max_tokens: 32_000,
+        thinking: Object.freeze({ type: 'enabled' }),
+        context_management: Object.freeze({ edits: Object.freeze([]) }),
+        output_config: Object.freeze({ effort: 'high' }),
+        stream: true,
+      }),
+    )
+
+    expect(normalized).toEqual(
+      Object.freeze({
+        ok: true,
+        value: Object.freeze({
+          model: 'gpt-5.5',
+          system: 'Static Claude Code system prompt.',
+          messages: Object.freeze([
+            Object.freeze({ role: 'user', content: 'Reply with exactly: gateway-ok\nNo extra words.' }),
+            Object.freeze({ role: 'system', content: 'cwd=/Users/leo/project\nplatform=darwin' }),
+          ]),
+          stream: true,
+        }),
+      }),
+    )
+
+    if (!normalized.ok) {
+      throw new Error('expected messages request to normalize')
+    }
+
+    expect(createChatCompletionRequestFromAnthropicMessagesRequest(normalized.value)).toEqual(
+      Object.freeze({
+        model: 'gpt-5.5',
+        stream: true,
+        messages: Object.freeze([
+          Object.freeze({ role: 'system', content: 'Static Claude Code system prompt.' }),
+          Object.freeze({ role: 'user', content: 'Reply with exactly: gateway-ok\nNo extra words.' }),
+          Object.freeze({ role: 'system', content: 'cwd=/Users/leo/project\nplatform=darwin' }),
+        ]),
+      }),
+    )
+  })
+
   test('normalizes Anthropic tool result blocks from client tool loops', () => {
     const normalized = normalizeGatewayAnthropicMessagesRequest(
       Object.freeze({
@@ -353,7 +421,7 @@ describe('gateway anthropic messages compatibility', () => {
       normalizeGatewayAnthropicMessagesRequest(
         Object.freeze({
           model: 'claude-3-5-sonnet',
-          messages: Object.freeze([Object.freeze({ role: 'system', content: 'hi' })]),
+          messages: Object.freeze([Object.freeze({ role: 'developer', content: 'hi' })]),
         }),
       ),
     ).toEqual(Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_message_role_invalid' }))

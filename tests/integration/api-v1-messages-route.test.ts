@@ -539,6 +539,10 @@ describe('api v1 messages route', () => {
               role: 'user',
               content: Object.freeze([Object.freeze({ type: 'text', text: ' Reply with hello. ' })]),
             }),
+            Object.freeze({
+              role: 'system',
+              content: ' cwd=/Users/leo/everyones-api\nshell=bash ',
+            }),
           ]),
           tools: Object.freeze([Object.freeze({ name: 'Bash', input_schema: Object.freeze({ type: 'object' }) })]),
           thinking: Object.freeze({ type: 'adaptive' }),
@@ -568,6 +572,7 @@ describe('api v1 messages route', () => {
           messages: Object.freeze([
             Object.freeze({ role: 'system', content: 'You are concise.' }),
             Object.freeze({ role: 'user', content: 'Reply with hello.' }),
+            Object.freeze({ role: 'system', content: 'cwd=/Users/leo/everyones-api\nshell=bash' }),
           ]),
           stream: false,
         }),

@@ -19,7 +19,7 @@ const GATEWAY_ANTHROPIC_MESSAGES_SUPPORTED_TOP_LEVEL_FIELDS = Object.freeze([
   'output_config',
 ] as const)
 const GATEWAY_ANTHROPIC_MESSAGES_SUPPORTED_MESSAGE_FIELDS = Object.freeze(['role', 'content'] as const)
-const GATEWAY_ANTHROPIC_MESSAGES_ROLES = Object.freeze(['user', 'assistant'] as const)
+const GATEWAY_ANTHROPIC_MESSAGES_ROLES = Object.freeze(['system', 'user', 'assistant'] as const)
 const GATEWAY_ANTHROPIC_MESSAGES_MAX_TOKENS_LIMIT = 200_000
 const GATEWAY_ANTHROPIC_MESSAGES_TOOL_USE_ID_MAX_LENGTH = 256
 
