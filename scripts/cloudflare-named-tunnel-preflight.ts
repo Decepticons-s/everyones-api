@@ -10,6 +10,7 @@ type TunnelPreflightCheck =
   | Readonly<{ name: 'named-tunnel'; status: 'ok' | 'blocked' | 'skipped'; tunnelName?: string }>
   | Readonly<{ name: 'named-tunnel-public-health'; status: 'ok' | 'blocked' | 'skipped'; httpStatus?: number }>
   | Readonly<{ name: 'named-tunnel-protected-endpoints'; status: 'ok' | 'blocked' | 'skipped'; httpStatus?: number }>
+  | Readonly<{ name: 'named-tunnel-public-inference'; status: 'ok' | 'blocked' | 'skipped'; httpStatus?: number }>
 
 export type CloudflareNamedTunnelPreflightResult = Readonly<{
   status: 'ready' | 'blocked'
@@ -28,6 +29,7 @@ type CloudflareNamedTunnelPreflightDependencies = Readonly<{
 const execFileAsync = promisify(execFile)
 const REQUEST_TIMEOUT_MS = 20_000
 const MAX_RESPONSE_BODY_BYTES = 64 * 1024
+const PUBLIC_INFERENCE_PROBE_MODEL = 'gpt-5.5'
 
 export async function runCloudflareNamedTunnelPreflight(
   dependencies: CloudflareNamedTunnelPreflightDependencies = {},
@@ -124,6 +126,7 @@ async function checkPublicNamedTunnel(fetchImplementation: typeof fetch, publicT
     return Object.freeze([
       Object.freeze({ name: 'named-tunnel-public-health' as const, status: 'skipped' as const }),
       Object.freeze({ name: 'named-tunnel-protected-endpoints' as const, status: 'skipped' as const }),
+      Object.freeze({ name: 'named-tunnel-public-inference' as const, status: 'skipped' as const }),
     ])
   }
 
@@ -132,6 +135,11 @@ async function checkPublicNamedTunnel(fetchImplementation: typeof fetch, publicT
     method: 'POST',
     headers: Object.freeze({ 'content-type': 'application/json', accept: 'application/json' }),
     body: '{}',
+  }).catch(() => new Response('{}', { status: 599, headers: { 'content-type': 'application/json' } }))
+  const publicInferenceResponse = await request(fetchImplementation, `${publicTunnelBaseUrl}/v1/chat/completions`, {
+    method: 'POST',
+    headers: Object.freeze({ 'content-type': 'application/json', accept: 'application/json' }),
+    body: JSON.stringify(createPublicInferenceProbeBody(PUBLIC_INFERENCE_PROBE_MODEL)),
   }).catch(() => new Response('{}', { status: 599, headers: { 'content-type': 'application/json' } }))
 
   return Object.freeze([
@@ -145,6 +153,11 @@ async function checkPublicNamedTunnel(fetchImplementation: typeof fetch, publicT
       status: protectedResponse.status === 401 ? 'ok' as const : 'blocked' as const,
       httpStatus: protectedResponse.status,
     }),
+    Object.freeze({
+      name: 'named-tunnel-public-inference' as const,
+      status: isPublicInferenceBlockedStatus(publicInferenceResponse.status) ? 'ok' as const : 'blocked' as const,
+      httpStatus: publicInferenceResponse.status,
+    }),
   ])
 }
 
@@ -156,6 +169,7 @@ function createNextSteps(checks: readonly TunnelPreflightCheck[], tunnelName: st
   const namedTunnel = checks.find((check): check is Extract<TunnelPreflightCheck, { name: 'named-tunnel' }> => check.name === 'named-tunnel')
   const publicHealth = checks.find((check): check is Extract<TunnelPreflightCheck, { name: 'named-tunnel-public-health' }> => check.name === 'named-tunnel-public-health')
   const protectedEndpoint = checks.find((check): check is Extract<TunnelPreflightCheck, { name: 'named-tunnel-protected-endpoints' }> => check.name === 'named-tunnel-protected-endpoints')
+  const publicInference = checks.find((check): check is Extract<TunnelPreflightCheck, { name: 'named-tunnel-public-inference' }> => check.name === 'named-tunnel-public-inference')
 
   if (cli?.status === 'blocked') {
     steps.push('Install cloudflared on this machine.')
@@ -173,11 +187,14 @@ function createNextSteps(checks: readonly TunnelPreflightCheck[], tunnelName: st
   } else if (namedTunnel?.status === 'blocked' && tunnelName !== null) {
     steps.push(`Create the named tunnel: cloudflared tunnel create ${tunnelName}.`)
   }
-  if (publicHealth?.status === 'skipped' || protectedEndpoint?.status === 'skipped') {
+  if (publicHealth?.status === 'skipped' || protectedEndpoint?.status === 'skipped' || publicInference?.status === 'skipped') {
     steps.push('Set CPA_ROUTER_NAMED_TUNNEL_HOSTNAME to the stable public hostname after routing DNS to the named tunnel.')
   }
   if (publicTunnelBaseUrl !== null && (publicHealth?.status === 'blocked' || protectedEndpoint?.status === 'blocked')) {
     steps.push('Run cloudflared tunnel route dns for the hostname and start the named tunnel pointed at local cpa-router.')
+  }
+  if (publicTunnelBaseUrl !== null && publicInference?.status === 'blocked') {
+    steps.push('Restrict Cloudflare Tunnel ingress so the public hostname cannot reach raw CPA /v1 inference routes.')
   }
   if (steps.length === 0) {
     steps.push('Set Vercel CPA_ROUTER_BASE_URL to the named tunnel hostname, redeploy, then rerun gateway:preflight without quick-tunnel acceptance.')
@@ -259,6 +276,18 @@ async function readBoundedResponseText(response: Response): Promise<string> {
 function readOptionalValue(value: string | undefined): string | null {
   const trimmed = value?.trim() ?? ''
   return trimmed || null
+}
+
+function createPublicInferenceProbeBody(model: string): Readonly<{ model: string; messages: readonly Readonly<{ role: 'user'; content: string }>[]; stream: false }> {
+  return Object.freeze({
+    model,
+    messages: Object.freeze([Object.freeze({ role: 'user' as const, content: 'Reply exactly: tunnel-bypass-check' })]),
+    stream: false as const,
+  })
+}
+
+function isPublicInferenceBlockedStatus(status: number): boolean {
+  return status === 401 || status === 404
 }
 
 function readPublicTunnelBaseUrl(value: string | undefined): string | null {

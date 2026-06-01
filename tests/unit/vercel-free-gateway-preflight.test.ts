@@ -157,6 +157,9 @@ describe('vercel free gateway preflight', () => {
       if (url === 'https://cpa.example.com/supplier-accounts/refresh-health') {
         return jsonResponse({ error: 'unauthorized' }, 401)
       }
+      if (url === 'https://cpa.example.com/v1/chat/completions') {
+        return jsonResponse({ error: 'not_found' }, 404)
+      }
       throw new Error(`unexpected URL ${url}`)
     })
 
@@ -176,6 +179,61 @@ describe('vercel free gateway preflight', () => {
       status: 'ok',
       httpStatus: 401,
     })
+    expect(result.checks).toContainEqual({
+      name: 'cpa-router-public-inference',
+      status: 'ok',
+      httpStatus: 404,
+    })
+  })
+
+  test('blocks when a public CPA router URL exposes raw inference routes', async () => {
+    const runCommand = vi.fn<VercelFreeGatewayPreflightCommandRunner>(async (command, args) => {
+      if (command === 'vercel' && args.join(' ') === 'env ls') {
+        return requiredEnvList.join('\n')
+      }
+
+      if (command === 'vercel' && args.join(' ') === 'integration installations') {
+        return 'Neon\nUpstash'
+      }
+
+      throw new Error(`unexpected command ${command} ${args.join(' ')}`)
+    })
+    const fetchMock = vi.fn<FetchStub>(async (input) => {
+      const url = input.toString()
+      if (url === 'https://gateway.example.com/api/health') {
+        return jsonResponse({ status: 'ok' })
+      }
+      if (url === 'https://gateway.example.com/api/ready') {
+        return jsonResponse({ status: 'ready' })
+      }
+      if (url === 'https://cpa.example.com/health') {
+        return jsonResponse({ ok: true, service: 'cpa-router' })
+      }
+      if (url === 'https://cpa.example.com/supplier-accounts/refresh-health') {
+        return jsonResponse({ error: 'unauthorized' }, 401)
+      }
+      if (url === 'https://cpa.example.com/v1/chat/completions') {
+        return jsonResponse({ choices: [{ message: { content: 'bypassed' } }] })
+      }
+      throw new Error(`unexpected URL ${url}`)
+    })
+
+    const result = await runVercelFreeGatewayPreflight({
+      env: {
+        GATEWAY_ORIGIN: 'https://gateway.example.com',
+        CPA_ROUTER_BASE_URL: 'https://cpa.example.com',
+      },
+      runCommand,
+      fetch: fetchMock as typeof fetch,
+    })
+
+    expect(result.status).toBe('blocked')
+    expect(result.checks).toContainEqual({
+      name: 'cpa-router-public-inference',
+      status: 'blocked',
+      httpStatus: 200,
+    })
+    expect(result.nextSteps).toContain('Restrict the public CPA router tunnel so raw /v1 inference routes are not reachable without the marketplace gateway.')
   })
 
   test('blocks a Cloudflare quick tunnel unless temporary acceptance is explicit', async () => {
@@ -203,6 +261,9 @@ describe('vercel free gateway preflight', () => {
       }
       if (url === 'https://temporary-acceptance.trycloudflare.com/supplier-accounts/refresh-health') {
         return jsonResponse({ error: 'unauthorized' }, 401)
+      }
+      if (url === 'https://temporary-acceptance.trycloudflare.com/v1/chat/completions') {
+        return jsonResponse({ error: 'not_found' }, 404)
       }
       throw new Error(`unexpected URL ${url}`)
     })
@@ -252,6 +313,9 @@ describe('vercel free gateway preflight', () => {
       }
       if (url === 'https://temporary-acceptance.trycloudflare.com/supplier-accounts/refresh-health') {
         return jsonResponse({ error: 'unauthorized' }, 401)
+      }
+      if (url === 'https://temporary-acceptance.trycloudflare.com/v1/chat/completions') {
+        return jsonResponse({ error: 'not_found' }, 404)
       }
       throw new Error(`unexpected URL ${url}`)
     })

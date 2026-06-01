@@ -3,6 +3,7 @@ import { loadEnvConfig } from '@next/env'
 type SmokeCheck =
   | Readonly<{ name: 'cpa-router-health'; status: 'ok' }>
   | Readonly<{ name: 'cpa-router-protected-endpoints'; status: 'ok' }>
+  | Readonly<{ name: 'cpa-router-public-inference'; status: 'ok' }>
   | Readonly<{ name: 'gateway-models'; status: 'ok'; modelCount: number; smokeModelListed: boolean }>
   | Readonly<{ name: 'gateway-chat-completions'; status: 'ok'; contentLength: number }>
   | Readonly<{ name: 'gateway-chat-completions-tool-transcript'; status: 'ok'; contentLength: number; matchedExpectedText: boolean }>
@@ -67,6 +68,9 @@ export async function runPublicGatewaySmoke(dependencies: PublicGatewaySmokeDepe
   if (dependencies.env.cpaRouterBaseUrl !== null) {
     checks.push(await checkCpaRouterHealth(fetchImplementation, dependencies.env.cpaRouterBaseUrl))
     checks.push(await checkCpaRouterProtectedEndpoints(fetchImplementation, dependencies.env.cpaRouterBaseUrl))
+    if (isPublicCpaRouterBaseUrl(dependencies.env.cpaRouterBaseUrl)) {
+      checks.push(await checkCpaRouterPublicInference(fetchImplementation, dependencies.env))
+    }
   }
 
   checks.push(await checkGatewayModels(fetchImplementation, dependencies.env))
@@ -134,6 +138,30 @@ async function checkCpaRouterProtectedEndpoints(fetchImplementation: typeof fetc
   }
 
   return Object.freeze({ name: 'cpa-router-protected-endpoints' as const, status: 'ok' as const })
+}
+
+async function checkCpaRouterPublicInference(fetchImplementation: typeof fetch, env: PublicGatewaySmokeEnv): Promise<SmokeCheck> {
+  const response = await request(fetchImplementation, `${env.cpaRouterBaseUrl}/v1/chat/completions`, {
+    method: 'POST',
+    headers: Object.freeze({ 'content-type': 'application/json', accept: 'application/json' }),
+    body: JSON.stringify({
+      model: env.smokeModel,
+      messages: [{ role: 'user', content: 'Reply exactly: tunnel-bypass-check' }],
+      stream: false,
+    }),
+  })
+
+  if (response.status !== 401 && response.status !== 404) {
+    throw new Error('CPA router public inference smoke expected HTTP 401 or 404 without marketplace gateway auth.')
+  }
+
+  return Object.freeze({ name: 'cpa-router-public-inference' as const, status: 'ok' as const })
+}
+
+function isPublicCpaRouterBaseUrl(cpaRouterBaseUrl: string): boolean {
+  const hostname = new URL(cpaRouterBaseUrl).hostname.toLowerCase()
+
+  return hostname !== 'cpa-router' && !isLocalhost(hostname)
 }
 
 async function checkGatewayModels(fetchImplementation: typeof fetch, env: PublicGatewaySmokeEnv): Promise<SmokeCheck> {

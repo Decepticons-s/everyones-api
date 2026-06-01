@@ -269,6 +269,10 @@ describe('public gateway smoke script', () => {
         return jsonResponse({ error: 'unauthorized' }, 401)
       }
 
+      if (url === 'https://cpa-router.example.com/v1/chat/completions') {
+        return jsonResponse({ error: 'not_found' }, 404)
+      }
+
       if (url === 'https://gateway.example.com/api/v1/models') {
         return jsonResponse({ object: 'list', data: [{ id: 'gpt-5.5', object: 'model' }] })
       }
@@ -356,10 +360,39 @@ describe('public gateway smoke script', () => {
 
     const result = await runPublicGatewaySmoke({ env, fetch: fetchMock as typeof fetch })
 
-    expect(result.checks.slice(0, 2)).toEqual([
+    expect(result.checks.slice(0, 3)).toEqual([
       { name: 'cpa-router-health', status: 'ok' },
       { name: 'cpa-router-protected-endpoints', status: 'ok' },
+      { name: 'cpa-router-public-inference', status: 'ok' },
     ])
+  })
+
+  test('fails when the public CPA router URL exposes raw inference routes', async () => {
+    const env = readPublicGatewaySmokeEnv({
+      ...baseSmokeEnv,
+      CPA_ROUTER_BASE_URL: 'https://cpa-router.example.com/',
+    })
+    const fetchMock = vi.fn<FetchStub>(async (input) => {
+      const url = input.toString()
+
+      if (url === 'https://cpa-router.example.com/health') {
+        return jsonResponse({ ok: true, service: 'cpa-router' })
+      }
+
+      if (url === 'https://cpa-router.example.com/supplier-accounts/refresh-health') {
+        return jsonResponse({ error: 'unauthorized' }, 401)
+      }
+
+      if (url === 'https://cpa-router.example.com/v1/chat/completions') {
+        return jsonResponse({ choices: [{ message: { content: 'bypassed' } }] })
+      }
+
+      throw new Error(`unexpected URL ${url}`)
+    })
+
+    await expect(runPublicGatewaySmoke({ env, fetch: fetchMock as typeof fetch })).rejects.toThrow(
+      /CPA router public inference smoke expected HTTP 401 or 404/,
+    )
   })
 
   test('rejects unsafe buyer base URLs before sending requests', () => {

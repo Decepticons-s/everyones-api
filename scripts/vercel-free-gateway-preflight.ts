@@ -14,6 +14,7 @@ type PreflightCheck =
   | Readonly<{ name: 'cpa-router-tunnel-durability'; status: 'ok' | 'blocked' | 'skipped'; mode?: CpaRouterTunnelMode }>
   | Readonly<{ name: 'cpa-router-health'; status: 'ok' | 'blocked' | 'skipped'; httpStatus?: number }>
   | Readonly<{ name: 'cpa-router-protected-endpoints'; status: 'ok' | 'blocked' | 'skipped'; httpStatus?: number }>
+  | Readonly<{ name: 'cpa-router-public-inference'; status: 'ok' | 'blocked' | 'skipped'; httpStatus?: number }>
 
 export type VercelFreeGatewayPreflightResult = Readonly<{
   status: 'ready' | 'blocked'
@@ -40,6 +41,7 @@ type CpaRouterTunnelMode = 'internal' | 'cloudflare-quick' | 'cloudflare-quick-a
 const execFileAsync = promisify(execFile)
 const REQUEST_TIMEOUT_MS = 20_000
 const MAX_RESPONSE_BODY_BYTES = 64 * 1024
+const PUBLIC_INFERENCE_PROBE_MODEL = 'gpt-5.5'
 const REQUIRED_ENV_NAMES = Object.freeze([
   'DATABASE_URL',
   'AUTH_SESSION_SECRET',
@@ -205,6 +207,7 @@ async function checkCpaRouter(fetchImplementation: typeof fetch, rawCpaRouterBas
     return Object.freeze([
       Object.freeze({ name: 'cpa-router-health' as const, status: 'skipped' as const }),
       Object.freeze({ name: 'cpa-router-protected-endpoints' as const, status: 'skipped' as const }),
+      Object.freeze({ name: 'cpa-router-public-inference' as const, status: 'skipped' as const }),
     ])
   }
 
@@ -219,6 +222,7 @@ async function checkCpaRouter(fetchImplementation: typeof fetch, rawCpaRouterBas
     }
     return new Response('{}', { status: 599, headers: { 'content-type': 'application/json' } })
   })
+  const publicInferenceResponse = await checkPublicCpaRouterInference(fetchImplementation, cpaRouterBaseUrl)
 
   return Object.freeze([
     Object.freeze({
@@ -231,6 +235,13 @@ async function checkCpaRouter(fetchImplementation: typeof fetch, rawCpaRouterBas
       status: protectedResponse.status === 401 ? 'ok' as const : 'blocked' as const,
       httpStatus: protectedResponse.status,
     }),
+    Object.freeze({
+      name: 'cpa-router-public-inference' as const,
+      status: publicInferenceResponse === null
+        ? 'skipped' as const
+        : isPublicInferenceBlockedStatus(publicInferenceResponse.status) ? 'ok' as const : 'blocked' as const,
+      httpStatus: publicInferenceResponse?.status,
+    }),
   ])
 }
 
@@ -241,6 +252,7 @@ function createNextSteps(checks: readonly PreflightCheck[]): readonly string[] {
   const gatewayReadiness = checks.find((check): check is Extract<PreflightCheck, { name: 'gateway-readiness' }> => check.name === 'gateway-readiness')
   const cpaTunnelDurability = checks.find((check): check is Extract<PreflightCheck, { name: 'cpa-router-tunnel-durability' }> => check.name === 'cpa-router-tunnel-durability')
   const cpaHealth = checks.find((check): check is Extract<PreflightCheck, { name: 'cpa-router-health' }> => check.name === 'cpa-router-health')
+  const cpaPublicInference = checks.find((check): check is Extract<PreflightCheck, { name: 'cpa-router-public-inference' }> => check.name === 'cpa-router-public-inference')
 
   if (marketplaceCheck?.status === 'blocked') {
     steps.push('Accept Neon and Upstash marketplace terms in your Vercel account, then rerun the free-plan integration add commands.')
@@ -256,6 +268,9 @@ function createNextSteps(checks: readonly PreflightCheck[]): readonly string[] {
   }
   if (cpaHealth?.status === 'blocked') {
     steps.push('Restart local Docker cpa-router and Cloudflare Tunnel, then rerun this preflight with CPA_ROUTER_BASE_URL.')
+  }
+  if (cpaPublicInference?.status === 'blocked') {
+    steps.push('Restrict the public CPA router tunnel so raw /v1 inference routes are not reachable without the marketplace gateway.')
   }
   if (steps.length === 0) {
     steps.push('Run npm run gateway:smoke with a funded buyer key.')
@@ -362,6 +377,36 @@ function isInternalCpaRouterHostname(hostname: string): boolean {
   const normalizedHostname = hostname.toLowerCase()
 
   return normalizedHostname === 'cpa-router' || isLocalhost(normalizedHostname)
+}
+
+async function checkPublicCpaRouterInference(fetchImplementation: typeof fetch, cpaRouterBaseUrl: string): Promise<Response | null> {
+  const hostname = new URL(cpaRouterBaseUrl).hostname
+  if (isInternalCpaRouterHostname(hostname)) {
+    return null
+  }
+
+  return request(fetchImplementation, `${cpaRouterBaseUrl}/v1/chat/completions`, {
+    method: 'POST',
+    headers: Object.freeze({ 'content-type': 'application/json', accept: 'application/json' }),
+    body: JSON.stringify(createPublicInferenceProbeBody(PUBLIC_INFERENCE_PROBE_MODEL)),
+  }).catch((error: unknown) => {
+    if (error instanceof Error && error.name === 'AbortError') {
+      return new Response('{}', { status: 408, headers: { 'content-type': 'application/json' } })
+    }
+    return new Response('{}', { status: 599, headers: { 'content-type': 'application/json' } })
+  })
+}
+
+function createPublicInferenceProbeBody(model: string): Readonly<{ model: string; messages: readonly Readonly<{ role: 'user'; content: string }>[]; stream: false }> {
+  return Object.freeze({
+    model,
+    messages: Object.freeze([Object.freeze({ role: 'user' as const, content: 'Reply exactly: tunnel-bypass-check' })]),
+    stream: false as const,
+  })
+}
+
+function isPublicInferenceBlockedStatus(status: number): boolean {
+  return status === 401 || status === 404
 }
 
 function isCloudflareQuickTunnelHostname(hostname: string): boolean {
