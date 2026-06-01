@@ -73,6 +73,39 @@ Expected: health returns HTTP 200; protected POST returns HTTP 401.
 
 If either probe returns HTTP 530, remove or replace the stale `CPA_ROUTER_BASE_URL` Vercel env before redeploying.
 
+Named tunnel readiness gate:
+
+```bash
+npm run cpa-router:tunnel-preflight
+```
+
+Before Cloudflare login, this should report `cloudflared-auth` as `blocked` with `missing-origin-cert` and local `cpa-router-local-health` as `ok` if Docker CPA is running. Complete the browser login first:
+
+```bash
+cloudflared tunnel login
+```
+
+Then create and route a named tunnel. Use a stable hostname that is only for the CPA router, not the buyer gateway:
+
+```bash
+export CPA_ROUTER_NAMED_TUNNEL_NAME=everyones-api-cpa-router
+export CPA_ROUTER_NAMED_TUNNEL_HOSTNAME=cpa.<your-domain>
+
+cloudflared tunnel create "$CPA_ROUTER_NAMED_TUNNEL_NAME"
+cloudflared tunnel route dns "$CPA_ROUTER_NAMED_TUNNEL_NAME" "$CPA_ROUTER_NAMED_TUNNEL_HOSTNAME"
+cloudflared tunnel run "$CPA_ROUTER_NAMED_TUNNEL_NAME" --url http://localhost:8080
+```
+
+In a second shell, verify:
+
+```bash
+CPA_ROUTER_NAMED_TUNNEL_NAME=everyones-api-cpa-router \
+CPA_ROUTER_NAMED_TUNNEL_HOSTNAME=cpa.<your-domain> \
+npm run cpa-router:tunnel-preflight
+```
+
+Expected: `cloudflared-auth`, `cpa-router-local-health`, `named-tunnel`, `named-tunnel-public-health`, and `named-tunnel-protected-endpoints` are all `ok`.
+
 ## 3. Configure Vercel Environment
 
 Link the local checkout to the existing Vercel project:
