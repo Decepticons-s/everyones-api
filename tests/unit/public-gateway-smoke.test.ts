@@ -49,18 +49,46 @@ describe('public gateway smoke script', () => {
         expect(init?.headers).toEqual(expect.objectContaining({ authorization: `Bearer ${baseSmokeEnv.BUYER_API_KEY}` }))
 
         const body = JSON.parse(init?.body as string)
-        expect(body).toMatchObject({
-          model: 'gpt-5.5',
-          messages: [{ role: 'user', content: 'Reply with one short sentence.' }],
-          stream: chatRequestCount === 2,
-        })
 
         if (chatRequestCount === 1) {
+          expect(body).toMatchObject({
+            model: 'gpt-5.5',
+            messages: [{ role: 'user', content: 'Reply with one short sentence.' }],
+            stream: false,
+          })
           return jsonResponse({
             choices: [{ message: { content: 'Gateway smoke passed.' } }],
           })
         }
 
+        if (chatRequestCount === 2) {
+          expect(body).toMatchObject({
+            model: 'gpt-5.5',
+            tools: [{ type: 'function', function: expect.objectContaining({ name: 'exec_command' }) }],
+            tool_choice: 'auto',
+            parallel_tool_calls: true,
+            stream: false,
+          })
+          expect(body.messages).toEqual([
+            { role: 'user', content: 'Use the transcript and reply with exactly: chat-tool-transcript-ok' },
+            {
+              role: 'assistant',
+              content: null,
+              tool_calls: [{ id: 'call_smoke_pwd', type: 'function', function: { name: 'exec_command', arguments: '{"cmd":"pwd"}' } }],
+            },
+            { role: 'tool', tool_call_id: 'call_smoke_pwd', content: '/tmp/everyones-api-smoke' },
+            { role: 'user', content: 'Now answer exactly with the requested text.' },
+          ])
+          return jsonResponse({
+            choices: [{ message: { content: 'chat-tool-transcript-ok' } }],
+          })
+        }
+
+        expect(body).toMatchObject({
+          model: 'gpt-5.5',
+          messages: [{ role: 'user', content: 'Reply with one short sentence.' }],
+          stream: true,
+        })
         expect(init?.headers).toEqual(expect.objectContaining({ accept: 'text/event-stream' }))
         return sseResponse([
           'data: {"choices":[{"delta":{"role":"assistant"},"finish_reason":null}]}\n\n',
@@ -190,6 +218,7 @@ describe('public gateway smoke script', () => {
     expect(result.checks).toEqual([
       { name: 'gateway-models', status: 'ok', modelCount: 1, smokeModelListed: true },
       { name: 'gateway-chat-completions', status: 'ok', contentLength: 21 },
+      { name: 'gateway-chat-completions-tool-transcript', status: 'ok', contentLength: 23, matchedExpectedText: true },
       { name: 'gateway-chat-completions-stream', status: 'ok', eventCount: 4, contentLength: 9 },
       { name: 'gateway-responses', status: 'ok', contentLength: 23 },
       { name: 'gateway-responses-stream', status: 'ok', eventCount: 6, contentLength: 19 },
@@ -197,7 +226,7 @@ describe('public gateway smoke script', () => {
       { name: 'gateway-anthropic-messages-v1-alias', status: 'ok', contentLength: 19 },
       { name: 'gateway-anthropic-messages-stream', status: 'ok', eventCount: 6, contentLength: 18 },
     ])
-    expect(fetchMock).toHaveBeenCalledTimes(8)
+    expect(fetchMock).toHaveBeenCalledTimes(9)
     expect(serialized).not.toContain(baseSmokeEnv.BUYER_API_KEY)
   })
 
@@ -223,6 +252,9 @@ describe('public gateway smoke script', () => {
 
       if (url === 'https://gateway.example.com/api/v1/chat/completions') {
         const body = JSON.parse(init?.body as string)
+        if (body.tool_choice === 'auto') {
+          return jsonResponse({ choices: [{ message: { content: 'chat-tool-transcript-ok' } }] })
+        }
         if (body.stream === true) {
           return sseResponse([
             'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":null}]}\r\n\r\n',

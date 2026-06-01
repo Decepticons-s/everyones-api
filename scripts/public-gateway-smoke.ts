@@ -5,6 +5,7 @@ type SmokeCheck =
   | Readonly<{ name: 'cpa-router-protected-endpoints'; status: 'ok' }>
   | Readonly<{ name: 'gateway-models'; status: 'ok'; modelCount: number; smokeModelListed: boolean }>
   | Readonly<{ name: 'gateway-chat-completions'; status: 'ok'; contentLength: number }>
+  | Readonly<{ name: 'gateway-chat-completions-tool-transcript'; status: 'ok'; contentLength: number; matchedExpectedText: boolean }>
   | Readonly<{ name: 'gateway-chat-completions-stream'; status: 'ok'; eventCount: number; contentLength: number }>
   | Readonly<{ name: 'gateway-responses'; status: 'ok'; contentLength: number }>
   | Readonly<{ name: 'gateway-responses-stream'; status: 'ok'; eventCount: number; contentLength: number }>
@@ -32,6 +33,7 @@ type PublicGatewaySmokeDependencies = Readonly<{
 }>
 
 const DEFAULT_SMOKE_PROMPT = 'Reply with one short sentence.'
+const CHAT_TOOL_TRANSCRIPT_EXPECTED_TEXT = 'chat-tool-transcript-ok'
 const RESPONSES_SMOKE_INSTRUCTIONS = 'You are a concise smoke-test assistant.'
 const ANTHROPIC_MESSAGES_SMOKE_SYSTEM = 'You are a concise smoke-test assistant.'
 const ANTHROPIC_VERSION = '2023-06-01'
@@ -68,6 +70,7 @@ export async function runPublicGatewaySmoke(dependencies: PublicGatewaySmokeDepe
 
   checks.push(await checkGatewayModels(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayChatCompletions(fetchImplementation, dependencies.env))
+  checks.push(await checkGatewayChatCompletionsToolTranscript(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayStreamingChatCompletions(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayResponses(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayStreamingResponses(fetchImplementation, dependencies.env))
@@ -190,6 +193,65 @@ async function checkGatewayChatCompletions(fetchImplementation: typeof fetch, en
     name: 'gateway-chat-completions' as const,
     status: 'ok' as const,
     contentLength: content.length,
+  })
+}
+
+async function checkGatewayChatCompletionsToolTranscript(fetchImplementation: typeof fetch, env: PublicGatewaySmokeEnv): Promise<SmokeCheck> {
+  const response = await request(fetchImplementation, `${env.buyerBaseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: Object.freeze({
+      ...createBuyerHeaders(env.buyerApiKey),
+      'content-type': 'application/json',
+    }),
+    body: JSON.stringify({
+      model: env.smokeModel,
+      tools: [
+        {
+          type: 'function',
+          function: {
+            name: 'exec_command',
+            description: 'Smoke-test transcript placeholder. The gateway does not execute this tool.',
+            parameters: { type: 'object' },
+          },
+        },
+      ],
+      tool_choice: 'auto',
+      parallel_tool_calls: true,
+      messages: [
+        { role: 'user', content: `Use the transcript and reply with exactly: ${CHAT_TOOL_TRANSCRIPT_EXPECTED_TEXT}` },
+        {
+          role: 'assistant',
+          content: null,
+          tool_calls: [
+            {
+              id: 'call_smoke_pwd',
+              type: 'function',
+              function: { name: 'exec_command', arguments: '{"cmd":"pwd"}' },
+            },
+          ],
+        },
+        { role: 'tool', tool_call_id: 'call_smoke_pwd', content: '/tmp/everyones-api-smoke' },
+        { role: 'user', content: 'Now answer exactly with the requested text.' },
+      ],
+      stream: false,
+    }),
+  })
+
+  if (response.status !== 200) {
+    throw new Error('Public gateway chat completions tool transcript smoke failed.')
+  }
+
+  const body = await readJson(response)
+  const content = readFirstChatContent(body)
+  if (content === null) {
+    throw new Error('Public gateway chat completions tool transcript smoke returned an unexpected payload.')
+  }
+
+  return Object.freeze({
+    name: 'gateway-chat-completions-tool-transcript' as const,
+    status: 'ok' as const,
+    contentLength: content.length,
+    matchedExpectedText: content.trim() === CHAT_TOOL_TRANSCRIPT_EXPECTED_TEXT,
   })
 }
 
