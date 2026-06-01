@@ -12,10 +12,11 @@ import '../../workspace.css'
 const MAX_TOP_UP_USD_CENTS = 10_000_000
 const MAX_ROUTE_WEIGHT = 10_000
 const DEFAULT_ROUTE_WEIGHT = 100
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const PLAN_TIER_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/i
 
 type AuthSessionRole = 'admin' | 'buyer' | 'supplier'
+type AdminUserStatus = 'active' | 'disabled' | 'pending_review'
+type AdminBuyerWalletStatus = 'active' | 'frozen' | 'closed'
 
 interface TopUpSuccessResponse {
   success: true
@@ -43,6 +44,18 @@ interface AdminWalletView {
   status: AdminWalletStatus
   balanceUsdCents: number
   updatedAt: string
+}
+
+interface AdminUserView {
+  id: string
+  email: string | null
+  displayName: string
+  status: AdminUserStatus
+  roles: readonly AuthSessionRole[]
+  buyerWalletStatus: AdminBuyerWalletStatus | null
+  buyerWalletBalanceUsdCents: number | null
+  createdAt: string
+  lastLoginAt: string | null
 }
 
 interface AdminAuditLogView {
@@ -180,6 +193,14 @@ function isAdminWalletStatus(value: unknown): value is AdminWalletStatus {
   return value === 'active' || value === 'frozen' || value === 'closed'
 }
 
+function isAdminUserStatus(value: unknown): value is AdminUserStatus {
+  return value === 'active' || value === 'disabled' || value === 'pending_review'
+}
+
+function isAdminBuyerWalletStatus(value: unknown): value is AdminBuyerWalletStatus {
+  return value === 'active' || value === 'frozen' || value === 'closed'
+}
+
 function isAdminWalletView(value: unknown): value is AdminWalletView {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return false
@@ -203,6 +224,33 @@ function isAdminWalletsResponse(value: unknown): value is Readonly<{ success: tr
 
   const body = value as { success?: unknown; data?: unknown }
   return body.success === true && Array.isArray(body.data) && body.data.every(isAdminWalletView)
+}
+
+function isAdminUserView(value: unknown): value is AdminUserView {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+
+  const user = value as Partial<AdminUserView>
+  return typeof user.id === 'string'
+    && isNullableString(user.email)
+    && typeof user.displayName === 'string'
+    && isAdminUserStatus(user.status)
+    && Array.isArray(user.roles)
+    && user.roles.every(isAuthSessionRole)
+    && (isAdminBuyerWalletStatus(user.buyerWalletStatus) || user.buyerWalletStatus === null)
+    && (Number.isSafeInteger(user.buyerWalletBalanceUsdCents) || user.buyerWalletBalanceUsdCents === null)
+    && typeof user.createdAt === 'string'
+    && isNullableString(user.lastLoginAt)
+}
+
+function isAdminUsersResponse(value: unknown): value is Readonly<{ success: true; data: readonly AdminUserView[] }> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+
+  const body = value as { success?: unknown; data?: unknown }
+  return body.success === true && Array.isArray(body.data) && body.data.every(isAdminUserView)
 }
 
 function isAdminAuditLogView(value: unknown): value is AdminAuditLogView {
@@ -321,8 +369,12 @@ function formatSupplierAccountManagementError(statusCode: number): string {
   return 'Could not update supplier account.'
 }
 
+function isRechargeableBuyerUser(user: AdminUserView): boolean {
+  return user.status === 'active' && user.roles.includes('buyer') && user.buyerWalletStatus === 'active' && user.buyerWalletBalanceUsdCents !== null
+}
+
 export default function AdminControlPlane({ embedded = false, onBackToDashboard }: AdminControlPlaneProps = {}) {
-  const [buyerUserId, setBuyerUserId] = useState('')
+  const [selectedBuyerUserId, setSelectedBuyerUserId] = useState('')
   const [amountUsdCents, setAmountUsdCents] = useState('')
   const [adminSessionError, setAdminSessionError] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -334,6 +386,9 @@ export default function AdminControlPlane({ embedded = false, onBackToDashboard 
   const [wallets, setWallets] = useState<readonly AdminWalletView[]>([])
   const [walletsLoaded, setWalletsLoaded] = useState(false)
   const [walletsError, setWalletsError] = useState<string | null>(null)
+  const [adminUsers, setAdminUsers] = useState<readonly AdminUserView[]>([])
+  const [adminUsersLoaded, setAdminUsersLoaded] = useState(false)
+  const [adminUsersError, setAdminUsersError] = useState<string | null>(null)
   const [auditLogs, setAuditLogs] = useState<readonly AdminAuditLogView[]>([])
   const [auditLogsLoaded, setAuditLogsLoaded] = useState(false)
   const [auditLogsError, setAuditLogsError] = useState<string | null>(null)
@@ -360,7 +415,7 @@ export default function AdminControlPlane({ embedded = false, onBackToDashboard 
           if (!isMounted) return
 
           setAdminSessionError('Admin session changed in another tab. Sign in as admin again before using this page.')
-          setBuyerUserId('')
+          setSelectedBuyerUserId('')
           setAmountUsdCents('')
           setSupplierAccountActionError(null)
           setSupplierAccountActionStatus(null)
@@ -476,6 +531,48 @@ export default function AdminControlPlane({ embedded = false, onBackToDashboard 
   useEffect(() => {
     const controller = new AbortController()
 
+    void fetch('/api/admin/users', {
+      headers: Object.freeze({ Accept: 'application/json' }),
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        const body: unknown = await response.json().catch(() => null)
+
+        if (!response.ok || !isAdminUsersResponse(body)) {
+          return Object.freeze({ users: Object.freeze([]) as readonly AdminUserView[], error: 'Could not load registered users.' })
+        }
+
+        return Object.freeze({ users: [...body.data] as readonly AdminUserView[], error: null })
+      })
+      .catch((fetchError: unknown) => {
+        if (fetchError instanceof DOMException && fetchError.name === 'AbortError') {
+          return null
+        }
+
+        return Object.freeze({ users: Object.freeze([]) as readonly AdminUserView[], error: 'Could not load registered users.' })
+      })
+      .then((result) => {
+        if (result === null || controller.signal.aborted) {
+          return
+        }
+
+        setAdminUsers(result.users)
+        setAdminUsersError(result.error)
+        setAdminUsersLoaded(true)
+        setSelectedBuyerUserId((currentSelectedBuyerUserId) => (
+          result.users.some((user) => user.id === currentSelectedBuyerUserId && isRechargeableBuyerUser(user))
+            ? currentSelectedBuyerUserId
+            : ''
+        ))
+      })
+
+    return () => controller.abort()
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+
     void fetch('/api/admin/audit-logs', {
       headers: Object.freeze({ Accept: 'application/json' }),
       cache: 'no-store',
@@ -559,11 +656,11 @@ export default function AdminControlPlane({ embedded = false, onBackToDashboard 
     }
 
     const formData = new FormData(event.currentTarget)
-    const normalizedBuyerUserId = String(formData.get('buyerUserId') ?? '').trim()
     const parsedAmount = Number(String(formData.get('amountUsdCents') ?? ''))
+    const selectedBuyer = adminUsers.find((user) => user.id === selectedBuyerUserId && isRechargeableBuyerUser(user))
 
-    if (!UUID_PATTERN.test(normalizedBuyerUserId)) {
-      setError('Enter a valid buyer user ID.')
+    if (!selectedBuyer) {
+      setError('Select a buyer with an active cash wallet.')
       return
     }
 
@@ -585,7 +682,7 @@ export default function AdminControlPlane({ embedded = false, onBackToDashboard 
         headers: Object.freeze({
           'Content-Type': 'application/json',
         }),
-        body: JSON.stringify({ buyerUserId: normalizedBuyerUserId, amountUsdCents: parsedAmount }),
+        body: JSON.stringify({ buyerUserId: selectedBuyer.id, amountUsdCents: parsedAmount }),
       })
       const body: unknown = await response.json().catch(() => null)
 
@@ -594,6 +691,16 @@ export default function AdminControlPlane({ embedded = false, onBackToDashboard 
         return
       }
 
+      setAdminUsers((currentUsers) => Object.freeze(currentUsers.map((user) => (
+        user.id === selectedBuyer.id
+          ? Object.freeze({ ...user, buyerWalletBalanceUsdCents: body.data.balanceUsdCents })
+          : user
+      ))))
+      setWallets((currentWallets) => Object.freeze(currentWallets.map((wallet) => (
+        wallet.userId === selectedBuyer.id && wallet.walletType === 'buyer_cash'
+          ? Object.freeze({ ...wallet, balanceUsdCents: body.data.balanceUsdCents })
+          : wallet
+      ))))
       setStatus(`Updated balance: ${formatUsdCents(body.data.balanceUsdCents)}`)
     } catch {
       setError('Could not top up wallet.')
@@ -798,6 +905,9 @@ export default function AdminControlPlane({ embedded = false, onBackToDashboard 
       successMessage: `Refreshed ${account.accountLabel}.`,
     })
   }
+
+  const rechargeableBuyerUsers = adminUsers.filter(isRechargeableBuyerUser)
+  const selectedTopUpBuyer = rechargeableBuyerUsers.find((user) => user.id === selectedBuyerUserId) ?? null
 
   return (
     <main
@@ -1081,20 +1191,54 @@ export default function AdminControlPlane({ embedded = false, onBackToDashboard 
 
           <form onSubmit={submitTopUp} autoComplete="off">
             <div className="ws-field">
-              <label className="ws-label" htmlFor="buyer-user-id">Buyer user ID</label>
-              <input
-                id="buyer-user-id"
-                name="buyerUserId"
-                value={buyerUserId}
-                onChange={(event) => setBuyerUserId(event.target.value)}
-                placeholder="Paste buyer user ID"
-                autoComplete="off"
-                data-1p-ignore="true"
-                data-lpignore="true"
-              />
-              <div style={{ fontSize: 12, color: 'var(--fg-2)', marginTop: 4 }}>
-                UUID format from buyer wallet or admin panel
-              </div>
+              <div className="ws-label">Registered buyers</div>
+              {adminUsersError ? (
+                <div className="ws-alert ws-alert-error" role="alert">Could not load registered users.</div>
+              ) : rechargeableBuyerUsers.length > 0 ? (
+                <div style={{ display: 'grid', gap: 8 }}>
+                  {rechargeableBuyerUsers.map((user) => (
+                    <div
+                      key={user.id}
+                      style={{
+                        border: selectedBuyerUserId === user.id ? '1px solid var(--fg-1)' : '1px solid var(--border-soft)',
+                        borderRadius: 12,
+                        padding: 12,
+                        display: 'grid',
+                        gridTemplateColumns: '1fr auto',
+                        gap: 12,
+                        alignItems: 'center',
+                      }}
+                    >
+                      <div>
+                        <div style={{ color: 'var(--fg-1)', fontWeight: 700 }}>{user.displayName}</div>
+                        <div style={{ color: 'var(--fg-2)', fontSize: 12 }}>{user.email ?? 'No email'}</div>
+                        <div style={{ color: 'var(--fg-2)', fontSize: 12 }}>Balance {formatUsdCents(user.buyerWalletBalanceUsdCents ?? 0)}</div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        aria-pressed={selectedBuyerUserId === user.id}
+                        onClick={() => {
+                          setSelectedBuyerUserId(user.id)
+                          setError(null)
+                          setStatus(null)
+                        }}
+                      >
+                        {selectedBuyerUserId === user.id ? 'Selected' : `Select ${user.displayName}`}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div style={{ color: 'var(--fg-2)', fontSize: 13 }}>
+                  {adminUsersLoaded ? 'No registered buyers with active cash wallets found.' : 'Loading registered buyers…'}
+                </div>
+              )}
+              {selectedTopUpBuyer ? (
+                <div style={{ fontSize: 12, color: 'var(--fg-2)', marginTop: 8 }}>
+                  Selected buyer: {selectedTopUpBuyer.displayName} · current balance {formatUsdCents(selectedTopUpBuyer.buyerWalletBalanceUsdCents ?? 0)}
+                </div>
+              ) : null}
             </div>
 
             <div className="ws-field">
@@ -1115,7 +1259,7 @@ export default function AdminControlPlane({ embedded = false, onBackToDashboard 
             {error && <div className="ws-alert ws-alert-error" role="alert">{error}</div>}
             {status && <div className="ws-alert ws-alert-success" role="status">{status}</div>}
 
-            <button type="submit" disabled={isSubmitting || adminSessionError !== null}>
+            <button type="submit" disabled={isSubmitting || adminSessionError !== null || selectedTopUpBuyer === null}>
               {isSubmitting ? 'Topping up…' : 'Top up wallet'}
             </button>
           </form>

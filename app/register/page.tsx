@@ -133,7 +133,7 @@ export default function RegisterPage() {
         </div>
 
         <div className="ws-card">
-          <form onSubmit={handleSubmit} noValidate style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+          <form method="post" action={REGISTER_ENDPOINT} onSubmit={handleSubmit} noValidate style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
             <div className="ws-field">
               <label className="ws-label" htmlFor="register-display-name">显示名称</label>
               <input

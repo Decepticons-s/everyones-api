@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test'
 
 const BUYER_USER_ID = '10000000-0000-4000-8000-000000000777'
+const BUYER_EMAIL = 'production-buyer@example.com'
+const BUYER_DISPLAY_NAME = 'Production Buyer'
 
 const walletSuccess = Object.freeze({
   success: true,
@@ -57,6 +59,30 @@ test('dashboard buyer wallet shows an actionable error when the wallet API fails
 test('admin can submit a top-up and see the updated real balance', async ({ page }) => {
   let requestBody: unknown = null
 
+  await page.route('/api/admin/users', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        success: true,
+        data: [
+          {
+            id: BUYER_USER_ID,
+            email: BUYER_EMAIL,
+            displayName: BUYER_DISPLAY_NAME,
+            status: 'active',
+            roles: ['buyer', 'supplier'],
+            buyerWalletStatus: 'active',
+            buyerWalletBalanceUsdCents: 10000,
+            createdAt: '2026-06-01T10:00:00.000Z',
+            lastLoginAt: null,
+          },
+        ],
+        meta: { limit: 100 },
+      })
+    })
+  })
+
   await page.route('/api/admin/wallets/topup', async (route) => {
     requestBody = route.request().postDataJSON()
     await route.fulfill({
@@ -70,7 +96,10 @@ test('admin can submit a top-up and see the updated real balance', async ({ page
   await page.goto('/dashboard')
 
   const topUpRegion = page.getByRole('region', { name: 'Buyer wallet top-up' })
-  await topUpRegion.getByLabel('Buyer user ID').fill(BUYER_USER_ID)
+  await expect(topUpRegion.getByText(BUYER_DISPLAY_NAME, { exact: true })).toBeVisible()
+  await expect(topUpRegion.getByText(BUYER_EMAIL)).toBeVisible()
+  await expect(topUpRegion.getByText('$100.00')).toBeVisible()
+  await topUpRegion.getByRole('button', { name: `Select ${BUYER_DISPLAY_NAME}` }).click()
   await topUpRegion.getByLabel('Amount, USD cents').fill('5000')
   await topUpRegion.getByRole('button', { name: 'Top up wallet' }).click()
 
@@ -79,18 +108,50 @@ test('admin can submit a top-up and see the updated real balance', async ({ page
 })
 
 test('admin top-up form uses neutral input placeholders', async ({ page }) => {
+  await page.route('/api/admin/users', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ success: true, data: [], meta: { limit: 100 } })
+    })
+  })
+
   await page.goto('/api/auth/dev-session?roles=admin')
   await page.goto('/dashboard')
 
   const topUpRegion = page.getByRole('region', { name: 'Buyer wallet top-up' })
-  await expect(topUpRegion.getByLabel('Buyer user ID')).toHaveAttribute('placeholder', 'Paste buyer user ID')
-  await expect(topUpRegion.getByLabel('Buyer user ID')).not.toHaveAttribute('placeholder', /[0-9a-f]{8}-/i)
+  await expect(topUpRegion.getByText('No registered buyers with active cash wallets found.')).toBeVisible()
+  await expect(topUpRegion.getByLabel('Buyer user ID')).toHaveCount(0)
   await expect(topUpRegion.getByLabel('Amount, USD cents')).toHaveAttribute('placeholder', 'Enter whole-cent amount')
   await expect(topUpRegion.getByLabel('Amount, USD cents')).not.toHaveAttribute('placeholder', '5000')
 })
 
 test('admin top-up form validates amount before calling the API', async ({ page }) => {
   let topUpRequestCount = 0
+
+  await page.route('/api/admin/users', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        success: true,
+        data: [
+          {
+            id: BUYER_USER_ID,
+            email: BUYER_EMAIL,
+            displayName: BUYER_DISPLAY_NAME,
+            status: 'active',
+            roles: ['buyer'],
+            buyerWalletStatus: 'active',
+            buyerWalletBalanceUsdCents: 10000,
+            createdAt: '2026-06-01T10:00:00.000Z',
+            lastLoginAt: null,
+          },
+        ],
+        meta: { limit: 100 },
+      })
+    })
+  })
 
   await page.route('/api/admin/wallets/topup', async (route) => {
     topUpRequestCount += 1
@@ -101,7 +162,7 @@ test('admin top-up form validates amount before calling the API', async ({ page 
   await page.goto('/dashboard')
 
   const topUpRegion = page.getByRole('region', { name: 'Buyer wallet top-up' })
-  await topUpRegion.getByLabel('Buyer user ID').fill(BUYER_USER_ID)
+  await topUpRegion.getByRole('button', { name: `Select ${BUYER_DISPLAY_NAME}` }).click()
   await topUpRegion.getByLabel('Amount, USD cents').fill('0')
   await topUpRegion.getByRole('button', { name: 'Top up wallet' }).click()
 

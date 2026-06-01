@@ -78,7 +78,7 @@ export default function LoginPage() {
         </div>
 
         <div className="ws-card">
-          <form onSubmit={handleSubmit} noValidate style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+          <form method="post" action={LOGIN_ENDPOINT} onSubmit={handleSubmit} noValidate style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
             <div className="ws-field">
               <label className="ws-label" htmlFor="login-email">邮箱</label>
               <input
