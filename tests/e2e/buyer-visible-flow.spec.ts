@@ -261,6 +261,11 @@ test('buyer console can generate a key, load models, and render chat responses',
   await expect(envSnippet).toContainText(`OPENAI_API_KEY=${PLAINTEXT_KEY}`)
   await expect(envSnippet).toContainText('ANTHROPIC_BASE_URL=')
   await expect(envSnippet).toContainText(`ANTHROPIC_API_KEY=${PLAINTEXT_KEY}`)
+  const codexConfigSnippet = page.locator('pre').filter({ hasText: '[model_providers.everyones]' })
+  await expect(codexConfigSnippet).toContainText('model = "gpt-5.5"')
+  await expect(codexConfigSnippet).toContainText('model_provider = "everyones"')
+  await expect(codexConfigSnippet).toContainText('env_key = "OPENAI_API_KEY"')
+  await expect(page.getByRole('button', { name: 'Copy Codex config' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Copy client environment' })).toBeVisible()
   await expect(page.getByLabel('Selected model')).toHaveValue('test-model')
 

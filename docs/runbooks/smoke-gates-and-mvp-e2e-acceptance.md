@@ -58,7 +58,7 @@ npm run gateway:preflight
 # Operator Claude Code text smoke, after a buyer key exists
 ANTHROPIC_BASE_URL="https://<gateway-host>/api/v1" \
 ANTHROPIC_API_KEY="<redacted-buyer-key>" \
-claude --bare --setting-sources local --model "<model-from-models-list>" -p "Reply with exactly: gateway-ok"
+claude --bare --setting-sources local -p "Reply with exactly: gateway-ok"
 
 # Repeatable real local client CLI smoke, after a buyer key exists
 BUYER_BASE_URL="https://<gateway-host>/api/v1" \
@@ -71,6 +71,19 @@ BUYER_BASE_URL="https://<gateway-host>/api/v1" \
 BUYER_API_KEY="<redacted-buyer-key>" \
 SMOKE_MODEL="<model-from-models-list>" \
 npm run gateway:ledger-smoke
+```
+
+Codex CLI currently needs a provider config in addition to the buyer key environment value:
+
+```toml
+model = "gpt-5.5"
+model_provider = "everyones"
+
+[model_providers.everyones]
+name = "Everyones API"
+base_url = "https://<gateway-host>/api/v1"
+wire_api = "responses"
+env_key = "OPENAI_API_KEY"
 ```
 
 ## Staging launch checklist

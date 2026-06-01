@@ -316,7 +316,7 @@ Expected result:
 - `gateway-anthropic-messages-tool-use` is `ok` and reports `toolName: exec_command`.
 - `gateway-anthropic-messages-stream` is `ok`.
 - `gateway-anthropic-messages-tool-use-stream` is `ok` and returns Anthropic `input_json_delta` events.
-- `gateway:client-smoke` reports all four real local client checks as `ok`: `codex-cli-responses`, `codex-cli-responses-tool-loop`, `claude-code-messages`, and `claude-code-messages-tool-loop`.
+- `gateway:client-smoke` reports real local client checks as `ok`: `codex-cli-responses`, `codex-cli-responses-tool-loop`, `claude-code-default-model-messages`, `claude-code-messages`, and `claude-code-messages-tool-loop`.
 - `gateway:ledger-smoke` reports `buyer-key` and `gateway-ledger` as `ok`, with a completed request, positive buyer charge, and `supplierPayoutState: settled`.
 
 If this passes, the client values are:
@@ -329,7 +329,20 @@ ANTHROPIC_BASE_URL=$BUYER_BASE_URL
 ANTHROPIC_API_KEY=$BUYER_API_KEY
 ```
 
-For operator Claude Code smoke tests, use `claude --bare --setting-sources local` or clear first-party Anthropic settings that override environment variables. Claude Code appends `/v1/messages`; the gateway keeps `/api/v1/v1/messages` as an alias so `ANTHROPIC_BASE_URL=$BUYER_BASE_URL` works.
+Claude Code can use only `ANTHROPIC_BASE_URL` and `ANTHROPIC_API_KEY` for the verified default-model path. Use `claude --bare --setting-sources local` for operator smoke tests or clear first-party Anthropic settings that override environment variables. Claude Code appends `/v1/messages`; the gateway keeps `/api/v1/v1/messages` as an alias so `ANTHROPIC_BASE_URL=$BUYER_BASE_URL` works.
+
+Codex CLI 0.133.0 did not send traffic to `OPENAI_BASE_URL` when tested with a clean temporary `CODEX_HOME` and no provider config. Give buyers a minimal `~/.codex/config.toml` provider block in addition to `OPENAI_API_KEY`:
+
+```toml
+model = "gpt-5.5"
+model_provider = "everyones"
+
+[model_providers.everyones]
+name = "Everyones API"
+base_url = "https://<gateway-host>/api/v1"
+wire_api = "responses"
+env_key = "OPENAI_API_KEY"
+```
 
 Current client compatibility has closed the OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages tool-call gaps used by the smoke gates: top-level `tools`, `tool_choice`, and `parallel_tool_calls` are forwarded through the gateway and cpa-router where applicable; model-side Chat `tool_calls`, Responses `function_call`, and Anthropic `tool_use` are returned in non-stream and SSE responses. Client follow-up inputs carrying OpenAI Chat Completions `tool_calls` / `role: "tool"` messages, Responses `function_call` / `function_call_output`, Anthropic assistant `tool_use`, or Anthropic user `tool_result` are accepted as safe text transcripts.
 

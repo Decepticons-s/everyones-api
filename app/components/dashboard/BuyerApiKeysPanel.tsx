@@ -23,6 +23,7 @@ interface KeyListData {
 }
 
 const API_PREFIX_PATH = '/api/v1'
+const CODEX_CLI_DEFAULT_MODEL = 'gpt-5.5'
 
 function isBuyerApiKey(value: unknown): value is BuyerApiKey {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -110,6 +111,23 @@ function createClientEnvironmentSnippet(baseUrl: string, apiKey: string): string
     '',
     `ANTHROPIC_BASE_URL=${baseUrl}`,
     `ANTHROPIC_API_KEY=${apiKey}`,
+  ].join('\n')
+}
+
+function toTomlString(value: string): string {
+  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+}
+
+function createCodexCliConfigSnippet(baseUrl: string): string {
+  return [
+    `model = ${toTomlString(CODEX_CLI_DEFAULT_MODEL)}`,
+    'model_provider = "everyones"',
+    '',
+    '[model_providers.everyones]',
+    'name = "Everyones API"',
+    `base_url = ${toTomlString(baseUrl)}`,
+    'wire_api = "responses"',
+    'env_key = "OPENAI_API_KEY"',
   ].join('\n')
 }
 
@@ -281,6 +299,17 @@ export function BuyerApiKeysPanel({ onActivity, onKeyCreated, onKeyDeleted }: Bu
     }
   }
 
+  async function copyCodexCliConfig(): Promise<void> {
+    onActivity?.()
+
+    try {
+      await navigator.clipboard.writeText(createCodexCliConfigSnippet(baseUrl))
+      setStatus('Codex config copied.')
+    } catch {
+      setError('Could not copy Codex config.')
+    }
+  }
+
   return (
     <section className="card" aria-label="API keys" style={{ maxWidth: 980 }}>
       <div className="eyebrow" style={{ marginBottom: 8 }}>Buyer credentials</div>
@@ -338,9 +367,19 @@ export function BuyerApiKeysPanel({ onActivity, onKeyCreated, onKeyDeleted }: Bu
               <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{createClientEnvironmentSnippet(baseUrl, createdPlaintextKey)}</pre>
             </div>
 
-            <button className="btn btn-secondary btn-sm" type="button" onClick={() => void copyClientEnvironment()} style={{ justifySelf: 'start' }}>
-              Copy client environment
-            </button>
+            <div>
+              <div style={{ color: 'var(--fg-2)', fontSize: 12, marginBottom: 4 }}>Codex CLI config</div>
+              <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{createCodexCliConfigSnippet(baseUrl)}</pre>
+            </div>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              <button className="btn btn-secondary btn-sm" type="button" onClick={() => void copyClientEnvironment()}>
+                Copy client environment
+              </button>
+              <button className="btn btn-secondary btn-sm" type="button" onClick={() => void copyCodexCliConfig()}>
+                Copy Codex config
+              </button>
+            </div>
           </div>
         </div>
       )}

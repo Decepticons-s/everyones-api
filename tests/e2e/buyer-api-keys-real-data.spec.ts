@@ -137,8 +137,14 @@ test('buyer API console can generate, copy, and delete self-service API keys', a
   await expect(envSnippet).toContainText('OPENAI_API_KEY=eak_generatedPlaintextKeyForBuyer')
   await expect(envSnippet).toContainText('ANTHROPIC_BASE_URL=')
   await expect(envSnippet).toContainText('ANTHROPIC_API_KEY=eak_generatedPlaintextKeyForBuyer')
+  const codexConfigSnippet = region.locator('pre').filter({ hasText: '[model_providers.everyones]' })
+  await expect(codexConfigSnippet).toContainText('model = "gpt-5.5"')
+  await expect(codexConfigSnippet).toContainText('model_provider = "everyones"')
+  await expect(codexConfigSnippet).toContainText('base_url = "')
+  await expect(codexConfigSnippet).toContainText('env_key = "OPENAI_API_KEY"')
   await expect(region.getByRole('button', { name: 'Copy key' })).toBeVisible()
   await expect(region.getByRole('button', { name: 'Copy client environment' })).toBeVisible()
+  await expect(region.getByRole('button', { name: 'Copy Codex config' })).toBeVisible()
   await expect(region.getByText('Server integration')).toBeVisible()
 
   page.once('dialog', (dialog) => {
