@@ -59,6 +59,12 @@ npm run gateway:preflight
 ANTHROPIC_BASE_URL="https://<gateway-host>/api/v1" \
 ANTHROPIC_API_KEY="<redacted-buyer-key>" \
 claude --bare --setting-sources local --model "<model-from-models-list>" -p "Reply with exactly: gateway-ok"
+
+# Repeatable real local client CLI smoke, after a buyer key exists
+BUYER_BASE_URL="https://<gateway-host>/api/v1" \
+BUYER_API_KEY="<redacted-buyer-key>" \
+SMOKE_MODEL="<model-from-models-list>" \
+npm run gateway:client-smoke
 ```
 
 ## Staging launch checklist

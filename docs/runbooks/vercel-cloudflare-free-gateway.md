@@ -212,6 +212,16 @@ export CPA_ROUTER_BASE_URL=https://<your-cpa-router-tunnel-host>
 npm run gateway:smoke
 ```
 
+Then verify the real local client CLIs against the same buyer values:
+
+```bash
+export BUYER_BASE_URL=https://<your-vercel-app-host>/api/v1
+export BUYER_API_KEY=<buyer-key>
+export SMOKE_MODEL=<model-from-models-list>
+
+npm run gateway:client-smoke
+```
+
 Expected result:
 
 - `cpa-router-health` is `ok`.
@@ -239,6 +249,8 @@ For operator Claude Code smoke tests, use `claude --bare --setting-sources local
 
 Current client compatibility is text-only. Codex/Claude Code tool definitions may be accepted so simple text turns do not fail at request parsing, but the gateway does not yet implement Responses tool calls or Anthropic `tool_use` / `tool_result` loops.
 
+`gateway:client-smoke` has the same limitation: it proves the issued buyer key and base URL work in real Codex CLI and Claude Code text turns; it is not a tool-loop acceptance gate.
+
 ## 8. Evidence To Record
 
 Record command names, timestamps, deployment URL, git commit, and pass/fail summaries. Do not record secret values.
@@ -256,4 +268,6 @@ Minimum acceptance evidence:
 - Real buyer key completed an Anthropic Messages request through Vercel and local Docker CPA using `x-api-key`.
 - Real buyer key completed an Anthropic Messages request through Vercel and local Docker CPA at the Claude Code appended `/v1/messages` path.
 - Real buyer key completed a streaming Anthropic Messages request through Vercel and local Docker CPA using `x-api-key`.
+- Real Codex CLI completed `gateway:client-smoke` through the buyer base URL.
+- Real Claude Code completed `gateway:client-smoke` through the buyer base URL.
 - Buyer wallet or usage ledger changed after the smoke request.
