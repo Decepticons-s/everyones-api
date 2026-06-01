@@ -120,6 +120,9 @@ test('buyer API console can generate, copy, and delete self-service API keys', a
 
   const region = page.getByRole('region', { name: 'API keys' })
   await expect(region.getByRole('heading', { name: 'API keys' })).toBeVisible()
+  await expect(region.getByText('Base URL', { exact: true })).toBeVisible()
+  await expect(region.getByText(/\/api\/v1/)).toBeVisible()
+  await expect(region.getByRole('button', { name: 'Copy base URL' })).toBeVisible()
   await expect(region.getByText('Production app')).toBeVisible()
   await expect(region.getByText('eak_existing')).toBeVisible()
 
@@ -127,9 +130,15 @@ test('buyer API console can generate, copy, and delete self-service API keys', a
   await region.getByRole('button', { name: 'Generate key' }).click()
 
   await expect.poll(() => postedNames).toEqual(['Server integration'])
-  await expect(region.getByText('Save this key now')).toBeVisible()
-  await expect(region.getByText('eak_generatedPlaintextKeyForBuyer')).toBeVisible()
-  await expect(region.getByRole('button', { name: 'Copy' })).toBeVisible()
+  await expect(region.getByText('Save this key and base URL now')).toBeVisible()
+  await expect(region.getByText('eak_generatedPlaintextKeyForBuyer', { exact: true })).toBeVisible()
+  const envSnippet = region.locator('pre').filter({ hasText: 'OPENAI_BASE_URL=' })
+  await expect(envSnippet).toContainText('OPENAI_BASE_URL=')
+  await expect(envSnippet).toContainText('OPENAI_API_KEY=eak_generatedPlaintextKeyForBuyer')
+  await expect(envSnippet).toContainText('ANTHROPIC_BASE_URL=')
+  await expect(envSnippet).toContainText('ANTHROPIC_API_KEY=eak_generatedPlaintextKeyForBuyer')
+  await expect(region.getByRole('button', { name: 'Copy key' })).toBeVisible()
+  await expect(region.getByRole('button', { name: 'Copy client environment' })).toBeVisible()
   await expect(region.getByText('Server integration')).toBeVisible()
 
   page.once('dialog', (dialog) => {

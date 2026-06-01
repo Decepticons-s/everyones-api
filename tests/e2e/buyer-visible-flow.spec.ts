@@ -107,6 +107,8 @@ test('buyer console is visible and keeps secrets out of browser UI', async ({ pa
   await expect(page.getByRole('heading', { name: 'Chat completion' })).toBeVisible()
   await expect(page.getByText('/api/v1/chat/completions', { exact: true })).toBeVisible()
   await expect(page.getByText('/api/v1/models', { exact: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'API keys' }).getByText('Base URL', { exact: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'API keys' }).getByText(/\/api\/v1/)).toBeVisible()
   await expect(page.getByText('Authorization: Bearer KEY', { exact: true })).toBeVisible()
   await expect(page.getByText(/Non-streaming chat completions/i)).toBeVisible()
   await expect(page.getByText(/newest generated key is loaded here automatically/i)).toBeVisible()
@@ -114,7 +116,10 @@ test('buyer console is visible and keeps secrets out of browser UI', async ({ pa
   await expect(page.getByText('Bootstrap dev test key')).not.toBeVisible()
 
   const visibleText = await page.locator('.app-content').innerText()
-  const visibleTextWithoutPlaceholders = visibleText.replace('Authorization: Bearer KEY', '')
+  const currentOrigin = await page.evaluate(() => window.location.origin)
+  const visibleTextWithoutPlaceholders = visibleText
+    .replace('Authorization: Bearer KEY', '')
+    .replaceAll(`${currentOrigin}/api/v1`, '')
 
   const forbiddenPatterns = [
     /sk-[a-z0-9_-]{8,}/i,
@@ -250,7 +255,13 @@ test('buyer console can generate a key, load models, and render chat responses',
   await openBuyerConsole(page)
   await generateConsoleKey(page)
 
-  await expect(page.getByText(PLAINTEXT_KEY)).toBeVisible()
+  await expect(page.getByText(PLAINTEXT_KEY, { exact: true })).toBeVisible()
+  const envSnippet = page.locator('pre').filter({ hasText: 'OPENAI_BASE_URL=' })
+  await expect(envSnippet).toContainText('OPENAI_BASE_URL=')
+  await expect(envSnippet).toContainText(`OPENAI_API_KEY=${PLAINTEXT_KEY}`)
+  await expect(envSnippet).toContainText('ANTHROPIC_BASE_URL=')
+  await expect(envSnippet).toContainText(`ANTHROPIC_API_KEY=${PLAINTEXT_KEY}`)
+  await expect(page.getByRole('button', { name: 'Copy client environment' })).toBeVisible()
   await expect(page.getByLabel('Selected model')).toHaveValue('test-model')
 
   await page.getByLabel('Prompt').fill('Say hello')

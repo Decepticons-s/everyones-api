@@ -22,6 +22,8 @@ interface KeyListData {
   keys: readonly BuyerApiKey[]
 }
 
+const API_PREFIX_PATH = '/api/v1'
+
 function isBuyerApiKey(value: unknown): value is BuyerApiKey {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return false
@@ -93,6 +95,24 @@ function formatDateTime(value: string | null): string {
   return date.toLocaleString('en-US', Object.freeze({ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))
 }
 
+function readBrowserBaseUrl(): string {
+  if (typeof window === 'undefined') {
+    return API_PREFIX_PATH
+  }
+
+  return `${window.location.origin}${API_PREFIX_PATH}`
+}
+
+function createClientEnvironmentSnippet(baseUrl: string, apiKey: string): string {
+  return [
+    `OPENAI_BASE_URL=${baseUrl}`,
+    `OPENAI_API_KEY=${apiKey}`,
+    '',
+    `ANTHROPIC_BASE_URL=${baseUrl}`,
+    `ANTHROPIC_API_KEY=${apiKey}`,
+  ].join('\n')
+}
+
 interface BuyerApiKeysPanelProps {
   onActivity?: () => void
   onKeyCreated?: (plaintextKey: string) => void
@@ -102,6 +122,7 @@ interface BuyerApiKeysPanelProps {
 export function BuyerApiKeysPanel({ onActivity, onKeyCreated, onKeyDeleted }: BuyerApiKeysPanelProps = {}) {
   const [keys, setKeys] = useState<readonly BuyerApiKey[]>([])
   const [keyName, setKeyName] = useState('')
+  const [baseUrl, setBaseUrl] = useState(API_PREFIX_PATH)
   const [createdPlaintextKey, setCreatedPlaintextKey] = useState<string | null>(null)
   const [isLoaded, setIsLoaded] = useState(false)
   const [isCreating, setIsCreating] = useState(false)
@@ -150,6 +171,7 @@ export function BuyerApiKeysPanel({ onActivity, onKeyCreated, onKeyDeleted }: Bu
 
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadKeys(controller.signal)
+    setBaseUrl(readBrowserBaseUrl())
 
     return () => controller.abort()
   }, [])
@@ -234,6 +256,31 @@ export function BuyerApiKeysPanel({ onActivity, onKeyCreated, onKeyDeleted }: Bu
     }
   }
 
+  async function copyBaseUrl(): Promise<void> {
+    onActivity?.()
+
+    try {
+      await navigator.clipboard.writeText(baseUrl)
+      setStatus('Base URL copied.')
+    } catch {
+      setError('Could not copy base URL.')
+    }
+  }
+
+  async function copyClientEnvironment(): Promise<void> {
+    onActivity?.()
+    if (!createdPlaintextKey) {
+      return
+    }
+
+    try {
+      await navigator.clipboard.writeText(createClientEnvironmentSnippet(baseUrl, createdPlaintextKey))
+      setStatus('Client environment copied.')
+    } catch {
+      setError('Could not copy client environment.')
+    }
+  }
+
   return (
     <section className="card" aria-label="API keys" style={{ maxWidth: 980 }}>
       <div className="eyebrow" style={{ marginBottom: 8 }}>Buyer credentials</div>
@@ -241,6 +288,14 @@ export function BuyerApiKeysPanel({ onActivity, onKeyCreated, onKeyDeleted }: Bu
       <p style={{ margin: '0 0 20px', color: 'var(--fg-2)', fontSize: 14 }}>
         Generate production buyer keys for OpenAI-compatible requests. Plaintext keys are shown once and the newest key is activated in the console automatically.
       </p>
+
+      <div aria-label="Buyer API base URL" style={{ border: '1px solid var(--border-soft)', borderRadius: 12, padding: 14, marginBottom: 16 }}>
+        <div style={{ fontWeight: 700, color: 'var(--fg-1)', marginBottom: 6 }}>Base URL</div>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'space-between' }}>
+          <code style={{ overflowWrap: 'anywhere', color: 'var(--fg-1)' }}>{baseUrl}</code>
+          <button className="btn btn-secondary btn-sm" type="button" onClick={() => void copyBaseUrl()}>Copy base URL</button>
+        </div>
+      </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 12, alignItems: 'end', marginBottom: 16 }}>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13, color: 'var(--fg-2)' }}>
@@ -263,16 +318,35 @@ export function BuyerApiKeysPanel({ onActivity, onKeyCreated, onKeyDeleted }: Bu
 
       {createdPlaintextKey && (
         <div role="status" style={{ border: '1px solid var(--money-positive)', borderRadius: 12, padding: 14, marginBottom: 16 }}>
-          <div style={{ fontWeight: 700, color: 'var(--fg-1)', marginBottom: 6 }}>Save this key now</div>
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'space-between' }}>
-            <code style={{ overflowWrap: 'anywhere', color: 'var(--fg-1)' }}>{createdPlaintextKey}</code>
-            <button className="btn btn-secondary btn-sm" type="button" onClick={() => void copyCreatedKey()}>Copy</button>
+          <div style={{ fontWeight: 700, color: 'var(--fg-1)', marginBottom: 6 }}>Save this key and base URL now</div>
+          <div style={{ display: 'grid', gap: 10 }}>
+            <div>
+              <div style={{ color: 'var(--fg-2)', fontSize: 12, marginBottom: 4 }}>API key</div>
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'space-between' }}>
+                <code style={{ overflowWrap: 'anywhere', color: 'var(--fg-1)' }}>{createdPlaintextKey}</code>
+                <button className="btn btn-secondary btn-sm" type="button" onClick={() => void copyCreatedKey()}>Copy key</button>
+              </div>
+            </div>
+
+            <div>
+              <div style={{ color: 'var(--fg-2)', fontSize: 12, marginBottom: 4 }}>Base URL</div>
+              <code style={{ overflowWrap: 'anywhere', color: 'var(--fg-1)' }}>{baseUrl}</code>
+            </div>
+
+            <div>
+              <div style={{ color: 'var(--fg-2)', fontSize: 12, marginBottom: 4 }}>Client environment</div>
+              <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{createClientEnvironmentSnippet(baseUrl, createdPlaintextKey)}</pre>
+            </div>
+
+            <button className="btn btn-secondary btn-sm" type="button" onClick={() => void copyClientEnvironment()} style={{ justifySelf: 'start' }}>
+              Copy client environment
+            </button>
           </div>
         </div>
       )}
 
       {error && <div role="alert" style={{ color: 'var(--ember-500)', fontSize: 13, marginBottom: 12 }}>{error}</div>}
-      {status && !createdPlaintextKey && <div role="status" style={{ color: 'var(--money-positive)', fontSize: 13, marginBottom: 12 }}>{status}</div>}
+      {status && <div role="status" style={{ color: 'var(--money-positive)', fontSize: 13, marginBottom: 12 }}>{status}</div>}
 
       {keys.length > 0 ? (
         <div style={{ overflowX: 'auto' }}>
