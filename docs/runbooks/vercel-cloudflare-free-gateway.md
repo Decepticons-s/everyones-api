@@ -313,6 +313,7 @@ Minimum acceptance evidence:
 - Real buyer key completed a non-stream chat request through Vercel and local Docker CPA.
 - Real buyer key completed an SSE streaming chat request through Vercel and local Docker CPA.
 - Real buyer key completed a Chat Completions follow-up request through Vercel and local Docker CPA with assistant `tool_calls` and `role: "tool"` input transcript.
+- Real `gateway:smoke` included `gateway-chat-completions-tool-transcript` and matched the expected transcript response text.
 - Real buyer key completed a non-stream Responses request through Vercel and local Docker CPA using `instructions` plus structured text-only `input_text` content.
 - Real buyer key completed a streaming Responses request through Vercel and local Docker CPA using the same structured text-only Responses input shape.
 - Real buyer key completed a non-stream Responses follow-up request through Vercel and local Docker CPA with `function_call` / `function_call_output` input transcript.
