@@ -13,7 +13,9 @@ type SmokeCheck =
   | Readonly<{ name: 'gateway-responses-stream'; status: 'ok'; eventCount: number; contentLength: number }>
   | Readonly<{ name: 'gateway-anthropic-messages'; status: 'ok'; contentLength: number }>
   | Readonly<{ name: 'gateway-anthropic-messages-v1-alias'; status: 'ok'; contentLength: number }>
+  | Readonly<{ name: 'gateway-anthropic-messages-tool-use'; status: 'ok'; toolName: string; inputKeyCount: number }>
   | Readonly<{ name: 'gateway-anthropic-messages-stream'; status: 'ok'; eventCount: number; contentLength: number }>
+  | Readonly<{ name: 'gateway-anthropic-messages-tool-use-stream'; status: 'ok'; eventCount: number; partialJsonLength: number }>
 
 export type PublicGatewaySmokeEnv = Readonly<{
   buyerBaseUrl: string
@@ -82,7 +84,9 @@ export async function runPublicGatewaySmoke(dependencies: PublicGatewaySmokeDepe
   checks.push(await checkGatewayStreamingResponses(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayAnthropicMessages(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayAnthropicMessagesV1Alias(fetchImplementation, dependencies.env))
+  checks.push(await checkGatewayAnthropicMessagesToolUse(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayStreamingAnthropicMessages(fetchImplementation, dependencies.env))
+  checks.push(await checkGatewayStreamingAnthropicMessagesToolUse(fetchImplementation, dependencies.env))
 
   return Object.freeze({
     status: 'ok' as const,
@@ -526,6 +530,36 @@ async function checkGatewayAnthropicMessagesV1Alias(fetchImplementation: typeof 
   })
 }
 
+async function checkGatewayAnthropicMessagesToolUse(fetchImplementation: typeof fetch, env: PublicGatewaySmokeEnv): Promise<SmokeCheck> {
+  const response = await request(fetchImplementation, `${env.buyerBaseUrl}/messages`, {
+    method: 'POST',
+    headers: Object.freeze({
+      accept: 'application/json',
+      'anthropic-version': ANTHROPIC_VERSION,
+      'content-type': 'application/json',
+      'x-api-key': env.buyerApiKey,
+    }),
+    body: JSON.stringify(createAnthropicToolUseSmokeBody(env)),
+  })
+
+  if (response.status !== 200) {
+    throw new Error('Public gateway Anthropic Messages tool_use smoke failed.')
+  }
+
+  const body = await readJson(response)
+  const toolUse = readFirstAnthropicToolUse(body)
+  if (toolUse === null || toolUse.name !== 'exec_command' || !('cmd' in toolUse.input)) {
+    throw new Error('Public gateway Anthropic Messages tool_use smoke returned an unexpected payload.')
+  }
+
+  return Object.freeze({
+    name: 'gateway-anthropic-messages-tool-use' as const,
+    status: 'ok' as const,
+    toolName: toolUse.name,
+    inputKeyCount: Object.keys(toolUse.input).length,
+  })
+}
+
 async function checkGatewayStreamingAnthropicMessages(fetchImplementation: typeof fetch, env: PublicGatewaySmokeEnv): Promise<SmokeCheck> {
   const response = await request(fetchImplementation, `${env.buyerBaseUrl}/messages`, {
     method: 'POST',
@@ -563,6 +597,40 @@ async function checkGatewayStreamingAnthropicMessages(fetchImplementation: typeo
     status: 'ok' as const,
     eventCount: sse.eventCount,
     contentLength: sse.content.length,
+  })
+}
+
+async function checkGatewayStreamingAnthropicMessagesToolUse(fetchImplementation: typeof fetch, env: PublicGatewaySmokeEnv): Promise<SmokeCheck> {
+  const response = await request(fetchImplementation, `${env.buyerBaseUrl}/messages`, {
+    method: 'POST',
+    headers: Object.freeze({
+      accept: 'text/event-stream',
+      'anthropic-version': ANTHROPIC_VERSION,
+      'content-type': 'application/json',
+      'x-api-key': env.buyerApiKey,
+    }),
+    body: JSON.stringify(Object.freeze({ ...createAnthropicToolUseSmokeBody(env), stream: true })),
+  })
+
+  if (response.status !== 200) {
+    throw new Error('Public gateway streaming Anthropic Messages tool_use smoke failed.')
+  }
+
+  const contentType = response.headers.get('content-type')?.toLowerCase() ?? ''
+  if (!contentType.startsWith('text/event-stream')) {
+    throw new Error('Public gateway streaming Anthropic Messages tool_use smoke was not SSE.')
+  }
+
+  const sse = parseAnthropicToolUseSseEvents(await readBoundedResponseText(response))
+  if (!sse.done || sse.toolName !== 'exec_command' || !sse.partialJson.includes('"cmd"')) {
+    throw new Error('Public gateway streaming Anthropic Messages tool_use smoke returned an unexpected payload.')
+  }
+
+  return Object.freeze({
+    name: 'gateway-anthropic-messages-tool-use-stream' as const,
+    status: 'ok' as const,
+    eventCount: sse.eventCount,
+    partialJsonLength: sse.partialJson.length,
   })
 }
 
@@ -780,6 +848,44 @@ function readFirstAnthropicMessageText(body: unknown): string | null {
   return typeof firstContent.text === 'string' ? firstContent.text : null
 }
 
+function createAnthropicToolUseSmokeBody(env: PublicGatewaySmokeEnv): Readonly<Record<string, unknown>> {
+  return Object.freeze({
+    model: env.smokeModel,
+    system: ANTHROPIC_MESSAGES_SMOKE_SYSTEM,
+    max_tokens: 64,
+    tools: Object.freeze([
+      Object.freeze({
+        name: 'exec_command',
+        description: 'Smoke-test tool call output placeholder. The gateway does not execute this tool.',
+        input_schema: Object.freeze({
+          type: 'object',
+          properties: Object.freeze({
+            cmd: Object.freeze({ type: 'string', enum: Object.freeze(['pwd']) }),
+          }),
+          required: Object.freeze(['cmd']),
+          additionalProperties: false,
+        }),
+      }),
+    ]),
+    tool_choice: Object.freeze({ type: 'tool', name: 'exec_command' }),
+    messages: Object.freeze([Object.freeze({ role: 'user', content: 'Use the exec_command tool with cmd set to pwd.' })]),
+    stream: false,
+  })
+}
+
+function readFirstAnthropicToolUse(body: unknown): Readonly<{ name: string; input: Readonly<Record<string, unknown>> }> | null {
+  if (!isPlainObject(body) || body.type !== 'message' || body.role !== 'assistant' || !Array.isArray(body.content)) {
+    return null
+  }
+
+  const firstContent = body.content[0]
+  if (!isPlainObject(firstContent) || firstContent.type !== 'tool_use' || typeof firstContent.name !== 'string' || !isPlainObject(firstContent.input)) {
+    return null
+  }
+
+  return Object.freeze({ name: firstContent.name, input: firstContent.input })
+}
+
 function parseAnthropicMessageSseEvents(rawBody: string): Readonly<{ eventCount: number; content: string; done: boolean }> {
   const chunks: string[] = []
   let eventCount = 0
@@ -817,6 +923,69 @@ function parseAnthropicMessageSseEvents(rawBody: string): Readonly<{ eventCount:
   }
 
   return Object.freeze({ eventCount, content: chunks.join(''), done })
+}
+
+function parseAnthropicToolUseSseEvents(rawBody: string): Readonly<{ eventCount: number; toolName: string | null; partialJson: string; done: boolean }> {
+  let eventCount = 0
+  let toolName: string | null = null
+  let partialJson = ''
+  let done = false
+  const normalizedBody = rawBody.replace(/\r\n/gu, '\n').replace(/\r/gu, '\n')
+
+  for (const eventBlock of normalizedBody.split(/\n\n/u)) {
+    const lines = eventBlock.split(/\n/u).map((line) => line.trimEnd())
+    const eventName = lines.find((line) => line.startsWith('event:'))?.slice('event:'.length).trim()
+    const dataLines = lines.filter((line) => line.startsWith('data:'))
+
+    if (!eventName || dataLines.length === 0) {
+      continue
+    }
+
+    eventCount += 1
+    const data = dataLines.map((line) => line.slice('data:'.length).trimStart()).join('\n')
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(data) as unknown
+    } catch {
+      throw new Error('Public gateway streaming Anthropic Messages tool_use smoke returned malformed SSE JSON.')
+    }
+
+    if (eventName === 'content_block_start') {
+      const candidate = readAnthropicToolUseStartName(parsed)
+      if (candidate !== null) {
+        toolName = candidate
+      }
+    }
+
+    if (eventName === 'content_block_delta') {
+      const delta = readAnthropicInputJsonDelta(parsed)
+      if (delta !== null) {
+        partialJson += delta
+      }
+    }
+
+    if (eventName === 'message_stop') {
+      done = true
+    }
+  }
+
+  return Object.freeze({ eventCount, toolName, partialJson, done })
+}
+
+function readAnthropicToolUseStartName(body: unknown): string | null {
+  if (!isPlainObject(body) || body.type !== 'content_block_start' || !isPlainObject(body.content_block)) {
+    return null
+  }
+
+  return body.content_block.type === 'tool_use' && typeof body.content_block.name === 'string' ? body.content_block.name : null
+}
+
+function readAnthropicInputJsonDelta(body: unknown): string | null {
+  if (!isPlainObject(body) || body.type !== 'content_block_delta' || !isPlainObject(body.delta)) {
+    return null
+  }
+
+  return body.delta.type === 'input_json_delta' && typeof body.delta.partial_json === 'string' ? body.delta.partial_json : null
 }
 
 function readAnthropicTextDelta(body: unknown): string | null {

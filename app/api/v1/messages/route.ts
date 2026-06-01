@@ -5,12 +5,13 @@ import { NextRequest, NextResponse } from 'next/server'
 import { POST as postChatCompletions } from '../chat/completions/route'
 import {
   convertOpenAiSseEventBlockToAnthropicMessageEvents,
+  createAnthropicMessageSseConversionState,
   createAnthropicMessageSseErrorEvent,
   createAnthropicMessageResponseFromChatCompletion,
   createAnthropicMessageSseStartEvents,
-  createAnthropicMessageSseStopEvents,
   createChatCompletionRequestFromAnthropicMessagesRequest,
   normalizeGatewayAnthropicMessagesRequest,
+  type AnthropicMessageSseConversionState,
   type AnthropicMessagesSourceChatCompletion,
 } from '@/modules/gateway/gateway-anthropic-messages-compat'
 
@@ -166,7 +167,13 @@ function isAnthropicMessagesSourceChatCompletion(value: unknown): value is Anthr
     return false
   }
 
-  if (!isPlainObject(choice.message) || choice.message.role !== 'assistant' || typeof choice.message.content !== 'string') {
+  if (!isPlainObject(choice.message) || choice.message.role !== 'assistant') {
+    return false
+  }
+
+  const hasTextContent = typeof choice.message.content === 'string'
+  const hasToolCalls = Array.isArray(choice.message.tool_calls) && choice.message.tool_calls.length > 0 && choice.message.tool_calls.every(isOpenAiFunctionToolCall)
+  if (!hasTextContent && !hasToolCalls) {
     return false
   }
 
@@ -179,6 +186,14 @@ function isAnthropicMessagesSourceChatCompletion(value: unknown): value is Anthr
     typeof value.usage.completion_tokens === 'number' &&
     typeof value.usage.total_tokens === 'number'
   )
+}
+
+function isOpenAiFunctionToolCall(value: unknown): boolean {
+  if (!isPlainObject(value) || typeof value.id !== 'string' || value.type !== 'function' || !isPlainObject(value.function)) {
+    return false
+  }
+
+  return typeof value.function.name === 'string' && typeof value.function.arguments === 'string'
 }
 
 function createSanitizedDelegatedFailureResponse(status: number): NextResponse<ApiFailure> {
@@ -259,6 +274,7 @@ function createStreamingAnthropicMessagesResponse(
     start(controller) {
       const reader = sourceBody.getReader()
       sourceReader = reader
+      const conversionState = createAnthropicMessageSseConversionState()
       let bufferedText = ''
       let totalBytes = 0
       let completed = false
@@ -269,10 +285,6 @@ function createStreamingAnthropicMessagesResponse(
       const completeOnce = (): void => {
         if (completed) {
           return
-        }
-
-        for (const event of createAnthropicMessageSseStopEvents()) {
-          enqueueEvent(event)
         }
         completed = true
       }
@@ -295,18 +307,18 @@ function createStreamingAnthropicMessagesResponse(
               throw new Error('upstream_unavailable')
             }
 
-          bufferedText += decoder.decode(readResult.value, { stream: true })
-          bufferedText = processOpenAiSseBuffer(bufferedText, enqueueEvent, completeOnce)
-        }
+            bufferedText += decoder.decode(readResult.value, { stream: true })
+            bufferedText = processOpenAiSseBuffer(bufferedText, enqueueEvent, completeOnce, conversionState)
+          }
 
-        if (completed) {
-          await sourceReader.cancel().catch(() => undefined)
-        }
+          if (completed) {
+            await sourceReader.cancel().catch(() => undefined)
+          }
 
-        if (!completed) {
-          bufferedText += decoder.decode()
-          bufferedText = processOpenAiSseBuffer(bufferedText, enqueueEvent, completeOnce)
-        }
+          if (!completed) {
+            bufferedText += decoder.decode()
+            bufferedText = processOpenAiSseBuffer(bufferedText, enqueueEvent, completeOnce, conversionState)
+          }
 
           if (!completed || bufferedText.trim().length > 0) {
             enqueueEvent(createAnthropicMessageSseErrorEvent())
@@ -338,6 +350,7 @@ function processOpenAiSseBuffer(
   bufferedText: string,
   enqueueEvent: (event: string) => void,
   completeOnce: () => void,
+  conversionState: AnthropicMessageSseConversionState,
 ): string {
   let workingText = bufferedText.replace(/\r\n/gu, '\n').replace(/\r/gu, '\n')
 
@@ -349,7 +362,7 @@ function processOpenAiSseBuffer(
 
     const eventBlock = workingText.slice(0, separatorIndex)
     workingText = workingText.slice(separatorIndex + 2)
-    const converted = convertOpenAiSseEventBlockToAnthropicMessageEvents(eventBlock)
+    const converted = convertOpenAiSseEventBlockToAnthropicMessageEvents(eventBlock, conversionState)
     for (const event of converted.events) {
       enqueueEvent(event)
     }

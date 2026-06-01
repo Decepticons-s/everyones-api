@@ -391,6 +391,10 @@ describe('api v1 messages route', () => {
       model: 'claude-3-5-sonnet',
       messages: Object.freeze([
         Object.freeze({
+          role: 'assistant',
+          content: 'Tool call Bash (toolu_123):\n{"command":"pwd"}',
+        }),
+        Object.freeze({
           role: 'user',
           content: 'Here is the result.\nTool result toolu_123:\n/tmp/project',
         }),
@@ -426,6 +430,17 @@ describe('api v1 messages route', () => {
           model: 'claude-3-5-sonnet',
           messages: Object.freeze([
             Object.freeze({
+              role: 'assistant',
+              content: Object.freeze([
+                Object.freeze({
+                  type: 'tool_use',
+                  id: ' toolu_123 ',
+                  name: 'Bash',
+                  input: Object.freeze({ command: 'pwd' }),
+                }),
+              ]),
+            }),
+            Object.freeze({
               role: 'user',
               content: Object.freeze([
                 Object.freeze({ type: 'text', text: ' Here is the result. ' }),
@@ -441,6 +456,111 @@ describe('api v1 messages route', () => {
 
     expect(response.status).toBe(200)
     expect(body.content).toEqual([{ type: 'text', text: 'tool result ok' }])
+    expect(supplierRouteResolver).toHaveBeenCalledWith(expect.objectContaining({ rawBody: expectedChatBody }))
+    expect(gatewayHandler).toHaveBeenCalledWith(expect.objectContaining({ rawBody: expectedChatBody }))
+    expect(JSON.stringify(body)).not.toContain('auth-id')
+  })
+
+  test('maps Anthropic tools to marketplace chat tool calls and returns tool_use JSON', async () => {
+    const authenticate = vi.fn(async ({ model }: { model: string }) =>
+      Object.freeze({
+        ok: true,
+        model,
+        buyerApiKeyId: 'buyer-key-id',
+        buyerUserId: 'buyer-user-id',
+        selectedTier: 'pro',
+      }),
+    )
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(Object.freeze({ authenticate }))
+
+    const expectedTool = Object.freeze({
+      type: 'function' as const,
+      function: Object.freeze({
+        name: 'Bash',
+        description: 'execute shell commands',
+        parameters: Object.freeze({
+          type: 'object',
+          properties: Object.freeze({
+            command: Object.freeze({ type: 'string' }),
+          }),
+          required: Object.freeze(['command']),
+          additionalProperties: false,
+        }),
+      }),
+    })
+    const expectedChatBody = Object.freeze({
+      model: 'gpt-5.5',
+      messages: Object.freeze([Object.freeze({ role: 'user', content: 'Use Bash.' })]),
+      stream: false,
+      tools: Object.freeze([expectedTool]),
+      tool_choice: Object.freeze({ type: 'function' as const, function: Object.freeze({ name: 'Bash' }) }),
+    })
+
+    const supplierRouteResolver = vi.fn(async () =>
+      Object.freeze({
+        supplierUserId: 'supplier-user-id',
+        supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
+      }),
+    )
+    const gatewayHandler = vi.fn<InjectedGatewayHandler>(async () =>
+      Object.freeze({
+        success: true,
+        data: Object.freeze({
+          frames: Object.freeze([
+            Object.freeze({
+              type: 'tool_call_delta' as const,
+              toolCallDelta: Object.freeze({
+                index: 0,
+                id: 'call_123',
+                type: 'function' as const,
+                function: Object.freeze({ name: 'Bash', arguments: '{"command":"pwd"}' }),
+              }),
+            }),
+            Object.freeze({ type: 'usage' as const, promptTokens: 10, completionTokens: 3 }),
+            Object.freeze({ type: 'done' as const }),
+          ]),
+        }),
+      }),
+    )
+    setV1ChatCompletionsSupplierRouteResolverForTests(supplierRouteResolver)
+    setV1ChatCompletionsGatewayHandlerForTests(gatewayHandler)
+
+    const response = await POST(
+      createAnthropicApiKeyMessagesRequest(
+        Object.freeze({
+          model: 'gpt-5.5',
+          messages: Object.freeze([Object.freeze({ role: 'user', content: 'Use Bash.' })]),
+          tools: Object.freeze([
+            Object.freeze({
+              name: 'Bash',
+              description: 'execute shell commands',
+              input_schema: Object.freeze({
+                type: 'object',
+                properties: Object.freeze({
+                  command: Object.freeze({ type: 'string' }),
+                }),
+                required: Object.freeze(['command']),
+                additionalProperties: false,
+              }),
+            }),
+          ]),
+          tool_choice: Object.freeze({ type: 'tool', name: 'Bash' }),
+          stream: false,
+        }),
+      ),
+    )
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body).toMatchObject({
+      type: 'message',
+      role: 'assistant',
+      model: 'gpt-5.5',
+      content: [{ type: 'tool_use', id: 'call_123', name: 'Bash', input: { command: 'pwd' } }],
+      stop_reason: 'tool_use',
+      stop_sequence: null,
+    })
     expect(supplierRouteResolver).toHaveBeenCalledWith(expect.objectContaining({ rawBody: expectedChatBody }))
     expect(gatewayHandler).toHaveBeenCalledWith(expect.objectContaining({ rawBody: expectedChatBody }))
     expect(JSON.stringify(body)).not.toContain('auth-id')
@@ -575,6 +695,15 @@ describe('api v1 messages route', () => {
             Object.freeze({ role: 'system', content: 'cwd=/Users/leo/everyones-api\nshell=bash' }),
           ]),
           stream: false,
+          tools: Object.freeze([
+            Object.freeze({
+              type: 'function',
+              function: Object.freeze({
+                name: 'Bash',
+                parameters: Object.freeze({ type: 'object' }),
+              }),
+            }),
+          ]),
         }),
       }),
     )
@@ -643,6 +772,90 @@ describe('api v1 messages route', () => {
     expect(authenticate).toHaveBeenCalledWith({ presentedKey: 'eak_valid', model: 'claude-3-5-sonnet' })
   })
 
+  test('streams Anthropic tool_use SSE events through marketplace chat execution', async () => {
+    const authenticate = vi.fn(async ({ model }: { model: string }) =>
+      Object.freeze({
+        ok: true,
+        model,
+        buyerApiKeyId: 'buyer-key-id',
+        buyerUserId: 'buyer-user-id',
+        selectedTier: 'pro',
+      }),
+    )
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(Object.freeze({ authenticate }))
+
+    setV1ChatCompletionsSupplierRouteResolverForTests(
+      vi.fn(async () =>
+        Object.freeze({
+          supplierUserId: 'supplier-user-id',
+          supplierAccountId: 'supplier-account-id',
+          authId: 'auth-id',
+        }),
+      ),
+    )
+    setV1ChatCompletionsGatewayHandlerForTests(
+      vi.fn<InjectedGatewayHandler>(async () =>
+        Object.freeze({
+          success: true,
+          data: Object.freeze({
+            frames: Object.freeze([
+              Object.freeze({
+                type: 'tool_call_delta' as const,
+                toolCallDelta: Object.freeze({
+                  index: 0,
+                  id: 'call_123',
+                  type: 'function' as const,
+                  function: Object.freeze({ name: 'Bash', arguments: '{"command":"' }),
+                }),
+              }),
+              Object.freeze({
+                type: 'tool_call_delta' as const,
+                toolCallDelta: Object.freeze({
+                  index: 0,
+                  function: Object.freeze({ arguments: 'pwd"}' }),
+                }),
+              }),
+              Object.freeze({ type: 'usage' as const, promptTokens: 10, completionTokens: 3 }),
+              Object.freeze({ type: 'done' as const }),
+            ]),
+          }),
+        }),
+      ),
+    )
+
+    const response = await POST(
+      createAnthropicApiKeyMessagesRequest(
+        Object.freeze({
+          model: 'gpt-5.5',
+          messages: Object.freeze([Object.freeze({ role: 'user', content: 'Use Bash.' })]),
+          tools: Object.freeze([
+            Object.freeze({
+              name: 'Bash',
+              input_schema: Object.freeze({
+                type: 'object',
+                properties: Object.freeze({ command: Object.freeze({ type: 'string' }) }),
+                required: Object.freeze(['command']),
+                additionalProperties: false,
+              }),
+            }),
+          ]),
+          tool_choice: Object.freeze({ type: 'tool', name: 'Bash' }),
+          stream: true,
+        }),
+      ),
+    )
+    const bodyText = await response.text()
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toContain('text/event-stream')
+    expect(bodyText).toContain('"type":"tool_use","id":"call_123","name":"Bash","input":{}')
+    expect(bodyText).toContain('"type":"input_json_delta","partial_json":"{\\"command\\":\\""')
+    expect(bodyText).toContain('"type":"input_json_delta","partial_json":"pwd\\"}"')
+    expect(bodyText).toContain('"stop_reason":"tool_use"')
+    expect(bodyText).toContain('event: message_stop')
+    expect(bodyText).not.toContain('auth-id')
+  })
+
   test('returns streaming Anthropic Messages response before delegated OpenAI SSE closes', async () => {
     const encoder = new TextEncoder()
     const upstreamControllerRef: { current: ReadableStreamDefaultController<Uint8Array> | null } = { current: null }
@@ -707,14 +920,14 @@ describe('api v1 messages route', () => {
       throw new Error('expected_messages_stream_body')
     }
 
-    const preludeText = await readStreamTextUntil(reader, (text) => text.includes('event: content_block_start'))
+    const preludeText = await readStreamTextUntil(reader, (text) => text.includes('event: message_start'))
     expect(preludeText).toContain('event: message_start')
-    expect(preludeText).toContain('event: content_block_start')
 
     getUpstreamController().enqueue(
       encoder.encode('data: {"object":"chat.completion.chunk","choices":[{"delta":{"content":"he"},"finish_reason":null}]}\n\n'),
     )
     const deltaText = await readStreamTextUntil(reader, (text) => text.includes('"type":"text_delta","text":"he"'))
+    expect(deltaText).toContain('event: content_block_start')
     expect(deltaText).toContain('event: content_block_delta')
 
     getUpstreamController().enqueue(

@@ -199,6 +199,37 @@ describe('public gateway smoke script', () => {
           })
         }
 
+        if (Array.isArray(body.tools)) {
+          expect(body).toMatchObject({
+            model: 'gpt-5.5',
+            system: 'You are a concise smoke-test assistant.',
+            max_tokens: 64,
+            tools: [{ name: 'exec_command', input_schema: expect.objectContaining({ type: 'object' }) }],
+            tool_choice: { type: 'tool', name: 'exec_command' },
+            messages: [{ role: 'user', content: 'Use the exec_command tool with cmd set to pwd.' }],
+          })
+          if (body.stream === true) {
+            return sseResponse([
+              'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_test","type":"message","role":"assistant","content":[],"model":"gpt-5.5","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":0,"output_tokens":0}}}\n\n',
+              'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call_smoke","name":"exec_command","input":{}}}\n\n',
+              'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"cmd\\":\\"pwd\\"}"}}\n\n',
+              'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n',
+              'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"output_tokens":0}}\n\n',
+              'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+            ])
+          }
+          expect(body.stream).toBe(false)
+          return jsonResponse({
+            type: 'message',
+            role: 'assistant',
+            model: 'gpt-5.5',
+            content: [{ type: 'tool_use', id: 'call_smoke', name: 'exec_command', input: { cmd: 'pwd' } }],
+            stop_reason: 'tool_use',
+            stop_sequence: null,
+            usage: { input_tokens: 3, output_tokens: 4 },
+          })
+        }
+
         messagesRequestCount += 1
         expect(body).toEqual({
           model: 'gpt-5.5',
@@ -247,9 +278,11 @@ describe('public gateway smoke script', () => {
       { name: 'gateway-responses-stream', status: 'ok', eventCount: 6, contentLength: 19 },
       { name: 'gateway-anthropic-messages', status: 'ok', contentLength: 23 },
       { name: 'gateway-anthropic-messages-v1-alias', status: 'ok', contentLength: 19 },
+      { name: 'gateway-anthropic-messages-tool-use', status: 'ok', toolName: 'exec_command', inputKeyCount: 1 },
       { name: 'gateway-anthropic-messages-stream', status: 'ok', eventCount: 6, contentLength: 18 },
+      { name: 'gateway-anthropic-messages-tool-use-stream', status: 'ok', eventCount: 6, partialJsonLength: 13 },
     ])
-    expect(fetchMock).toHaveBeenCalledTimes(10)
+    expect(fetchMock).toHaveBeenCalledTimes(12)
     expect(serialized).not.toContain(baseSmokeEnv.BUYER_API_KEY)
   })
 
@@ -322,6 +355,27 @@ describe('public gateway smoke script', () => {
 
       if (url === 'https://gateway.example.com/api/v1/messages') {
         const body = JSON.parse(init?.body as string)
+        if (Array.isArray(body.tools)) {
+          if (body.stream === true) {
+            return sseResponse([
+              'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_test","type":"message","role":"assistant","content":[],"model":"gpt-5.5","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":0,"output_tokens":0}}}\n\n',
+              'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call_smoke","name":"exec_command","input":{}}}\n\n',
+              'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"cmd\\":\\"pwd\\"}"}}\n\n',
+              'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n',
+              'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"output_tokens":0}}\n\n',
+              'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+            ])
+          }
+          return jsonResponse({
+            type: 'message',
+            role: 'assistant',
+            model: 'gpt-5.5',
+            content: [{ type: 'tool_use', id: 'call_smoke', name: 'exec_command', input: { cmd: 'pwd' } }],
+            stop_reason: 'tool_use',
+            stop_sequence: null,
+            usage: { input_tokens: 1, output_tokens: 1 },
+          })
+        }
         if (body.stream === true) {
           return sseResponse([
             'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_test","type":"message","role":"assistant","content":[],"model":"gpt-5.5","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":0,"output_tokens":0}}}\n\n',

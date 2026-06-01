@@ -123,7 +123,7 @@ describe('gateway anthropic messages compatibility', () => {
     )
   })
 
-  test('normalizes Claude Code text fallback requests while dropping unsupported local tool metadata', () => {
+  test('normalizes Claude Code text fallback requests while preserving safe local tool metadata', () => {
     const normalized = normalizeGatewayAnthropicMessagesRequest(
       Object.freeze({
         model: 'gpt-5.5',
@@ -164,7 +164,106 @@ describe('gateway anthropic messages compatibility', () => {
           system: `x-anthropic-billing-header: cc_version=2.1.158\n${'system guidance '.repeat(900).trim()}`,
           messages: Object.freeze([Object.freeze({ role: 'user', content: 'Reply with exactly: gateway-ok\nNo extra words.' })]),
           stream: true,
+          toolConfig: Object.freeze({
+            tools: Object.freeze([
+              Object.freeze({
+                type: 'function',
+                function: Object.freeze({
+                  name: 'Bash',
+                  description: 'execute shell commands',
+                  parameters: Object.freeze({ type: 'object' }),
+                }),
+              }),
+            ]),
+          }),
         }),
+      }),
+    )
+  })
+
+  test('maps Anthropic tool declarations into OpenAI function tool config', () => {
+    const normalized = normalizeGatewayAnthropicMessagesRequest(
+      Object.freeze({
+        model: 'gpt-5.5',
+        messages: Object.freeze([Object.freeze({ role: 'user', content: 'Use Bash.' })]),
+        tools: Object.freeze([
+          Object.freeze({
+            name: 'Bash',
+            description: 'execute shell commands',
+            input_schema: Object.freeze({
+              type: 'object',
+              properties: Object.freeze({
+                command: Object.freeze({ type: 'string' }),
+              }),
+              required: Object.freeze(['command']),
+              additionalProperties: false,
+            }),
+          }),
+        ]),
+        tool_choice: Object.freeze({ type: 'tool', name: 'Bash' }),
+        stream: true,
+      }),
+    )
+
+    expect(normalized).toEqual(
+      Object.freeze({
+        ok: true,
+        value: Object.freeze({
+          model: 'gpt-5.5',
+          system: null,
+          messages: Object.freeze([Object.freeze({ role: 'user', content: 'Use Bash.' })]),
+          stream: true,
+          toolConfig: Object.freeze({
+            tools: Object.freeze([
+              Object.freeze({
+                type: 'function',
+                function: Object.freeze({
+                  name: 'Bash',
+                  description: 'execute shell commands',
+                  parameters: Object.freeze({
+                    type: 'object',
+                    properties: Object.freeze({
+                      command: Object.freeze({ type: 'string' }),
+                    }),
+                    required: Object.freeze(['command']),
+                    additionalProperties: false,
+                  }),
+                }),
+              }),
+            ]),
+            toolChoice: Object.freeze({ type: 'function', function: Object.freeze({ name: 'Bash' }) }),
+          }),
+        }),
+      }),
+    )
+
+    if (!normalized.ok) {
+      throw new Error('expected messages request to normalize')
+    }
+
+    expect(createChatCompletionRequestFromAnthropicMessagesRequest(normalized.value)).toEqual(
+      Object.freeze({
+        model: 'gpt-5.5',
+        stream: true,
+        messages: Object.freeze([Object.freeze({ role: 'user', content: 'Use Bash.' })]),
+        tools: Object.freeze([
+          Object.freeze({
+            type: 'function',
+            function: Object.freeze({
+              name: 'Bash',
+              description: 'execute shell commands',
+              parameters: Object.freeze({
+                type: 'object',
+                properties: Object.freeze({
+                  command: Object.freeze({ type: 'string' }),
+                }),
+                required: Object.freeze(['command']),
+                additionalProperties: false,
+              }),
+            }),
+          }),
+        ]),
+        tool_choice: Object.freeze({ type: 'function', function: Object.freeze({ name: 'Bash' }) }),
       }),
     )
   })
@@ -216,6 +315,18 @@ describe('gateway anthropic messages compatibility', () => {
             Object.freeze({ role: 'system', content: 'cwd=/Users/leo/project\nplatform=darwin' }),
           ]),
           stream: true,
+          toolConfig: Object.freeze({
+            tools: Object.freeze([
+              Object.freeze({
+                type: 'function',
+                function: Object.freeze({
+                  name: 'Bash',
+                  description: 'execute shell commands',
+                  parameters: Object.freeze({ type: 'object' }),
+                }),
+              }),
+            ]),
+          }),
         }),
       }),
     )
@@ -233,6 +344,16 @@ describe('gateway anthropic messages compatibility', () => {
           Object.freeze({ role: 'user', content: 'Reply with exactly: gateway-ok\nNo extra words.' }),
           Object.freeze({ role: 'system', content: 'cwd=/Users/leo/project\nplatform=darwin' }),
         ]),
+        tools: Object.freeze([
+          Object.freeze({
+            type: 'function',
+            function: Object.freeze({
+              name: 'Bash',
+              description: 'execute shell commands',
+              parameters: Object.freeze({ type: 'object' }),
+            }),
+          }),
+        ]),
       }),
     )
   })
@@ -242,6 +363,17 @@ describe('gateway anthropic messages compatibility', () => {
       Object.freeze({
         model: 'claude-3-5-sonnet',
         messages: Object.freeze([
+          Object.freeze({
+            role: 'assistant',
+            content: Object.freeze([
+              Object.freeze({
+                type: 'tool_use',
+                id: ' toolu_123 ',
+                name: 'Bash',
+                input: Object.freeze({ command: 'pwd' }),
+              }),
+            ]),
+          }),
           Object.freeze({
             role: 'user',
             content: Object.freeze([
@@ -269,6 +401,10 @@ describe('gateway anthropic messages compatibility', () => {
           model: 'claude-3-5-sonnet',
           system: null,
           messages: Object.freeze([
+            Object.freeze({
+              role: 'assistant',
+              content: 'Tool call Bash (toolu_123):\n{"command":"pwd"}',
+            }),
             Object.freeze({
               role: 'user',
               content: 'Here is the result.\nTool result toolu_123:\n/tmp/project\nTool result toolu_456:\nline 1\nline 2',
@@ -341,6 +477,37 @@ describe('gateway anthropic messages compatibility', () => {
     expect(events.join('')).not.toContain('chat.completion.chunk')
   })
 
+  test('converts streaming OpenAI tool calls into Anthropic tool_use SSE events', () => {
+    const events = createAnthropicMessageSseEventsFromOpenAiSse(
+      Object.freeze({
+        id: 'msg_test_tool',
+        model: 'gpt-5.5',
+        openAiSseBody: [
+          'data: {"object":"chat.completion.chunk","choices":[{"delta":{"role":"assistant"},"finish_reason":null}]}\n\n',
+          'data: {"object":"chat.completion.chunk","choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_123","type":"function","function":{"name":"Bash","arguments":"{\\"command\\":\\""}}]},"finish_reason":null}]}\n\n',
+          'data: {"object":"chat.completion.chunk","choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"pwd\\"}"}}]},"finish_reason":null}]}\n\n',
+          'data: {"object":"chat.completion.chunk","choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n',
+          'data: [DONE]\n\n',
+        ].join(''),
+      }),
+    )
+
+    expect(events.map((event) => event.match(/^event: ([^\n]+)/)?.[1])).toEqual([
+      'message_start',
+      'content_block_start',
+      'content_block_delta',
+      'content_block_delta',
+      'content_block_stop',
+      'message_delta',
+      'message_stop',
+    ])
+    expect(events.join('')).toContain('"type":"tool_use","id":"call_123","name":"Bash","input":{}')
+    expect(events.join('')).toContain('"type":"input_json_delta","partial_json":"{\\"command\\":\\""')
+    expect(events.join('')).toContain('"type":"input_json_delta","partial_json":"pwd\\"}"')
+    expect(events.join('')).toContain('"stop_reason":"tool_use"')
+    expect(events.join('')).not.toContain('chat.completion.chunk')
+  })
+
   test('rejects unsupported Anthropic Messages shapes before chat mapping', () => {
     expect(
       normalizeGatewayAnthropicMessagesRequest(
@@ -404,6 +571,19 @@ describe('gateway anthropic messages compatibility', () => {
         }),
       ),
     ).toEqual(Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_unsupported_content_shape' }))
+    expect(
+      normalizeGatewayAnthropicMessagesRequest(
+        Object.freeze({
+          model: 'claude-3-5-sonnet',
+          messages: Object.freeze([
+            Object.freeze({
+              role: 'user',
+              content: Object.freeze([Object.freeze({ type: 'tool_use', id: 'toolu_123', name: 'Bash', input: Object.freeze({ command: 'pwd' }) })]),
+            }),
+          ]),
+        }),
+      ),
+    ).toEqual(Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_tool_use_invalid' }))
     expect(
       normalizeGatewayAnthropicMessagesRequest(
         Object.freeze({
@@ -501,5 +681,65 @@ describe('gateway anthropic messages compatibility', () => {
       }),
     )
     expect(JSON.stringify(response)).not.toContain('chatcmpl_auth-id_should_not_escape')
+  })
+
+  test('formats chat completion tool calls as Anthropic tool_use JSON', () => {
+    const response = createAnthropicMessageResponseFromChatCompletion(
+      Object.freeze({
+        id: 'msg_test_tool',
+        chatCompletion: Object.freeze({
+          id: 'chatcmpl_auth-id_should_not_escape',
+          object: 'chat.completion' as const,
+          created: 1_700_000_000,
+          model: 'gpt-5.5',
+          choices: Object.freeze([
+            Object.freeze({
+              index: 0,
+              message: Object.freeze({
+                role: 'assistant' as const,
+                content: null,
+                tool_calls: Object.freeze([
+                  Object.freeze({
+                    id: 'call_123',
+                    type: 'function' as const,
+                    function: Object.freeze({ name: 'Bash', arguments: '{"command":"pwd"}' }),
+                  }),
+                ]),
+              }),
+              finish_reason: 'tool_calls',
+            }),
+          ]),
+          usage: Object.freeze({
+            prompt_tokens: 3,
+            completion_tokens: 2,
+            total_tokens: 5,
+          }),
+        }),
+      }),
+    )
+
+    expect(response).toEqual(
+      Object.freeze({
+        id: 'msg_test_tool',
+        type: 'message',
+        role: 'assistant',
+        model: 'gpt-5.5',
+        content: Object.freeze([
+          Object.freeze({
+            type: 'tool_use',
+            id: 'call_123',
+            name: 'Bash',
+            input: Object.freeze({ command: 'pwd' }),
+          }),
+        ]),
+        stop_reason: 'tool_use',
+        stop_sequence: null,
+        usage: Object.freeze({
+          input_tokens: 3,
+          output_tokens: 2,
+        }),
+      }),
+    )
+    expect(JSON.stringify(response)).not.toContain('auth-id')
   })
 })
