@@ -20,6 +20,7 @@ const GATEWAY_ANTHROPIC_MESSAGES_SUPPORTED_TOP_LEVEL_FIELDS = Object.freeze([
   'thinking',
   'context_management',
   'output_config',
+  'temperature',
 ] as const)
 const GATEWAY_ANTHROPIC_MESSAGES_SUPPORTED_MESSAGE_FIELDS = Object.freeze(['role', 'content'] as const)
 const GATEWAY_ANTHROPIC_MESSAGES_ROLES = Object.freeze(['system', 'user', 'assistant'] as const)
@@ -69,6 +70,7 @@ export const GATEWAY_ANTHROPIC_MESSAGES_PARSE_ERROR_CODES = Object.freeze([
   'gateway_anthropic_messages_system_blank',
   'gateway_anthropic_messages_system_too_long',
   'gateway_anthropic_messages_max_tokens_invalid',
+  'gateway_anthropic_messages_temperature_invalid',
 ] as const)
 
 export type GatewayAnthropicMessagesParseErrorCode = (typeof GATEWAY_ANTHROPIC_MESSAGES_PARSE_ERROR_CODES)[number]
@@ -207,6 +209,10 @@ export function normalizeGatewayAnthropicMessagesRequest(rawBody: unknown): Gate
 
   if (hasOwn(rawBody, 'max_tokens') && !isValidMaxTokens(rawBody.max_tokens)) {
     return Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_max_tokens_invalid' as const })
+  }
+
+  if (hasOwn(rawBody, 'temperature') && !isValidTemperature(rawBody.temperature)) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_temperature_invalid' as const })
   }
 
   const normalizedToolConfig = normalizeAnthropicToolConfig(rawBody)
@@ -799,6 +805,10 @@ function normalizeAnthropicSystemTextContent(rawText: string): NormalizeOptional
 
 function isValidMaxTokens(value: unknown): boolean {
   return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= GATEWAY_ANTHROPIC_MESSAGES_MAX_TOKENS_LIMIT
+}
+
+function isValidTemperature(value: unknown): boolean {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1
 }
 
 function readAnthropicToolUseBlocks(

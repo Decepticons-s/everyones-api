@@ -669,6 +669,7 @@ describe('api v1 messages route', () => {
           context_management: Object.freeze({ edits: Object.freeze([]) }),
           output_config: Object.freeze({ effort: 'high' }),
           metadata: Object.freeze({ user_id: 'safe-client-metadata' }),
+          temperature: 0,
           max_tokens: 1024,
           stream: false,
         }),

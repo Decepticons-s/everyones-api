@@ -61,6 +61,7 @@ describe('gateway anthropic messages compatibility', () => {
         model: 'claude-3-5-sonnet',
         system: ' You are a concise assistant. ',
         max_tokens: 64,
+        temperature: 0.4,
         messages: Object.freeze([Object.freeze({ role: 'user', content: 'hi' })]),
         stream: false,
       }),
@@ -179,6 +180,84 @@ describe('gateway anthropic messages compatibility', () => {
         }),
       }),
     )
+  })
+
+  test('normalizes cc-switch Claude Code request envelopes with temperature and large tool schemas', () => {
+    const largeTools = Object.freeze(
+      Array.from({ length: 24 }, (_value, index) =>
+        Object.freeze({
+          name: `Tool_${index}`,
+          description: `Claude Code tool ${index} ${'schema detail '.repeat(90)}`,
+          input_schema: Object.freeze({
+            $schema: 'https://json-schema.org/draft/2020-12/schema',
+            type: 'object',
+            additionalProperties: false,
+            properties: Object.freeze({
+              command: Object.freeze({ type: 'string', description: 'Command to execute.' }),
+              timeout: Object.freeze({ type: 'number', description: 'Timeout in milliseconds.' }),
+              run_in_background: Object.freeze({ type: 'boolean', description: 'Run asynchronously.' }),
+            }),
+            required: Object.freeze(['command']),
+          }),
+        })),
+    )
+
+    const normalized = normalizeGatewayAnthropicMessagesRequest(
+      Object.freeze({
+        model: 'gpt-5.5',
+        system: Object.freeze([
+          Object.freeze({ type: 'text', text: ' Claude Code system prompt. ' }),
+          Object.freeze({ type: 'text', text: ' x-anthropic-billing-header: cc_version=2.1.159 ' }),
+          Object.freeze({ type: 'text', text: ' Use concise responses. ' }),
+        ]),
+        messages: Object.freeze([
+          Object.freeze({
+            role: 'user',
+            content: Object.freeze([
+              Object.freeze({ type: 'text', text: ' Reply exactly: cc-switch-route-ok ' }),
+              Object.freeze({ type: 'text', text: ' No extra words. ' }),
+            ]),
+          }),
+          Object.freeze({
+            role: 'system',
+            content: ' cwd=/Users/leo/.codex/worktrees/5b74/everyones-api\nplatform=darwin ',
+          }),
+        ]),
+        tools: largeTools,
+        metadata: Object.freeze({ user_id: 'safe-client-metadata' }),
+        max_tokens: 32_000,
+        thinking: Object.freeze({ type: 'adaptive' }),
+        context_management: Object.freeze({ edits: Object.freeze([]) }),
+        output_config: Object.freeze({ effort: 'high' }),
+        temperature: 0,
+        stream: true,
+      }),
+    )
+
+    expect(normalized.ok).toBe(true)
+    if (!normalized.ok) {
+      throw new Error('expected cc-switch request to normalize')
+    }
+
+    const chatRequest = createChatCompletionRequestFromAnthropicMessagesRequest(normalized.value)
+
+    expect(chatRequest.model).toBe('gpt-5.5')
+    expect(chatRequest.stream).toBe(true)
+    expect(chatRequest.messages).toEqual(
+      Object.freeze([
+        Object.freeze({
+          role: 'system',
+          content: 'Claude Code system prompt.\nx-anthropic-billing-header: cc_version=2.1.159\nUse concise responses.',
+        }),
+        Object.freeze({ role: 'user', content: 'Reply exactly: cc-switch-route-ok\nNo extra words.' }),
+        Object.freeze({ role: 'system', content: 'cwd=/Users/leo/.codex/worktrees/5b74/everyones-api\nplatform=darwin' }),
+      ]),
+    )
+    const serializedChatRequest = JSON.stringify(chatRequest)
+
+    expect((chatRequest as typeof chatRequest & { tools: readonly unknown[] }).tools).toHaveLength(24)
+    expect(serializedChatRequest).not.toContain('temperature')
+    expect(serializedChatRequest).not.toContain('metadata')
   })
 
   test('maps Anthropic tool declarations into OpenAI function tool config', () => {
@@ -633,6 +712,15 @@ describe('gateway anthropic messages compatibility', () => {
         }),
       ),
     ).toEqual(Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_max_tokens_invalid' }))
+    expect(
+      normalizeGatewayAnthropicMessagesRequest(
+        Object.freeze({
+          model: 'claude-3-5-sonnet',
+          temperature: 2,
+          messages: Object.freeze([Object.freeze({ role: 'user', content: 'hi' })]),
+        }),
+      ),
+    ).toEqual(Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_temperature_invalid' }))
   })
 
   test('formats chat completion output as sanitized Anthropic Messages JSON', () => {
