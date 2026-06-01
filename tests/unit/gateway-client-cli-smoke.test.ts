@@ -64,17 +64,29 @@ describe('gateway client cli smoke script', () => {
           })
         }
 
-        expect(args).toEqual([
-          '--bare',
-          '--setting-sources',
-          'local',
-          '--model',
-          'gpt-5.5',
-          '--output-format',
-          'json',
-          '-p',
-          'Reply with exactly: gateway-ok',
-        ])
+        if (args.includes('--model')) {
+          expect(args).toEqual([
+            '--bare',
+            '--setting-sources',
+            'local',
+            '--model',
+            'gpt-5.5',
+            '--output-format',
+            'json',
+            '-p',
+            'Reply with exactly: gateway-ok',
+          ])
+        } else {
+          expect(args).toEqual([
+            '--bare',
+            '--setting-sources',
+            'local',
+            '--output-format',
+            'json',
+            '-p',
+            'Reply with exactly: gateway-ok',
+          ])
+        }
         return Object.freeze({
           stdout: JSON.stringify({ type: 'result', subtype: 'success', result: 'gateway-ok' }),
           stderr: '',
@@ -92,12 +104,13 @@ describe('gateway client cli smoke script', () => {
       checks: [
         { name: 'codex-cli-responses', status: 'ok', matchedExpectedText: true },
         { name: 'codex-cli-responses-tool-loop', status: 'ok', matchedExpectedText: true },
+        { name: 'claude-code-default-model-messages', status: 'ok', matchedExpectedText: true },
         { name: 'claude-code-messages', status: 'ok', matchedExpectedText: true },
         { name: 'claude-code-messages-tool-loop', status: 'ok', matchedExpectedText: true },
       ],
-      limitation: 'Validates real Codex and Claude Code text turns plus local shell tool loops through the buyer base URL/key.',
+      limitation: 'Validates real Codex, Claude Code key/baseURL-only default-model text turns, explicit-model text turns, and local shell tool loops through the buyer gateway.',
     })
-    expect(calls.map((call) => call.command)).toEqual(['codex', 'codex', 'claude', 'claude'])
+    expect(calls.map((call) => call.command)).toEqual(['codex', 'codex', 'claude', 'claude', 'claude'])
     expect(serialized).not.toContain(baseEnv.BUYER_API_KEY)
     expect(serialized).not.toContain('OPENAI_API_KEY')
     expect(serialized).not.toContain('ANTHROPIC_API_KEY')
@@ -131,10 +144,11 @@ describe('gateway client cli smoke script', () => {
     })
 
     expect(result.checks).toEqual([
+      { name: 'claude-code-default-model-messages', status: 'ok', matchedExpectedText: true },
       { name: 'claude-code-messages', status: 'ok', matchedExpectedText: true },
       { name: 'claude-code-messages-tool-loop', status: 'ok', matchedExpectedText: true },
     ])
-    expect(runCommand).toHaveBeenCalledTimes(2)
+    expect(runCommand).toHaveBeenCalledTimes(3)
   })
 
   test('redacts exact and token-shaped secrets from command failures', () => {

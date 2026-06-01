@@ -9,6 +9,7 @@ import { loadEnvConfig } from '@next/env'
 type GatewayClientCliSmokeCheck =
   | Readonly<{ name: 'codex-cli-responses'; status: 'ok'; matchedExpectedText: true }>
   | Readonly<{ name: 'codex-cli-responses-tool-loop'; status: 'ok'; matchedExpectedText: true }>
+  | Readonly<{ name: 'claude-code-default-model-messages'; status: 'ok'; matchedExpectedText: true }>
   | Readonly<{ name: 'claude-code-messages'; status: 'ok'; matchedExpectedText: true }>
   | Readonly<{ name: 'claude-code-messages-tool-loop'; status: 'ok'; matchedExpectedText: true }>
 
@@ -60,7 +61,7 @@ const CODEX_EXEC_BASE_ARGS: readonly string[] = Object.freeze([
   '--json',
   '--skip-git-repo-check',
 ])
-const LIMITATION = 'Validates real Codex and Claude Code text turns plus local shell tool loops through the buyer base URL/key.'
+const LIMITATION = 'Validates real Codex, Claude Code key/baseURL-only default-model text turns, explicit-model text turns, and local shell tool loops through the buyer gateway.'
 
 export function readGatewayClientCliSmokeEnv(
   env: Readonly<Record<string, string | undefined>> = process.env,
@@ -174,24 +175,44 @@ async function runClaudeCodeSmoke(
   env: GatewayClientCliSmokeEnv,
   runCommand: GatewayClientCliSmokeCommandRunner,
 ): Promise<readonly GatewayClientCliSmokeCheck[]> {
-  const result = await runCommand(
+  const commandEnv = Object.freeze({
+    ...process.env,
+    ANTHROPIC_BASE_URL: env.buyerBaseUrl,
+    ANTHROPIC_API_KEY: env.buyerApiKey,
+  } satisfies NodeJS.ProcessEnv)
+
+  const defaultModelResult = await runCommand(
     env.claudeBin,
-    ['--bare', '--setting-sources', 'local', '--model', env.smokeModel, '--output-format', 'json', '-p', env.smokePrompt],
+    ['--bare', '--setting-sources', 'local', '--output-format', 'json', '-p', env.smokePrompt],
     {
-      env: Object.freeze({
-        ...process.env,
-        ANTHROPIC_BASE_URL: env.buyerBaseUrl,
-        ANTHROPIC_API_KEY: env.buyerApiKey,
-      } satisfies NodeJS.ProcessEnv),
+      env: commandEnv,
       timeoutMs: env.timeoutMs,
     },
   )
 
-  if (!containsExpectedText(result.stdout, env.expectedText)) {
+  if (!containsExpectedText(defaultModelResult.stdout, env.expectedText)) {
+    throw new Error('Claude Code default-model smoke completed without the expected text.')
+  }
+
+  const explicitModelResult = await runCommand(
+    env.claudeBin,
+    ['--bare', '--setting-sources', 'local', '--model', env.smokeModel, '--output-format', 'json', '-p', env.smokePrompt],
+    {
+      env: commandEnv,
+      timeoutMs: env.timeoutMs,
+    },
+  )
+
+  if (!containsExpectedText(explicitModelResult.stdout, env.expectedText)) {
     throw new Error('Claude Code smoke completed without the expected text.')
   }
 
   return Object.freeze([
+    Object.freeze({
+      name: 'claude-code-default-model-messages' as const,
+      status: 'ok' as const,
+      matchedExpectedText: true as const,
+    }),
     Object.freeze({
       name: 'claude-code-messages' as const,
       status: 'ok' as const,

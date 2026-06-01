@@ -110,6 +110,8 @@ const CHAT_COMPLETIONS_ROUTE_LIMIT_KEY_PREFIX = 'route:auth:'
 const RATE_LIMITER_FAILURE_TELEMETRY_WINDOW_MS = 10_000
 const RATE_LIMITER_FAILURE_TELEMETRY_MAX_EMISSIONS_PER_WINDOW = 1
 const CHAT_COMPLETIONS_ROUTE_MAX_REQUEST_BODY_BYTES = 1_048_576
+const CLAUDE_CODE_DEFAULT_ROUTABLE_MODEL = 'gpt-5.5'
+const CLAUDE_CODE_CLAUDE_4_MODEL_PATTERN = /^claude-(?:opus|sonnet|haiku)-4(?:-[A-Za-z0-9]+)+$/
 
 type RateLimiterFailurePhase = 'none' | 'unauthenticated' | 'presented_bearer' | 'authenticated'
 
@@ -254,6 +256,28 @@ function createDefaultSupplierRouteResolver(client: DatabaseClient): SupplierRou
   return async (input) => {
     return await resolveDefaultSupplierRoute(client, Object.freeze({ tier: input.tier, model: input.model }))
   }
+}
+
+function resolvePublicGatewayRoutableModel(requestedModel: string): string {
+  if (CLAUDE_CODE_CLAUDE_4_MODEL_PATTERN.test(requestedModel)) {
+    return CLAUDE_CODE_DEFAULT_ROUTABLE_MODEL
+  }
+
+  return requestedModel
+}
+
+function createParsedBodyWithRoutableModel(
+  parsedBody: Record<string, unknown>,
+  routableModel: string,
+): Record<string, unknown> {
+  if (parsedBody.model === routableModel) {
+    return parsedBody
+  }
+
+  return Object.freeze({
+    ...parsedBody,
+    model: routableModel,
+  })
 }
 
 const MAX_GATEWAY_FRAME_COUNT = 4_096
@@ -700,6 +724,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return createFailureResponse(400, 'invalid_request')
   }
 
+  const routableModel = resolvePublicGatewayRoutableModel(normalizedRequest.value.model)
+  const parsedBodyForRouting = createParsedBodyWithRoutableModel(parsedBody, routableModel)
+
   let pool: ReturnType<typeof createDatabasePool> | null = null
   let response: NextResponse
 
@@ -710,7 +737,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     response = await withDatabaseClient(pool, async (client) => {
       const buyerApiKeyRepository = createBuyerApiKeyRepository(client)
       const authService = createGatewayBuyerKeyDbAuthService({ buyerApiKeyRepository })
-      const authResult = await authService.authenticate({ presentedKey, model: normalizedRequest.value.model })
+      const authResult = await authService.authenticate({ presentedKey, model: routableModel })
 
       if (!isBuyerAuthSuccess(authResult)) {
         return createFailureResponse(401, 'unauthorized')
@@ -731,7 +758,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           Object.freeze({
             tier: authResult.selectedTier,
             model: authResult.model,
-            rawBody: parsedBody,
+            rawBody: parsedBodyForRouting,
             buyerApiKeyId: authResult.buyerApiKeyId,
             buyerUserId: authResult.buyerUserId,
           }),
@@ -750,7 +777,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       try {
         const gatewayResult = await gatewayHandler(
           Object.freeze({
-            rawBody: parsedBody,
+            rawBody: parsedBodyForRouting,
             buyerApiKeyId: authResult.buyerApiKeyId,
             buyerUserId: authResult.buyerUserId,
             selectedTier: authResult.selectedTier,

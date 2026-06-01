@@ -709,6 +709,102 @@ describe('api v1 messages route', () => {
     )
   })
 
+  test('routes Claude Code default Anthropic models to the production pool model', async () => {
+    const authenticate = vi.fn(async ({ model }: { model: string }) =>
+      Object.freeze({
+        ok: true,
+        model,
+        buyerApiKeyId: 'buyer-key-id',
+        buyerUserId: 'buyer-user-id',
+        selectedTier: 'pro',
+      }),
+    )
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(Object.freeze({ authenticate }))
+
+    const supplierRouteResolver = vi.fn(async () =>
+      Object.freeze({
+        supplierUserId: 'supplier-user-id',
+        supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
+      }),
+    )
+    setV1ChatCompletionsSupplierRouteResolverForTests(supplierRouteResolver)
+
+    const gatewayHandler = vi.fn<InjectedGatewayHandler>(async () =>
+      Object.freeze({
+        success: true,
+        data: Object.freeze({
+          frames: Object.freeze([
+            Object.freeze({ type: 'delta' as const, delta: 'default model ok' }),
+            Object.freeze({ type: 'usage' as const, promptTokens: 4, completionTokens: 2 }),
+            Object.freeze({ type: 'done' as const }),
+          ]),
+        }),
+      }),
+    )
+    setV1ChatCompletionsGatewayHandlerForTests(gatewayHandler)
+
+    const response = await POST_ALIAS(
+      createAnthropicApiKeyMessagesRequest(
+        Object.freeze({
+          model: 'claude-opus-4-8',
+          system: Object.freeze([
+            Object.freeze({ type: 'text', text: ' Claude Code system prompt. ' }),
+            Object.freeze({ type: 'text', text: ' x-anthropic-billing-header: cc_version=2.1.159 ' }),
+          ]),
+          messages: Object.freeze([
+            Object.freeze({
+              role: 'user',
+              content: Object.freeze([
+                Object.freeze({ type: 'text', text: ' Reply exactly: default-model-ok ' }),
+                Object.freeze({ type: 'text', text: ' No extra words. ' }),
+              ]),
+            }),
+          ]),
+          tools: Object.freeze([
+            Object.freeze({
+              name: 'Bash',
+              description: 'execute shell commands',
+              input_schema: Object.freeze({ type: 'object' }),
+            }),
+          ]),
+          thinking: Object.freeze({ type: 'adaptive' }),
+          context_management: Object.freeze({ edits: Object.freeze([]) }),
+          output_config: Object.freeze({ effort: 'high' }),
+          metadata: Object.freeze({ user_id: 'safe-client-metadata' }),
+          max_tokens: 1024,
+          stream: false,
+        }),
+        'eak_valid',
+        'http://localhost/api/v1/v1/messages?beta=true',
+      ),
+    )
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body).toMatchObject({
+      type: 'message',
+      role: 'assistant',
+      model: 'gpt-5.5',
+      content: [{ type: 'text', text: 'default model ok' }],
+    })
+    expect(authenticate).toHaveBeenCalledWith({ presentedKey: 'eak_valid', model: 'gpt-5.5' })
+    expect(supplierRouteResolver).toHaveBeenCalledWith(
+      Object.freeze({
+        tier: 'pro',
+        model: 'gpt-5.5',
+        rawBody: expect.objectContaining({ model: 'gpt-5.5' }),
+        buyerApiKeyId: 'buyer-key-id',
+        buyerUserId: 'buyer-user-id',
+      }),
+    )
+    expect(gatewayHandler).toHaveBeenCalledWith(
+      expect.objectContaining({
+        rawBody: expect.objectContaining({ model: 'gpt-5.5' }),
+      }),
+    )
+  })
+
   test('streams Anthropic Messages SSE events through marketplace chat execution', async () => {
     const authenticate = vi.fn(async ({ model }: { model: string }) =>
       Object.freeze({
