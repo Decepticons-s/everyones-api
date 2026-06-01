@@ -375,6 +375,77 @@ describe('api v1 messages route', () => {
     expect(serializedBody).not.toContain('max_tokens')
   })
 
+  test('maps Anthropic tool result blocks to marketplace chat transcript semantics', async () => {
+    const authenticate = vi.fn(async ({ model }: { model: string }) =>
+      Object.freeze({
+        ok: true,
+        model,
+        buyerApiKeyId: 'buyer-key-id',
+        buyerUserId: 'buyer-user-id',
+        selectedTier: 'pro',
+      }),
+    )
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(Object.freeze({ authenticate }))
+
+    const expectedChatBody = Object.freeze({
+      model: 'claude-3-5-sonnet',
+      messages: Object.freeze([
+        Object.freeze({
+          role: 'user',
+          content: 'Here is the result.\nTool result toolu_123:\n/tmp/project',
+        }),
+      ]),
+      stream: false,
+    })
+
+    const supplierRouteResolver = vi.fn(async () =>
+      Object.freeze({
+        supplierUserId: 'supplier-user-id',
+        supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
+      }),
+    )
+    const gatewayHandler = vi.fn<InjectedGatewayHandler>(async () =>
+      Object.freeze({
+        success: true,
+        data: Object.freeze({
+          frames: Object.freeze([
+            Object.freeze({ type: 'delta' as const, delta: 'tool result ok' }),
+            Object.freeze({ type: 'usage' as const, promptTokens: 10, completionTokens: 3 }),
+            Object.freeze({ type: 'done' as const }),
+          ]),
+        }),
+      }),
+    )
+    setV1ChatCompletionsSupplierRouteResolverForTests(supplierRouteResolver)
+    setV1ChatCompletionsGatewayHandlerForTests(gatewayHandler)
+
+    const response = await POST(
+      createAnthropicApiKeyMessagesRequest(
+        Object.freeze({
+          model: 'claude-3-5-sonnet',
+          messages: Object.freeze([
+            Object.freeze({
+              role: 'user',
+              content: Object.freeze([
+                Object.freeze({ type: 'text', text: ' Here is the result. ' }),
+                Object.freeze({ type: 'tool_result', tool_use_id: ' toolu_123 ', content: ' /tmp/project ' }),
+              ]),
+            }),
+          ]),
+          stream: false,
+        }),
+      ),
+    )
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body.content).toEqual([{ type: 'text', text: 'tool result ok' }])
+    expect(supplierRouteResolver).toHaveBeenCalledWith(expect.objectContaining({ rawBody: expectedChatBody }))
+    expect(gatewayHandler).toHaveBeenCalledWith(expect.objectContaining({ rawBody: expectedChatBody }))
+    expect(JSON.stringify(body)).not.toContain('auth-id')
+  })
+
   test('accepts Anthropic x-api-key auth for Messages clients', async () => {
     const authenticate = vi.fn(async ({ model }: { model: string }) =>
       Object.freeze({

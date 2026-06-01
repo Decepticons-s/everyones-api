@@ -41,6 +41,10 @@ describe('vercel free gateway preflight', () => {
         return '> No marketplace installations found. secret-installation-token'
       }
 
+      if (command === 'vercel' && args.join(' ') === 'integration list') {
+        return '> No resources found. secret-resource-token'
+      }
+
       throw new Error(`unexpected command ${command} ${args.join(' ')}`)
     })
     const fetchMock = vi.fn<FetchStub>(async (input) => {
@@ -82,6 +86,49 @@ describe('vercel free gateway preflight', () => {
     expect(serialized).not.toContain('secret-database-url')
     expect(serialized).not.toContain('secret-redis-url')
     expect(serialized).not.toContain('secret-installation-token')
+    expect(serialized).not.toContain('secret-resource-token')
+  })
+
+  test('detects marketplace storage from project resource list when installations output omits product names', async () => {
+    const runCommand = vi.fn<VercelFreeGatewayPreflightCommandRunner>(async (command, args) => {
+      if (command === 'vercel' && args.join(' ') === 'env ls') {
+        return requiredEnvList.join('\n')
+      }
+
+      if (command === 'vercel' && args.join(' ') === 'integration installations') {
+        return [
+          'Installation                   Integration                   Owner',
+          'icfg_upstash                   oac_hidden_upstash_id         team_id',
+          'icfg_neon                      oac_hidden_neon_id            team_id',
+        ].join('\n')
+      }
+
+      if (command === 'vercel' && args.join(' ') === 'integration list') {
+        return [
+          'Name                          Status             Product                  Integration        Projects',
+          'everyones-api-redis           Available          Upstash for Redis        upstash-kv         everyones-api',
+          'everyones-api-postgres        Available          Neon                     neon               everyones-api',
+        ].join('\n')
+      }
+
+      throw new Error(`unexpected command ${command} ${args.join(' ')}`)
+    })
+
+    const result = await runVercelFreeGatewayPreflight({
+      env: {},
+      runCommand,
+      readVercelEnvSnapshot: async () => Object.freeze({
+        presentNames: new Set(requiredEnvList),
+        emptyNames: new Set<string>(),
+      }),
+      fetch: vi.fn<FetchStub>() as typeof fetch,
+    })
+
+    expect(result.checks).toContainEqual({
+      name: 'vercel-marketplace-storage',
+      status: 'ok',
+      missing: [],
+    })
   })
 
   test('passes when Vercel env, marketplace storage, gateway, and CPA tunnel checks are ready', async () => {

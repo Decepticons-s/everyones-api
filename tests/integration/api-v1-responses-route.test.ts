@@ -364,6 +364,90 @@ describe('api v1 responses route', () => {
     expect(JSON.stringify(body)).not.toContain('auth-id')
   })
 
+  test('maps Responses function call output items to marketplace chat transcript semantics', async () => {
+    const authenticate = vi.fn(async ({ model }: { model: string }) =>
+      Object.freeze({
+        ok: true,
+        model,
+        buyerApiKeyId: 'buyer-key-id',
+        buyerUserId: 'buyer-user-id',
+        selectedTier: 'pro',
+      }),
+    )
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(Object.freeze({ authenticate }))
+
+    const expectedChatBody = Object.freeze({
+      model: 'gpt-5.5',
+      messages: Object.freeze([
+        Object.freeze({ role: 'assistant', content: 'Function call exec_command (call_abc):\n{"cmd":"pwd"}' }),
+        Object.freeze({ role: 'user', content: 'Function call output call_abc:\n/tmp/project' }),
+        Object.freeze({ role: 'user', content: 'Continue.' }),
+      ]),
+      stream: false,
+    })
+
+    const supplierRouteResolver = vi.fn(async () =>
+      Object.freeze({
+        supplierUserId: 'supplier-user-id',
+        supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
+      }),
+    )
+    const gatewayHandler = vi.fn<InjectedGatewayHandler>(async () =>
+      Object.freeze({
+        success: true,
+        data: Object.freeze({
+          frames: Object.freeze([
+            Object.freeze({ type: 'delta' as const, delta: 'tool transcript ok' }),
+            Object.freeze({ type: 'usage' as const, promptTokens: 10, completionTokens: 3 }),
+            Object.freeze({ type: 'done' as const }),
+          ]),
+        }),
+      }),
+    )
+    setV1ChatCompletionsSupplierRouteResolverForTests(supplierRouteResolver)
+    setV1ChatCompletionsGatewayHandlerForTests(gatewayHandler)
+
+    const response = await POST(
+      createResponsesRequest(
+        Object.freeze({
+          model: 'gpt-5.5',
+          input: Object.freeze([
+            Object.freeze({
+              type: 'function_call',
+              call_id: ' call_abc ',
+              name: ' exec_command ',
+              arguments: ' {"cmd":"pwd"} ',
+              status: 'completed',
+            }),
+            Object.freeze({
+              type: 'function_call_output',
+              call_id: ' call_abc ',
+              output: ' /tmp/project ',
+              status: 'completed',
+            }),
+            Object.freeze({
+              type: 'message',
+              role: 'user',
+              content: Object.freeze([Object.freeze({ type: 'input_text', text: ' Continue. ' })]),
+            }),
+          ]),
+          tools: Object.freeze([Object.freeze({ type: 'function', name: 'exec_command' })]),
+          tool_choice: 'auto',
+          client_metadata: Object.freeze({ 'x-codex-installation-id': 'test-installation' }),
+          stream: false,
+        }),
+      ),
+    )
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body.output_text).toBe('tool transcript ok')
+    expect(supplierRouteResolver).toHaveBeenCalledWith(expect.objectContaining({ rawBody: expectedChatBody }))
+    expect(gatewayHandler).toHaveBeenCalledWith(expect.objectContaining({ rawBody: expectedChatBody }))
+    expect(JSON.stringify(body)).not.toContain('auth-id')
+  })
+
   test('accepts usable chat completions with non-stop finish reasons from the delegated gateway', async () => {
     setV1ResponsesChatCompletionsPosterForTests(async () =>
       NextResponse.json(

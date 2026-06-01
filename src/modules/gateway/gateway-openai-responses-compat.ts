@@ -23,8 +23,11 @@ const GATEWAY_RESPONSES_CODEX_TEXT_FALLBACK_FIELDS = Object.freeze([
   'tools',
 ] as const)
 const GATEWAY_RESPONSES_SUPPORTED_INPUT_MESSAGE_FIELDS = Object.freeze(['type', 'role', 'content'] as const)
+const GATEWAY_RESPONSES_SUPPORTED_FUNCTION_CALL_FIELDS = Object.freeze(['type', 'id', 'call_id', 'name', 'arguments', 'status'] as const)
+const GATEWAY_RESPONSES_SUPPORTED_FUNCTION_CALL_OUTPUT_FIELDS = Object.freeze(['type', 'id', 'call_id', 'output', 'status'] as const)
 const GATEWAY_RESPONSES_INPUT_ROLES = Object.freeze(['user', 'assistant', 'system', 'developer'] as const)
 const GATEWAY_RESPONSES_INPUT_TEXT_TYPES = Object.freeze(['input_text', 'output_text'] as const)
+const GATEWAY_RESPONSES_TOOL_CALL_IDENTIFIER_MAX_LENGTH = 256
 
 export type GatewayResponsesRequest = Readonly<{
   model: string
@@ -53,6 +56,8 @@ export const GATEWAY_RESPONSES_PARSE_ERROR_CODES = Object.freeze([
   'gateway_responses_input_message_content_missing',
   'gateway_responses_unsupported_input_content_type',
   'gateway_responses_input_message_content_blank',
+  'gateway_responses_function_call_invalid',
+  'gateway_responses_function_call_output_invalid',
   'gateway_responses_instructions_not_string',
   'gateway_responses_instructions_blank',
   'gateway_responses_instructions_too_long',
@@ -558,6 +563,8 @@ type NormalizeResponsesInputMessagesResult =
         | 'gateway_responses_input_message_content_missing'
         | 'gateway_responses_unsupported_input_content_type'
         | 'gateway_responses_input_message_content_blank'
+        | 'gateway_responses_function_call_invalid'
+        | 'gateway_responses_function_call_output_invalid'
     }>
 
 type NormalizeResponsesInputTextResult =
@@ -638,6 +645,14 @@ function normalizeResponsesInputMessage(
     return Object.freeze({ ok: false, errorCode: 'gateway_responses_input_message_not_object' as const })
   }
 
+  if (message.type === 'function_call') {
+    return normalizeResponsesFunctionCallMessage(message)
+  }
+
+  if (message.type === 'function_call_output') {
+    return normalizeResponsesFunctionCallOutputMessage(message)
+  }
+
   if (hasUnsupportedInputMessageField(message)) {
     return Object.freeze({ ok: false, errorCode: 'gateway_responses_input_message_unsupported_field' as const })
   }
@@ -666,6 +681,74 @@ function normalizeResponsesInputMessage(
       content: normalizedContent.value,
     }),
   })
+}
+
+function normalizeResponsesFunctionCallMessage(
+  message: Record<string, unknown>,
+): Readonly<{ ok: true; value: GatewayChatCompletionsMessage }> | Exclude<NormalizeResponsesInputMessagesResult, { ok: true }> {
+  if (hasUnsupportedFunctionCallField(message)) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_responses_input_message_unsupported_field' as const })
+  }
+
+  const callId = normalizeResponsesToolCallIdentifier(message.call_id)
+  const name = normalizeResponsesToolCallIdentifier(message.name)
+  if (callId === null || name === null || typeof message.arguments !== 'string') {
+    return Object.freeze({ ok: false, errorCode: 'gateway_responses_function_call_invalid' as const })
+  }
+
+  const normalizedArguments = message.arguments.trim() || '{}'
+  const content = `Function call ${name} (${callId}):\n${normalizedArguments}`
+  if (content.length > GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_responses_function_call_invalid' as const })
+  }
+
+  return Object.freeze({
+    ok: true,
+    value: Object.freeze({
+      role: 'assistant' as const,
+      content,
+    }),
+  })
+}
+
+function normalizeResponsesFunctionCallOutputMessage(
+  message: Record<string, unknown>,
+): Readonly<{ ok: true; value: GatewayChatCompletionsMessage }> | Exclude<NormalizeResponsesInputMessagesResult, { ok: true }> {
+  if (hasUnsupportedFunctionCallOutputField(message)) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_responses_input_message_unsupported_field' as const })
+  }
+
+  const callId = normalizeResponsesToolCallIdentifier(message.call_id)
+  if (callId === null || typeof message.output !== 'string') {
+    return Object.freeze({ ok: false, errorCode: 'gateway_responses_function_call_output_invalid' as const })
+  }
+
+  const output = message.output.trim()
+  const content = `Function call output ${callId}:\n${output}`
+  if (output.length === 0 || content.length > GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_responses_function_call_output_invalid' as const })
+  }
+
+  return Object.freeze({
+    ok: true,
+    value: Object.freeze({
+      role: 'user' as const,
+      content,
+    }),
+  })
+}
+
+function normalizeResponsesToolCallIdentifier(value: unknown): string | null {
+  if (typeof value !== 'string') {
+    return null
+  }
+
+  const normalizedValue = value.trim()
+  if (normalizedValue.length === 0 || normalizedValue.length > GATEWAY_RESPONSES_TOOL_CALL_IDENTIFIER_MAX_LENGTH) {
+    return null
+  }
+
+  return normalizedValue
 }
 
 function normalizeResponsesTextInput(
@@ -754,6 +837,30 @@ function hasUnsupportedInputMessageField(message: Record<string, unknown>): bool
 
     return !GATEWAY_RESPONSES_SUPPORTED_INPUT_MESSAGE_FIELDS.includes(
       key as (typeof GATEWAY_RESPONSES_SUPPORTED_INPUT_MESSAGE_FIELDS)[number],
+    )
+  })
+}
+
+function hasUnsupportedFunctionCallField(message: Record<string, unknown>): boolean {
+  return Reflect.ownKeys(message).some((key) => {
+    if (typeof key !== 'string') {
+      return true
+    }
+
+    return !GATEWAY_RESPONSES_SUPPORTED_FUNCTION_CALL_FIELDS.includes(
+      key as (typeof GATEWAY_RESPONSES_SUPPORTED_FUNCTION_CALL_FIELDS)[number],
+    )
+  })
+}
+
+function hasUnsupportedFunctionCallOutputField(message: Record<string, unknown>): boolean {
+  return Reflect.ownKeys(message).some((key) => {
+    if (typeof key !== 'string') {
+      return true
+    }
+
+    return !GATEWAY_RESPONSES_SUPPORTED_FUNCTION_CALL_OUTPUT_FIELDS.includes(
+      key as (typeof GATEWAY_RESPONSES_SUPPORTED_FUNCTION_CALL_OUTPUT_FIELDS)[number],
     )
   })
 }

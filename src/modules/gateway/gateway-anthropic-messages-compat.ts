@@ -21,6 +21,7 @@ const GATEWAY_ANTHROPIC_MESSAGES_SUPPORTED_TOP_LEVEL_FIELDS = Object.freeze([
 const GATEWAY_ANTHROPIC_MESSAGES_SUPPORTED_MESSAGE_FIELDS = Object.freeze(['role', 'content'] as const)
 const GATEWAY_ANTHROPIC_MESSAGES_ROLES = Object.freeze(['user', 'assistant'] as const)
 const GATEWAY_ANTHROPIC_MESSAGES_MAX_TOKENS_LIMIT = 200_000
+const GATEWAY_ANTHROPIC_MESSAGES_TOOL_USE_ID_MAX_LENGTH = 256
 
 type GatewayAnthropicMessagesRole = (typeof GATEWAY_ANTHROPIC_MESSAGES_ROLES)[number]
 
@@ -54,6 +55,7 @@ export const GATEWAY_ANTHROPIC_MESSAGES_PARSE_ERROR_CODES = Object.freeze([
   'gateway_anthropic_messages_message_content_not_string',
   'gateway_anthropic_messages_message_content_blank',
   'gateway_anthropic_messages_message_content_too_long',
+  'gateway_anthropic_messages_tool_result_invalid',
   'gateway_anthropic_messages_stream_not_boolean',
   'gateway_anthropic_messages_system_not_string',
   'gateway_anthropic_messages_system_blank',
@@ -434,6 +436,7 @@ type NormalizeAnthropicMessageContentResult =
         | 'gateway_anthropic_messages_message_content_not_string'
         | 'gateway_anthropic_messages_message_content_blank'
         | 'gateway_anthropic_messages_message_content_too_long'
+        | 'gateway_anthropic_messages_tool_result_invalid'
     }>
 
 function normalizeAnthropicMessageContent(content: unknown): NormalizeAnthropicMessageContentResult {
@@ -447,17 +450,92 @@ function normalizeAnthropicMessageContent(content: unknown): NormalizeAnthropicM
 
   const textBlocks: string[] = []
   for (const block of content) {
-    if (!isPlainJsonObject(block) || block.type !== 'text' || typeof block.text !== 'string') {
+    if (!isPlainJsonObject(block)) {
       return Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_unsupported_content_shape' as const })
     }
 
-    const text = block.text.trim()
-    if (text.length > 0) {
-      textBlocks.push(text)
+    if (block.type === 'text' && typeof block.text === 'string') {
+      const text = block.text.trim()
+      if (text.length > 0) {
+        textBlocks.push(text)
+      }
+      continue
     }
+
+    if (block.type === 'tool_result') {
+      const normalizedToolResult = normalizeAnthropicToolResultContent(block)
+      if (!normalizedToolResult.ok) {
+        return normalizedToolResult
+      }
+      textBlocks.push(normalizedToolResult.value)
+      continue
+    }
+
+    return Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_unsupported_content_shape' as const })
   }
 
   return normalizeAnthropicTextContent(textBlocks.join('\n'))
+}
+
+function normalizeAnthropicToolResultContent(
+  block: Record<string, unknown>,
+): Readonly<{ ok: true; value: string }> | Exclude<NormalizeAnthropicMessageContentResult, { ok: true }> {
+  const toolUseId = normalizeAnthropicToolUseId(block.tool_use_id)
+  if (toolUseId === null || (hasOwn(block, 'is_error') && typeof block.is_error !== 'boolean')) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_tool_result_invalid' as const })
+  }
+
+  const normalizedContent = normalizeAnthropicToolResultText(block.content)
+  if (normalizedContent === null) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_tool_result_invalid' as const })
+  }
+
+  const label = block.is_error === true ? 'Tool error' : 'Tool result'
+  const text = `${label} ${toolUseId}:\n${normalizedContent}`
+  if (text.length > GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_tool_result_invalid' as const })
+  }
+
+  return Object.freeze({ ok: true, value: text })
+}
+
+function normalizeAnthropicToolResultText(content: unknown): string | null {
+  if (typeof content === 'string') {
+    const normalizedContent = content.trim()
+    return normalizedContent.length > 0 ? normalizedContent : null
+  }
+
+  if (!Array.isArray(content)) {
+    return null
+  }
+
+  const textParts: string[] = []
+  for (const part of content) {
+    if (!isPlainJsonObject(part) || part.type !== 'text' || typeof part.text !== 'string') {
+      return null
+    }
+
+    const text = part.text.trim()
+    if (text.length > 0) {
+      textParts.push(text)
+    }
+  }
+
+  const joinedText = textParts.join('\n')
+  return joinedText.length > 0 ? joinedText : null
+}
+
+function normalizeAnthropicToolUseId(value: unknown): string | null {
+  if (typeof value !== 'string') {
+    return null
+  }
+
+  const normalizedValue = value.trim()
+  if (normalizedValue.length === 0 || normalizedValue.length > GATEWAY_ANTHROPIC_MESSAGES_TOOL_USE_ID_MAX_LENGTH) {
+    return null
+  }
+
+  return normalizedValue
 }
 
 function normalizeAnthropicTextContent(rawText: string): NormalizeAnthropicMessageContentResult {

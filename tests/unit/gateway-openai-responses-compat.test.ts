@@ -212,6 +212,65 @@ describe('gateway openai responses compatibility', () => {
     )
   })
 
+  test('normalizes Responses function call transcripts from client tool loops', () => {
+    const normalized = normalizeGatewayResponsesRequest(
+      Object.freeze({
+        model: 'gpt-5.5',
+        input: Object.freeze([
+          Object.freeze({
+            type: 'message',
+            role: 'assistant',
+            content: Object.freeze([Object.freeze({ type: 'output_text', text: ' I will inspect the project. ' })]),
+          }),
+          Object.freeze({
+            type: 'function_call',
+            call_id: ' call_abc ',
+            name: ' exec_command ',
+            arguments: ' {"cmd":"pwd"} ',
+            status: 'completed',
+          }),
+          Object.freeze({
+            type: 'function_call_output',
+            call_id: ' call_abc ',
+            output: ' /tmp/project ',
+            status: 'completed',
+          }),
+          Object.freeze({
+            type: 'message',
+            role: 'user',
+            content: Object.freeze([Object.freeze({ type: 'input_text', text: ' Continue. ' })]),
+          }),
+        ]),
+        tools: Object.freeze([
+          Object.freeze({
+            type: 'function',
+            name: 'exec_command',
+            parameters: Object.freeze({ type: 'object' }),
+          }),
+        ]),
+        tool_choice: 'auto',
+        stream: false,
+        client_metadata: Object.freeze({ 'x-codex-installation-id': 'test-installation' }),
+      }),
+    )
+
+    expect(normalized).toEqual(
+      Object.freeze({
+        ok: true,
+        value: Object.freeze({
+          model: 'gpt-5.5',
+          messages: Object.freeze([
+            Object.freeze({ role: 'assistant', content: 'I will inspect the project.' }),
+            Object.freeze({ role: 'assistant', content: 'Function call exec_command (call_abc):\n{"cmd":"pwd"}' }),
+            Object.freeze({ role: 'user', content: 'Function call output call_abc:\n/tmp/project' }),
+            Object.freeze({ role: 'user', content: 'Continue.' }),
+          ]),
+          stream: false,
+        }),
+      }),
+    )
+  })
+
   test('rejects unsupported Responses input shapes before chat mapping', () => {
     expect(normalizeGatewayResponsesRequest(Object.freeze({ model: 'gpt-5.5', input: '', stream: false }))).toEqual(
       Object.freeze({ ok: false, errorCode: 'gateway_responses_input_blank' }),
@@ -264,6 +323,26 @@ describe('gateway openai responses compatibility', () => {
         }),
       ),
     ).toEqual(Object.freeze({ ok: false, errorCode: 'gateway_responses_instructions_not_string' }))
+    expect(
+      normalizeGatewayResponsesRequest(
+        Object.freeze({
+          model: 'gpt-5.5',
+          input: Object.freeze([Object.freeze({ type: 'function_call', call_id: 'call_abc', name: '', arguments: '{}' })]),
+          client_metadata: Object.freeze({ 'x-codex-installation-id': 'test-installation' }),
+        }),
+      ),
+    ).toEqual(Object.freeze({ ok: false, errorCode: 'gateway_responses_function_call_invalid' }))
+    expect(
+      normalizeGatewayResponsesRequest(
+        Object.freeze({
+          model: 'gpt-5.5',
+          input: Object.freeze([
+            Object.freeze({ type: 'function_call_output', call_id: 'call_abc', output: 'x'.repeat(65_537) }),
+          ]),
+          client_metadata: Object.freeze({ 'x-codex-installation-id': 'test-installation' }),
+        }),
+      ),
+    ).toEqual(Object.freeze({ ok: false, errorCode: 'gateway_responses_function_call_output_invalid' }))
   })
 
   test('formats chat completion output as sanitized Responses JSON without preserving chat internals', () => {

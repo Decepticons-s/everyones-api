@@ -169,6 +169,49 @@ describe('gateway anthropic messages compatibility', () => {
     )
   })
 
+  test('normalizes Anthropic tool result blocks from client tool loops', () => {
+    const normalized = normalizeGatewayAnthropicMessagesRequest(
+      Object.freeze({
+        model: 'claude-3-5-sonnet',
+        messages: Object.freeze([
+          Object.freeze({
+            role: 'user',
+            content: Object.freeze([
+              Object.freeze({ type: 'text', text: ' Here is the result. ' }),
+              Object.freeze({ type: 'tool_result', tool_use_id: ' toolu_123 ', content: ' /tmp/project ' }),
+              Object.freeze({
+                type: 'tool_result',
+                tool_use_id: ' toolu_456 ',
+                content: Object.freeze([
+                  Object.freeze({ type: 'text', text: ' line 1 ' }),
+                  Object.freeze({ type: 'text', text: ' line 2 ' }),
+                ]),
+              }),
+            ]),
+          }),
+        ]),
+        stream: false,
+      }),
+    )
+
+    expect(normalized).toEqual(
+      Object.freeze({
+        ok: true,
+        value: Object.freeze({
+          model: 'claude-3-5-sonnet',
+          system: null,
+          messages: Object.freeze([
+            Object.freeze({
+              role: 'user',
+              content: 'Here is the result.\nTool result toolu_123:\n/tmp/project\nTool result toolu_456:\nline 1\nline 2',
+            }),
+          ]),
+          stream: false,
+        }),
+      }),
+    )
+  })
+
   test('normalizes streaming Anthropic Messages input and converts OpenAI SSE to Anthropic SSE events', () => {
     const normalized = normalizeGatewayAnthropicMessagesRequest(
       Object.freeze({
@@ -293,6 +336,19 @@ describe('gateway anthropic messages compatibility', () => {
         }),
       ),
     ).toEqual(Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_unsupported_content_shape' }))
+    expect(
+      normalizeGatewayAnthropicMessagesRequest(
+        Object.freeze({
+          model: 'claude-3-5-sonnet',
+          messages: Object.freeze([
+            Object.freeze({
+              role: 'user',
+              content: Object.freeze([Object.freeze({ type: 'tool_result', tool_use_id: ' ', content: 'result' })]),
+            }),
+          ]),
+        }),
+      ),
+    ).toEqual(Object.freeze({ ok: false, errorCode: 'gateway_anthropic_messages_tool_result_invalid' }))
     expect(
       normalizeGatewayAnthropicMessagesRequest(
         Object.freeze({

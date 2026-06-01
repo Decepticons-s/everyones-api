@@ -60,7 +60,11 @@ export async function runVercelFreeGatewayPreflight(
   const checks: PreflightCheck[] = []
 
   const envListOutput = await runCommand('vercel', ['env', 'ls']).catch(() => '')
-  const marketplaceOutput = await runCommand('vercel', ['integration', 'installations']).catch(() => '')
+  const marketplaceInstallationsOutput = await runCommand('vercel', ['integration', 'installations']).catch(() => '')
+  const marketplaceResourceListOutput = checkMarketplaceStorage(marketplaceInstallationsOutput).status === 'blocked'
+    ? await runCommand('vercel', ['integration', 'list']).catch(() => '')
+    : ''
+  const marketplaceOutput = `${marketplaceInstallationsOutput}\n${marketplaceResourceListOutput}`
   const envSnapshot = await (dependencies.readVercelEnvSnapshot ?? readVercelEnvSnapshotDefault)(runCommand).catch(() => null)
 
   checks.push(checkVercelEnv(envListOutput, envSnapshot))

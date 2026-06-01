@@ -247,9 +247,9 @@ ANTHROPIC_API_KEY=$BUYER_API_KEY
 
 For operator Claude Code smoke tests, use `claude --bare --setting-sources local` or clear first-party Anthropic settings that override environment variables. Claude Code appends `/v1/messages`; the gateway keeps `/api/v1/v1/messages` as an alias so `ANTHROPIC_BASE_URL=$BUYER_BASE_URL` works.
 
-Current client compatibility is text-only. Codex/Claude Code tool definitions may be accepted so simple text turns do not fail at request parsing, but the gateway does not yet implement Responses tool calls or Anthropic `tool_use` / `tool_result` loops.
+Current client compatibility still has an output-side tool-loop gap. Codex/Claude Code tool definitions may be accepted so simple text turns do not fail at request parsing, and client follow-up inputs carrying Responses `function_call_output` or Anthropic `tool_result` are accepted as text transcripts. The gateway does not yet emit model-side Responses tool calls or Anthropic `tool_use` blocks.
 
-`gateway:client-smoke` has the same limitation: it proves the issued buyer key and base URL work in real Codex CLI and Claude Code text turns; it is not a tool-loop acceptance gate.
+`gateway:client-smoke` has the same limitation: it proves the issued buyer key and base URL work in real Codex CLI and Claude Code text turns; it is not a full autonomous tool-loop acceptance gate.
 
 ## 8. Evidence To Record
 
@@ -265,8 +265,10 @@ Minimum acceptance evidence:
 - Real buyer key completed an SSE streaming chat request through Vercel and local Docker CPA.
 - Real buyer key completed a non-stream Responses request through Vercel and local Docker CPA using `instructions` plus structured text-only `input_text` content.
 - Real buyer key completed a streaming Responses request through Vercel and local Docker CPA using the same structured text-only Responses input shape.
+- Real buyer key completed a non-stream Responses follow-up request through Vercel and local Docker CPA with `function_call` / `function_call_output` input transcript.
 - Real buyer key completed an Anthropic Messages request through Vercel and local Docker CPA using `x-api-key`.
 - Real buyer key completed an Anthropic Messages request through Vercel and local Docker CPA at the Claude Code appended `/v1/messages` path.
+- Real buyer key completed an Anthropic Messages follow-up request through Vercel and local Docker CPA with `tool_result` input transcript.
 - Real buyer key completed a streaming Anthropic Messages request through Vercel and local Docker CPA using `x-api-key`.
 - Real Codex CLI completed `gateway:client-smoke` through the buyer base URL.
 - Real Claude Code completed `gateway:client-smoke` through the buyer base URL.
