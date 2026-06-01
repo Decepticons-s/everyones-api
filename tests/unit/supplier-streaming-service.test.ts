@@ -203,6 +203,60 @@ describe('supplier streaming service', () => {
     }
   })
 
+  test('allows sanitized tool_call_delta events through the connector financial boundary', async () => {
+    const executeStreamingRequest = vi.fn(async function* () {
+      const toolCallDeltaBase = {
+        type: 'tool_call_delta',
+        occurredAt: '2026-04-27T00:00:00.015Z',
+        toolCallDelta: Object.freeze({
+          index: 0,
+          id: 'call_123',
+          type: 'function' as const,
+          function: Object.freeze({ name: 'exec_command', arguments: '{"cmd":"pwd"}' }),
+        }),
+      } satisfies Extract<ConnectorStreamEvent, { type: 'tool_call_delta' }>
+
+      yield createHostileStreamEvent(toolCallDeltaBase, {
+        connectorAccountRef: 'private-connector-account-ref-tool-call',
+      })
+      yield Object.freeze({
+        type: 'completed',
+        occurredAt: '2026-04-27T00:00:00.030Z',
+      } satisfies Extract<ConnectorStreamEvent, { type: 'completed' }>)
+    })
+
+    const service = createSupplierStreamingService({
+      repository: createRepository(),
+      connector: createConnector({ executeStreamingRequest }),
+    })
+
+    const events = await collectEvents(
+      service.executeStreamingRequest({
+        supplierUserId: 'supplier-user-1',
+        supplierAccountId: 'supplier-account-1',
+        authId: 'cliproxy-internal-account-1',
+        executionSessionId: 'execution-session-1',
+        model: 'gpt-5.5',
+        messages: [{ role: 'user', content: 'hello' }],
+      }),
+    )
+
+    expect(events).toEqual([
+      {
+        type: 'tool_call_delta',
+        occurredAt: '2026-04-27T00:00:00.015Z',
+        toolCallDelta: {
+          index: 0,
+          id: 'call_123',
+          type: 'function',
+          function: { name: 'exec_command', arguments: '{"cmd":"pwd"}' },
+        },
+      },
+      { type: 'completed', occurredAt: '2026-04-27T00:00:00.030Z' },
+    ])
+    expect(JSON.stringify(events)).not.toContain('private-connector-account-ref-tool-call')
+  })
+
   test('fails closed when account is missing', async () => {
     const executeStreamingRequest = vi.fn(async function* () {
       yield Object.freeze({
@@ -383,6 +437,66 @@ describe('supplier streaming service', () => {
 
     expect(Object.isFrozen(ensuredConnectorRequest.messages)).toBe(true)
     expect(Object.isFrozen(ensuredConnectorRequest.messages[0])).toBe(true)
+  })
+
+  test('snapshots tool config before async gaps so caller mutations do not alter connector input', async () => {
+    let capturedConnectorRequest: ExecuteStreamingRequest | null = null
+    const executeStreamingRequest = vi.fn(async function* (request: ExecuteStreamingRequest) {
+      capturedConnectorRequest = request
+      yield Object.freeze({
+        type: 'completed',
+        occurredAt: '2026-04-27T00:00:00.030Z',
+      } satisfies Extract<ConnectorStreamEvent, { type: 'completed' }>)
+    })
+
+    let releaseRepository!: () => void
+    const repositoryBarrier = new Promise<void>((resolve) => {
+      releaseRepository = () => resolve()
+    })
+
+    const service = createSupplierStreamingService({
+      repository: createRepository({
+        findSupplierAccountById: async () => {
+          await repositoryBarrier
+          return baseSupplierAccount
+        },
+      }),
+      connector: createConnector({ executeStreamingRequest }),
+    })
+
+    const mutableToolConfig = {
+      tools: [{ type: 'function', function: { name: 'exec_command' } }],
+      toolChoice: 'auto',
+      parallelToolCalls: true,
+    }
+
+    const streamPromise = collectEvents(
+      service.executeStreamingRequest({
+        supplierUserId: 'supplier-user-1',
+        supplierAccountId: 'supplier-account-1',
+        authId: 'cliproxy-internal-account-1',
+        executionSessionId: 'execution-session-1',
+        model: 'gpt-5.5',
+        messages: [{ role: 'user', content: 'hello' }],
+        toolConfig: mutableToolConfig,
+      }),
+    )
+
+    mutableToolConfig.tools[0] = { type: 'function', function: { name: 'mutated_tool' } }
+    mutableToolConfig.toolChoice = 'none'
+    releaseRepository()
+
+    await streamPromise
+
+    const ensuredConnectorRequest = ensureCapturedRequest(capturedConnectorRequest)
+    expect(ensuredConnectorRequest.toolConfig).toEqual({
+      tools: [{ type: 'function', function: { name: 'exec_command' } }],
+      toolChoice: 'auto',
+      parallelToolCalls: true,
+    })
+    expect(Object.isFrozen(ensuredConnectorRequest.toolConfig)).toBe(true)
+    expect(Object.isFrozen(ensuredConnectorRequest.toolConfig?.tools)).toBe(true)
+    expect(Object.isFrozen(ensuredConnectorRequest.toolConfig?.tools?.[0])).toBe(true)
   })
 
   test('sanitizes upstream_failed safeMessage and returns immutable event payload', async () => {

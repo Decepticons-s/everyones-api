@@ -85,10 +85,13 @@ func (backend *CLIProxyStreamingBackend) StreamChatCompletions(ctx context.Conte
 	}
 
 	rawJSON, err := json.Marshal(openAIChatCompletionsRequest{
-		Model:    request.Model,
-		Messages: copyMessages(request.Messages),
-		Stream:   true,
-		Store:    false,
+		Model:             request.Model,
+		Messages:          copyMessages(request.Messages),
+		Tools:             copyRawJSON(request.Tools),
+		ToolChoice:        copyRawJSON(request.ToolChoice),
+		ParallelToolCalls: request.ParallelToolCalls,
+		Stream:            true,
+		Store:             false,
 	})
 	if err != nil {
 		return nil, err
@@ -190,16 +193,22 @@ func (backend *CLIProxyStreamingBackend) eventsFromChunk(chunk []byte, afterFirs
 			continue
 		}
 
-		delta, usage, err := parseOpenAIStreamPayload(payload)
+		delta, toolCallDeltas, usage, err := parseOpenAIStreamPayload(payload)
 		if err != nil {
 			return []supplier.StreamEvent{backend.upstreamFailedEvent(firstTokenEmitted)}, true
 		}
-		if delta != "" {
+		if delta != "" || len(toolCallDeltas) > 0 {
 			if !firstTokenEmitted {
 				events = append(events, supplier.StreamEvent{Type: "first_token", OccurredAt: backend.now(), UpstreamRequestID: upstreamRequestID})
 				firstTokenEmitted = true
 			}
+		}
+		if delta != "" {
 			events = append(events, supplier.StreamEvent{Type: "chunk", OccurredAt: backend.now(), Delta: delta})
+		}
+		for _, toolCallDelta := range toolCallDeltas {
+			deltaCopy := toolCallDelta
+			events = append(events, supplier.StreamEvent{Type: "tool_call_delta", OccurredAt: backend.now(), ToolCallDelta: &deltaCopy})
 		}
 		if usage != nil {
 			events = append(events, supplier.StreamEvent{Type: "usage_received", OccurredAt: backend.now(), Usage: usage})
@@ -302,10 +311,13 @@ func statusCodeFromError(err error) int {
 }
 
 type openAIChatCompletionsRequest struct {
-	Model    string              `json:"model"`
-	Messages []openAIChatMessage `json:"messages"`
-	Stream   bool                `json:"stream"`
-	Store    bool                `json:"store"`
+	Model             string              `json:"model"`
+	Messages          []openAIChatMessage `json:"messages"`
+	Tools             json.RawMessage     `json:"tools,omitempty"`
+	ToolChoice        json.RawMessage     `json:"tool_choice,omitempty"`
+	ParallelToolCalls *bool               `json:"parallel_tool_calls,omitempty"`
+	Stream            bool                `json:"stream"`
+	Store             bool                `json:"store"`
 }
 
 type openAIChatMessage struct {
@@ -318,7 +330,8 @@ type openAIStreamPayload struct {
 	Delta   string `json:"delta"`
 	Choices []struct {
 		Delta struct {
-			Content string `json:"content"`
+			Content   string                      `json:"content"`
+			ToolCalls []openAIStreamToolCallDelta `json:"tool_calls"`
 		} `json:"delta"`
 		Text string `json:"text"`
 	} `json:"choices"`
@@ -331,12 +344,29 @@ type openAIStreamPayload struct {
 	} `json:"usage"`
 }
 
+type openAIStreamToolCallDelta struct {
+	Index    int    `json:"index"`
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Function *struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
+}
+
 func copyMessages(messages []supplier.ChatMessage) []openAIChatMessage {
 	copied := make([]openAIChatMessage, 0, len(messages))
 	for _, message := range messages {
 		copied = append(copied, openAIChatMessage{Role: message.Role, Content: message.Content})
 	}
 	return copied
+}
+
+func copyRawJSON(value json.RawMessage) json.RawMessage {
+	if len(value) == 0 {
+		return nil
+	}
+	return append(json.RawMessage(nil), value...)
 }
 
 func parseSSEPayloads(chunk []byte) []string {
@@ -363,13 +393,14 @@ func parseSSEPayloads(chunk []byte) []string {
 	return payloads
 }
 
-func parseOpenAIStreamPayload(payload string) (string, *supplier.StreamUsage, error) {
+func parseOpenAIStreamPayload(payload string) (string, []supplier.ToolCallDelta, *supplier.StreamUsage, error) {
 	var parsed openAIStreamPayload
 	if err := json.Unmarshal([]byte(payload), &parsed); err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 
 	delta := parsed.Delta
+	toolCallDeltas := []supplier.ToolCallDelta{}
 	if len(parsed.Choices) > 0 {
 		choice := parsed.Choices[0]
 		if choice.Delta.Content != "" {
@@ -377,10 +408,13 @@ func parseOpenAIStreamPayload(payload string) (string, *supplier.StreamUsage, er
 		} else if choice.Text != "" {
 			delta = choice.Text
 		}
+		for _, rawToolCallDelta := range choice.Delta.ToolCalls {
+			toolCallDeltas = append(toolCallDeltas, normalizeToolCallDelta(rawToolCallDelta))
+		}
 	}
 
 	if parsed.Usage == nil {
-		return delta, nil, nil
+		return delta, toolCallDeltas, nil, nil
 	}
 	inputTokens := parsed.Usage.PromptTokens
 	if inputTokens == 0 {
@@ -395,7 +429,15 @@ func parseOpenAIStreamPayload(payload string) (string, *supplier.StreamUsage, er
 		billableUnits = inputTokens + outputTokens
 	}
 	if inputTokens < 0 || outputTokens < 0 || billableUnits < 0 {
-		return "", nil, errors.New("negative usage")
+		return "", nil, nil, errors.New("negative usage")
 	}
-	return delta, &supplier.StreamUsage{InputTokens: inputTokens, OutputTokens: outputTokens, BillableUnits: billableUnits}, nil
+	return delta, toolCallDeltas, &supplier.StreamUsage{InputTokens: inputTokens, OutputTokens: outputTokens, BillableUnits: billableUnits}, nil
+}
+
+func normalizeToolCallDelta(raw openAIStreamToolCallDelta) supplier.ToolCallDelta {
+	delta := supplier.ToolCallDelta{Index: raw.Index, ID: raw.ID, Type: raw.Type}
+	if raw.Function != nil {
+		delta.Function = &supplier.ToolCallFunctionDelta{Name: raw.Function.Name, Arguments: raw.Function.Arguments}
+	}
+	return delta
 }

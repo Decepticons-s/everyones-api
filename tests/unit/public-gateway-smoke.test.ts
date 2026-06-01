@@ -84,6 +84,28 @@ describe('public gateway smoke script', () => {
           })
         }
 
+        if (chatRequestCount === 3) {
+          expect(body).toMatchObject({
+            model: 'gpt-5.5',
+            tools: [{ type: 'function', function: expect.objectContaining({ name: 'exec_command' }) }],
+            tool_choice: { type: 'function', function: { name: 'exec_command' } },
+            parallel_tool_calls: false,
+            messages: [{ role: 'user', content: 'Use the exec_command tool with cmd set to pwd.' }],
+            stream: false,
+          })
+          return jsonResponse({
+            choices: [
+              {
+                message: {
+                  content: null,
+                  tool_calls: [{ id: 'call_smoke_output', type: 'function', function: { name: 'exec_command', arguments: '{"cmd":"pwd"}' } }],
+                },
+                finish_reason: 'tool_calls',
+              },
+            ],
+          })
+        }
+
         expect(body).toMatchObject({
           model: 'gpt-5.5',
           messages: [{ role: 'user', content: 'Reply with one short sentence.' }],
@@ -219,6 +241,7 @@ describe('public gateway smoke script', () => {
       { name: 'gateway-models', status: 'ok', modelCount: 1, smokeModelListed: true },
       { name: 'gateway-chat-completions', status: 'ok', contentLength: 21 },
       { name: 'gateway-chat-completions-tool-transcript', status: 'ok', contentLength: 23, matchedExpectedText: true },
+      { name: 'gateway-chat-completions-tool-output', status: 'ok', toolName: 'exec_command', argumentLength: 13 },
       { name: 'gateway-chat-completions-stream', status: 'ok', eventCount: 4, contentLength: 9 },
       { name: 'gateway-responses', status: 'ok', contentLength: 23 },
       { name: 'gateway-responses-stream', status: 'ok', eventCount: 6, contentLength: 19 },
@@ -226,7 +249,7 @@ describe('public gateway smoke script', () => {
       { name: 'gateway-anthropic-messages-v1-alias', status: 'ok', contentLength: 19 },
       { name: 'gateway-anthropic-messages-stream', status: 'ok', eventCount: 6, contentLength: 18 },
     ])
-    expect(fetchMock).toHaveBeenCalledTimes(9)
+    expect(fetchMock).toHaveBeenCalledTimes(10)
     expect(serialized).not.toContain(baseSmokeEnv.BUYER_API_KEY)
   })
 
@@ -254,6 +277,19 @@ describe('public gateway smoke script', () => {
         const body = JSON.parse(init?.body as string)
         if (body.tool_choice === 'auto') {
           return jsonResponse({ choices: [{ message: { content: 'chat-tool-transcript-ok' } }] })
+        }
+        if (body.tool_choice?.function?.name === 'exec_command') {
+          return jsonResponse({
+            choices: [
+              {
+                message: {
+                  content: null,
+                  tool_calls: [{ id: 'call_smoke_output', type: 'function', function: { name: 'exec_command', arguments: '{"cmd":"pwd"}' } }],
+                },
+                finish_reason: 'tool_calls',
+              },
+            ],
+          })
         }
         if (body.stream === true) {
           return sseResponse([

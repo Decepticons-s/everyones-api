@@ -209,6 +209,9 @@ func (handler *Handler) handleStreamChatCompletions(response http.ResponseWriter
 		Provider:            provider,
 		Model:               body.Model,
 		Messages:            copyChatMessages(body.Messages),
+		Tools:               copyRawJSON(body.Tools),
+		ToolChoice:          copyRawJSON(body.ToolChoice),
+		ParallelToolCalls:   copyBoolPtr(body.ParallelToolCalls),
 	})
 	if err != nil {
 		writeManagerError(response, err)
@@ -376,6 +379,10 @@ func streamEventToResponse(event StreamEvent) streamEventResponse {
 		response.UpstreamRequestID = stringValuePtr(event.UpstreamRequestID)
 	case "chunk":
 		response.Delta = stringValuePtr(event.Delta)
+	case "tool_call_delta":
+		if event.ToolCallDelta != nil {
+			response.ToolCallDelta = event.ToolCallDelta
+		}
 	case "usage_received":
 		if event.Usage != nil {
 			response.Usage = &streamUsageResponse{InputTokens: event.Usage.InputTokens, OutputTokens: event.Usage.OutputTokens, BillableUnits: event.Usage.BillableUnits}
@@ -427,6 +434,9 @@ type streamChatCompletionsBody struct {
 	Provider            string            `json:"provider"`
 	Model               string            `json:"model"`
 	Messages            []chatMessageBody `json:"messages"`
+	Tools               json.RawMessage   `json:"tools,omitempty"`
+	ToolChoice          json.RawMessage   `json:"tool_choice,omitempty"`
+	ParallelToolCalls   *bool             `json:"parallel_tool_calls,omitempty"`
 	Stream              bool              `json:"stream"`
 }
 
@@ -474,11 +484,27 @@ type streamEventResponse struct {
 	OccurredAt        string               `json:"occurredAt"`
 	UpstreamRequestID *string              `json:"upstreamRequestId,omitempty"`
 	Delta             *string              `json:"delta,omitempty"`
+	ToolCallDelta     *ToolCallDelta       `json:"toolCallDelta,omitempty"`
 	Usage             *streamUsageResponse `json:"usage,omitempty"`
 	Retryable         *bool                `json:"retryable,omitempty"`
 	AfterFirstToken   *bool                `json:"afterFirstToken,omitempty"`
 	FailureCode       *string              `json:"failureCode,omitempty"`
 	SafeMessage       *string              `json:"safeMessage,omitempty"`
+}
+
+func copyRawJSON(value json.RawMessage) json.RawMessage {
+	if len(value) == 0 {
+		return nil
+	}
+	return append(json.RawMessage(nil), value...)
+}
+
+func copyBoolPtr(value *bool) *bool {
+	if value == nil {
+		return nil
+	}
+	copied := *value
+	return &copied
 }
 
 type streamUsageResponse struct {

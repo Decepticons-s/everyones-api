@@ -1,6 +1,7 @@
 package supplier
 
 import (
+	"encoding/json"
 	"errors"
 	"time"
 )
@@ -102,6 +103,9 @@ type StreamChatCompletionsRequest struct {
 	Provider            Provider
 	Model               string
 	Messages            []ChatMessage
+	Tools               json.RawMessage
+	ToolChoice          json.RawMessage
+	ParallelToolCalls   *bool
 }
 
 type StreamUsage struct {
@@ -115,11 +119,24 @@ type StreamEvent struct {
 	OccurredAt        time.Time
 	UpstreamRequestID string
 	Delta             string
+	ToolCallDelta     *ToolCallDelta
 	Usage             *StreamUsage
 	Retryable         bool
 	AfterFirstToken   bool
 	FailureCode       string
 	SafeMessage       string
+}
+
+type ToolCallDelta struct {
+	Index    int                    `json:"index"`
+	ID       string                 `json:"id,omitempty"`
+	Type     string                 `json:"type,omitempty"`
+	Function *ToolCallFunctionDelta `json:"function,omitempty"`
+}
+
+type ToolCallFunctionDelta struct {
+	Name      string `json:"name,omitempty"`
+	Arguments string `json:"arguments,omitempty"`
 }
 
 type AuthURL struct {

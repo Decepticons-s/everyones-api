@@ -678,7 +678,7 @@ describe('CLIProxy sidecar connector', () => {
   })
 
   test('streams sidecar JSONL events into normalized connector events and calls /supplier-chat/completions/stream', async () => {
-    const fetchMock = vi.fn(async () =>
+    const fetchMock = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>(async () =>
       createTextResponse({
         status: 200,
         body: [
@@ -723,6 +723,71 @@ describe('CLIProxy sidecar connector', () => {
       'http://127.0.0.1:4010/supplier-chat/completions/stream',
       expect.objectContaining({ method: 'POST', redirect: 'manual' }),
     )
+  })
+
+  test('passes OpenAI tool config to cpa-router and normalizes tool_call_delta events', async () => {
+    const fetchMock = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>(async () =>
+      createTextResponse({
+        status: 200,
+        body: [
+          JSON.stringify({
+            type: 'tool_call_delta',
+            occurredAt: '2026-04-25T00:02:00.075Z',
+            toolCallDelta: {
+              index: 0,
+              id: 'call_123',
+              type: 'function',
+              function: { name: 'exec_command', arguments: '{"cmd":"pwd"}' },
+            },
+          }),
+          JSON.stringify({ type: 'completed', occurredAt: '2026-04-25T00:02:00.200Z' }),
+        ].join('\n'),
+        headers: { 'content-type': 'application/x-ndjson' },
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
+
+    const result = await collectConnectorEvents(
+      connector.executeStreamingRequest({
+        supplierAccountId: 'supplier-account-1',
+        connectorAccountRef: 'connector-account-1',
+        authId: 'auth-id',
+        executionSessionId: 'execution-session-id',
+        provider: 'openai',
+        model: 'gpt-5.5',
+        messages: [{ role: 'user', content: 'call tool' }],
+        toolConfig: {
+          tools: [{ type: 'function', function: { name: 'exec_command' } }],
+          toolChoice: { type: 'function', function: { name: 'exec_command' } },
+          parallelToolCalls: false,
+        },
+        stream: true,
+      }),
+    )
+
+    expect(result).toEqual([
+      {
+        type: 'tool_call_delta',
+        occurredAt: '2026-04-25T00:02:00.075Z',
+        toolCallDelta: {
+          index: 0,
+          id: 'call_123',
+          type: 'function',
+          function: { name: 'exec_command', arguments: '{"cmd":"pwd"}' },
+        },
+      },
+      { type: 'completed', occurredAt: '2026-04-25T00:02:00.200Z' },
+    ])
+
+    const init = fetchMock.mock.calls.at(0)?.[1]
+    const sentBody = JSON.parse(String(init?.body)) as Record<string, unknown>
+    expect(sentBody).toMatchObject({
+      model: 'gpt-5.5',
+      tools: [{ type: 'function', function: { name: 'exec_command' } }],
+      tool_choice: { type: 'function', function: { name: 'exec_command' } },
+      parallel_tool_calls: false,
+      stream: true,
+    })
   })
 
   test('yields first streaming event before the second chunk is released', async () => {

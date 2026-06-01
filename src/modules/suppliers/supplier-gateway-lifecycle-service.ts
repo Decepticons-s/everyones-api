@@ -1,4 +1,4 @@
-import type { ConnectorChatMessage, ConnectorStreamEvent } from '@/modules/connector/supplier-connector'
+import type { ConnectorChatMessage, ConnectorStreamEvent, ConnectorToolConfig } from '@/modules/connector/supplier-connector'
 
 import { createStructuredLog } from '@/modules/observability/logger'
 
@@ -15,6 +15,7 @@ export type InternalGatewayStreamingRequest = Readonly<{
   selectedTier?: string
   model: string
   messages: readonly ConnectorChatMessage[]
+  toolConfig?: ConnectorToolConfig
 }>
 
 export type SupplierGatewayLifecycleService = Readonly<{

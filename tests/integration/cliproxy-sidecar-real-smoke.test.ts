@@ -929,6 +929,11 @@ describe.sequential('CLIProxy sidecar real smoke', () => {
             expect(typeof event.delta).toBe('string')
             break
           }
+          case 'tool_call_delta': {
+            hasSuccessSignal = true
+            expect(Number.isInteger(event.toolCallDelta.index)).toBe(true)
+            break
+          }
           case 'usage_received': {
             expect(Number.isInteger(event.usage.inputTokens)).toBe(true)
             expect(event.usage.inputTokens).toBeGreaterThanOrEqual(0)

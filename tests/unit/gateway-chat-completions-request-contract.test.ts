@@ -110,6 +110,11 @@ describe('gateway chat completions request contract', () => {
       value: {
         model: 'gpt-4o-mini',
         stream: false,
+        toolConfig: {
+          tools: [{ type: 'function', function: { name: 'exec_command' } }],
+          toolChoice: 'auto',
+          parallelToolCalls: true,
+        },
         messages: [
           { role: 'user', content: 'Check the workspace.' },
           { role: 'assistant', content: 'Tool call exec_command (call_123):\n{ "cmd": "pwd" }' },
@@ -117,6 +122,61 @@ describe('gateway chat completions request contract', () => {
         ],
       },
     })
+  })
+
+  test('preserves supported OpenAI chat tool config as frozen JSON for upstream routing', () => {
+    const result = normalizeGatewayChatCompletionsRequest({
+      model: 'gpt-4o-mini',
+      stream: true,
+      tools: [
+        {
+          type: 'function',
+          function: {
+            name: 'exec_command',
+            description: 'Run a read-only command.',
+            parameters: {
+              type: 'object',
+              properties: { cmd: { type: 'string' } },
+              required: ['cmd'],
+              additionalProperties: false,
+            },
+            strict: true,
+          },
+        },
+      ],
+      tool_choice: { type: 'function', function: { name: 'exec_command' } },
+      parallel_tool_calls: false,
+      messages: [{ role: 'user', content: 'pwd' }],
+    })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) {
+      throw new Error('expected success')
+    }
+
+    expect(result.value.toolConfig).toEqual({
+      tools: [
+        {
+          type: 'function',
+          function: {
+            name: 'exec_command',
+            description: 'Run a read-only command.',
+            parameters: {
+              type: 'object',
+              properties: { cmd: { type: 'string' } },
+              required: ['cmd'],
+              additionalProperties: false,
+            },
+            strict: true,
+          },
+        },
+      ],
+      toolChoice: { type: 'function', function: { name: 'exec_command' } },
+      parallelToolCalls: false,
+    })
+    expect(Object.isFrozen(result.value.toolConfig)).toBe(true)
+    expect(Object.isFrozen(result.value.toolConfig?.tools)).toBe(true)
+    expect(Object.isFrozen(result.value.toolConfig?.tools?.[0])).toBe(true)
   })
 
   test.each([
@@ -301,6 +361,43 @@ describe('gateway chat completions request contract', () => {
       model: 'gpt-4o-mini',
       messages: [{ role: 'user', content: 'hello' }],
       [unsupportedKey]: unsupportedValue,
+    })
+
+    expect(result).toEqual({
+      ok: false,
+      errorCode: 'gateway_chat_completions_unsupported_openai_tools_or_functions',
+    })
+  })
+
+  test.each([
+    ['empty tools', Object.freeze([])],
+    ['non-function tool type', Object.freeze([Object.freeze({ type: 'web_search', function: Object.freeze({ name: 'search' }) })])],
+    ['unsafe function name', Object.freeze([Object.freeze({ type: 'function', function: Object.freeze({ name: ' exec_command ' }) })])],
+    ['non-json parameters', Object.freeze([Object.freeze({ type: 'function', function: Object.freeze({ name: 'exec_command', parameters: Number.NaN }) })])],
+    ['invalid strict flag', Object.freeze([Object.freeze({ type: 'function', function: Object.freeze({ name: 'exec_command', strict: 'yes' }) })])],
+  ])('rejects unsupported OpenAI chat tools shape: %s', (_name, tools) => {
+    const result = normalizeGatewayChatCompletionsRequest({
+      model: 'gpt-4o-mini',
+      messages: [{ role: 'user', content: 'hello' }],
+      tools,
+    })
+
+    expect(result).toEqual({
+      ok: false,
+      errorCode: 'gateway_chat_completions_unsupported_openai_tools_or_functions',
+    })
+  })
+
+  test.each([
+    ['invalid literal', 'manual'],
+    ['unsafe named tool choice', Object.freeze({ type: 'function', function: Object.freeze({ name: 'bad name' }) })],
+    ['non-object function choice', Object.freeze({ type: 'function', function: 'exec_command' })],
+  ])('rejects unsupported OpenAI chat tool_choice shape: %s', (_name, toolChoice) => {
+    const result = normalizeGatewayChatCompletionsRequest({
+      model: 'gpt-4o-mini',
+      messages: [{ role: 'user', content: 'hello' }],
+      tools: [{ type: 'function', function: { name: 'exec_command' } }],
+      tool_choice: toolChoice,
     })
 
     expect(result).toEqual({

@@ -36,6 +36,41 @@ describe('mapGatewayStreamEvent', () => {
     expect(Object.isFrozen(frame)).toBe(true)
   })
 
+  test('maps tool_call_delta to a frozen frame without leaking event metadata', () => {
+    // Arrange
+    const event: ConnectorStreamEvent = {
+      type: 'tool_call_delta',
+      occurredAt: '2026-04-27T00:00:01.500Z',
+      toolCallDelta: Object.freeze({
+        index: 0,
+        id: 'call_123',
+        type: 'function',
+        function: Object.freeze({ name: 'exec_command', arguments: '{"cmd":"pwd"}' }),
+      }),
+    }
+
+    // Act
+    const frame = mapGatewayStreamEvent(event)
+
+    // Assert
+    expect(frame).toEqual({
+      type: 'tool_call_delta',
+      toolCallDelta: {
+        index: 0,
+        id: 'call_123',
+        type: 'function',
+        function: { name: 'exec_command', arguments: '{"cmd":"pwd"}' },
+      },
+    })
+    expect(Object.isFrozen(frame)).toBe(true)
+    if (frame?.type !== 'tool_call_delta') {
+      throw new Error('expected tool_call_delta frame')
+    }
+    expect(Object.isFrozen(frame.toolCallDelta)).toBe(true)
+    expect(Object.isFrozen(frame.toolCallDelta.function)).toBe(true)
+    expect(JSON.stringify(frame)).not.toContain('occurredAt')
+  })
+
   test('maps upstream_failed to a frozen redacted error frame', () => {
     // Arrange
     const event: ConnectorStreamEvent = {
@@ -158,6 +193,22 @@ describe('mapGatewayStreamEvent', () => {
       type: 'chunk',
       occurredAt: '2026-04-27T00:00:06.500Z',
       delta: oversizedDelta,
+    }
+
+    // Act
+    const frame = mapGatewayStreamEvent(event)
+
+    // Assert
+    expect(frame).toEqual({ type: 'error', errorCode: 'gateway_upstream_failed' })
+    expect(Object.isFrozen(frame)).toBe(true)
+  })
+
+  test('fails closed for malformed tool_call_delta event missing integer index', () => {
+    // Arrange
+    const event: unknown = {
+      type: 'tool_call_delta',
+      occurredAt: '2026-04-27T00:00:06.600Z',
+      toolCallDelta: { index: '0', id: 'call_123' },
     }
 
     // Act

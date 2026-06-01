@@ -2,6 +2,7 @@ import {
   GATEWAY_CHAT_COMPLETIONS_PARSE_ERROR_CODES,
   normalizeGatewayChatCompletionsRequest,
   type GatewayChatCompletionsParseErrorCode,
+  type GatewayChatCompletionsToolConfig,
 } from '@/modules/gateway/gateway-chat-completions-request-contract'
 import {
   composeGatewayInternalAuth,
@@ -176,6 +177,7 @@ export function createGatewayChatCompletionsService(
     input: HandleGatewayInternalRequestInput,
     normalizedModel: string,
     normalizedMessages: ReadonlyArray<{ role: 'system' | 'user' | 'assistant'; content: string }>,
+    toolConfig: GatewayChatCompletionsToolConfig | undefined,
   ): GatewayChatCompletionsServiceResult {
     try {
       const rawStream = dependencies.lifecycleService.executeInternalStreamingRequest({
@@ -188,6 +190,7 @@ export function createGatewayChatCompletionsService(
         selectedTier: input.selectedTier,
         model: normalizedModel,
         messages: normalizedMessages,
+        ...(toolConfig ? { toolConfig } : {}),
       })
       const stream = mapLifecycleStreamToInternalFrames(rawStream, dependencies.emitDiagnostic)
 
@@ -238,7 +241,7 @@ export function createGatewayChatCompletionsService(
         })
       }
 
-      return runLifecycleRequest(input, parseResult.value.model, parseResult.value.messages)
+      return runLifecycleRequest(input, parseResult.value.model, parseResult.value.messages, parseResult.value.toolConfig)
     },
 
     async handleInternalAuthenticatedRequest(
@@ -287,7 +290,7 @@ export function createGatewayChatCompletionsService(
           return Object.freeze({ ok: false, errorCode: 'gateway_internal_auth_rejected' })
         }
 
-        return runLifecycleRequest(input, authResult.model, parseResult.value.messages)
+        return runLifecycleRequest(input, authResult.model, parseResult.value.messages, parseResult.value.toolConfig)
       } catch {
         dependencies.emitDiagnostic?.(
           Object.freeze({

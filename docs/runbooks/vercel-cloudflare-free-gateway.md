@@ -294,6 +294,8 @@ Expected result:
 - `cpa-router-protected-endpoints` is `ok`.
 - `gateway-models` is `ok`.
 - `gateway-chat-completions` is `ok`.
+- `gateway-chat-completions-tool-transcript` is `ok` and `matchedExpectedText` is `true`.
+- `gateway-chat-completions-tool-output` is `ok` and reports `toolName: exec_command`.
 - `gateway-chat-completions-stream` is `ok`.
 - `gateway-responses` is `ok` using `instructions` plus structured text-only `input_text` content.
 - `gateway-responses-stream` is `ok` using the same structured text-only Responses input shape.
@@ -313,9 +315,9 @@ ANTHROPIC_API_KEY=$BUYER_API_KEY
 
 For operator Claude Code smoke tests, use `claude --bare --setting-sources local` or clear first-party Anthropic settings that override environment variables. Claude Code appends `/v1/messages`; the gateway keeps `/api/v1/v1/messages` as an alias so `ANTHROPIC_BASE_URL=$BUYER_BASE_URL` works.
 
-Current client compatibility still has an output-side tool-loop gap. Codex/Claude Code tool definitions may be accepted so simple text turns do not fail at request parsing, and client follow-up inputs carrying OpenAI Chat Completions `tool_calls` / `role: "tool"` messages, Responses `function_call_output`, or Anthropic `tool_result` are accepted as text transcripts. The gateway does not yet emit model-side OpenAI `tool_calls`, Responses `function_call`, or Anthropic `tool_use` blocks.
+Current client compatibility has closed the OpenAI Chat Completions output-side tool-call gap: top-level `tools`, `tool_choice`, and `parallel_tool_calls` are forwarded through the gateway and cpa-router, and model-side `tool_calls` are returned in OpenAI-compatible non-stream and SSE responses. Client follow-up inputs carrying OpenAI Chat Completions `tool_calls` / `role: "tool"` messages, Responses `function_call_output`, or Anthropic `tool_result` are accepted as text transcripts. Responses `function_call` output and Anthropic `tool_use` output are still not full autonomous tool-loop acceptance gates.
 
-`gateway:client-smoke` has the same limitation: it proves the issued buyer key and base URL work in real Codex CLI and Claude Code text turns; it is not a full autonomous tool-loop acceptance gate.
+`gateway:client-smoke` still proves the issued buyer key and base URL work in real Codex CLI and Claude Code text turns; use `gateway:smoke` for the OpenAI Chat Completions model-side `tool_calls` gate.
 
 ## 8. Evidence To Record
 
@@ -332,6 +334,7 @@ Minimum acceptance evidence:
 - Hosted storage smoke passed against Neon Postgres and Upstash Redis without printing secrets.
 - Real buyer key completed a Chat Completions follow-up request through Vercel and local Docker CPA with assistant `tool_calls` and `role: "tool"` input transcript.
 - Real `gateway:smoke` included `gateway-chat-completions-tool-transcript` and matched the expected transcript response text.
+- Real `gateway:smoke` included `gateway-chat-completions-tool-output` and returned an OpenAI-compatible assistant `tool_calls` payload.
 - Real buyer key completed a non-stream Responses request through Vercel and local Docker CPA using `instructions` plus structured text-only `input_text` content.
 - Real buyer key completed a streaming Responses request through Vercel and local Docker CPA using the same structured text-only Responses input shape.
 - Real buyer key completed a non-stream Responses follow-up request through Vercel and local Docker CPA with `function_call` / `function_call_output` input transcript.

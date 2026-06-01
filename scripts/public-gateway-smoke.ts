@@ -6,6 +6,7 @@ type SmokeCheck =
   | Readonly<{ name: 'gateway-models'; status: 'ok'; modelCount: number; smokeModelListed: boolean }>
   | Readonly<{ name: 'gateway-chat-completions'; status: 'ok'; contentLength: number }>
   | Readonly<{ name: 'gateway-chat-completions-tool-transcript'; status: 'ok'; contentLength: number; matchedExpectedText: boolean }>
+  | Readonly<{ name: 'gateway-chat-completions-tool-output'; status: 'ok'; toolName: string; argumentLength: number }>
   | Readonly<{ name: 'gateway-chat-completions-stream'; status: 'ok'; eventCount: number; contentLength: number }>
   | Readonly<{ name: 'gateway-responses'; status: 'ok'; contentLength: number }>
   | Readonly<{ name: 'gateway-responses-stream'; status: 'ok'; eventCount: number; contentLength: number }>
@@ -71,6 +72,7 @@ export async function runPublicGatewaySmoke(dependencies: PublicGatewaySmokeDepe
   checks.push(await checkGatewayModels(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayChatCompletions(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayChatCompletionsToolTranscript(fetchImplementation, dependencies.env))
+  checks.push(await checkGatewayChatCompletionsToolOutput(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayStreamingChatCompletions(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayResponses(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayStreamingResponses(fetchImplementation, dependencies.env))
@@ -252,6 +254,58 @@ async function checkGatewayChatCompletionsToolTranscript(fetchImplementation: ty
     status: 'ok' as const,
     contentLength: content.length,
     matchedExpectedText: content.trim() === CHAT_TOOL_TRANSCRIPT_EXPECTED_TEXT,
+  })
+}
+
+async function checkGatewayChatCompletionsToolOutput(fetchImplementation: typeof fetch, env: PublicGatewaySmokeEnv): Promise<SmokeCheck> {
+  const response = await request(fetchImplementation, `${env.buyerBaseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: Object.freeze({
+      ...createBuyerHeaders(env.buyerApiKey),
+      'content-type': 'application/json',
+    }),
+    body: JSON.stringify({
+      model: env.smokeModel,
+      tools: [
+        {
+          type: 'function',
+          function: {
+            name: 'exec_command',
+            description: 'Smoke-test tool call output placeholder. The gateway does not execute this tool.',
+            parameters: {
+              type: 'object',
+              properties: {
+                cmd: { type: 'string', enum: ['pwd'] },
+              },
+              required: ['cmd'],
+              additionalProperties: false,
+            },
+            strict: true,
+          },
+        },
+      ],
+      tool_choice: { type: 'function', function: { name: 'exec_command' } },
+      parallel_tool_calls: false,
+      messages: [{ role: 'user', content: 'Use the exec_command tool with cmd set to pwd.' }],
+      stream: false,
+    }),
+  })
+
+  if (response.status !== 200) {
+    throw new Error('Public gateway chat completions tool output smoke failed.')
+  }
+
+  const body = await readJson(response)
+  const toolCall = readFirstChatToolCall(body)
+  if (toolCall === null || toolCall.name !== 'exec_command' || toolCall.arguments.length === 0) {
+    throw new Error('Public gateway chat completions tool output smoke returned an unexpected payload.')
+  }
+
+  return Object.freeze({
+    name: 'gateway-chat-completions-tool-output' as const,
+    status: 'ok' as const,
+    toolName: toolCall.name,
+    argumentLength: toolCall.arguments.length,
   })
 }
 
@@ -557,6 +611,28 @@ function readFirstChatContent(body: unknown): string | null {
   }
 
   return typeof firstChoice.message.content === 'string' ? firstChoice.message.content : null
+}
+
+function readFirstChatToolCall(body: unknown): Readonly<{ name: string; arguments: string }> | null {
+  if (!isPlainObject(body) || !Array.isArray(body.choices) || body.choices.length === 0) {
+    return null
+  }
+
+  const firstChoice = body.choices[0]
+  if (!isPlainObject(firstChoice) || !isPlainObject(firstChoice.message) || !Array.isArray(firstChoice.message.tool_calls)) {
+    return null
+  }
+
+  const firstToolCall = firstChoice.message.tool_calls[0]
+  if (!isPlainObject(firstToolCall) || firstToolCall.type !== 'function' || !isPlainObject(firstToolCall.function)) {
+    return null
+  }
+
+  if (typeof firstToolCall.function.name !== 'string' || typeof firstToolCall.function.arguments !== 'string') {
+    return null
+  }
+
+  return Object.freeze({ name: firstToolCall.function.name, arguments: firstToolCall.function.arguments })
 }
 
 function readResponsesOutputText(body: unknown): string | null {

@@ -246,12 +246,13 @@ func TestHandlerStreamsChatCompletions(t *testing.T) {
 		streamEvents: []StreamEvent{
 			{Type: "first_token", OccurredAt: time.Date(2026, 5, 21, 12, 0, 0, 0, time.UTC), UpstreamRequestID: "upstream-1"},
 			{Type: "chunk", OccurredAt: time.Date(2026, 5, 21, 12, 0, 1, 0, time.UTC), Delta: "hello"},
+			{Type: "tool_call_delta", OccurredAt: time.Date(2026, 5, 21, 12, 0, 1, 500_000_000, time.UTC), ToolCallDelta: &ToolCallDelta{Index: 0, ID: "call_123", Type: "function", Function: &ToolCallFunctionDelta{Name: "exec_command", Arguments: `{"cmd":"pwd"}`}}},
 			{Type: "usage_received", OccurredAt: time.Date(2026, 5, 21, 12, 0, 2, 0, time.UTC), Usage: &StreamUsage{InputTokens: 3, OutputTokens: 2, BillableUnits: 5}},
 			{Type: "completed", OccurredAt: time.Date(2026, 5, 21, 12, 0, 3, 0, time.UTC)},
 		},
 	}
 	handler := NewHandler(manager)
-	response := postJSON(handler, "/supplier-chat/completions/stream", `{"supplierAccountId":"supplier-account-1","connectorAccountRef":"codex-user-plus.json","authId":"auth-pinned-1","executionSessionId":"execution-session-1","provider":"openai","model":"gpt-5.5","messages":[{"role":"user","content":"hello"}],"stream":true}`)
+	response := postJSON(handler, "/supplier-chat/completions/stream", `{"supplierAccountId":"supplier-account-1","connectorAccountRef":"codex-user-plus.json","authId":"auth-pinned-1","executionSessionId":"execution-session-1","provider":"openai","model":"gpt-5.5","messages":[{"role":"user","content":"hello"}],"tools":[{"type":"function","function":{"name":"exec_command"}}],"tool_choice":{"type":"function","function":{"name":"exec_command"}},"parallel_tool_calls":false,"stream":true}`)
 
 	if response.Code != http.StatusOK {
 		t.Fatalf("expected status %d, got %d with body %s", http.StatusOK, response.Code, response.Body.String())
@@ -265,10 +266,19 @@ func TestHandlerStreamsChatCompletions(t *testing.T) {
 	if len(manager.streamRequest.Messages) != 1 || manager.streamRequest.Messages[0].Content != "hello" {
 		t.Fatalf("unexpected stream messages: %#v", manager.streamRequest.Messages)
 	}
+	if string(manager.streamRequest.Tools) != `[{"type":"function","function":{"name":"exec_command"}}]` {
+		t.Fatalf("unexpected stream tools: %s", string(manager.streamRequest.Tools))
+	}
+	if string(manager.streamRequest.ToolChoice) != `{"type":"function","function":{"name":"exec_command"}}` {
+		t.Fatalf("unexpected stream tool choice: %s", string(manager.streamRequest.ToolChoice))
+	}
+	if manager.streamRequest.ParallelToolCalls == nil || *manager.streamRequest.ParallelToolCalls {
+		t.Fatalf("unexpected parallel tool calls: %#v", manager.streamRequest.ParallelToolCalls)
+	}
 
 	lines := strings.Split(strings.TrimSpace(response.Body.String()), "\n")
-	if len(lines) != 4 {
-		t.Fatalf("expected 4 ndjson lines, got %d: %s", len(lines), response.Body.String())
+	if len(lines) != 5 {
+		t.Fatalf("expected 5 ndjson lines, got %d: %s", len(lines), response.Body.String())
 	}
 
 	var firstEvent map[string]any
@@ -277,6 +287,13 @@ func TestHandlerStreamsChatCompletions(t *testing.T) {
 	}
 	if firstEvent["type"] != "first_token" || firstEvent["upstreamRequestId"] != "upstream-1" {
 		t.Fatalf("unexpected first event: %#v", firstEvent)
+	}
+	var toolCallEvent map[string]any
+	if err := json.Unmarshal([]byte(lines[2]), &toolCallEvent); err != nil {
+		t.Fatalf("decode tool call event: %v", err)
+	}
+	if toolCallEvent["type"] != "tool_call_delta" || toolCallEvent["toolCallDelta"] == nil {
+		t.Fatalf("unexpected tool call event: %#v", toolCallEvent)
 	}
 
 	serialized := response.Body.String()

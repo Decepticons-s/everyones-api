@@ -315,6 +315,10 @@ describe('gateway chat completions service', () => {
     expect(result.ok).toBe(true)
     expect(executeInternalStreamingRequest).toHaveBeenCalledWith(
       expect.objectContaining({
+        toolConfig: {
+          tools: [{ type: 'function', function: { name: 'exec_command' } }],
+          toolChoice: 'auto',
+        },
         messages: [
           { role: 'user', content: 'Check cwd.' },
           { role: 'assistant', content: 'Tool call exec_command (call_1):\n{"cmd":"pwd"}' },

@@ -3,6 +3,7 @@ import { scrubSafeConnectorMessage } from '@/modules/connector/connector-safety'
 import type {
   ConnectorChatMessage,
   ConnectorStreamEvent,
+  ConnectorToolConfig,
   ExecuteStreamingRequest,
   SupplierConnector,
 } from '@/modules/connector/supplier-connector'
@@ -16,6 +17,7 @@ export type SupplierStreamingRequest = Readonly<{
   executionSessionId: string
   model: string
   messages: readonly ConnectorChatMessage[]
+  toolConfig?: ConnectorToolConfig
 }>
 
 export type SupplierStreamingService = Readonly<{
@@ -56,6 +58,7 @@ export function createSupplierStreamingService(dependencies: SupplierStreamingSe
       const authIdSnapshot = request.authId
       const executionSessionIdSnapshot = request.executionSessionId
       const messagesSnapshot = snapshotMessages(request.messages)
+      const toolConfigSnapshot = snapshotToolConfig(request.toolConfig)
 
       const account = await dependencies.repository.findSupplierAccountById(request.supplierAccountId)
 
@@ -71,6 +74,7 @@ export function createSupplierStreamingService(dependencies: SupplierStreamingSe
         provider: account.provider,
         model: modelSnapshot,
         messages: messagesSnapshot,
+        ...(toolConfigSnapshot ? { toolConfig: toolConfigSnapshot } : {}),
         stream: true,
       })
 
@@ -147,6 +151,28 @@ function snapshotMessages(messages: readonly ConnectorChatMessage[]): readonly C
   return Object.freeze(frozenMessages)
 }
 
+function snapshotToolConfig(toolConfig: ConnectorToolConfig | undefined): ConnectorToolConfig | undefined {
+  if (!toolConfig) {
+    return undefined
+  }
+
+  return deepFreezeJsonValue(JSON.parse(JSON.stringify(toolConfig))) as ConnectorToolConfig
+}
+
+function deepFreezeJsonValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return Object.freeze(value.map((entry) => deepFreezeJsonValue(entry)))
+  }
+
+  if (value && typeof value === 'object') {
+    return Object.freeze(
+      Object.fromEntries(Object.entries(value).map(([key, entryValue]) => [key, deepFreezeJsonValue(entryValue)])),
+    )
+  }
+
+  return value
+}
+
 function toSafeStreamEvent(event: ConnectorStreamEvent): ConnectorStreamEvent {
   try {
     switch (event.type) {
@@ -161,6 +187,12 @@ function toSafeStreamEvent(event: ConnectorStreamEvent): ConnectorStreamEvent {
           type: 'chunk' as const,
           occurredAt: sanitizeOccurredAt(event.occurredAt),
           delta: sanitizeChunkDelta(event.delta),
+        })
+      case 'tool_call_delta':
+        return Object.freeze({
+          type: 'tool_call_delta' as const,
+          occurredAt: sanitizeOccurredAt(event.occurredAt),
+          toolCallDelta: sanitizeToolCallDelta(event.toolCallDelta),
         })
       case 'usage_received': {
         if (!isUsagePayload(event.usage)) {
@@ -269,6 +301,44 @@ function sanitizeChunkDelta(delta: unknown): string {
   }
 
   return delta
+}
+
+function sanitizeToolCallDelta(delta: unknown): NonNullable<Extract<ConnectorStreamEvent, { type: 'tool_call_delta' }>['toolCallDelta']> {
+  if (!delta || typeof delta !== 'object') {
+    throw new Error(CONNECTOR_OPERATION_FAILED_ERROR)
+  }
+
+  const candidate = delta as Partial<Extract<ConnectorStreamEvent, { type: 'tool_call_delta' }>['toolCallDelta']>
+  const index = candidate.index
+  if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index > 128) {
+    throw new Error(CONNECTOR_OPERATION_FAILED_ERROR)
+  }
+
+  const normalizedFunction = candidate.function
+    ? Object.freeze({
+        ...(candidate.function.name ? { name: sanitizeToolCallText(candidate.function.name, 256) } : {}),
+        ...(candidate.function.arguments ? { arguments: sanitizeChunkDelta(candidate.function.arguments) } : {}),
+      })
+    : undefined
+
+  return Object.freeze({
+    index,
+    ...(candidate.id ? { id: sanitizeToolCallText(candidate.id, 256) } : {}),
+    ...(candidate.type ? { type: candidate.type === 'function' ? 'function' as const : failInvalidToolCallType() } : {}),
+    ...(normalizedFunction ? { function: normalizedFunction } : {}),
+  })
+}
+
+function sanitizeToolCallText(value: unknown, maxLength: number): string {
+  if (typeof value !== 'string' || value.length === 0 || value.length > maxLength || DISALLOWED_STREAM_CHARACTER_PATTERN.test(value)) {
+    throw new Error(CONNECTOR_OPERATION_FAILED_ERROR)
+  }
+
+  return value
+}
+
+function failInvalidToolCallType(): never {
+  throw new Error(CONNECTOR_OPERATION_FAILED_ERROR)
 }
 
 function sanitizeFailureCode(failureCode: unknown): string {

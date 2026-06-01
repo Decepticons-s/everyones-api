@@ -1,6 +1,7 @@
 export const GATEWAY_CHAT_COMPLETIONS_MAX_MODEL_LENGTH = 120
 export const GATEWAY_CHAT_COMPLETIONS_MAX_MESSAGES = 100
 export const GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH = 64_000
+export const GATEWAY_CHAT_COMPLETIONS_MAX_TOOL_CONFIG_BYTES = 32 * 1024
 
 const GATEWAY_CHAT_COMPLETIONS_ROLES = ['system', 'user', 'assistant', 'tool'] as const
 const GATEWAY_CHAT_COMPLETIONS_SUPPORTED_TOP_LEVEL_FIELDS = Object.freeze([
@@ -18,15 +19,30 @@ const GATEWAY_CHAT_COMPLETIONS_MAX_TOOL_NAME_LENGTH = 256
 type GatewayChatCompletionsMessageRole = (typeof GATEWAY_CHAT_COMPLETIONS_ROLES)[number]
 type NormalizedGatewayChatCompletionsMessageRole = Exclude<GatewayChatCompletionsMessageRole, 'tool'>
 
+export type GatewayChatCompletionsJsonValue =
+  | null
+  | boolean
+  | number
+  | string
+  | readonly GatewayChatCompletionsJsonValue[]
+  | Readonly<{ [key: string]: GatewayChatCompletionsJsonValue }>
+
 export type GatewayChatCompletionsMessage = Readonly<{
   role: NormalizedGatewayChatCompletionsMessageRole
   content: string
+}>
+
+export type GatewayChatCompletionsToolConfig = Readonly<{
+  tools?: readonly GatewayChatCompletionsJsonValue[]
+  toolChoice?: GatewayChatCompletionsJsonValue
+  parallelToolCalls?: boolean
 }>
 
 export type GatewayChatCompletionsRequest = Readonly<{
   model: string
   messages: ReadonlyArray<GatewayChatCompletionsMessage>
   stream: boolean
+  toolConfig?: GatewayChatCompletionsToolConfig
 }>
 
 export const GATEWAY_CHAT_COMPLETIONS_PARSE_ERROR_CODES = Object.freeze([
@@ -77,6 +93,11 @@ export function normalizeGatewayChatCompletionsRequest(rawBody: unknown): Gatewa
 
   if (hasOwn(rawBody, 'parallel_tool_calls') && typeof rawBody.parallel_tool_calls !== 'boolean') {
     return Object.freeze({ ok: false, errorCode: 'gateway_chat_completions_unsupported_top_level_field' as const })
+  }
+
+  const normalizedToolConfig = normalizeGatewayChatCompletionsToolConfig(rawBody)
+  if (normalizedToolConfig.ok === false) {
+    return Object.freeze({ ok: false, errorCode: normalizedToolConfig.errorCode })
   }
 
   if (!hasOwn(rawBody, 'model')) {
@@ -154,9 +175,146 @@ export function normalizeGatewayChatCompletionsRequest(rawBody: unknown): Gatewa
     model: normalizedModel,
     messages: Object.freeze(normalizedMessages),
     stream: normalizedStream,
+    ...(normalizedToolConfig.value ? { toolConfig: normalizedToolConfig.value } : {}),
   })
 
   return Object.freeze({ ok: true, value: normalizedRequest })
+}
+
+type NormalizedToolConfigResult =
+  | Readonly<{ ok: true; value: GatewayChatCompletionsToolConfig | null }>
+  | Readonly<{ ok: false; errorCode: GatewayChatCompletionsParseErrorCode }>
+
+function normalizeGatewayChatCompletionsToolConfig(rawBody: Record<string, unknown>): NormalizedToolConfigResult {
+  const hasTools = hasOwn(rawBody, 'tools')
+  const hasToolChoice = hasOwn(rawBody, 'tool_choice')
+  const hasParallelToolCalls = hasOwn(rawBody, 'parallel_tool_calls')
+  if (!hasTools && !hasToolChoice && !hasParallelToolCalls) {
+    return Object.freeze({ ok: true as const, value: null })
+  }
+
+  const toolConfig: {
+    tools?: readonly GatewayChatCompletionsJsonValue[]
+    toolChoice?: GatewayChatCompletionsJsonValue
+    parallelToolCalls?: boolean
+  } = {}
+
+  if (hasTools) {
+    if (!Array.isArray(rawBody.tools) || rawBody.tools.length === 0) {
+      return Object.freeze({ ok: false, errorCode: 'gateway_chat_completions_unsupported_openai_tools_or_functions' as const })
+    }
+
+    if (!rawBody.tools.every(isSupportedFunctionTool)) {
+      return Object.freeze({ ok: false, errorCode: 'gateway_chat_completions_unsupported_openai_tools_or_functions' as const })
+    }
+
+    const tools = cloneJsonValue(rawBody.tools)
+    if (!Array.isArray(tools)) {
+      return Object.freeze({ ok: false, errorCode: 'gateway_chat_completions_unsupported_openai_tools_or_functions' as const })
+    }
+    toolConfig.tools = Object.freeze(tools)
+  }
+
+  if (hasToolChoice) {
+    if (!isSupportedToolChoice(rawBody.tool_choice)) {
+      return Object.freeze({ ok: false, errorCode: 'gateway_chat_completions_unsupported_openai_tools_or_functions' as const })
+    }
+    toolConfig.toolChoice = cloneJsonValue(rawBody.tool_choice)
+  }
+
+  if (hasParallelToolCalls) {
+    toolConfig.parallelToolCalls = rawBody.parallel_tool_calls as boolean
+  }
+
+  if (getJsonByteLength(toolConfig) > GATEWAY_CHAT_COMPLETIONS_MAX_TOOL_CONFIG_BYTES) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_chat_completions_unsupported_openai_tools_or_functions' as const })
+  }
+
+  return Object.freeze({ ok: true as const, value: deepFreezeJsonObject(toolConfig) as GatewayChatCompletionsToolConfig })
+}
+
+function isSupportedFunctionTool(value: unknown): value is Record<string, unknown> {
+  if (!isPlainJsonObject(value) || value.type !== 'function' || !isPlainJsonObject(value.function)) {
+    return false
+  }
+
+  const toolFunction = value.function
+  if (!isSafeToolName(toolFunction.name)) {
+    return false
+  }
+
+  if (hasOwn(toolFunction, 'description') && (typeof toolFunction.description !== 'string' || toolFunction.description.length > 2_048)) {
+    return false
+  }
+
+  if (hasOwn(toolFunction, 'parameters') && !isJsonValue(toolFunction.parameters)) {
+    return false
+  }
+
+  if (hasOwn(toolFunction, 'strict') && typeof toolFunction.strict !== 'boolean') {
+    return false
+  }
+
+  return getJsonByteLength(value) <= 16 * 1024
+}
+
+function isSupportedToolChoice(value: unknown): boolean {
+  if (value === 'auto' || value === 'none' || value === 'required') {
+    return true
+  }
+
+  if (!isPlainJsonObject(value) || value.type !== 'function' || !isPlainJsonObject(value.function)) {
+    return false
+  }
+
+  return isSafeToolName(value.function.name) && getJsonByteLength(value) <= 2 * 1024
+}
+
+function isSafeToolName(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{1,256}$/.test(value.trim()) && value === value.trim()
+}
+
+function isJsonValue(value: unknown): value is GatewayChatCompletionsJsonValue {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
+    return true
+  }
+
+  if (typeof value === 'number') {
+    return Number.isFinite(value)
+  }
+
+  if (Array.isArray(value)) {
+    return value.every(isJsonValue)
+  }
+
+  if (!isPlainJsonObject(value)) {
+    return false
+  }
+
+  return Object.entries(value).every(([key, entryValue]) => key.length > 0 && isJsonValue(entryValue))
+}
+
+function cloneJsonValue(value: unknown): GatewayChatCompletionsJsonValue {
+  return JSON.parse(JSON.stringify(value)) as GatewayChatCompletionsJsonValue
+}
+
+function deepFreezeJsonObject(value: GatewayChatCompletionsJsonValue | { [key: string]: GatewayChatCompletionsJsonValue }): GatewayChatCompletionsJsonValue {
+  if (Array.isArray(value)) {
+    return Object.freeze(value.map((entry) => deepFreezeJsonObject(entry)))
+  }
+
+  if (isPlainJsonObject(value)) {
+    const frozenEntries = Object.fromEntries(
+      Object.entries(value).map(([key, entryValue]) => [key, deepFreezeJsonObject(entryValue as GatewayChatCompletionsJsonValue)]),
+    ) as { [key: string]: GatewayChatCompletionsJsonValue }
+    return Object.freeze(frozenEntries)
+  }
+
+  return value as GatewayChatCompletionsJsonValue
+}
+
+function getJsonByteLength(value: unknown): number {
+  return Buffer.byteLength(JSON.stringify(value), 'utf8')
 }
 
 type NormalizedMessageResult =

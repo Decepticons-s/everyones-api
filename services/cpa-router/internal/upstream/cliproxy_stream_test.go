@@ -35,6 +35,7 @@ func TestCLIProxyStreamingBackendMapsPinnedStreamToConnectorEvents(t *testing.T)
 		return data, errs
 	}
 	backend := NewCLIProxyStreamingBackend(executor, CLIProxyStreamingBackendOptions{Now: func() time.Time { return now }})
+	parallelToolCalls := false
 
 	eventChan, err := backend.StreamChatCompletions(context.Background(), supplier.StreamChatCompletionsRequest{
 		SupplierAccountID:   "supplier-account-1",
@@ -44,6 +45,9 @@ func TestCLIProxyStreamingBackendMapsPinnedStreamToConnectorEvents(t *testing.T)
 		Provider:            supplier.ProviderOpenAI,
 		Model:               "gpt-5.5",
 		Messages:            []supplier.ChatMessage{{Role: "user", Content: "hello"}},
+		Tools:               json.RawMessage(`[{"type":"function","function":{"name":"exec_command"}}]`),
+		ToolChoice:          json.RawMessage(`{"type":"function","function":{"name":"exec_command"}}`),
+		ParallelToolCalls:   &parallelToolCalls,
 	})
 	if err != nil {
 		t.Fatalf("StreamChatCompletions returned error: %v", err)
@@ -76,9 +80,58 @@ func TestCLIProxyStreamingBackendMapsPinnedStreamToConnectorEvents(t *testing.T)
 	if store, ok := forwardedBody["store"].(bool); !ok || store {
 		t.Fatalf("expected forwarded body to force store=false, got %#v", forwardedBody["store"])
 	}
+	if parallel, ok := forwardedBody["parallel_tool_calls"].(bool); !ok || parallel {
+		t.Fatalf("expected forwarded body to preserve parallel_tool_calls=false, got %#v", forwardedBody["parallel_tool_calls"])
+	}
+	if _, ok := forwardedBody["tools"].([]any); !ok {
+		t.Fatalf("expected forwarded body to include tools, got %#v", forwardedBody["tools"])
+	}
+	toolChoice, ok := forwardedBody["tool_choice"].(map[string]any)
+	if !ok || toolChoice["type"] != "function" {
+		t.Fatalf("expected forwarded body to include function tool_choice, got %#v", forwardedBody["tool_choice"])
+	}
 	serializedBody := string(captured.rawJSON)
 	if strings.Contains(serializedBody, "auth-pinned-1") || strings.Contains(serializedBody, "execution-session-1") || strings.Contains(serializedBody, "connector-account-1") {
 		t.Fatalf("forwarded upstream body leaked internal identifiers: %s", serializedBody)
+	}
+}
+
+func TestCLIProxyStreamingBackendMapsOpenAIToolCallDeltas(t *testing.T) {
+	now := time.Date(2026, 5, 21, 12, 0, 0, 0, time.UTC)
+	executor := func(context.Context, string, string, []byte, string) (<-chan []byte, <-chan error) {
+		data := make(chan []byte, 3)
+		data <- []byte(`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_123","type":"function","function":{"name":"exec_command","arguments":"{\"cmd\":\""}}]}}]}` + "\n\n")
+		data <- []byte(`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"pwd\"}"}}]}}]}` + "\n\n")
+		data <- []byte("data: [DONE]\n\n")
+		close(data)
+		errs := make(chan error)
+		close(errs)
+		return data, errs
+	}
+	backend := NewCLIProxyStreamingBackend(executor, CLIProxyStreamingBackendOptions{Now: func() time.Time { return now }})
+
+	eventChan, err := backend.StreamChatCompletions(context.Background(), supplier.StreamChatCompletionsRequest{
+		AuthID:             "auth-pinned-1",
+		ExecutionSessionID: "execution-session-1",
+		Model:              "gpt-5.5",
+		Messages:           []supplier.ChatMessage{{Role: "user", Content: "call tool"}},
+	})
+	if err != nil {
+		t.Fatalf("StreamChatCompletions returned error: %v", err)
+	}
+
+	events := collectStreamEvents(eventChan)
+	if got := eventTypes(events); strings.Join(got, ",") != "first_token,tool_call_delta,tool_call_delta,completed" {
+		t.Fatalf("unexpected event types: %v", got)
+	}
+	if events[1].ToolCallDelta == nil || events[1].ToolCallDelta.ID != "call_123" || events[1].ToolCallDelta.Type != "function" {
+		t.Fatalf("unexpected first tool call delta: %#v", events[1])
+	}
+	if events[1].ToolCallDelta.Function == nil || events[1].ToolCallDelta.Function.Name != "exec_command" || events[1].ToolCallDelta.Function.Arguments != `{"cmd":"` {
+		t.Fatalf("unexpected first tool call function delta: %#v", events[1].ToolCallDelta.Function)
+	}
+	if events[2].ToolCallDelta == nil || events[2].ToolCallDelta.Function == nil || events[2].ToolCallDelta.Function.Arguments != `pwd"}` {
+		t.Fatalf("unexpected second tool call delta: %#v", events[2])
 	}
 }
 

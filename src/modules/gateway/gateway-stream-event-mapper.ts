@@ -6,6 +6,18 @@ export type InternalGatewayStreamFrame =
       delta: string
     }>
   | Readonly<{
+      type: 'tool_call_delta'
+      toolCallDelta: Readonly<{
+        index: number
+        id?: string
+        type?: 'function'
+        function?: Readonly<{
+          name?: string
+          arguments?: string
+        }>
+      }>
+    }>
+  | Readonly<{
       type: 'usage'
       promptTokens: number
       completionTokens: number
@@ -20,6 +32,7 @@ export type InternalGatewayStreamFrame =
 
 const GATEWAY_UPSTREAM_FAILED_CODE = 'gateway_upstream_failed' as const
 const MAX_GATEWAY_DELTA_LENGTH = 64 * 1024
+const MAX_GATEWAY_TOOL_CALL_TEXT_LENGTH = 64 * 1024
 
 function getUtf8ByteLength(value: string): number {
   return Buffer.byteLength(value, 'utf8')
@@ -54,6 +67,29 @@ export function mapGatewayStreamEvent(event: ConnectorStreamEvent | unknown): In
       }
 
       return Object.freeze({ type: 'delta', delta })
+    }
+    case 'tool_call_delta': {
+      const toolCallDelta = event.toolCallDelta
+      if (!isRecord(toolCallDelta) || typeof toolCallDelta.index !== 'number' || !Number.isInteger(toolCallDelta.index) || toolCallDelta.index < 0 || toolCallDelta.index > 128) {
+        return createUpstreamFailedFrame()
+      }
+      const functionDelta = isRecord(toolCallDelta.function) ? toolCallDelta.function : null
+      const normalizedFunction = functionDelta
+        ? Object.freeze({
+            ...(typeof functionDelta.name === 'string' && getUtf8ByteLength(functionDelta.name) <= MAX_GATEWAY_TOOL_CALL_TEXT_LENGTH ? { name: functionDelta.name } : {}),
+            ...(typeof functionDelta.arguments === 'string' && getUtf8ByteLength(functionDelta.arguments) <= MAX_GATEWAY_TOOL_CALL_TEXT_LENGTH ? { arguments: functionDelta.arguments } : {}),
+          })
+        : undefined
+
+      return Object.freeze({
+        type: 'tool_call_delta' as const,
+        toolCallDelta: Object.freeze({
+          index: toolCallDelta.index,
+          ...(typeof toolCallDelta.id === 'string' && getUtf8ByteLength(toolCallDelta.id) <= MAX_GATEWAY_TOOL_CALL_TEXT_LENGTH ? { id: toolCallDelta.id } : {}),
+          ...(toolCallDelta.type === 'function' ? { type: 'function' as const } : {}),
+          ...(normalizedFunction ? { function: normalizedFunction } : {}),
+        }),
+      })
     }
     case 'completed':
       return Object.freeze({ type: 'done' })

@@ -131,6 +131,16 @@ const connectorUsageSchema = z.strictObject({
   billableUnits: z.number().int().min(0),
 })
 
+const toolCallDeltaSchema = z.strictObject({
+  index: z.number().int().min(0).max(128),
+  id: z.string().min(1).max(connectorRefMaxLength).refine((value) => !disallowedSidecarResponseTextCharsRegex.test(value)).optional(),
+  type: z.literal('function').optional(),
+  function: z.strictObject({
+    name: z.string().min(1).max(256).refine((value) => !disallowedSidecarResponseTextCharsRegex.test(value)).optional(),
+    arguments: z.string().max(64 * 1024).optional(),
+  }).optional(),
+})
+
 const streamEventSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('first_token'),
@@ -141,6 +151,11 @@ const streamEventSchema = z.discriminatedUnion('type', [
     type: z.literal('chunk'),
     occurredAt: z.string().datetime({ offset: true }),
     delta: z.string().max(64 * 1024).refine((value) => !disallowedSidecarResponseTextCharsRegex.test(value)),
+  }),
+  z.strictObject({
+    type: z.literal('tool_call_delta'),
+    occurredAt: z.string().datetime({ offset: true }),
+    toolCallDelta: toolCallDeltaSchema,
   }),
   z.strictObject({
     type: z.literal('usage_received'),
@@ -312,6 +327,9 @@ async function* executeStreamingRequest(
         provider: request.provider,
         model: request.model,
         messages: request.messages.map((message) => Object.freeze({ role: message.role, content: message.content })),
+        ...(request.toolConfig?.tools ? { tools: request.toolConfig.tools } : {}),
+        ...(request.toolConfig?.toolChoice ? { tool_choice: request.toolConfig.toolChoice } : {}),
+        ...(typeof request.toolConfig?.parallelToolCalls === 'boolean' ? { parallel_tool_calls: request.toolConfig.parallelToolCalls } : {}),
         stream: true,
       }),
       redirect: 'manual',
@@ -498,6 +516,26 @@ function normalizeStreamEvent(parsedEvent: z.infer<typeof streamEventSchema>): C
       type: 'chunk' as const,
       occurredAt: parsedEvent.occurredAt,
       delta: parsedEvent.delta,
+    })
+  }
+
+  if (parsedEvent.type === 'tool_call_delta') {
+    return Object.freeze({
+      type: 'tool_call_delta' as const,
+      occurredAt: parsedEvent.occurredAt,
+      toolCallDelta: Object.freeze({
+        index: parsedEvent.toolCallDelta.index,
+        ...(parsedEvent.toolCallDelta.id ? { id: parsedEvent.toolCallDelta.id } : {}),
+        ...(parsedEvent.toolCallDelta.type ? { type: parsedEvent.toolCallDelta.type } : {}),
+        ...(parsedEvent.toolCallDelta.function
+          ? {
+              function: Object.freeze({
+                ...(parsedEvent.toolCallDelta.function.name ? { name: parsedEvent.toolCallDelta.function.name } : {}),
+                ...(typeof parsedEvent.toolCallDelta.function.arguments === 'string' ? { arguments: parsedEvent.toolCallDelta.function.arguments } : {}),
+              }),
+            }
+          : {}),
+      }),
     })
   }
 
@@ -739,4 +777,3 @@ function normalizeAllowlistPort(protocol: AuthorizationUrlAllowlistEntry['protoc
 
   return normalizedPort
 }
-

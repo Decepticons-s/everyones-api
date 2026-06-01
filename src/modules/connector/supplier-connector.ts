@@ -80,6 +80,30 @@ export type ConnectorChatMessage = Readonly<{
   content: string
 }>
 
+export type ConnectorJsonValue =
+  | null
+  | boolean
+  | number
+  | string
+  | readonly ConnectorJsonValue[]
+  | Readonly<{ [key: string]: ConnectorJsonValue }>
+
+export type ConnectorToolConfig = Readonly<{
+  tools?: readonly ConnectorJsonValue[]
+  toolChoice?: ConnectorJsonValue
+  parallelToolCalls?: boolean
+}>
+
+export type ConnectorToolCallDelta = Readonly<{
+  index: number
+  id?: string
+  type?: 'function'
+  function?: Readonly<{
+    name?: string
+    arguments?: string
+  }>
+}>
+
 export type ExecuteStreamingRequest = Readonly<{
   supplierAccountId: string
   connectorAccountRef: string
@@ -88,6 +112,7 @@ export type ExecuteStreamingRequest = Readonly<{
   provider: SupportedSupplierProvider
   model: string
   messages: readonly ConnectorChatMessage[]
+  toolConfig?: ConnectorToolConfig
   stream: true
 }>
 
@@ -107,6 +132,11 @@ export type ConnectorStreamEvent = Readonly<
       type: 'chunk'
       occurredAt: string
       delta: string
+    }
+  | {
+      type: 'tool_call_delta'
+      occurredAt: string
+      toolCallDelta: ConnectorToolCallDelta
     }
   | {
       type: 'usage_received'

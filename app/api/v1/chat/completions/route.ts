@@ -76,7 +76,20 @@ type GatewayResponseDoneFrame = Readonly<{
   type: 'done'
 }>
 
-type GatewayResponseFrame = GatewayResponseDeltaFrame | GatewayResponseUsageFrame | GatewayResponseDoneFrame
+type GatewayResponseToolCallDeltaFrame = Readonly<{
+  type: 'tool_call_delta'
+  toolCallDelta: Readonly<{
+    index: number
+    id?: string
+    type?: 'function'
+    function?: Readonly<{
+      name?: string
+      arguments?: string
+    }>
+  }>
+}>
+
+type GatewayResponseFrame = GatewayResponseDeltaFrame | GatewayResponseUsageFrame | GatewayResponseToolCallDeltaFrame | GatewayResponseDoneFrame
 
 type GatewayHandlerResult = Readonly<
   | { success: true; data: null }
@@ -261,6 +274,14 @@ function isGatewayResponseDoneFrame(value: unknown): value is GatewayResponseDon
   return value.type === 'done'
 }
 
+function isGatewayResponseToolCallDeltaFrame(value: unknown): value is GatewayResponseToolCallDeltaFrame {
+  if (!isPlainObject(value) || value.type !== 'tool_call_delta' || !isPlainObject(value.toolCallDelta)) {
+    return false
+  }
+
+  return typeof value.toolCallDelta.index === 'number' && Number.isInteger(value.toolCallDelta.index)
+}
+
 function isGatewayResponseUsageFrame(value: unknown): value is GatewayResponseUsageFrame {
   if (!isPlainObject(value)) {
     return false
@@ -283,6 +304,10 @@ function toGatewayResponseFrame(value: unknown): GatewayResponseFrame | null {
   }
 
   if (isGatewayResponseDoneFrame(value)) {
+    return value
+  }
+
+  if (isGatewayResponseToolCallDeltaFrame(value)) {
     return value
   }
 

@@ -51,6 +51,24 @@ function copyStreamEventSnapshot(event: ConnectorStreamEvent): ConnectorStreamEv
         occurredAt: event.occurredAt,
         delta: event.delta,
       })
+    case 'tool_call_delta':
+      return Object.freeze({
+        type: 'tool_call_delta',
+        occurredAt: event.occurredAt,
+        toolCallDelta: Object.freeze({
+          index: event.toolCallDelta.index,
+          ...(event.toolCallDelta.id ? { id: event.toolCallDelta.id } : {}),
+          ...(event.toolCallDelta.type ? { type: event.toolCallDelta.type } : {}),
+          ...(event.toolCallDelta.function
+            ? {
+                function: Object.freeze({
+                  ...(event.toolCallDelta.function.name ? { name: event.toolCallDelta.function.name } : {}),
+                  ...(typeof event.toolCallDelta.function.arguments === 'string' ? { arguments: event.toolCallDelta.function.arguments } : {}),
+                }),
+              }
+            : {}),
+        }),
+      })
     case 'usage_received':
       return Object.freeze({
         type: 'usage_received',
