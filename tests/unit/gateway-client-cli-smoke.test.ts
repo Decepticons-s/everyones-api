@@ -1,4 +1,6 @@
 import { describe, expect, test, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 import {
   readGatewayClientCliSmokeEnv,
@@ -13,6 +15,15 @@ const baseEnv = Object.freeze({
   BUYER_API_KEY: 'eak_sensitive_buyer_key_for_test',
   SMOKE_MODEL: 'gpt-5.5',
 })
+const codexExecBaseArgs = Object.freeze([
+  'exec',
+  '--disable',
+  'plugins',
+  '--ephemeral',
+  '--ignore-rules',
+  '--json',
+  '--skip-git-repo-check',
+])
 
 describe('gateway client cli smoke script', () => {
   test('runs real Codex and Claude command shapes and serializes without leaking the buyer key', async () => {
@@ -20,16 +31,20 @@ describe('gateway client cli smoke script', () => {
     const runCommand = vi.fn<GatewayClientCliSmokeCommandRunner>(async (command, args, options) => {
       calls.push(Object.freeze({ command, args, input: options.input, env: options.env }))
 
-      if (command === 'codex' && args.join(' ') === 'login --with-api-key') {
-        expect(options.input).toBe(`${baseEnv.BUYER_API_KEY}\n`)
+      if (command === 'codex' && args[0] === 'exec') {
         expect(options.env?.OPENAI_API_KEY).toBe(baseEnv.BUYER_API_KEY)
         expect(options.env?.CODEX_HOME).toBeTruthy()
-        return Object.freeze({ stdout: 'logged in', stderr: '' })
-      }
+        expect(args.slice(0, codexExecBaseArgs.length)).toEqual(codexExecBaseArgs)
+        if (args.includes('--cd')) {
+          const cwd = args[args.indexOf('--cd') + 1]
+          const marker = readFileSync(join(String(cwd), 'marker.txt'), 'utf8').trim()
+          return Object.freeze({
+            stdout: JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: marker } }),
+            stderr: '',
+          })
+        }
 
-      if (command === 'codex' && args[0] === 'exec') {
-        expect(args).toEqual(['exec', '--json', '--skip-git-repo-check', 'Reply with exactly: gateway-ok'])
-        expect(options.env?.OPENAI_API_KEY).toBe(baseEnv.BUYER_API_KEY)
+        expect(args).toEqual([...codexExecBaseArgs, 'Reply with exactly: gateway-ok'])
         return Object.freeze({
           stdout: '{"type":"item.completed","item":{"type":"agent_message","text":"gateway-ok"}}\n',
           stderr: '',
@@ -37,6 +52,18 @@ describe('gateway client cli smoke script', () => {
       }
 
       if (command === 'claude') {
+        expect(options.env?.ANTHROPIC_BASE_URL).toBe('https://gateway.example.com/api/v1')
+        expect(options.env?.ANTHROPIC_API_KEY).toBe(baseEnv.BUYER_API_KEY)
+        const prompt = args[args.length - 1] ?? ''
+        const markerPathMatch = /cat (.+marker\.txt)/u.exec(String(prompt))
+        if (markerPathMatch) {
+          const marker = readFileSync(markerPathMatch[1], 'utf8').trim()
+          return Object.freeze({
+            stdout: JSON.stringify({ type: 'result', subtype: 'success', result: marker }),
+            stderr: '',
+          })
+        }
+
         expect(args).toEqual([
           '--bare',
           '--setting-sources',
@@ -48,8 +75,6 @@ describe('gateway client cli smoke script', () => {
           '-p',
           'Reply with exactly: gateway-ok',
         ])
-        expect(options.env?.ANTHROPIC_BASE_URL).toBe('https://gateway.example.com/api/v1')
-        expect(options.env?.ANTHROPIC_API_KEY).toBe(baseEnv.BUYER_API_KEY)
         return Object.freeze({
           stdout: JSON.stringify({ type: 'result', subtype: 'success', result: 'gateway-ok' }),
           stderr: '',
@@ -66,19 +91,31 @@ describe('gateway client cli smoke script', () => {
       status: 'ok',
       checks: [
         { name: 'codex-cli-responses', status: 'ok', matchedExpectedText: true },
+        { name: 'codex-cli-responses-tool-loop', status: 'ok', matchedExpectedText: true },
         { name: 'claude-code-messages', status: 'ok', matchedExpectedText: true },
+        { name: 'claude-code-messages-tool-loop', status: 'ok', matchedExpectedText: true },
       ],
-      limitation: 'Text-turn client smoke only; tool calls and tool_use/tool_result loops are not validated.',
+      limitation: 'Validates real Codex and Claude Code text turns plus local shell tool loops through the buyer base URL/key.',
     })
-    expect(calls.map((call) => call.command)).toEqual(['codex', 'codex', 'claude'])
+    expect(calls.map((call) => call.command)).toEqual(['codex', 'codex', 'claude', 'claude'])
     expect(serialized).not.toContain(baseEnv.BUYER_API_KEY)
     expect(serialized).not.toContain('OPENAI_API_KEY')
     expect(serialized).not.toContain('ANTHROPIC_API_KEY')
   })
 
   test('can target Claude Code only for machines without Codex CLI', async () => {
-    const runCommand = vi.fn<GatewayClientCliSmokeCommandRunner>(async (command) => {
+    const runCommand = vi.fn<GatewayClientCliSmokeCommandRunner>(async (command, args) => {
       expect(command).toBe('claude')
+      const prompt = args[args.length - 1] ?? ''
+      const markerPathMatch = /cat (.+marker\.txt)/u.exec(String(prompt))
+      if (markerPathMatch) {
+        const marker = readFileSync(markerPathMatch[1], 'utf8').trim()
+        return Object.freeze({
+          stdout: JSON.stringify({ type: 'result', subtype: 'success', result: marker }),
+          stderr: '',
+        })
+      }
+
       return Object.freeze({
         stdout: JSON.stringify({ type: 'result', subtype: 'success', result: 'gateway-ok' }),
         stderr: '',
@@ -93,8 +130,11 @@ describe('gateway client cli smoke script', () => {
       runCommand,
     })
 
-    expect(result.checks).toEqual([{ name: 'claude-code-messages', status: 'ok', matchedExpectedText: true }])
-    expect(runCommand).toHaveBeenCalledTimes(1)
+    expect(result.checks).toEqual([
+      { name: 'claude-code-messages', status: 'ok', matchedExpectedText: true },
+      { name: 'claude-code-messages-tool-loop', status: 'ok', matchedExpectedText: true },
+    ])
+    expect(runCommand).toHaveBeenCalledTimes(2)
   })
 
   test('redacts exact and token-shaped secrets from command failures', () => {

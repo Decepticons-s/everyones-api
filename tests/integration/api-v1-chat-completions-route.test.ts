@@ -2310,6 +2310,60 @@ describe('api v1 chat completions route', () => {
     expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
   })
 
+  test('allows real client streams with more than the old 64 frame smoke ceiling', async () => {
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
+      Object.freeze({
+        authenticate: vi.fn(async () =>
+          Object.freeze({
+            ok: true,
+            model: 'gpt-4.1',
+            buyerApiKeyId: 'buyer-key-id',
+            buyerUserId: 'buyer-user-id',
+            selectedTier: 'plus',
+          }),
+        ),
+      }),
+    )
+
+    setV1ChatCompletionsSupplierRouteResolverForTests(async () =>
+      Object.freeze({
+        supplierUserId: 'supplier-user-id',
+        supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
+      }),
+    )
+
+    const deltaFrames = Array.from({ length: 160 }, (_entry, index) => Object.freeze({ type: 'delta' as const, delta: `${index % 10}` }))
+    setV1ChatCompletionsGatewayHandlerForTests(async () =>
+      Object.freeze({
+        success: true,
+        data: Object.freeze({
+          frames: Object.freeze([...deltaFrames, Object.freeze({ type: 'done' as const })]),
+        }),
+      }),
+    )
+
+    const request = new NextRequest('http://localhost/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer eak_valid',
+        'content-type': 'application/json',
+        'content-length': VALID_JSON_CONTENT_LENGTH,
+      },
+      body: JSON.stringify({ model: 'gpt-4.1', stream: true, messages: [{ role: 'user', content: 'hi' }] }),
+    })
+
+    const response = await POST(request)
+    const bodyText = await response.text()
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toContain('text/event-stream')
+    expect(bodyText).toContain('data: [DONE]')
+    expect(bodyText).not.toContain('upstream_unavailable')
+    expect((bodyText.match(/"content":/g) ?? []).length).toBe(160)
+    expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
+  })
+
   test('invokes injected gateway handler once with expected inputs and returns success', async () => {
     mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(
       Object.freeze({

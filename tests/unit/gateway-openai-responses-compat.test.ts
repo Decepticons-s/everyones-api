@@ -160,7 +160,7 @@ describe('gateway openai responses compatibility', () => {
     )
   })
 
-  test('normalizes Codex CLI text fallback requests while dropping unsupported local tool metadata', () => {
+  test('normalizes Codex CLI function tools into chat completion tool config', () => {
     const normalized = normalizeGatewayResponsesRequest(
       Object.freeze({
         model: 'gpt-5.5',
@@ -182,6 +182,14 @@ describe('gateway openai responses compatibility', () => {
             type: 'function',
             name: 'exec_command',
             parameters: Object.freeze({ type: 'object' }),
+          }),
+          Object.freeze({
+            type: 'custom',
+            name: 'apply_patch',
+            description: 'Custom grammar tool that the chat bridge cannot express.',
+          }),
+          Object.freeze({
+            type: 'web_search',
           }),
         ]),
         tool_choice: 'auto',
@@ -207,7 +215,47 @@ describe('gateway openai responses compatibility', () => {
             Object.freeze({ role: 'user', content: 'Reply with exactly: gateway-ok' }),
           ]),
           stream: true,
+          toolConfig: Object.freeze({
+            tools: Object.freeze([
+              Object.freeze({
+                type: 'function',
+                function: Object.freeze({
+                  name: 'exec_command',
+                  parameters: Object.freeze({ type: 'object' }),
+                }),
+              }),
+            ]),
+            toolChoice: 'auto',
+            parallelToolCalls: true,
+          }),
         }),
+      }),
+    )
+
+    if (!normalized.ok) {
+      throw new Error('expected responses request to normalize')
+    }
+
+    expect(createChatCompletionRequestFromResponsesRequest(normalized.value)).toEqual(
+      Object.freeze({
+        model: 'gpt-5.5',
+        messages: Object.freeze([
+          Object.freeze({ role: 'system', content: 'system guidance '.repeat(900).trim() }),
+          Object.freeze({ role: 'system', content: 'Use a terse answer.' }),
+          Object.freeze({ role: 'user', content: 'Reply with exactly: gateway-ok' }),
+        ]),
+        stream: true,
+        tools: Object.freeze([
+          Object.freeze({
+            type: 'function',
+            function: Object.freeze({
+              name: 'exec_command',
+              parameters: Object.freeze({ type: 'object' }),
+            }),
+          }),
+        ]),
+        tool_choice: 'auto',
+        parallel_tool_calls: true,
       }),
     )
   })
@@ -266,6 +314,18 @@ describe('gateway openai responses compatibility', () => {
             Object.freeze({ role: 'user', content: 'Continue.' }),
           ]),
           stream: false,
+          toolConfig: Object.freeze({
+            tools: Object.freeze([
+              Object.freeze({
+                type: 'function',
+                function: Object.freeze({
+                  name: 'exec_command',
+                  parameters: Object.freeze({ type: 'object' }),
+                }),
+              }),
+            ]),
+            toolChoice: 'auto',
+          }),
         }),
       }),
     )
@@ -296,10 +356,21 @@ describe('gateway openai responses compatibility', () => {
         Object.freeze({
           model: 'gpt-5.5',
           input: 'hi',
-          tools: Object.freeze([Object.freeze({ type: 'function', name: 'unsupported' })]),
+          tools: Object.freeze([Object.freeze({ type: 'function', name: 'bad name' })]),
         }),
       ),
-    ).toEqual(Object.freeze({ ok: false, errorCode: 'gateway_responses_unsupported_top_level_field' }))
+    ).toEqual(Object.freeze({ ok: false, errorCode: 'gateway_responses_tool_config_invalid' }))
+    expect(
+      normalizeGatewayResponsesRequest(
+        Object.freeze({
+          model: 'gpt-5.5',
+          input: 'hi',
+          tools: Object.freeze([Object.freeze({ type: 'custom', name: 'apply_patch' })]),
+          tool_choice: 'required',
+          client_metadata: Object.freeze({ 'x-codex-installation-id': 'test-installation' }),
+        }),
+      ),
+    ).toEqual(Object.freeze({ ok: false, errorCode: 'gateway_responses_tool_config_invalid' }))
     expect(
       normalizeGatewayResponsesRequest(
         Object.freeze({
@@ -404,6 +475,73 @@ describe('gateway openai responses compatibility', () => {
     expect(JSON.stringify(response)).not.toContain('chatcmpl_auth-id_should_not_escape')
   })
 
+  test('formats chat completion tool calls as Responses function_call output items', () => {
+    const response = createOpenAiResponsesResponseFromChatCompletion(
+      Object.freeze({
+        id: 'resp_test_123',
+        messageId: 'msg_test_123',
+        chatCompletion: Object.freeze({
+          id: 'chatcmpl_auth-id_should_not_escape',
+          object: 'chat.completion' as const,
+          created: 1_700_000_000,
+          model: 'gpt-5.5',
+          choices: Object.freeze([
+            Object.freeze({
+              index: 0,
+              message: Object.freeze({
+                role: 'assistant' as const,
+                content: null,
+                tool_calls: Object.freeze([
+                  Object.freeze({
+                    id: 'call_exec_123',
+                    type: 'function' as const,
+                    function: Object.freeze({
+                      name: 'exec_command',
+                      arguments: '{"cmd":"pwd"}',
+                    }),
+                  }),
+                ]),
+              }),
+              finish_reason: 'tool_calls',
+            }),
+          ]),
+          usage: Object.freeze({
+            prompt_tokens: 10,
+            completion_tokens: 5,
+            total_tokens: 15,
+          }),
+        }),
+      }),
+    )
+
+    expect(response).toEqual(
+      Object.freeze({
+        id: 'resp_test_123',
+        object: 'response',
+        created_at: 1_700_000_000,
+        status: 'completed',
+        model: 'gpt-5.5',
+        output: Object.freeze([
+          Object.freeze({
+            id: 'fc_call_exec_123',
+            type: 'function_call',
+            status: 'completed',
+            call_id: 'call_exec_123',
+            name: 'exec_command',
+            arguments: '{"cmd":"pwd"}',
+          }),
+        ]),
+        output_text: '',
+        usage: Object.freeze({
+          input_tokens: 10,
+          output_tokens: 5,
+          total_tokens: 15,
+        }),
+      }),
+    )
+    expect(JSON.stringify(response)).not.toContain('chatcmpl_auth-id_should_not_escape')
+  })
+
   test('formats OpenAI chat SSE as text-only Responses stream events', () => {
     const events = createOpenAiResponsesSseEventsFromOpenAiSse(
       Object.freeze({
@@ -434,6 +572,39 @@ describe('gateway openai responses compatibility', () => {
     expect(body).toContain('event: response.output_item.done')
     expect(body).toContain('event: response.completed')
     expect(body).not.toContain('[DONE]')
+    expect(body).not.toContain('chatcmpl_')
+  })
+
+  test('formats OpenAI chat SSE tool calls as Responses function_call stream events', () => {
+    const events = createOpenAiResponsesSseEventsFromOpenAiSse(
+      Object.freeze({
+        id: 'resp_test_123',
+        messageId: 'msg_test_123',
+        model: 'gpt-5.5',
+        createdAt: 1_700_000_000,
+        openAiSseBody: [
+          'data: {"object":"chat.completion.chunk","choices":[{"delta":{"role":"assistant"},"finish_reason":null}]}\n\n',
+          'data: {"object":"chat.completion.chunk","choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_exec_123","type":"function","function":{"name":"exec_command","arguments":"{\\"cmd\\":\\""}}]},"finish_reason":null}]}\n\n',
+          'data: {"object":"chat.completion.chunk","choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"pwd\\"}"}}]},"finish_reason":null}]}\n\n',
+          'data: {"object":"chat.completion.chunk","choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n',
+          'data: [DONE]\n\n',
+        ].join(''),
+      }),
+    )
+    const body = events.join('')
+
+    expect(body).toContain('event: response.created')
+    expect(body).toContain('event: response.output_item.added')
+    expect(body).toContain('"type":"function_call"')
+    expect(body).toContain('"call_id":"call_exec_123"')
+    expect(body).toContain('"name":"exec_command"')
+    expect(body).toContain('event: response.function_call_arguments.delta')
+    expect(body).toContain('"delta":"{\\"cmd\\":\\""')
+    expect(body).toContain('"delta":"pwd\\"}"')
+    expect(body).toContain('event: response.function_call_arguments.done')
+    expect(body).toContain('"arguments":"{\\"cmd\\":\\"pwd\\"}"')
+    expect(body).toContain('event: response.output_item.done')
+    expect(body).toContain('event: response.completed')
     expect(body).not.toContain('chatcmpl_')
   })
 

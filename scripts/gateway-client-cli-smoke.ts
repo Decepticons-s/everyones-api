@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,7 +8,9 @@ import { loadEnvConfig } from '@next/env'
 
 type GatewayClientCliSmokeCheck =
   | Readonly<{ name: 'codex-cli-responses'; status: 'ok'; matchedExpectedText: true }>
+  | Readonly<{ name: 'codex-cli-responses-tool-loop'; status: 'ok'; matchedExpectedText: true }>
   | Readonly<{ name: 'claude-code-messages'; status: 'ok'; matchedExpectedText: true }>
+  | Readonly<{ name: 'claude-code-messages-tool-loop'; status: 'ok'; matchedExpectedText: true }>
 
 export type GatewayClientCliSmokeResult = Readonly<{
   status: 'ok'
@@ -48,7 +51,16 @@ const DEFAULT_EXPECTED_TEXT = 'gateway-ok'
 const DEFAULT_SMOKE_PROMPT = `Reply with exactly: ${DEFAULT_EXPECTED_TEXT}`
 const DEFAULT_TARGETS: readonly GatewayClientCliSmokeTarget[] = Object.freeze(['codex', 'claude'])
 const DEFAULT_TIMEOUT_MS = 120_000
-const LIMITATION = 'Text-turn client smoke only; tool calls and tool_use/tool_result loops are not validated.'
+const CODEX_EXEC_BASE_ARGS: readonly string[] = Object.freeze([
+  'exec',
+  '--disable',
+  'plugins',
+  '--ephemeral',
+  '--ignore-rules',
+  '--json',
+  '--skip-git-repo-check',
+])
+const LIMITATION = 'Validates real Codex and Claude Code text turns plus local shell tool loops through the buyer base URL/key.'
 
 export function readGatewayClientCliSmokeEnv(
   env: Readonly<Record<string, string | undefined>> = process.env,
@@ -92,11 +104,11 @@ export async function runGatewayClientCliSmoke(
   const checks: GatewayClientCliSmokeCheck[] = []
 
   if (dependencies.env.targets.includes('codex')) {
-    checks.push(await runCodexCliSmoke(dependencies.env, runCommand))
+    checks.push(...await runCodexCliSmoke(dependencies.env, runCommand))
   }
 
   if (dependencies.env.targets.includes('claude')) {
-    checks.push(await runClaudeCodeSmoke(dependencies.env, runCommand))
+    checks.push(...await runClaudeCodeSmoke(dependencies.env, runCommand))
   }
 
   return Object.freeze({
@@ -126,7 +138,7 @@ export function sanitizeGatewayClientCliSmokeError(error: unknown, sensitiveValu
 async function runCodexCliSmoke(
   env: GatewayClientCliSmokeEnv,
   runCommand: GatewayClientCliSmokeCommandRunner,
-): Promise<GatewayClientCliSmokeCheck> {
+): Promise<readonly GatewayClientCliSmokeCheck[]> {
   const codexHome = await mkdtemp(join(tmpdir(), 'everyones-codex-cli-smoke-'))
   try {
     await writeFile(join(codexHome, 'config.toml'), createCodexConfig(env), { encoding: 'utf8', mode: 0o600 })
@@ -136,12 +148,7 @@ async function runCodexCliSmoke(
       OPENAI_API_KEY: env.buyerApiKey,
     } satisfies NodeJS.ProcessEnv)
 
-    await runCommand(env.codexBin, ['login', '--with-api-key'], {
-      env: commandEnv,
-      input: `${env.buyerApiKey}\n`,
-      timeoutMs: env.timeoutMs,
-    })
-    const result = await runCommand(env.codexBin, ['exec', '--json', '--skip-git-repo-check', env.smokePrompt], {
+    const result = await runCommand(env.codexBin, [...CODEX_EXEC_BASE_ARGS, env.smokePrompt], {
       env: commandEnv,
       timeoutMs: env.timeoutMs,
     })
@@ -150,11 +157,14 @@ async function runCodexCliSmoke(
       throw new Error('Codex CLI smoke completed without the expected text.')
     }
 
-    return Object.freeze({
-      name: 'codex-cli-responses' as const,
-      status: 'ok' as const,
-      matchedExpectedText: true as const,
-    })
+    return Object.freeze([
+      Object.freeze({
+        name: 'codex-cli-responses' as const,
+        status: 'ok' as const,
+        matchedExpectedText: true as const,
+      }),
+      await runCodexCliToolLoopSmoke(env, runCommand, codexHome, commandEnv),
+    ])
   } finally {
     await rm(codexHome, { recursive: true, force: true }).catch(() => undefined)
   }
@@ -163,7 +173,7 @@ async function runCodexCliSmoke(
 async function runClaudeCodeSmoke(
   env: GatewayClientCliSmokeEnv,
   runCommand: GatewayClientCliSmokeCommandRunner,
-): Promise<GatewayClientCliSmokeCheck> {
+): Promise<readonly GatewayClientCliSmokeCheck[]> {
   const result = await runCommand(
     env.claudeBin,
     ['--bare', '--setting-sources', 'local', '--model', env.smokeModel, '--output-format', 'json', '-p', env.smokePrompt],
@@ -181,11 +191,107 @@ async function runClaudeCodeSmoke(
     throw new Error('Claude Code smoke completed without the expected text.')
   }
 
-  return Object.freeze({
-    name: 'claude-code-messages' as const,
-    status: 'ok' as const,
-    matchedExpectedText: true as const,
-  })
+  return Object.freeze([
+    Object.freeze({
+      name: 'claude-code-messages' as const,
+      status: 'ok' as const,
+      matchedExpectedText: true as const,
+    }),
+    await runClaudeCodeToolLoopSmoke(env, runCommand),
+  ])
+}
+
+async function runCodexCliToolLoopSmoke(
+  env: GatewayClientCliSmokeEnv,
+  runCommand: GatewayClientCliSmokeCommandRunner,
+  codexHome: string,
+  commandEnv: NodeJS.ProcessEnv,
+): Promise<GatewayClientCliSmokeCheck> {
+  const codexWorkdir = await mkdtemp(join(tmpdir(), 'everyones-codex-cli-tool-smoke-'))
+  const expectedMarker = `codex-marker-${randomUUID()}`
+  try {
+    await writeFile(join(codexWorkdir, 'marker.txt'), `${expectedMarker}\n`, { encoding: 'utf8', mode: 0o600 })
+    const result = await runCommand(
+      env.codexBin,
+      [
+        ...CODEX_EXEC_BASE_ARGS,
+        '--cd',
+        codexWorkdir,
+        'Use shell command cat marker.txt to read the marker, then reply with exactly the marker and nothing else.',
+      ],
+      {
+        env: Object.freeze({
+          ...commandEnv,
+          CODEX_HOME: codexHome,
+          OPENAI_API_KEY: env.buyerApiKey,
+        } satisfies NodeJS.ProcessEnv),
+        timeoutMs: env.timeoutMs,
+      },
+    )
+
+    if (!containsExpectedText(`${result.stdout}\n${result.stderr}`, expectedMarker)) {
+      throw new Error('Codex CLI tool-loop smoke completed without the expected marker.')
+    }
+
+    return Object.freeze({
+      name: 'codex-cli-responses-tool-loop' as const,
+      status: 'ok' as const,
+      matchedExpectedText: true as const,
+    })
+  } finally {
+    await rm(codexWorkdir, { recursive: true, force: true }).catch(() => undefined)
+  }
+}
+
+async function runClaudeCodeToolLoopSmoke(
+  env: GatewayClientCliSmokeEnv,
+  runCommand: GatewayClientCliSmokeCommandRunner,
+): Promise<GatewayClientCliSmokeCheck> {
+  const claudeWorkdir = await mkdtemp(join(tmpdir(), 'everyones-claude-code-tool-smoke-'))
+  const expectedMarker = `claude-marker-${randomUUID()}`
+  try {
+    await writeFile(join(claudeWorkdir, 'marker.txt'), `${expectedMarker}\n`, { encoding: 'utf8', mode: 0o600 })
+    const result = await runCommand(
+      env.claudeBin,
+      [
+        '--bare',
+        '--setting-sources',
+        'local',
+        '--model',
+        env.smokeModel,
+        '--tools',
+        'Bash',
+        '--allowedTools',
+        'Bash',
+        '--permission-mode',
+        'bypassPermissions',
+        '--output-format',
+        'json',
+        '-p',
+        `Use Bash to run cat ${join(claudeWorkdir, 'marker.txt')}, then reply exactly with the marker and nothing else.`,
+      ],
+      {
+        env: Object.freeze({
+          ...process.env,
+          ANTHROPIC_BASE_URL: env.buyerBaseUrl,
+          ANTHROPIC_API_KEY: env.buyerApiKey,
+        } satisfies NodeJS.ProcessEnv),
+        timeoutMs: env.timeoutMs,
+      },
+    )
+
+    if (!containsExpectedText(result.stdout, expectedMarker)) {
+      throw new Error('Claude Code tool-loop smoke completed without the expected marker.')
+    }
+
+    return Object.freeze({
+      name: 'claude-code-messages-tool-loop' as const,
+      status: 'ok' as const,
+      matchedExpectedText: true as const,
+    })
+  } finally {
+    await rm(claudeWorkdir, { recursive: true, force: true }).catch(() => undefined)
+  }
 }
 
 function createCodexConfig(env: GatewayClientCliSmokeEnv): string {

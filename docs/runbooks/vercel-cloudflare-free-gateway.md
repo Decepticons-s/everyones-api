@@ -299,11 +299,14 @@ Expected result:
 - `gateway-chat-completions-stream` is `ok`.
 - `gateway-responses` is `ok` using `instructions` plus structured text-only `input_text` content.
 - `gateway-responses-stream` is `ok` using the same structured text-only Responses input shape.
+- `gateway-responses-tool-call` is `ok` and reports `toolName: exec_command`.
+- `gateway-responses-tool-call-stream` is `ok` and returns Responses `function_call` argument delta events.
 - `gateway-anthropic-messages` is `ok`.
 - `gateway-anthropic-messages-v1-alias` is `ok` using the Claude Code appended `/v1/messages` path.
 - `gateway-anthropic-messages-tool-use` is `ok` and reports `toolName: exec_command`.
 - `gateway-anthropic-messages-stream` is `ok`.
 - `gateway-anthropic-messages-tool-use-stream` is `ok` and returns Anthropic `input_json_delta` events.
+- `gateway:client-smoke` reports all four real local client checks as `ok`: `codex-cli-responses`, `codex-cli-responses-tool-loop`, `claude-code-messages`, and `claude-code-messages-tool-loop`.
 
 If this passes, the client values are:
 
@@ -317,9 +320,9 @@ ANTHROPIC_API_KEY=$BUYER_API_KEY
 
 For operator Claude Code smoke tests, use `claude --bare --setting-sources local` or clear first-party Anthropic settings that override environment variables. Claude Code appends `/v1/messages`; the gateway keeps `/api/v1/v1/messages` as an alias so `ANTHROPIC_BASE_URL=$BUYER_BASE_URL` works.
 
-Current client compatibility has closed the OpenAI Chat Completions output-side tool-call gap: top-level `tools`, `tool_choice`, and `parallel_tool_calls` are forwarded through the gateway and cpa-router, and model-side `tool_calls` are returned in OpenAI-compatible non-stream and SSE responses. Anthropic Messages `tools` / `tool_choice` are also bridged to OpenAI tools, and OpenAI `tool_calls` are converted back to Anthropic `tool_use` blocks/events for non-streaming and streaming Claude Code clients. Client follow-up inputs carrying OpenAI Chat Completions `tool_calls` / `role: "tool"` messages, Responses `function_call_output`, Anthropic assistant `tool_use`, or Anthropic user `tool_result` are accepted as safe text transcripts. Responses `function_call` output is still not a full autonomous tool-loop acceptance gate.
+Current client compatibility has closed the OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages tool-call gaps used by the smoke gates: top-level `tools`, `tool_choice`, and `parallel_tool_calls` are forwarded through the gateway and cpa-router where applicable; model-side Chat `tool_calls`, Responses `function_call`, and Anthropic `tool_use` are returned in non-stream and SSE responses. Client follow-up inputs carrying OpenAI Chat Completions `tool_calls` / `role: "tool"` messages, Responses `function_call` / `function_call_output`, Anthropic assistant `tool_use`, or Anthropic user `tool_result` are accepted as safe text transcripts.
 
-`gateway:client-smoke` still proves the issued buyer key and base URL work in real Codex CLI and Claude Code text turns; use `gateway:smoke` for the OpenAI Chat Completions model-side `tool_calls` gate and Anthropic Messages `tool_use` gate. For a full Claude Code tool-loop acceptance check, run a real `claude --bare --model <model> --tools Bash --allowedTools Bash` command against the buyer base URL/key and confirm the result completes in at least two turns without API 400.
+`gateway:client-smoke` proves the issued buyer key and base URL work in real Codex CLI and Claude Code text turns plus local shell/Bash tool loops. It uses temporary local marker files and prints only safe pass/fail metadata.
 
 ## 8. Evidence To Record
 
@@ -339,6 +342,8 @@ Minimum acceptance evidence:
 - Real `gateway:smoke` included `gateway-chat-completions-tool-output` and returned an OpenAI-compatible assistant `tool_calls` payload.
 - Real buyer key completed a non-stream Responses request through Vercel and local Docker CPA using `instructions` plus structured text-only `input_text` content.
 - Real buyer key completed a streaming Responses request through Vercel and local Docker CPA using the same structured text-only Responses input shape.
+- Real buyer key completed a non-stream Responses request through Vercel and local Docker CPA that returns model-side `function_call`.
+- Real buyer key completed a streaming Responses request through Vercel and local Docker CPA that returns `function_call` argument delta events.
 - Real buyer key completed a non-stream Responses follow-up request through Vercel and local Docker CPA with `function_call` / `function_call_output` input transcript.
 - Real buyer key completed an Anthropic Messages request through Vercel and local Docker CPA using `x-api-key`.
 - Real buyer key completed an Anthropic Messages request through Vercel and local Docker CPA at the Claude Code appended `/v1/messages` path.
@@ -346,7 +351,6 @@ Minimum acceptance evidence:
 - Real buyer key completed an Anthropic Messages follow-up request through Vercel and local Docker CPA with `tool_result` input transcript.
 - Real buyer key completed a streaming Anthropic Messages request through Vercel and local Docker CPA using `x-api-key`.
 - Real buyer key completed a streaming Anthropic Messages request through Vercel and local Docker CPA that returns `tool_use` SSE events.
-- Real Codex CLI completed `gateway:client-smoke` through the buyer base URL.
-- Real Claude Code completed `gateway:client-smoke` through the buyer base URL.
-- Real Claude Code completed a local tool loop through the buyer base URL using `--tools Bash`, returning the expected final text after at least two turns.
+- Real Codex CLI completed `gateway:client-smoke` through the buyer base URL, including a local shell tool loop that reads a marker file.
+- Real Claude Code completed `gateway:client-smoke` through the buyer base URL, including a local Bash tool loop that reads a marker file.
 - Buyer wallet or usage ledger changed after the smoke request.

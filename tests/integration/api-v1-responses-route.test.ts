@@ -383,6 +383,16 @@ describe('api v1 responses route', () => {
         Object.freeze({ role: 'user', content: 'Function call output call_abc:\n/tmp/project' }),
         Object.freeze({ role: 'user', content: 'Continue.' }),
       ]),
+      tools: Object.freeze([
+        Object.freeze({
+          type: 'function',
+          function: Object.freeze({
+            name: 'exec_command',
+            parameters: Object.freeze({ type: 'object' }),
+          }),
+        }),
+      ]),
+      tool_choice: 'auto',
       stream: false,
     })
 
@@ -443,6 +453,119 @@ describe('api v1 responses route', () => {
 
     expect(response.status).toBe(200)
     expect(body.output_text).toBe('tool transcript ok')
+    expect(supplierRouteResolver).toHaveBeenCalledWith(expect.objectContaining({ rawBody: expectedChatBody }))
+    expect(gatewayHandler).toHaveBeenCalledWith(expect.objectContaining({ rawBody: expectedChatBody }))
+    expect(JSON.stringify(body)).not.toContain('auth-id')
+  })
+
+  test('maps Responses function tools to marketplace chat execution and returns function_call JSON', async () => {
+    const authenticate = vi.fn(async ({ model }: { model: string }) =>
+      Object.freeze({
+        ok: true,
+        model,
+        buyerApiKeyId: 'buyer-key-id',
+        buyerUserId: 'buyer-user-id',
+        selectedTier: 'pro',
+      }),
+    )
+    mocks.createGatewayBuyerKeyDbAuthService.mockReturnValue(Object.freeze({ authenticate }))
+
+    const expectedChatBody = Object.freeze({
+      model: 'gpt-5.5',
+      messages: Object.freeze([Object.freeze({ role: 'user', content: 'Use exec_command.' })]),
+      tools: Object.freeze([
+        Object.freeze({
+          type: 'function',
+          function: Object.freeze({
+            name: 'exec_command',
+            description: 'Execute a safe smoke command.',
+            parameters: Object.freeze({
+              type: 'object',
+              properties: Object.freeze({
+                cmd: Object.freeze({ type: 'string' }),
+              }),
+              required: Object.freeze(['cmd']),
+              additionalProperties: false,
+            }),
+          }),
+        }),
+      ]),
+      tool_choice: 'required',
+      parallel_tool_calls: false,
+      stream: false,
+    })
+
+    const supplierRouteResolver = vi.fn(async () =>
+      Object.freeze({
+        supplierUserId: 'supplier-user-id',
+        supplierAccountId: 'supplier-account-id',
+        authId: 'auth-id',
+      }),
+    )
+    const gatewayHandler = vi.fn<InjectedGatewayHandler>(async () =>
+      Object.freeze({
+        success: true,
+        data: Object.freeze({
+          frames: Object.freeze([
+            Object.freeze({
+              type: 'tool_call_delta' as const,
+              toolCallDelta: Object.freeze({
+                index: 0,
+                id: 'call_exec_123',
+                type: 'function' as const,
+                function: Object.freeze({ name: 'exec_command', arguments: '{"cmd":"pwd"}' }),
+              }),
+            }),
+            Object.freeze({ type: 'usage' as const, promptTokens: 10, completionTokens: 5 }),
+            Object.freeze({ type: 'done' as const }),
+          ]),
+        }),
+      }),
+    )
+    setV1ChatCompletionsSupplierRouteResolverForTests(supplierRouteResolver)
+    setV1ChatCompletionsGatewayHandlerForTests(gatewayHandler)
+
+    const response = await POST(
+      createResponsesRequest(
+        Object.freeze({
+          model: 'gpt-5.5',
+          input: Object.freeze([Object.freeze({ type: 'message', role: 'user', content: 'Use exec_command.' })]),
+          tools: Object.freeze([
+            Object.freeze({
+              type: 'function',
+              name: 'exec_command',
+              description: 'Execute a safe smoke command.',
+              parameters: Object.freeze({
+                type: 'object',
+                properties: Object.freeze({ cmd: Object.freeze({ type: 'string' }) }),
+                required: Object.freeze(['cmd']),
+                additionalProperties: false,
+              }),
+            }),
+          ]),
+          tool_choice: 'required',
+          parallel_tool_calls: false,
+          stream: false,
+        }),
+      ),
+    )
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body).toMatchObject({
+      object: 'response',
+      status: 'completed',
+      output_text: '',
+      output: [
+        {
+          type: 'function_call',
+          status: 'completed',
+          call_id: 'call_exec_123',
+          name: 'exec_command',
+          arguments: '{"cmd":"pwd"}',
+        },
+      ],
+    })
     expect(supplierRouteResolver).toHaveBeenCalledWith(expect.objectContaining({ rawBody: expectedChatBody }))
     expect(gatewayHandler).toHaveBeenCalledWith(expect.objectContaining({ rawBody: expectedChatBody }))
     expect(JSON.stringify(body)).not.toContain('auth-id')
@@ -616,14 +739,15 @@ describe('api v1 responses route', () => {
       throw new Error('expected_responses_stream_body')
     }
 
-    const preludeText = await readStreamTextUntil(reader, (text) => text.includes('event: response.content_part.added'))
+    const preludeText = await readStreamTextUntil(reader, (text) => text.includes('event: response.created'))
     expect(preludeText).toContain('event: response.created')
-    expect(preludeText).toContain('event: response.output_item.added')
 
     getUpstreamController().enqueue(
       encoder.encode('data: {"object":"chat.completion.chunk","choices":[{"delta":{"content":"ok"},"finish_reason":null}]}\n\n'),
     )
     const deltaText = await readStreamTextUntil(reader, (text) => text.includes('"delta":"ok"'))
+    expect(deltaText).toContain('event: response.output_item.added')
+    expect(deltaText).toContain('event: response.content_part.added')
     expect(deltaText).toContain('event: response.output_text.delta')
 
     getUpstreamController().enqueue(

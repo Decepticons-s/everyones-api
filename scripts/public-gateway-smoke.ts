@@ -11,6 +11,8 @@ type SmokeCheck =
   | Readonly<{ name: 'gateway-chat-completions-stream'; status: 'ok'; eventCount: number; contentLength: number }>
   | Readonly<{ name: 'gateway-responses'; status: 'ok'; contentLength: number }>
   | Readonly<{ name: 'gateway-responses-stream'; status: 'ok'; eventCount: number; contentLength: number }>
+  | Readonly<{ name: 'gateway-responses-tool-call'; status: 'ok'; toolName: string; argumentLength: number }>
+  | Readonly<{ name: 'gateway-responses-tool-call-stream'; status: 'ok'; eventCount: number; partialJsonLength: number }>
   | Readonly<{ name: 'gateway-anthropic-messages'; status: 'ok'; contentLength: number }>
   | Readonly<{ name: 'gateway-anthropic-messages-v1-alias'; status: 'ok'; contentLength: number }>
   | Readonly<{ name: 'gateway-anthropic-messages-tool-use'; status: 'ok'; toolName: string; inputKeyCount: number }>
@@ -82,6 +84,8 @@ export async function runPublicGatewaySmoke(dependencies: PublicGatewaySmokeDepe
   checks.push(await checkGatewayStreamingChatCompletions(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayResponses(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayStreamingResponses(fetchImplementation, dependencies.env))
+  checks.push(await checkGatewayResponsesToolCall(fetchImplementation, dependencies.env))
+  checks.push(await checkGatewayStreamingResponsesToolCall(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayAnthropicMessages(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayAnthropicMessagesV1Alias(fetchImplementation, dependencies.env))
   checks.push(await checkGatewayAnthropicMessagesToolUse(fetchImplementation, dependencies.env))
@@ -460,6 +464,67 @@ async function checkGatewayStreamingResponses(fetchImplementation: typeof fetch,
   })
 }
 
+async function checkGatewayResponsesToolCall(fetchImplementation: typeof fetch, env: PublicGatewaySmokeEnv): Promise<SmokeCheck> {
+  const response = await request(fetchImplementation, `${env.buyerBaseUrl}/responses`, {
+    method: 'POST',
+    headers: Object.freeze({
+      ...createBuyerHeaders(env.buyerApiKey),
+      'content-type': 'application/json',
+    }),
+    body: JSON.stringify(createResponsesToolCallSmokeBody(env, false)),
+  })
+
+  if (response.status !== 200) {
+    throw new Error('Public gateway Responses tool call smoke failed.')
+  }
+
+  const body = await readJson(response)
+  const toolCall = readFirstResponsesFunctionCall(body)
+  if (toolCall === null || toolCall.name !== 'exec_command' || !toolCall.arguments.includes('"cmd"')) {
+    throw new Error('Public gateway Responses tool call smoke returned an unexpected payload.')
+  }
+
+  return Object.freeze({
+    name: 'gateway-responses-tool-call' as const,
+    status: 'ok' as const,
+    toolName: toolCall.name,
+    argumentLength: toolCall.arguments.length,
+  })
+}
+
+async function checkGatewayStreamingResponsesToolCall(fetchImplementation: typeof fetch, env: PublicGatewaySmokeEnv): Promise<SmokeCheck> {
+  const response = await request(fetchImplementation, `${env.buyerBaseUrl}/responses`, {
+    method: 'POST',
+    headers: Object.freeze({
+      ...createBuyerHeaders(env.buyerApiKey),
+      accept: 'text/event-stream',
+      'content-type': 'application/json',
+    }),
+    body: JSON.stringify(createResponsesToolCallSmokeBody(env, true)),
+  })
+
+  if (response.status !== 200) {
+    throw new Error('Public gateway streaming Responses tool call smoke failed.')
+  }
+
+  const contentType = response.headers.get('content-type')?.toLowerCase() ?? ''
+  if (!contentType.startsWith('text/event-stream')) {
+    throw new Error('Public gateway streaming Responses tool call smoke was not SSE.')
+  }
+
+  const sse = parseResponsesToolCallSseEvents(await readBoundedResponseText(response))
+  if (!sse.done || sse.toolName !== 'exec_command' || !sse.partialJson.includes('"cmd"')) {
+    throw new Error('Public gateway streaming Responses tool call smoke returned an unexpected payload.')
+  }
+
+  return Object.freeze({
+    name: 'gateway-responses-tool-call-stream' as const,
+    status: 'ok' as const,
+    eventCount: sse.eventCount,
+    partialJsonLength: sse.partialJson.length,
+  })
+}
+
 async function checkGatewayAnthropicMessages(fetchImplementation: typeof fetch, env: PublicGatewaySmokeEnv): Promise<SmokeCheck> {
   const response = await request(fetchImplementation, `${env.buyerBaseUrl}/messages`, {
     method: 'POST',
@@ -739,6 +804,50 @@ function readResponsesOutputText(body: unknown): string | null {
   return typeof body.output_text === 'string' && body.output_text.length > 0 ? body.output_text : null
 }
 
+function createResponsesToolCallSmokeBody(env: PublicGatewaySmokeEnv, stream: boolean): Readonly<Record<string, unknown>> {
+  return Object.freeze({
+    model: env.smokeModel,
+    input: Object.freeze([
+      Object.freeze({
+        type: 'message',
+        role: 'user',
+        content: Object.freeze([Object.freeze({ type: 'input_text', text: 'Use the exec_command tool with cmd set to pwd.' })]),
+      }),
+    ]),
+    tools: Object.freeze([
+      Object.freeze({
+        type: 'function',
+        name: 'exec_command',
+        description: 'Smoke-test tool call output placeholder. The gateway does not execute this tool.',
+        parameters: Object.freeze({
+          type: 'object',
+          properties: Object.freeze({
+            cmd: Object.freeze({ type: 'string', enum: Object.freeze(['pwd']) }),
+          }),
+          required: Object.freeze(['cmd']),
+          additionalProperties: false,
+        }),
+      }),
+    ]),
+    tool_choice: 'required',
+    parallel_tool_calls: false,
+    stream,
+  })
+}
+
+function readFirstResponsesFunctionCall(body: unknown): Readonly<{ name: string; arguments: string }> | null {
+  if (!isPlainObject(body) || body.object !== 'response' || body.status !== 'completed' || !Array.isArray(body.output)) {
+    return null
+  }
+
+  const firstFunctionCall = body.output.find((item): item is Readonly<Record<string, unknown>> => isPlainObject(item) && item.type === 'function_call')
+  if (!firstFunctionCall || typeof firstFunctionCall.name !== 'string' || typeof firstFunctionCall.arguments !== 'string') {
+    return null
+  }
+
+  return Object.freeze({ name: firstFunctionCall.name, arguments: firstFunctionCall.arguments })
+}
+
 function parseResponsesSseEvents(rawBody: string): Readonly<{ eventCount: number; content: string; done: boolean }> {
   const chunks: string[] = []
   let eventCount = 0
@@ -781,6 +890,53 @@ function parseResponsesSseEvents(rawBody: string): Readonly<{ eventCount: number
   }
 
   return Object.freeze({ eventCount, content: chunks.join(''), done })
+}
+
+function parseResponsesToolCallSseEvents(rawBody: string): Readonly<{ eventCount: number; toolName: string | null; partialJson: string; done: boolean }> {
+  let eventCount = 0
+  let toolName: string | null = null
+  let partialJson = ''
+  let done = false
+  const normalizedBody = rawBody.replace(/\r\n/gu, '\n').replace(/\r/gu, '\n')
+
+  for (const eventBlock of normalizedBody.split(/\n\n/u)) {
+    const lines = eventBlock.split(/\n/u).map((line) => line.trimEnd())
+    const eventName = lines.find((line) => line.startsWith('event:'))?.slice('event:'.length).trim()
+    const dataLines = lines.filter((line) => line.startsWith('data:'))
+
+    if (!eventName || dataLines.length === 0) {
+      continue
+    }
+
+    eventCount += 1
+    const data = dataLines.map((line) => line.slice('data:'.length).trimStart()).join('\n')
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(data) as unknown
+    } catch {
+      throw new Error('Public gateway streaming Responses tool call smoke returned malformed SSE JSON.')
+    }
+
+    if (!isPlainObject(parsed) || typeof parsed.type !== 'string') {
+      throw new Error('Public gateway streaming Responses tool call smoke returned an unexpected SSE event.')
+    }
+
+    if (eventName === 'response.output_item.added' && isPlainObject(parsed.item) && parsed.item.type === 'function_call' && typeof parsed.item.name === 'string') {
+      toolName = parsed.item.name
+      continue
+    }
+
+    if (eventName === 'response.function_call_arguments.delta' && typeof parsed.delta === 'string') {
+      partialJson += parsed.delta
+      continue
+    }
+
+    if (eventName === 'response.completed') {
+      done = true
+    }
+  }
+
+  return Object.freeze({ eventCount, toolName, partialJson, done })
 }
 
 function parseSseDataEvents(rawBody: string): Readonly<{ eventCount: number; content: string; done: boolean }> {

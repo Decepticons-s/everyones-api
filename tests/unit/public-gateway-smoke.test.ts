@@ -131,20 +131,20 @@ describe('public gateway smoke script', () => {
         )
 
         const body = JSON.parse(init?.body as string)
-        expect(body).toEqual({
-          model: 'gpt-5.5',
-          instructions: 'You are a concise smoke-test assistant.',
-          input: [
-            {
-              type: 'message',
-              role: 'user',
-              content: [{ type: 'input_text', text: 'Reply with one short sentence.' }],
-            },
-          ],
-          stream: responsesRequestCount === 2,
-        })
 
         if (responsesRequestCount === 2) {
+          expect(body).toEqual({
+            model: 'gpt-5.5',
+            instructions: 'You are a concise smoke-test assistant.',
+            input: [
+              {
+                type: 'message',
+                role: 'user',
+                content: [{ type: 'input_text', text: 'Reply with one short sentence.' }],
+              },
+            ],
+            stream: true,
+          })
           expect(init?.headers).toEqual(expect.objectContaining({ accept: 'text/event-stream' }))
           return sseResponse([
             'event: response.created\ndata: {"type":"response.created","response":{"id":"resp_test","object":"response","created_at":1780260000,"status":"in_progress","model":"gpt-5.5","output":[]},"sequence_number":1}\n\n',
@@ -155,6 +155,67 @@ describe('public gateway smoke script', () => {
             'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_test","object":"response","created_at":1780260000,"status":"completed","model":"gpt-5.5","output":[],"output_text":"stream responses ok"},"sequence_number":6}\n\n',
           ])
         }
+
+        if (responsesRequestCount === 3) {
+          expect(body).toMatchObject({
+            model: 'gpt-5.5',
+            input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Use the exec_command tool with cmd set to pwd.' }] }],
+            tools: [{ type: 'function', name: 'exec_command' }],
+            tool_choice: 'required',
+            parallel_tool_calls: false,
+            stream: false,
+          })
+          return jsonResponse({
+            id: 'resp_test',
+            object: 'response',
+            created_at: 1780260000,
+            status: 'completed',
+            model: 'gpt-5.5',
+            output: [
+              {
+                id: 'fc_call_smoke_output',
+                type: 'function_call',
+                status: 'completed',
+                call_id: 'call_smoke_output',
+                name: 'exec_command',
+                arguments: '{"cmd":"pwd"}',
+              },
+            ],
+            output_text: '',
+            usage: { input_tokens: 3, output_tokens: 4, total_tokens: 7 },
+          })
+        }
+
+        if (responsesRequestCount === 4) {
+          expect(body).toMatchObject({
+            model: 'gpt-5.5',
+            tools: [{ type: 'function', name: 'exec_command' }],
+            tool_choice: 'required',
+            parallel_tool_calls: false,
+            stream: true,
+          })
+          return sseResponse([
+            'event: response.created\ndata: {"type":"response.created","response":{"id":"resp_test","object":"response","created_at":1780260000,"status":"in_progress","model":"gpt-5.5","output":[]},"sequence_number":1}\n\n',
+            'event: response.output_item.added\ndata: {"type":"response.output_item.added","output_index":0,"item":{"id":"fc_call_smoke","type":"function_call","status":"in_progress","call_id":"call_smoke","name":"exec_command","arguments":""},"sequence_number":2}\n\n',
+            'event: response.function_call_arguments.delta\ndata: {"type":"response.function_call_arguments.delta","item_id":"fc_call_smoke","output_index":0,"delta":"{\\"cmd\\":\\"pwd\\"}","sequence_number":3}\n\n',
+            'event: response.function_call_arguments.done\ndata: {"type":"response.function_call_arguments.done","item_id":"fc_call_smoke","output_index":0,"arguments":"{\\"cmd\\":\\"pwd\\"}","sequence_number":4}\n\n',
+            'event: response.output_item.done\ndata: {"type":"response.output_item.done","output_index":0,"item":{"id":"fc_call_smoke","type":"function_call","status":"completed","call_id":"call_smoke","name":"exec_command","arguments":"{\\"cmd\\":\\"pwd\\"}"},"sequence_number":5}\n\n',
+            'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_test","object":"response","created_at":1780260000,"status":"completed","model":"gpt-5.5","output":[],"output_text":""},"sequence_number":6}\n\n',
+          ])
+        }
+
+        expect(body).toEqual({
+          model: 'gpt-5.5',
+          instructions: 'You are a concise smoke-test assistant.',
+          input: [
+            {
+              type: 'message',
+              role: 'user',
+              content: [{ type: 'input_text', text: 'Reply with one short sentence.' }],
+            },
+          ],
+          stream: false,
+        })
 
         return jsonResponse({
           id: 'resp_test',
@@ -276,13 +337,15 @@ describe('public gateway smoke script', () => {
       { name: 'gateway-chat-completions-stream', status: 'ok', eventCount: 4, contentLength: 9 },
       { name: 'gateway-responses', status: 'ok', contentLength: 23 },
       { name: 'gateway-responses-stream', status: 'ok', eventCount: 6, contentLength: 19 },
+      { name: 'gateway-responses-tool-call', status: 'ok', toolName: 'exec_command', argumentLength: 13 },
+      { name: 'gateway-responses-tool-call-stream', status: 'ok', eventCount: 6, partialJsonLength: 13 },
       { name: 'gateway-anthropic-messages', status: 'ok', contentLength: 23 },
       { name: 'gateway-anthropic-messages-v1-alias', status: 'ok', contentLength: 19 },
       { name: 'gateway-anthropic-messages-tool-use', status: 'ok', toolName: 'exec_command', inputKeyCount: 1 },
       { name: 'gateway-anthropic-messages-stream', status: 'ok', eventCount: 6, contentLength: 18 },
       { name: 'gateway-anthropic-messages-tool-use-stream', status: 'ok', eventCount: 6, partialJsonLength: 13 },
     ])
-    expect(fetchMock).toHaveBeenCalledTimes(12)
+    expect(fetchMock).toHaveBeenCalledTimes(14)
     expect(serialized).not.toContain(baseSmokeEnv.BUYER_API_KEY)
   })
 
@@ -339,6 +402,21 @@ describe('public gateway smoke script', () => {
 
       if (url === 'https://gateway.example.com/api/v1/responses') {
         const body = JSON.parse(init?.body as string)
+        if (Array.isArray(body.tools)) {
+          if (body.stream === true) {
+            return sseResponse([
+              'event: response.output_item.added\ndata: {"type":"response.output_item.added","output_index":0,"item":{"id":"fc_call_smoke","type":"function_call","status":"in_progress","call_id":"call_smoke","name":"exec_command","arguments":""},"sequence_number":1}\r\n\r\n',
+              'event: response.function_call_arguments.delta\ndata: {"type":"response.function_call_arguments.delta","item_id":"fc_call_smoke","output_index":0,"delta":"{\\"cmd\\":\\"pwd\\"}","sequence_number":2}\r\n\r\n',
+              'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_test","object":"response","created_at":1780260000,"status":"completed","model":"gpt-5.5","output":[],"output_text":""},"sequence_number":3}\r\n\r\n',
+            ])
+          }
+          return jsonResponse({
+            object: 'response',
+            status: 'completed',
+            output_text: '',
+            output: [{ type: 'function_call', name: 'exec_command', arguments: '{"cmd":"pwd"}' }],
+          })
+        }
         if (body.stream === true) {
           return sseResponse([
             'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","item_id":"msg_test","output_index":0,"content_index":0,"delta":"ok","sequence_number":1}\r\n\r\n',

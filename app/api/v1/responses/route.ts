@@ -6,11 +6,12 @@ import { POST as postChatCompletions } from '../chat/completions/route'
 import {
   convertOpenAiSseEventBlockToResponsesSseEvents,
   createChatCompletionRequestFromResponsesRequest,
+  createOpenAiResponsesSseConversionState,
   createOpenAiResponsesSseErrorEvent,
   createOpenAiResponsesSseStartEvents,
-  createOpenAiResponsesSseStopEvents,
   createOpenAiResponsesResponseFromChatCompletion,
   normalizeGatewayResponsesRequest,
+  type OpenAiResponsesSseConversionState,
   type OpenAiResponsesSourceChatCompletion,
 } from '@/modules/gateway/gateway-openai-responses-compat'
 
@@ -140,7 +141,13 @@ function isOpenAiChatCompletionResponse(value: unknown): value is OpenAiResponse
     return false
   }
 
-  if (!isPlainObject(choice.message) || choice.message.role !== 'assistant' || typeof choice.message.content !== 'string') {
+  if (!isPlainObject(choice.message) || choice.message.role !== 'assistant') {
+    return false
+  }
+
+  const hasTextContent = typeof choice.message.content === 'string'
+  const hasToolCalls = Array.isArray(choice.message.tool_calls) && choice.message.tool_calls.length > 0 && choice.message.tool_calls.every(isOpenAiFunctionToolCall)
+  if (!hasTextContent && !hasToolCalls) {
     return false
   }
 
@@ -153,6 +160,14 @@ function isOpenAiChatCompletionResponse(value: unknown): value is OpenAiResponse
     typeof value.usage.completion_tokens === 'number' &&
     typeof value.usage.total_tokens === 'number'
   )
+}
+
+function isOpenAiFunctionToolCall(value: unknown): boolean {
+  if (!isPlainObject(value) || typeof value.id !== 'string' || value.type !== 'function' || !isPlainObject(value.function)) {
+    return false
+  }
+
+  return typeof value.function.name === 'string' && typeof value.function.arguments === 'string'
 }
 
 function createSanitizedDelegatedFailureResponse(status: number): NextResponse<ApiFailure> {
@@ -236,31 +251,16 @@ function createStreamingResponsesResponse(
       let bufferedText = ''
       let totalBytes = 0
       let sequenceNumber = 1
-      let outputText = ''
+      const conversionState = createOpenAiResponsesSseConversionState(input)
       let completed = false
 
       const enqueueEvent = (event: string): void => {
         controller.enqueue(encoder.encode(event))
       }
-      const completeOnce = (): void => {
+      const markCompleted = (): void => {
         if (completed) {
           return
         }
-
-        const stopEvents = createOpenAiResponsesSseStopEvents(
-          Object.freeze({
-            id: input.id,
-            messageId: input.messageId,
-            model: input.model,
-            createdAt: input.createdAt,
-            outputText,
-            sequenceNumber,
-          }),
-        )
-        for (const event of stopEvents.events) {
-          enqueueEvent(event)
-        }
-        sequenceNumber = stopEvents.nextSequenceNumber
         completed = true
       }
 
@@ -289,17 +289,17 @@ function createStreamingResponsesResponse(
               bufferedText,
               input.messageId,
               () => sequenceNumber,
+              conversionState,
               (converted) => {
                 for (const event of converted.events) {
                   enqueueEvent(event)
                 }
                 sequenceNumber = converted.nextSequenceNumber
-                outputText += converted.outputTextDelta
-                if (outputText.length > RESPONSES_ROUTE_MAX_REQUEST_BODY_BYTES) {
+                if (conversionState.outputText.length > RESPONSES_ROUTE_MAX_REQUEST_BODY_BYTES) {
                   throw new Error('upstream_unavailable')
                 }
                 if (converted.terminal) {
-                  completeOnce()
+                  markCompleted()
                   return true
                 }
                 return false
@@ -317,17 +317,17 @@ function createStreamingResponsesResponse(
               bufferedText,
               input.messageId,
               () => sequenceNumber,
+              conversionState,
               (converted) => {
                 for (const event of converted.events) {
                   enqueueEvent(event)
                 }
                 sequenceNumber = converted.nextSequenceNumber
-                outputText += converted.outputTextDelta
-                if (outputText.length > RESPONSES_ROUTE_MAX_REQUEST_BODY_BYTES) {
+                if (conversionState.outputText.length > RESPONSES_ROUTE_MAX_REQUEST_BODY_BYTES) {
                   throw new Error('upstream_unavailable')
                 }
                 if (converted.terminal) {
-                  completeOnce()
+                  markCompleted()
                   return true
                 }
                 return false
@@ -367,6 +367,7 @@ function processOpenAiResponsesSseBuffer(
   bufferedText: string,
   messageId: string,
   getSequenceNumber: () => number,
+  conversionState: OpenAiResponsesSseConversionState,
   handleBlock: (converted: OpenAiResponsesSseBlockConversion) => boolean,
 ): string {
   let workingText = bufferedText.replace(/\r\n/gu, '\n').replace(/\r/gu, '\n')
@@ -384,6 +385,7 @@ function processOpenAiResponsesSseBuffer(
         eventBlock,
         messageId,
         sequenceNumber: getSequenceNumber(),
+        state: conversionState,
       }),
     )
     if (handleBlock(converted)) {

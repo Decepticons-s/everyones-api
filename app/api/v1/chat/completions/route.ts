@@ -256,7 +256,7 @@ function createDefaultSupplierRouteResolver(client: DatabaseClient): SupplierRou
   }
 }
 
-const MAX_GATEWAY_FRAME_COUNT = 64
+const MAX_GATEWAY_FRAME_COUNT = 4_096
 
 function isGatewayResponseDeltaFrame(value: unknown): value is GatewayResponseDeltaFrame {
   if (!isPlainObject(value)) {

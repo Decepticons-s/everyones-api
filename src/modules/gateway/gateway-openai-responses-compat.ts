@@ -2,25 +2,28 @@ import {
   GATEWAY_CHAT_COMPLETIONS_MAX_MESSAGES,
   GATEWAY_CHAT_COMPLETIONS_MAX_MODEL_LENGTH,
   GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH,
+  GATEWAY_CHAT_COMPLETIONS_MAX_TOOL_CONFIG_BYTES,
+  type GatewayChatCompletionsJsonValue,
   type GatewayChatCompletionsMessage,
   type GatewayChatCompletionsRequest,
+  type GatewayChatCompletionsToolConfig,
 } from '@/modules/gateway/gateway-chat-completions-request-contract'
 const GATEWAY_RESPONSES_SUPPORTED_TOP_LEVEL_FIELDS = Object.freeze([
   'model',
   'input',
   'stream',
   'instructions',
+  'parallel_tool_calls',
+  'tool_choice',
+  'tools',
 ] as const)
 const GATEWAY_RESPONSES_CODEX_TEXT_FALLBACK_FIELDS = Object.freeze([
   'client_metadata',
   'include',
-  'parallel_tool_calls',
   'prompt_cache_key',
   'reasoning',
   'store',
   'text',
-  'tool_choice',
-  'tools',
 ] as const)
 const GATEWAY_RESPONSES_SUPPORTED_INPUT_MESSAGE_FIELDS = Object.freeze(['type', 'role', 'content'] as const)
 const GATEWAY_RESPONSES_SUPPORTED_FUNCTION_CALL_FIELDS = Object.freeze(['type', 'id', 'call_id', 'name', 'arguments', 'status'] as const)
@@ -28,11 +31,13 @@ const GATEWAY_RESPONSES_SUPPORTED_FUNCTION_CALL_OUTPUT_FIELDS = Object.freeze(['
 const GATEWAY_RESPONSES_INPUT_ROLES = Object.freeze(['user', 'assistant', 'system', 'developer'] as const)
 const GATEWAY_RESPONSES_INPUT_TEXT_TYPES = Object.freeze(['input_text', 'output_text'] as const)
 const GATEWAY_RESPONSES_TOOL_CALL_IDENTIFIER_MAX_LENGTH = 256
+const GATEWAY_RESPONSES_MAX_TOOL_DESCRIPTION_LENGTH = 2_048
 
 export type GatewayResponsesRequest = Readonly<{
   model: string
   messages: ReadonlyArray<GatewayChatCompletionsMessage>
   stream: boolean
+  toolConfig?: GatewayChatCompletionsToolConfig
 }>
 
 export const GATEWAY_RESPONSES_PARSE_ERROR_CODES = Object.freeze([
@@ -58,6 +63,7 @@ export const GATEWAY_RESPONSES_PARSE_ERROR_CODES = Object.freeze([
   'gateway_responses_input_message_content_blank',
   'gateway_responses_function_call_invalid',
   'gateway_responses_function_call_output_invalid',
+  'gateway_responses_tool_config_invalid',
   'gateway_responses_instructions_not_string',
   'gateway_responses_instructions_blank',
   'gateway_responses_instructions_too_long',
@@ -70,27 +76,38 @@ export type GatewayResponsesParseResult =
   | Readonly<{ ok: true; value: GatewayResponsesRequest }>
   | Readonly<{ ok: false; errorCode: GatewayResponsesParseErrorCode }>
 
+export type OpenAiResponsesMessageOutputItem = Readonly<{
+  id: string
+  type: 'message'
+  status: 'completed'
+  role: 'assistant'
+  content: readonly [
+    Readonly<{
+      type: 'output_text'
+      text: string
+      annotations: readonly never[]
+    }>,
+  ]
+}>
+
+export type OpenAiResponsesFunctionCallOutputItem = Readonly<{
+  id: string
+  type: 'function_call'
+  status: 'completed'
+  call_id: string
+  name: string
+  arguments: string
+}>
+
+export type OpenAiResponsesOutputItem = OpenAiResponsesMessageOutputItem | OpenAiResponsesFunctionCallOutputItem
+
 export type OpenAiResponsesResponse = Readonly<{
   id: string
   object: 'response'
   created_at: number
   status: 'completed'
   model: string
-  output: readonly [
-    Readonly<{
-      id: string
-      type: 'message'
-      status: 'completed'
-      role: 'assistant'
-      content: readonly [
-        Readonly<{
-          type: 'output_text'
-          text: string
-          annotations: readonly never[]
-        }>,
-      ]
-    }>,
-  ]
+  output: readonly OpenAiResponsesOutputItem[]
   output_text: string
   usage: Readonly<{
     input_tokens: number
@@ -105,7 +122,15 @@ export type OpenAiResponsesSourceChatCompletion = Readonly<{
   choices: readonly Readonly<{
     message: Readonly<{
       role: 'assistant'
-      content: string
+      content: string | null
+      tool_calls?: readonly Readonly<{
+        id: string
+        type: 'function'
+        function: Readonly<{
+          name: string
+          arguments: string
+        }>
+      }>[]
     }>
   }>[]
   usage: Readonly<{
@@ -118,8 +143,20 @@ export type OpenAiResponsesSourceChatCompletion = Readonly<{
 export type OpenAiResponsesSourceChatCompletionChunk = Readonly<{
   object: 'chat.completion.chunk'
   choices: readonly Readonly<{
-    delta: Readonly<{ role?: string; content?: string }>
-    finish_reason: null | 'stop'
+    delta: Readonly<{
+      role?: string
+      content?: string
+      tool_calls?: readonly Readonly<{
+        index: number
+        id?: string
+        type?: 'function'
+        function?: Readonly<{
+          name?: string
+          arguments?: string
+        }>
+      }>[]
+    }>
+    finish_reason: null | 'stop' | 'tool_calls'
   }>[]
 }>
 
@@ -153,6 +190,7 @@ export type ConvertOpenAiSseEventBlockToResponsesSseEventsInput = Readonly<{
   eventBlock: string
   messageId: string
   sequenceNumber: number
+  state?: OpenAiResponsesSseConversionState
 }>
 
 export type ConvertOpenAiSseEventBlockToResponsesSseEventsResult = OpenAiResponsesSseEventsResult & Readonly<{
@@ -164,6 +202,24 @@ export type CreateOpenAiResponsesSseStopEventsInput = OpenAiResponsesSseMetadata
   outputText: string
   sequenceNumber: number
 }>
+
+type OpenAiResponsesSseToolCallState = {
+  outputIndex: number
+  itemId: string
+  callId: string
+  name: string
+  arguments: string
+}
+
+export type OpenAiResponsesSseConversionState = {
+  metadata: OpenAiResponsesSseMetadata
+  nextOutputIndex: number
+  textOutputIndex: number | null
+  outputText: string
+  activeToolCalls: Map<number, OpenAiResponsesSseToolCallState>
+  completedOutputItems: OpenAiResponsesOutputItem[]
+  terminal: boolean
+}
 
 export function normalizeGatewayResponsesRequest(rawBody: unknown): GatewayResponsesParseResult {
   if (!isPlainJsonObject(rawBody)) {
@@ -194,6 +250,11 @@ export function normalizeGatewayResponsesRequest(rawBody: unknown): GatewayRespo
   const normalizedInstructions = normalizeResponsesInstructions(rawBody)
   if (!normalizedInstructions.ok) {
     return Object.freeze({ ok: false, errorCode: normalizedInstructions.errorCode })
+  }
+
+  const normalizedToolConfig = normalizeResponsesToolConfig(rawBody)
+  if (!normalizedToolConfig.ok) {
+    return Object.freeze({ ok: false, errorCode: normalizedToolConfig.errorCode })
   }
 
   if (!hasOwn(rawBody, 'input')) {
@@ -229,6 +290,7 @@ export function normalizeGatewayResponsesRequest(rawBody: unknown): GatewayRespo
       model: normalizedModel,
       messages: Object.freeze(messages),
       stream: normalizedStream,
+      ...(normalizedToolConfig.value === null ? {} : { toolConfig: normalizedToolConfig.value }),
     }),
   })
 }
@@ -240,6 +302,9 @@ export function createChatCompletionRequestFromResponsesRequest(
     model: request.model,
     messages: request.messages,
     stream: request.stream,
+    ...(request.toolConfig?.tools ? { tools: request.toolConfig.tools } : {}),
+    ...(typeof request.toolConfig?.toolChoice !== 'undefined' ? { tool_choice: request.toolConfig.toolChoice } : {}),
+    ...(typeof request.toolConfig?.parallelToolCalls === 'boolean' ? { parallel_tool_calls: request.toolConfig.parallelToolCalls } : {}),
   })
 }
 
@@ -251,23 +316,16 @@ export function createOpenAiResponsesResponseFromChatCompletion(
     throw new Error('upstream_unavailable')
   }
 
-  const outputText = firstChoice.message.content
-  const outputContent: OpenAiResponsesResponse['output'][0]['content'] = Object.freeze([
-    Object.freeze({
-      type: 'output_text' as const,
-      text: outputText,
-      annotations: Object.freeze([]),
-    }),
-  ])
-  const output: OpenAiResponsesResponse['output'] = Object.freeze([
-    Object.freeze({
-      id: input.messageId,
-      type: 'message',
-      status: 'completed',
-      role: 'assistant',
-      content: outputContent,
-    }),
-  ])
+  const outputItems: OpenAiResponsesOutputItem[] = []
+  const outputText = typeof firstChoice.message.content === 'string' ? firstChoice.message.content : ''
+  if (outputText.length > 0) {
+    outputItems.push(createCompletedResponsesMessageOutputItem(input.messageId, outputText))
+  }
+  outputItems.push(...readResponsesFunctionCallOutputItems(firstChoice.message.tool_calls))
+
+  if (outputItems.length === 0) {
+    throw new Error('upstream_unavailable')
+  }
 
   return Object.freeze({
     id: input.id,
@@ -275,7 +333,7 @@ export function createOpenAiResponsesResponseFromChatCompletion(
     created_at: input.chatCompletion.created,
     status: 'completed',
     model: input.chatCompletion.model,
-    output,
+    output: Object.freeze(outputItems),
     output_text: outputText,
     usage: Object.freeze({
       input_tokens: input.chatCompletion.usage.prompt_tokens,
@@ -289,11 +347,11 @@ export function createOpenAiResponsesSseEventsFromOpenAiSse(
   input: CreateOpenAiResponsesSseEventsFromOpenAiSseInput,
 ): readonly string[] {
   const events: string[] = []
+  const state = createOpenAiResponsesSseConversionState(input)
   const startEvents = createOpenAiResponsesSseStartEvents(input)
   events.push(...startEvents.events)
 
   let sequenceNumber = startEvents.nextSequenceNumber
-  let outputText = ''
   let sawTerminal = false
   const normalizedBody = input.openAiSseBody.replace(/\r\n/gu, '\n').replace(/\r/gu, '\n')
 
@@ -303,12 +361,12 @@ export function createOpenAiResponsesSseEventsFromOpenAiSse(
         eventBlock,
         messageId: input.messageId,
         sequenceNumber,
+        state,
       }),
     )
     events.push(...converted.events)
     sequenceNumber = converted.nextSequenceNumber
-    outputText += converted.outputTextDelta
-    if (outputText.length > GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH) {
+    if (state.outputText.length > GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH) {
       throw new Error('upstream_unavailable')
     }
     sawTerminal = sawTerminal || converted.terminal
@@ -317,18 +375,6 @@ export function createOpenAiResponsesSseEventsFromOpenAiSse(
   if (!sawTerminal) {
     throw new Error('upstream_unavailable')
   }
-
-  const stopEvents = createOpenAiResponsesSseStopEvents(
-    Object.freeze({
-      id: input.id,
-      messageId: input.messageId,
-      model: input.model,
-      createdAt: input.createdAt,
-      outputText,
-      sequenceNumber,
-    }),
-  )
-  events.push(...stopEvents.events)
 
   return Object.freeze(events)
 }
@@ -354,39 +400,40 @@ export function createOpenAiResponsesSseStartEvents(input: OpenAiResponsesSseMet
       }),
     }),
   )
-  pushEvent(
-    'response.output_item.added',
-    Object.freeze({
-      output_index: 0,
-      item: Object.freeze({
-        id: input.messageId,
-        type: 'message' as const,
-        status: 'in_progress' as const,
-        role: 'assistant' as const,
-        content: Object.freeze([]),
-      }),
-    }),
-  )
-  pushEvent(
-    'response.content_part.added',
-    Object.freeze({
-      item_id: input.messageId,
-      output_index: 0,
-      content_index: 0,
-      part: Object.freeze({
-        type: 'output_text' as const,
-        text: '',
-        annotations: Object.freeze([]),
-      }),
-    }),
-  )
 
   return Object.freeze({ events: Object.freeze(events), nextSequenceNumber: sequenceNumber })
+}
+
+export function createOpenAiResponsesSseConversionState(input: OpenAiResponsesSseMetadata): OpenAiResponsesSseConversionState {
+  return {
+    metadata: input,
+    nextOutputIndex: 0,
+    textOutputIndex: null,
+    outputText: '',
+    activeToolCalls: new Map<number, OpenAiResponsesSseToolCallState>(),
+    completedOutputItems: [],
+    terminal: false,
+  }
 }
 
 export function convertOpenAiSseEventBlockToResponsesSseEvents(
   input: ConvertOpenAiSseEventBlockToResponsesSseEventsInput,
 ): ConvertOpenAiSseEventBlockToResponsesSseEventsResult {
+  const state = input.state ?? createOpenAiResponsesSseConversionState(Object.freeze({
+    id: 'resp_compat',
+    messageId: input.messageId,
+    model: 'unknown',
+    createdAt: 0,
+  }))
+  if (state.terminal) {
+    return Object.freeze({
+      events: Object.freeze([]),
+      nextSequenceNumber: input.sequenceNumber,
+      outputTextDelta: '',
+      terminal: true,
+    })
+  }
+
   const dataLines = input.eventBlock
     .replace(/\r\n/gu, '\n')
     .replace(/\r/gu, '\n')
@@ -405,9 +452,10 @@ export function convertOpenAiSseEventBlockToResponsesSseEvents(
 
   const data = dataLines.map((line) => line.slice('data:'.length).trimStart()).join('\n')
   if (data === '[DONE]') {
+    const finished = finishOpenAiResponsesSseMessage(state, input.sequenceNumber)
     return Object.freeze({
-      events: Object.freeze([]),
-      nextSequenceNumber: input.sequenceNumber,
+      events: finished.events,
+      nextSequenceNumber: finished.nextSequenceNumber,
       outputTextDelta: '',
       terminal: true,
     })
@@ -429,26 +477,40 @@ export function convertOpenAiSseEventBlockToResponsesSseEvents(
   const events: string[] = []
   let nextSequenceNumber = input.sequenceNumber
   if (delta.length > 0) {
-    events.push(
-      createResponsesSseEvent(
-        'response.output_text.delta',
-        Object.freeze({
-          item_id: input.messageId,
-          output_index: 0,
-          content_index: 0,
-          delta,
-          sequence_number: nextSequenceNumber,
-        }),
-      ),
-    )
+    const textStart = ensureResponsesTextOutputStarted(state, nextSequenceNumber)
+    events.push(...textStart.events)
+    nextSequenceNumber = textStart.nextSequenceNumber
+    events.push(createResponsesSseEvent(
+      'response.output_text.delta',
+      Object.freeze({
+        item_id: state.metadata.messageId,
+        output_index: state.textOutputIndex,
+        content_index: 0,
+        delta,
+        sequence_number: nextSequenceNumber,
+      }),
+    ))
     nextSequenceNumber += 1
+    state.outputText += delta
+  }
+
+  if (Array.isArray(firstChoice?.delta.tool_calls)) {
+    const toolEvents = convertOpenAiToolCallDeltasToResponsesSseEvents(state, firstChoice.delta.tool_calls, nextSequenceNumber)
+    events.push(...toolEvents.events)
+    nextSequenceNumber = toolEvents.nextSequenceNumber
+  }
+
+  if (firstChoice?.finish_reason === 'stop' || firstChoice?.finish_reason === 'tool_calls') {
+    const finished = finishOpenAiResponsesSseMessage(state, nextSequenceNumber)
+    events.push(...finished.events)
+    nextSequenceNumber = finished.nextSequenceNumber
   }
 
   return Object.freeze({
     events: Object.freeze(events),
     nextSequenceNumber,
     outputTextDelta: delta,
-    terminal: firstChoice?.finish_reason === 'stop',
+    terminal: firstChoice?.finish_reason === 'stop' || firstChoice?.finish_reason === 'tool_calls',
   })
 }
 
@@ -529,6 +591,184 @@ export function createOpenAiResponsesSseStopEvents(input: CreateOpenAiResponsesS
   return Object.freeze({ events: Object.freeze(events), nextSequenceNumber: sequenceNumber })
 }
 
+function ensureResponsesTextOutputStarted(state: OpenAiResponsesSseConversionState, sequenceNumber: number): OpenAiResponsesSseEventsResult {
+  if (state.textOutputIndex !== null) {
+    return Object.freeze({ events: Object.freeze([]), nextSequenceNumber: sequenceNumber })
+  }
+
+  const outputIndex = state.nextOutputIndex
+  state.nextOutputIndex += 1
+  state.textOutputIndex = outputIndex
+
+  const events = [
+    createResponsesSseEvent('response.output_item.added', Object.freeze({
+      output_index: outputIndex,
+      item: Object.freeze({
+        id: state.metadata.messageId,
+        type: 'message' as const,
+        status: 'in_progress' as const,
+        role: 'assistant' as const,
+        content: Object.freeze([]),
+      }),
+      sequence_number: sequenceNumber,
+    })),
+    createResponsesSseEvent('response.content_part.added', Object.freeze({
+      item_id: state.metadata.messageId,
+      output_index: outputIndex,
+      content_index: 0,
+      part: Object.freeze({
+        type: 'output_text' as const,
+        text: '',
+        annotations: Object.freeze([]),
+      }),
+      sequence_number: sequenceNumber + 1,
+    })),
+  ]
+
+  return Object.freeze({ events: Object.freeze(events), nextSequenceNumber: sequenceNumber + events.length })
+}
+
+function convertOpenAiToolCallDeltasToResponsesSseEvents(
+  state: OpenAiResponsesSseConversionState,
+  toolCallDeltas: OpenAiResponsesSourceChatCompletionChunk['choices'][number]['delta']['tool_calls'],
+  sequenceNumber: number,
+): OpenAiResponsesSseEventsResult {
+  const events: string[] = []
+  let nextSequenceNumber = sequenceNumber
+
+  for (const delta of toolCallDeltas ?? []) {
+    const existingToolCall = state.activeToolCalls.get(delta.index)
+    let toolCall = existingToolCall
+    if (toolCall === undefined) {
+      if (typeof delta.id !== 'string' || delta.type !== 'function' || typeof delta.function?.name !== 'string') {
+        throw new Error('upstream_unavailable')
+      }
+
+      toolCall = {
+        outputIndex: state.nextOutputIndex,
+        itemId: toResponsesFunctionCallItemId(delta.id),
+        callId: delta.id,
+        name: delta.function.name,
+        arguments: '',
+      }
+      state.nextOutputIndex += 1
+      state.activeToolCalls.set(delta.index, toolCall)
+      events.push(createResponsesSseEvent('response.output_item.added', Object.freeze({
+        output_index: toolCall.outputIndex,
+        item: Object.freeze({
+          id: toolCall.itemId,
+          type: 'function_call' as const,
+          status: 'in_progress' as const,
+          call_id: toolCall.callId,
+          name: toolCall.name,
+          arguments: '',
+        }),
+        sequence_number: nextSequenceNumber,
+      })))
+      nextSequenceNumber += 1
+    }
+
+    const argumentsDelta = delta.function?.arguments
+    if (typeof argumentsDelta === 'string' && argumentsDelta.length > 0) {
+      toolCall.arguments += argumentsDelta
+      if (toolCall.arguments.length > GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH) {
+        throw new Error('upstream_unavailable')
+      }
+      events.push(createResponsesSseEvent('response.function_call_arguments.delta', Object.freeze({
+        item_id: toolCall.itemId,
+        output_index: toolCall.outputIndex,
+        delta: argumentsDelta,
+        sequence_number: nextSequenceNumber,
+      })))
+      nextSequenceNumber += 1
+    }
+  }
+
+  return Object.freeze({ events: Object.freeze(events), nextSequenceNumber })
+}
+
+function finishOpenAiResponsesSseMessage(state: OpenAiResponsesSseConversionState, sequenceNumber: number): OpenAiResponsesSseEventsResult {
+  if (state.terminal) {
+    return Object.freeze({ events: Object.freeze([]), nextSequenceNumber: sequenceNumber })
+  }
+
+  const events: string[] = []
+  let nextSequenceNumber = sequenceNumber
+  if (state.textOutputIndex !== null) {
+    const outputContent = Object.freeze({
+      type: 'output_text' as const,
+      text: state.outputText,
+      annotations: Object.freeze([]),
+    })
+    const outputItem = createCompletedResponsesMessageOutputItem(state.metadata.messageId, state.outputText)
+    events.push(createResponsesSseEvent('response.output_text.done', Object.freeze({
+      item_id: state.metadata.messageId,
+      output_index: state.textOutputIndex,
+      content_index: 0,
+      text: state.outputText,
+      sequence_number: nextSequenceNumber,
+    })))
+    nextSequenceNumber += 1
+    events.push(createResponsesSseEvent('response.content_part.done', Object.freeze({
+      item_id: state.metadata.messageId,
+      output_index: state.textOutputIndex,
+      content_index: 0,
+      part: outputContent,
+      sequence_number: nextSequenceNumber,
+    })))
+    nextSequenceNumber += 1
+    events.push(createResponsesSseEvent('response.output_item.done', Object.freeze({
+      output_index: state.textOutputIndex,
+      item: outputItem,
+      sequence_number: nextSequenceNumber,
+    })))
+    nextSequenceNumber += 1
+    state.completedOutputItems.push(outputItem)
+    state.textOutputIndex = null
+  }
+
+  for (const toolCall of state.activeToolCalls.values()) {
+    const outputItem = createResponsesFunctionCallOutputItem(toolCall)
+    events.push(createResponsesSseEvent('response.function_call_arguments.done', Object.freeze({
+      item_id: toolCall.itemId,
+      output_index: toolCall.outputIndex,
+      arguments: toolCall.arguments,
+      sequence_number: nextSequenceNumber,
+    })))
+    nextSequenceNumber += 1
+    events.push(createResponsesSseEvent('response.output_item.done', Object.freeze({
+      output_index: toolCall.outputIndex,
+      item: outputItem,
+      sequence_number: nextSequenceNumber,
+    })))
+    nextSequenceNumber += 1
+    state.completedOutputItems.push(outputItem)
+  }
+  state.activeToolCalls.clear()
+
+  events.push(createResponsesSseEvent('response.completed', Object.freeze({
+    response: Object.freeze({
+      id: state.metadata.id,
+      object: 'response' as const,
+      created_at: state.metadata.createdAt,
+      status: 'completed' as const,
+      model: state.metadata.model,
+      output: Object.freeze([...state.completedOutputItems]),
+      output_text: state.outputText,
+      usage: Object.freeze({
+        input_tokens: 0,
+        output_tokens: 0,
+        total_tokens: 0,
+      }),
+    }),
+    sequence_number: nextSequenceNumber,
+  })))
+  nextSequenceNumber += 1
+  state.terminal = true
+
+  return Object.freeze({ events: Object.freeze(events), nextSequenceNumber })
+}
+
 export function createOpenAiResponsesSseErrorEvent(sequenceNumber: number): string {
   return createResponsesSseEvent(
     'error',
@@ -579,6 +819,180 @@ type NormalizeResponsesInputTextResult =
         | 'gateway_responses_unsupported_input_content_type'
         | 'gateway_responses_input_message_content_blank'
     }>
+
+type NormalizeResponsesToolConfigResult =
+  | Readonly<{ ok: true; value: GatewayChatCompletionsToolConfig | null }>
+  | Readonly<{ ok: false; errorCode: 'gateway_responses_tool_config_invalid' }>
+
+function createCompletedResponsesMessageOutputItem(messageId: string, outputText: string): OpenAiResponsesMessageOutputItem {
+  return Object.freeze({
+    id: messageId,
+    type: 'message' as const,
+    status: 'completed' as const,
+    role: 'assistant' as const,
+    content: Object.freeze([
+      Object.freeze({
+        type: 'output_text' as const,
+        text: outputText,
+        annotations: Object.freeze([]),
+      }),
+    ] as const),
+  })
+}
+
+function readResponsesFunctionCallOutputItems(
+  toolCalls: OpenAiResponsesSourceChatCompletion['choices'][number]['message']['tool_calls'] | undefined,
+): readonly OpenAiResponsesFunctionCallOutputItem[] {
+  if (!toolCalls || toolCalls.length === 0) {
+    return Object.freeze([])
+  }
+
+  return Object.freeze(
+    toolCalls.map((toolCall) =>
+      Object.freeze({
+        id: toResponsesFunctionCallItemId(toolCall.id),
+        type: 'function_call' as const,
+        status: 'completed' as const,
+        call_id: toolCall.id,
+        name: toolCall.function.name,
+        arguments: toolCall.function.arguments,
+      }),
+    ),
+  )
+}
+
+function createResponsesFunctionCallOutputItem(toolCall: OpenAiResponsesSseToolCallState): OpenAiResponsesFunctionCallOutputItem {
+  return Object.freeze({
+    id: toolCall.itemId,
+    type: 'function_call' as const,
+    status: 'completed' as const,
+    call_id: toolCall.callId,
+    name: toolCall.name,
+    arguments: toolCall.arguments,
+  })
+}
+
+function toResponsesFunctionCallItemId(callId: string): string {
+  const safeSuffix = callId.replace(/[^A-Za-z0-9_-]/gu, '_').slice(0, 96)
+  return `fc_${safeSuffix || 'call'}`
+}
+
+function normalizeResponsesToolConfig(rawBody: Record<string, unknown>): NormalizeResponsesToolConfigResult {
+  const hasTools = hasOwn(rawBody, 'tools')
+  const hasToolChoice = hasOwn(rawBody, 'tool_choice')
+  const hasParallelToolCalls = hasOwn(rawBody, 'parallel_tool_calls')
+  if (!hasTools && !hasToolChoice && !hasParallelToolCalls) {
+    return Object.freeze({ ok: true as const, value: null })
+  }
+
+  const toolConfig: {
+    tools?: readonly GatewayChatCompletionsJsonValue[]
+    toolChoice?: GatewayChatCompletionsJsonValue
+    parallelToolCalls?: boolean
+  } = {}
+
+  if (hasTools) {
+    if (!Array.isArray(rawBody.tools)) {
+      return Object.freeze({ ok: false, errorCode: 'gateway_responses_tool_config_invalid' as const })
+    }
+
+    if (rawBody.tools.length > 0) {
+      const tools: GatewayChatCompletionsJsonValue[] = []
+      for (const rawTool of rawBody.tools) {
+        if (!isPlainJsonObject(rawTool)) {
+          return Object.freeze({ ok: false, errorCode: 'gateway_responses_tool_config_invalid' as const })
+        }
+
+        if (rawTool.type !== 'function') {
+          continue
+        }
+
+        const normalizedTool = normalizeResponsesFunctionTool(rawTool)
+        if (normalizedTool === null) {
+          return Object.freeze({ ok: false, errorCode: 'gateway_responses_tool_config_invalid' as const })
+        }
+        tools.push(normalizedTool)
+      }
+
+      if (tools.length > 0) {
+        toolConfig.tools = Object.freeze(tools)
+      }
+    }
+  } else if (hasToolChoice || hasParallelToolCalls) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_responses_tool_config_invalid' as const })
+  }
+
+  if (hasToolChoice) {
+    const toolChoice = normalizeResponsesToolChoice(rawBody.tool_choice)
+    if (toolChoice === null) {
+      return Object.freeze({ ok: false, errorCode: 'gateway_responses_tool_config_invalid' as const })
+    }
+    if (toolConfig.tools) {
+      toolConfig.toolChoice = toolChoice
+    } else if (toolChoice !== 'auto' && toolChoice !== 'none') {
+      return Object.freeze({ ok: false, errorCode: 'gateway_responses_tool_config_invalid' as const })
+    }
+  }
+
+  if (hasParallelToolCalls) {
+    if (typeof rawBody.parallel_tool_calls !== 'boolean') {
+      return Object.freeze({ ok: false, errorCode: 'gateway_responses_tool_config_invalid' as const })
+    }
+    if (toolConfig.tools) {
+      toolConfig.parallelToolCalls = rawBody.parallel_tool_calls
+    }
+  }
+
+  if (!toolConfig.tools) {
+    return Object.freeze({ ok: true as const, value: null })
+  }
+
+  if (getJsonByteLength(toolConfig) > GATEWAY_CHAT_COMPLETIONS_MAX_TOOL_CONFIG_BYTES) {
+    return Object.freeze({ ok: false, errorCode: 'gateway_responses_tool_config_invalid' as const })
+  }
+
+  return Object.freeze({ ok: true as const, value: deepFreezeJsonObject(toolConfig) as GatewayChatCompletionsToolConfig })
+}
+
+function normalizeResponsesFunctionTool(value: Record<string, unknown>): GatewayChatCompletionsJsonValue | null {
+  if (value.type !== 'function' || !isSafeToolName(value.name)) {
+    return null
+  }
+
+  if (hasOwn(value, 'description') && (typeof value.description !== 'string' || value.description.length > GATEWAY_RESPONSES_MAX_TOOL_DESCRIPTION_LENGTH)) {
+    return null
+  }
+
+  if (hasOwn(value, 'parameters') && !isJsonValue(value.parameters)) {
+    return null
+  }
+
+  if (hasOwn(value, 'strict') && typeof value.strict !== 'boolean') {
+    return null
+  }
+
+  return Object.freeze({
+    type: 'function' as const,
+    function: Object.freeze({
+      name: value.name,
+      ...(typeof value.description === 'string' ? { description: value.description } : {}),
+      parameters: cloneJsonValue(hasOwn(value, 'parameters') ? value.parameters : Object.freeze({ type: 'object' })),
+      ...(typeof value.strict === 'boolean' ? { strict: value.strict } : {}),
+    }),
+  })
+}
+
+function normalizeResponsesToolChoice(value: unknown): GatewayChatCompletionsJsonValue | null {
+  if (value === 'auto' || value === 'none' || value === 'required') {
+    return value
+  }
+
+  if (!isPlainJsonObject(value) || value.type !== 'function' || !isSafeToolName(value.name)) {
+    return null
+  }
+
+  return Object.freeze({ type: 'function' as const, function: Object.freeze({ name: value.name }) })
+}
 
 function normalizeResponsesInstructions(rawBody: Record<string, unknown>): NormalizeResponsesInstructionsResult {
   if (!hasOwn(rawBody, 'instructions')) {
@@ -883,7 +1297,7 @@ function isOpenAiChatCompletionChunk(value: unknown): value is OpenAiResponsesSo
     return false
   }
 
-  return firstChoice.finish_reason === null || firstChoice.finish_reason === 'stop'
+  return firstChoice.finish_reason === null || firstChoice.finish_reason === 'stop' || firstChoice.finish_reason === 'tool_calls'
 }
 
 function isPlainJsonObject(value: unknown): value is Record<string, unknown> {
@@ -905,6 +1319,53 @@ function mapResponsesInputRole(role: (typeof GATEWAY_RESPONSES_INPUT_ROLES)[numb
 
 function isResponsesInputTextType(value: unknown): value is (typeof GATEWAY_RESPONSES_INPUT_TEXT_TYPES)[number] {
   return typeof value === 'string' && GATEWAY_RESPONSES_INPUT_TEXT_TYPES.includes(value as (typeof GATEWAY_RESPONSES_INPUT_TEXT_TYPES)[number])
+}
+
+function isSafeToolName(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{1,256}$/u.test(value.trim()) && value === value.trim()
+}
+
+function isJsonValue(value: unknown): value is GatewayChatCompletionsJsonValue {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
+    return true
+  }
+
+  if (typeof value === 'number') {
+    return Number.isFinite(value)
+  }
+
+  if (Array.isArray(value)) {
+    return value.every(isJsonValue)
+  }
+
+  if (!isPlainJsonObject(value)) {
+    return false
+  }
+
+  return Object.entries(value).every(([key, entryValue]) => key.length > 0 && isJsonValue(entryValue))
+}
+
+function cloneJsonValue(value: unknown): GatewayChatCompletionsJsonValue {
+  return JSON.parse(JSON.stringify(value)) as GatewayChatCompletionsJsonValue
+}
+
+function deepFreezeJsonObject(value: GatewayChatCompletionsJsonValue | { [key: string]: GatewayChatCompletionsJsonValue }): GatewayChatCompletionsJsonValue {
+  if (Array.isArray(value)) {
+    return Object.freeze(value.map((entry) => deepFreezeJsonObject(entry)))
+  }
+
+  if (isPlainJsonObject(value)) {
+    const frozenEntries = Object.fromEntries(
+      Object.entries(value).map(([key, entryValue]) => [key, deepFreezeJsonObject(entryValue as GatewayChatCompletionsJsonValue)]),
+    ) as { [key: string]: GatewayChatCompletionsJsonValue }
+    return Object.freeze(frozenEntries)
+  }
+
+  return value as GatewayChatCompletionsJsonValue
+}
+
+function getJsonByteLength(value: unknown): number {
+  return Buffer.byteLength(JSON.stringify(value), 'utf8')
 }
 
 function hasOwn<T extends object>(value: T, key: PropertyKey): key is keyof T {
