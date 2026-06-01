@@ -1,8 +1,36 @@
 import { describe, expect, test, vi } from 'vitest'
 
-import { withDatabaseClient } from '@/modules/database/postgres'
+const { PoolMock } = vi.hoisted(() => ({
+  PoolMock: vi.fn(function PoolMock(options: unknown) {
+    return Object.freeze({ options })
+  }),
+}))
+
+vi.mock('pg', () => ({
+  Pool: PoolMock,
+}))
+
+import { createDatabasePool, withDatabaseClient } from '@/modules/database/postgres'
 
 describe('database client adapter', () => {
+  test('creates pools with bounded production timeouts', () => {
+    PoolMock.mockClear()
+
+    const pool = createDatabasePool('postgres://test')
+
+    expect(pool).toEqual({
+      options: expect.objectContaining({
+        connectionString: 'postgres://test',
+        connectionTimeoutMillis: 5_000,
+        idleTimeoutMillis: 1_000,
+        max: 2,
+        query_timeout: 15_000,
+        statement_timeout: 15_000,
+      }),
+    })
+    expect(PoolMock).toHaveBeenCalledOnce()
+  })
+
   test('provides immutable rows-only query result and releases clients', async () => {
     const release = vi.fn()
     const query = vi.fn().mockResolvedValue({ rows: [{ value: 1 }], rowCount: 1 })

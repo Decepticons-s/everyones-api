@@ -1,24 +1,52 @@
-import { describe, expect, test, vi } from 'vitest'
+import { beforeEach, describe, expect, test, vi } from 'vitest'
 
-const poolEnd = vi.fn()
-const poolQuery = vi.fn()
-const redisConnect = vi.fn()
-const redisPing = vi.fn()
-const redisDisconnect = vi.fn()
+const {
+  poolEnd,
+  poolQuery,
+  redisConnect,
+  redisPing,
+  redisDisconnect,
+  redisOn,
+  RedisMock,
+} = vi.hoisted(() => ({
+  poolEnd: vi.fn(),
+  poolQuery: vi.fn(),
+  redisConnect: vi.fn(),
+  redisPing: vi.fn(),
+  redisDisconnect: vi.fn(),
+  redisOn: vi.fn(),
+  RedisMock: vi.fn(),
+}))
 
 vi.mock('@/modules/database/postgres', () => ({
   createDatabasePool: () => ({ query: poolQuery, end: poolEnd }),
 }))
 
 vi.mock('ioredis', () => ({
-  default: vi.fn(function RedisMock() {
-    return { connect: redisConnect, ping: redisPing, disconnect: redisDisconnect }
-  }),
+  default: RedisMock,
 }))
 
 import { checkDatabase, checkRedis } from '@/modules/health/dependencies'
 
 describe('dependency checks', () => {
+  beforeEach(() => {
+    poolEnd.mockClear()
+    poolQuery.mockClear()
+    redisConnect.mockReset()
+    redisPing.mockReset()
+    redisDisconnect.mockClear()
+    redisOn.mockClear()
+    RedisMock.mockClear()
+    RedisMock.mockImplementation(function RedisMockImpl() {
+      return {
+        connect: redisConnect,
+        ping: redisPing,
+        disconnect: redisDisconnect,
+        on: redisOn,
+      }
+    })
+  })
+
   test('reports database up and closes pool', async () => {
     poolQuery.mockResolvedValueOnce({ rows: [{ value: 1 }] })
 
@@ -41,6 +69,13 @@ describe('dependency checks', () => {
     redisPing.mockResolvedValueOnce('PONG')
 
     await expect(checkRedis('redis://test')).resolves.toEqual({ name: 'redis', status: 'up' })
+    expect(RedisMock).toHaveBeenCalledWith('redis://test', expect.objectContaining({
+      commandTimeout: 5_000,
+      connectTimeout: 5_000,
+      lazyConnect: true,
+      maxRetriesPerRequest: 0,
+    }))
+    expect(redisOn).toHaveBeenCalledWith('error', expect.any(Function))
     expect(redisDisconnect).toHaveBeenCalled()
   })
 

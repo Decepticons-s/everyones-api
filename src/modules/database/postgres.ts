@@ -1,5 +1,10 @@
 import { Pool, type PoolClient, type QueryResultRow } from 'pg'
 
+const DATABASE_CONNECTION_TIMEOUT_MS = 5_000
+const DATABASE_QUERY_TIMEOUT_MS = 15_000
+const DATABASE_IDLE_TIMEOUT_MS = 1_000
+const DATABASE_MAX_POOL_CONNECTIONS = 2
+
 export type DatabaseQueryResult<Row = Record<string, unknown>> = Readonly<{
   rows: readonly Row[]
 }>
@@ -9,7 +14,14 @@ export type DatabaseClient = Readonly<{
 }>
 
 export function createDatabasePool(connectionString: string): Pool {
-  return new Pool({ connectionString })
+  return new Pool({
+    connectionString,
+    connectionTimeoutMillis: DATABASE_CONNECTION_TIMEOUT_MS,
+    idleTimeoutMillis: DATABASE_IDLE_TIMEOUT_MS,
+    max: DATABASE_MAX_POOL_CONNECTIONS,
+    query_timeout: DATABASE_QUERY_TIMEOUT_MS,
+    statement_timeout: DATABASE_QUERY_TIMEOUT_MS,
+  })
 }
 
 export async function withDatabaseClient<T>(pool: Pool, callback: (client: DatabaseClient) => Promise<T>): Promise<T> {

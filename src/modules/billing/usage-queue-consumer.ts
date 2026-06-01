@@ -47,6 +47,7 @@ type UsageQueueRedisClient = Readonly<{
   disconnect: () => unknown
 }>
 
+const USAGE_QUEUE_REDIS_TIMEOUT_MS = 5_000
 const MAX_USAGE_VALUE = 1_000_000_000
 
 export async function settleSupplierPayoutsFromUsageRecords(
@@ -113,7 +114,13 @@ return processing_items
 }
 
 function createDefaultUsageQueueRedisClient(redisUrl: string): UsageQueueRedisClient {
-  const redis = new Redis(redisUrl, { lazyConnect: true, maxRetriesPerRequest: 0 })
+  const redis = new Redis(redisUrl, {
+    commandTimeout: USAGE_QUEUE_REDIS_TIMEOUT_MS,
+    connectTimeout: USAGE_QUEUE_REDIS_TIMEOUT_MS,
+    lazyConnect: true,
+    maxRetriesPerRequest: 0,
+  })
+  redis.on('error', () => undefined)
 
   return Object.freeze({
     connect: async () => redis.connect(),

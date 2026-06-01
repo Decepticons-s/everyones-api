@@ -14,6 +14,8 @@ type RedisFixedWindowRateLimitClient = Readonly<{
   disconnect: () => unknown
 }>
 
+const REDIS_RATE_LIMIT_TIMEOUT_MS = 5_000
+
 const FIXED_WINDOW_INCREMENT_SCRIPT = `
 local current = redis.call('GET', KEYS[1])
 if current then
@@ -55,7 +57,13 @@ function toSafeRedisCount(value: unknown): number {
 }
 
 function createDefaultRedisClient(redisUrl: string): RedisFixedWindowRateLimitClient {
-  const redis = new Redis(redisUrl, { lazyConnect: true, maxRetriesPerRequest: 0 })
+  const redis = new Redis(redisUrl, {
+    commandTimeout: REDIS_RATE_LIMIT_TIMEOUT_MS,
+    connectTimeout: REDIS_RATE_LIMIT_TIMEOUT_MS,
+    lazyConnect: true,
+    maxRetriesPerRequest: 0,
+  })
+  redis.on('error', () => undefined)
 
   return Object.freeze({
     connect: async () => redis.connect(),
