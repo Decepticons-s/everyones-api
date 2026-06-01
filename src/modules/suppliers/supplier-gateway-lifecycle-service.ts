@@ -28,6 +28,7 @@ export type BillingCallbackInput = Readonly<{
   supplierUserId: string
   gatewayRequestId: string
   model: string
+  selectedTier: string
 }>
 
 type SupplierGatewayLifecycleDependencies = Readonly<{
@@ -47,6 +48,7 @@ type SupplierGatewayLifecycleDependencies = Readonly<{
   >
   streamingService: Pick<SupplierStreamingService, 'executeStreamingRequest'>
   onBillingRequired?: (input: BillingCallbackInput) => Promise<void>
+  onSupplierPayoutRequired?: (input: BillingCallbackInput) => Promise<void>
   now?: () => string
   createId?: () => string
 }>
@@ -76,6 +78,7 @@ export function createSupplierGatewayLifecycleService(dependencies: SupplierGate
       const gatewayRequestId = createId()
       const routeAttemptId = createId()
       const startedAt = now()
+      const selectedTier = request.selectedTier ?? 'plus'
 
       await dependencies.repository.createGatewayRequest({
         id: gatewayRequestId,
@@ -83,7 +86,7 @@ export function createSupplierGatewayLifecycleService(dependencies: SupplierGate
         supplierAccountId: request.supplierAccountId,
         buyerUserId: request.buyerUserId ?? null,
         buyerApiKeyId: request.buyerApiKeyId ?? null,
-        selectedTier: request.selectedTier ?? 'plus',
+        selectedTier,
         selectedAuthId: request.authId,
         executionSessionId: request.executionSessionId,
         provider: account.provider,
@@ -206,16 +209,17 @@ export function createSupplierGatewayLifecycleService(dependencies: SupplierGate
             }
 
             if (capturedBillingUsage !== null && dependencies.onBillingRequired) {
+              const billingInput = Object.freeze({
+                inputTokens: capturedBillingUsage.inputTokens,
+                outputTokens: capturedBillingUsage.outputTokens,
+                supplierUserId: request.supplierUserId,
+                gatewayRequestId,
+                model: request.model,
+                selectedTier,
+              })
+
               try {
-                await dependencies.onBillingRequired(
-                  Object.freeze({
-                    inputTokens: capturedBillingUsage.inputTokens,
-                    outputTokens: capturedBillingUsage.outputTokens,
-                    supplierUserId: request.supplierUserId,
-                    gatewayRequestId,
-                    model: request.model,
-                  }),
-                )
+                await dependencies.onBillingRequired(billingInput)
               } catch {
                 await dependencies.repository.appendUsageEvent({
                   id: createId(),
@@ -258,6 +262,22 @@ export function createSupplierGatewayLifecycleService(dependencies: SupplierGate
             })
             await dependencies.repository.completeRouteAttempt(routeAttemptId, event.occurredAt)
             await dependencies.repository.completeGatewayRequest(gatewayRequestId, event.occurredAt)
+            if (capturedBillingUsage !== null && dependencies.onSupplierPayoutRequired) {
+              try {
+                await dependencies.onSupplierPayoutRequired(
+                  Object.freeze({
+                    inputTokens: capturedBillingUsage.inputTokens,
+                    outputTokens: capturedBillingUsage.outputTokens,
+                    supplierUserId: request.supplierUserId,
+                    gatewayRequestId,
+                    model: request.model,
+                    selectedTier,
+                  }),
+                )
+              } catch {
+                writeSupplierPayoutFailureTelemetry(gatewayRequestId, routeAttemptId)
+              }
+            }
             hasTerminalState = true
           }
 
@@ -358,6 +378,16 @@ export function createSupplierGatewayLifecycleService(dependencies: SupplierGate
       }
     },
   })
+}
+
+function writeSupplierPayoutFailureTelemetry(gatewayRequestId: string, routeAttemptId: string): void {
+  process.stderr.write(
+    `${createStructuredLog({
+      level: 'warn',
+      event: 'supplier_gateway_payout_settlement_failed',
+      metadata: Object.freeze({ gatewayRequestId, routeAttemptId }),
+    })}\n`,
+  )
 }
 
 type ClientAbortedPersistenceFailureCode =

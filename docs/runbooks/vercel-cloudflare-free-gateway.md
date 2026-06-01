@@ -288,6 +288,16 @@ export SMOKE_MODEL=<model-from-models-list>
 npm run gateway:client-smoke
 ```
 
+Finally verify the hosted DB ledger for a fresh real gateway request:
+
+```bash
+export BUYER_BASE_URL=https://<your-vercel-app-host>/api/v1
+export BUYER_API_KEY=<buyer-key>
+export SMOKE_MODEL=<model-from-models-list>
+
+npm run gateway:ledger-smoke
+```
+
 Expected result:
 
 - `cpa-router-health` is `ok`.
@@ -307,6 +317,7 @@ Expected result:
 - `gateway-anthropic-messages-stream` is `ok`.
 - `gateway-anthropic-messages-tool-use-stream` is `ok` and returns Anthropic `input_json_delta` events.
 - `gateway:client-smoke` reports all four real local client checks as `ok`: `codex-cli-responses`, `codex-cli-responses-tool-loop`, `claude-code-messages`, and `claude-code-messages-tool-loop`.
+- `gateway:ledger-smoke` reports `buyer-key` and `gateway-ledger` as `ok`, with a completed request, positive buyer charge, and `supplierPayoutState: settled`.
 
 If this passes, the client values are:
 
@@ -353,4 +364,4 @@ Minimum acceptance evidence:
 - Real buyer key completed a streaming Anthropic Messages request through Vercel and local Docker CPA that returns `tool_use` SSE events.
 - Real Codex CLI completed `gateway:client-smoke` through the buyer base URL, including a local shell tool loop that reads a marker file.
 - Real Claude Code completed `gateway:client-smoke` through the buyer base URL, including a local Bash tool loop that reads a marker file.
-- Buyer wallet or usage ledger changed after the smoke request.
+- Real `gateway:ledger-smoke` completed a fresh gateway request and confirmed hosted DB usage, buyer charge, and settled supplier payout state.

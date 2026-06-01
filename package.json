@@ -19,6 +19,7 @@
     "cpa-router:tunnel-preflight": "tsx scripts/cloudflare-named-tunnel-preflight.ts",
     "gateway:smoke": "tsx scripts/public-gateway-smoke.ts",
     "gateway:client-smoke": "tsx scripts/gateway-client-cli-smoke.ts",
+    "gateway:ledger-smoke": "tsx scripts/gateway-ledger-smoke.ts",
     "cpa-router:ingest-oauth-callback": "tsx scripts/cpa-router-oauth-callback-ingest.ts",
     "cpa-router:supplier-management-smoke": "tsx scripts/cpa-router-supplier-management-smoke.ts",
     "cliproxy:upstream:check": "tsx scripts/cliproxy-upstream-workflow.ts check",

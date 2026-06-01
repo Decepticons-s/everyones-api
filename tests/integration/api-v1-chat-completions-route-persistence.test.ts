@@ -199,6 +199,10 @@ INSERT INTO user_roles (user_id, role_id)
 VALUES ('10000000-0000-0000-0000-000000000502', '00000000-0000-0000-0000-000000000002')
 `)
   await database.query(`
+INSERT INTO wallets (id, user_id, wallet_type, currency, status, balance_usd_cents)
+VALUES ('50000000-0000-0000-0000-000000000502', '10000000-0000-0000-0000-000000000502', 'supplier_payable', 'USD', 'active', 0)
+`)
+  await database.query(`
 INSERT INTO supplier_connector_sessions (
   id,
   supplier_user_id,
@@ -398,8 +402,8 @@ describe('api v1 chat completions route persistence harness', () => {
       expect(serializedBody).not.toContain('upstream-request-id')
       expect(serializedBody).not.toContain('mock-upstream-request-id-502')
 
-      const gatewayRows = await database.query<GatewayRequestRow>(`
-SELECT id, supplier_user_id, supplier_account_id, model, status
+      const gatewayRows = await database.query<GatewayRequestRow & { supplier_payout_state: string }>(`
+SELECT id, supplier_user_id, supplier_account_id, model, status, supplier_payout_state
 FROM gateway_requests
 ORDER BY created_at, id
 `)
@@ -412,6 +416,7 @@ ORDER BY created_at, id
           supplier_account_id: '20000000-0000-0000-0000-000000000502',
           model: 'gpt-5.5',
           status: 'completed',
+          supplier_payout_state: 'settled',
         }),
       )
 
@@ -432,6 +437,18 @@ ORDER BY created_at, id
       expect(usageEventTypes).toEqual(['request_started', 'routed', 'first_token', 'usage_received', 'completed'])
       expect(usageEventTypes).not.toContain('upstream_failed')
       expect(usageEventTypes).not.toContain('client_aborted')
+
+      const transactionRows = await database.query<{ reason: string; amount_usd_cents: number; gateway_request_id: string | null }>(
+        `
+SELECT reason, amount_usd_cents, gateway_request_id
+FROM wallet_transactions
+WHERE gateway_request_id = $1
+ORDER BY reason
+`,
+        [gatewayRequestId],
+      )
+      expect(transactionRows.rows.map((row) => row.reason)).toEqual(['request_charge'])
+      expect(Number(transactionRows.rows[0]?.amount_usd_cents)).toBe(-1)
 
       expect(mocks.poolEnd).toHaveBeenCalledTimes(1)
     } finally {

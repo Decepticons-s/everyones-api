@@ -65,6 +65,12 @@ BUYER_BASE_URL="https://<gateway-host>/api/v1" \
 BUYER_API_KEY="<redacted-buyer-key>" \
 SMOKE_MODEL="<model-from-models-list>" \
 npm run gateway:client-smoke
+
+# Fresh deployed ledger smoke, after a buyer key exists
+BUYER_BASE_URL="https://<gateway-host>/api/v1" \
+BUYER_API_KEY="<redacted-buyer-key>" \
+SMOKE_MODEL="<model-from-models-list>" \
+npm run gateway:ledger-smoke
 ```
 
 ## Staging launch checklist
@@ -102,7 +108,9 @@ curl -sS -i https://<staging-host>/api/ready
 9. Run supplier/operator visibility acceptance: `npm run test:e2e -- tests/e2e/shell-routes.spec.ts`.
 10. Run secret-safe deployed gateway preflight: `npm run gateway:preflight`.
 11. Run deployed real gateway smoke with a funded buyer key: `npm run gateway:smoke`.
-12. Attach ingress body-size and edge/shared rate-limit evidence packs before unrestricted public traffic.
+12. Run deployed client CLI smoke with the same funded buyer key: `npm run gateway:client-smoke`.
+13. Run fresh ledger acceptance with the same funded buyer key: `npm run gateway:ledger-smoke`.
+14. Attach ingress body-size and edge/shared rate-limit evidence packs before unrestricted public traffic.
 
 ### Mutating command cautions
 
