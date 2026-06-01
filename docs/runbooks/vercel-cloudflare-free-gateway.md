@@ -85,15 +85,19 @@ Provision free hosted storage through Vercel Marketplace:
 
 ```bash
 vercel integration add neon --plan free_v3 --name everyones-api-postgres \
-  -m region=sin1 -m auth=false
+  -m region=iad1 -m auth=false \
+  -e production -e preview -e development --no-env-pull
 
 vercel integration add upstash/upstash-kv --plan free --name everyones-api-redis \
-  -m primaryRegion=sin1 -m prodPack=false -m autoUpgrade=false -m eviction=true
+  -m primaryRegion=iad1 -m prodPack=false -m autoUpgrade=false -m eviction=true \
+  -e production -e preview -e development --no-env-pull
 ```
 
 If either command returns `integration_terms_acceptance_required`, open the provided Vercel URL, review and accept the provider terms in your own Vercel account, then rerun the same command. Do not let an agent accept legal or billing terms for you.
 
 Neon should inject `DATABASE_URL`. Upstash may inject `KV_URL` rather than `REDIS_URL`; the app uses `REDIS_URL` first and falls back to `KV_URL`.
+
+With Vercel CLI 53, `vercel integration installations` may show only installation IDs. Use `vercel integration list` or `npm run gateway:preflight` to verify project-connected Neon/Upstash resource names.
 
 Set or confirm these values in Vercel. Use real secret values only in Vercel or a secure local shell, never in docs or chat.
 
@@ -135,6 +139,8 @@ npm run seed:admin
 ```
 
 `db:migrate` changes schema. Confirm the hosted DB target before running it.
+
+When pulling Vercel env locally, sensitive values may be present by name but written as blank values. Do not treat that as proof the hosted env is missing them. For local migration scripts, source only a secure operator env file with real hosted values, or unset unrelated blank CPA env vars before running DB-only commands so config validation does not fail on redacted local values.
 
 ## 5. Deploy Vercel
 
