@@ -15,6 +15,7 @@
     "test:coverage": "vitest run --coverage",
     "docker:smoke": "scripts/docker-compose-launch-smoke.sh",
     "gateway:preflight": "tsx scripts/vercel-free-gateway-preflight.ts",
+    "gateway:storage-smoke": "tsx scripts/hosted-storage-smoke.ts",
     "cpa-router:tunnel-preflight": "tsx scripts/cloudflare-named-tunnel-preflight.ts",
     "gateway:smoke": "tsx scripts/public-gateway-smoke.ts",
     "gateway:client-smoke": "tsx scripts/gateway-client-cli-smoke.ts",

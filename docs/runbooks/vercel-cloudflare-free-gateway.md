@@ -132,6 +132,23 @@ Neon should inject `DATABASE_URL`. Upstash may inject `KV_URL` rather than `REDI
 
 With Vercel CLI 53, `vercel integration installations` may show only installation IDs. Use `vercel integration list` or `npm run gateway:preflight` to verify project-connected Neon/Upstash resource names.
 
+After Marketplace provisioning and `vercel env pull` into a secure local env file, verify the hosted storage resources directly:
+
+```bash
+set -a
+source .local/vercel-production.env
+set +a
+
+npm run gateway:storage-smoke
+```
+
+Expected:
+
+- `neon-postgres` is `ok`, with `pendingMigrationCount: 0`.
+- `upstash-redis` is `ok` and performs `ping` plus write/read/delete.
+
+When Vercel Marketplace provides `KV_REST_API_URL` and `KV_REST_API_TOKEN`, this smoke verifies Upstash through the REST API. The production app's own Redis runtime path is still covered by `/api/ready` and `npm run gateway:preflight`.
+
 Set or confirm these values in Vercel. Use real secret values only in Vercel or a secure local shell, never in docs or chat.
 
 ```bash
@@ -312,6 +329,7 @@ Minimum acceptance evidence:
 - Real buyer key listed models through Vercel.
 - Real buyer key completed a non-stream chat request through Vercel and local Docker CPA.
 - Real buyer key completed an SSE streaming chat request through Vercel and local Docker CPA.
+- Hosted storage smoke passed against Neon Postgres and Upstash Redis without printing secrets.
 - Real buyer key completed a Chat Completions follow-up request through Vercel and local Docker CPA with assistant `tool_calls` and `role: "tool"` input transcript.
 - Real `gateway:smoke` included `gateway-chat-completions-tool-transcript` and matched the expected transcript response text.
 - Real buyer key completed a non-stream Responses request through Vercel and local Docker CPA using `instructions` plus structured text-only `input_text` content.
