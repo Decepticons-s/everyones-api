@@ -9,7 +9,7 @@ const envSchema = z.object({
   AUTH_SESSION_SECRET: z.string().min(32),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   CLIPROXY_SIDECAR_BASE_URL: z.string().optional(),
-  CLIPROXY_SIDECAR_TIMEOUT_MS: z.coerce.number().int().min(100).max(5_000).optional(),
+  CLIPROXY_SIDECAR_TIMEOUT_MS: z.coerce.number().int().min(100).max(120_000).optional(),
   CLIPROXY_AUTHORIZATION_URL_ALLOWLIST: z.string().optional(),
   CLIPROXY_SIDECAR_BEARER_TOKEN: z.string().trim().min(1).refine((value) => !/[\r\n]/.test(value), 'must not contain CR or LF').optional(),
   CPA_ROUTER_BASE_URL: z.string().optional(),
@@ -59,7 +59,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 
 type ParsedEnv = z.infer<typeof envSchema>
 
-const defaultCpaRouterTimeoutMs = 5_000
+const defaultCpaRouterTimeoutMs = 60_000
 const defaultCpaRouterAuthorizationUrlAllowlist = 'https://auth.openai.com,https://claude.ai,https://accounts.google.com'
 
 function createCLIProxySidecarConfig(env: ParsedEnv): CLIProxySidecarConfig | null {

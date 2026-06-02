@@ -22,6 +22,7 @@
     "gateway:ledger-smoke": "tsx scripts/gateway-ledger-smoke.ts",
     "cpa-router:ingest-oauth-callback": "tsx scripts/cpa-router-oauth-callback-ingest.ts",
     "cpa-router:supplier-management-smoke": "tsx scripts/cpa-router-supplier-management-smoke.ts",
+    "supplier:import-cpa-auth-file": "tsx scripts/import-cpa-auth-file-supplier-account.ts",
     "cliproxy:upstream:check": "tsx scripts/cliproxy-upstream-workflow.ts check",
     "cliproxy:upstream:sync": "tsx scripts/cliproxy-upstream-workflow.ts sync",
     "cliproxy:vendor-boundary": "tsx scripts/cliproxy-upstream-workflow.ts guard",

@@ -187,7 +187,7 @@ describe('environment config', () => {
 
     expect(config.cliproxySidecar).toEqual({
       baseUrl: 'http://cpa-router:8080',
-      timeoutMs: 5000,
+      timeoutMs: 60000,
       managementBaseUrl: 'http://cpa-router:8080',
       managementBearerToken: 'synthetic-cpa-router-token',
       streamingBaseUrl: 'http://cpa-router:8080',
@@ -257,7 +257,7 @@ describe('environment config', () => {
 
     expect(config.cliproxySidecar).toEqual({
       baseUrl: 'https://cpa-router.example.com',
-      timeoutMs: 5000,
+      timeoutMs: 60000,
       managementBaseUrl: 'https://cpa-router.example.com',
       managementBearerToken: 'synthetic-cpa-router-token',
       streamingBaseUrl: 'https://cpa-router.example.com',
