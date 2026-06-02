@@ -11,8 +11,9 @@ import (
 )
 
 const (
-	maxJSONBodyBytes        = 64 * 1024
-	maxOAuthCallbackURLSize = 8192
+	maxJSONBodyBytes           = 64 * 1024
+	maxStreamChatJSONBodyBytes = 256 * 1024
+	maxOAuthCallbackURLSize    = 8192
 )
 
 type OAuthCallbackIngestor interface {
@@ -192,7 +193,7 @@ func (handler *Handler) handleStreamChatCompletions(response http.ResponseWriter
 	}
 
 	var body streamChatCompletionsBody
-	if !decodeJSONBody(response, request, &body) {
+	if !decodeJSONBodyWithinLimit(response, request, &body, maxStreamChatJSONBodyBytes) {
 		return
 	}
 	provider, ok := ParseProvider(body.Provider)
@@ -247,7 +248,11 @@ func validatePostJSON(response http.ResponseWriter, request *http.Request) bool 
 }
 
 func decodeJSONBody(response http.ResponseWriter, request *http.Request, target any) bool {
-	reader := http.MaxBytesReader(response, request.Body, maxJSONBodyBytes)
+	return decodeJSONBodyWithinLimit(response, request, target, maxJSONBodyBytes)
+}
+
+func decodeJSONBodyWithinLimit(response http.ResponseWriter, request *http.Request, target any, maxBytes int64) bool {
+	reader := http.MaxBytesReader(response, request.Body, maxBytes)
 	decoder := json.NewDecoder(reader)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {

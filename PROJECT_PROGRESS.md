@@ -21,7 +21,7 @@
 
 ## 最新 checkpoint（2026-06-02）
 
-当前 slice 正在修复 direct Claude Code CLI `2.1.160` 使用生产 buyer base URL/key 时返回 `400 invalid_request` 的问题。已确认失败不是 key/baseURL，而是 Claude Code 当前 full tool request 含 29 个工具、约 94KB body，多个 tool description 超过旧的 2048 字符单项上限。代码已把单 tool description bound 放宽到 32,000 字符、单 tool JSON bound 放宽到 64KB，并保留总 tool config 128KB 上限；targeted unit/integration、typecheck、lint 已通过。下一步是 commit、部署生产，再用真实 `claude` CLI 复测。
+已修复 direct Claude Code CLI `2.1.160` 使用生产 buyer base URL/key 时返回 `400 invalid_request` 的问题，并完成真实生产复测。根因有两个连续边界：Claude Code 当前 full tool request 含 29 个工具、约 94KB body，多个 tool description 超过旧的 2048 字符单项上限；随后 Docker `cpa-router` streaming endpoint 仍使用通用 64KB JSON body cap。已把单 tool description bound 放宽到 32,000 字符、单 tool JSON bound 放宽到 64KB、保留总 tool config 128KB，上游 `cpa-router` 仅对 `/supplier-chat/completions/stream` 放宽到 256KB，管理接口仍为 64KB。Vercel production token 已与本机 Docker CPA router token 对齐并重部署；真实 `claude --setting-sources local --output-format json -p ...` 直连 `https://www.7787888.xyz/api/v1` 返回 `claude-2160-prod-ok`。
 
 ## 业务功能开发计划
 

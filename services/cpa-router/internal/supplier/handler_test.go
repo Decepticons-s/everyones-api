@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -299,6 +300,63 @@ func TestHandlerStreamsChatCompletions(t *testing.T) {
 	serialized := response.Body.String()
 	if strings.Contains(serialized, "auth-pinned-1") || strings.Contains(serialized, "execution-session-1") || strings.Contains(serialized, "codex-user-plus.json") {
 		t.Fatalf("stream response leaked internal identifiers: %s", serialized)
+	}
+}
+
+func TestHandlerStreamsChatCompletionsWithLargeToolConfig(t *testing.T) {
+	manager := &fakeConnectionManager{
+		streamEvents: []StreamEvent{
+			{Type: "completed", OccurredAt: time.Date(2026, 6, 2, 6, 0, 0, 0, time.UTC)},
+		},
+	}
+	handler := NewHandler(manager)
+	tools := make([]map[string]any, 0, 5)
+	for index := 0; index < 5; index++ {
+		tools = append(tools, map[string]any{
+			"type": "function",
+			"function": map[string]any{
+				"name":        "Workflow_" + strconv.Itoa(index),
+				"description": strings.Repeat("Workflow orchestration guidance. ", 650),
+				"parameters": map[string]any{
+					"type":                 "object",
+					"additionalProperties": false,
+					"properties": map[string]any{
+						"objective": map[string]any{"type": "string", "description": "Task objective."},
+					},
+					"required": []string{"objective"},
+				},
+			},
+		})
+	}
+	requestBody := map[string]any{
+		"supplierAccountId":   "supplier-account-1",
+		"connectorAccountRef": "codex-user-plus.json",
+		"authId":              "auth-pinned-1",
+		"executionSessionId":  "execution-session-1",
+		"provider":            "openai",
+		"model":               "gpt-5.5",
+		"messages":            []map[string]string{{"role": "user", "content": "hello"}},
+		"tools":               tools,
+		"stream":              true,
+	}
+	rawBody, err := json.Marshal(requestBody)
+	if err != nil {
+		t.Fatalf("marshal request body: %v", err)
+	}
+	if len(rawBody) <= maxJSONBodyBytes {
+		t.Fatalf("expected request body to exceed default JSON cap, got %d", len(rawBody))
+	}
+
+	response := postJSON(handler, "/supplier-chat/completions/stream", string(rawBody))
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected status %d, got %d with body %s", http.StatusOK, response.Code, response.Body.String())
+	}
+	if !manager.streamCalled {
+		t.Fatal("expected stream manager to be called for large but bounded stream request")
+	}
+	if len(manager.streamRequest.Tools) <= maxJSONBodyBytes {
+		t.Fatalf("expected forwarded tools to exceed default JSON cap, got %d", len(manager.streamRequest.Tools))
 	}
 }
 
