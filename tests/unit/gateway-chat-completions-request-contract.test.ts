@@ -2,9 +2,10 @@ import { describe, expect, test } from 'vitest'
 
 import {
   GATEWAY_CHAT_COMPLETIONS_MAX_MESSAGES,
-  GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH,
   GATEWAY_CHAT_COMPLETIONS_MAX_MODEL_LENGTH,
   GATEWAY_CHAT_COMPLETIONS_PARSE_ERROR_CODES,
+  GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH,
+  GATEWAY_CHAT_COMPLETIONS_MAX_TOOL_DESCRIPTION_LENGTH,
   normalizeGatewayChatCompletionsRequest,
   type GatewayChatCompletionsParseErrorCode,
 } from '@/modules/gateway/gateway-chat-completions-request-contract'
@@ -177,6 +178,56 @@ describe('gateway chat completions request contract', () => {
     expect(Object.isFrozen(result.value.toolConfig)).toBe(true)
     expect(Object.isFrozen(result.value.toolConfig?.tools)).toBe(true)
     expect(Object.isFrozen(result.value.toolConfig?.tools?.[0])).toBe(true)
+  })
+
+  test('accepts Claude Code sized tool descriptions under the bounded tool config limits', () => {
+    const longDescription = 'Workflow orchestration guidance. '.repeat(650).trim()
+
+    const result = normalizeGatewayChatCompletionsRequest({
+      model: 'gpt-5.5',
+      stream: true,
+      tools: [
+        {
+          type: 'function',
+          function: {
+            name: 'Workflow',
+            description: longDescription,
+            parameters: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                objective: { type: 'string', description: 'Task objective.' },
+                max_turns: { type: 'number', description: 'Maximum number of turns.' },
+              },
+              required: ['objective'],
+            },
+          },
+        },
+      ],
+      messages: [{ role: 'user', content: 'run the workflow' }],
+    })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) {
+      throw new Error('expected long Claude Code tool description to normalize')
+    }
+
+    expect(result.value.toolConfig?.tools?.[0]).toEqual({
+      type: 'function',
+      function: {
+        name: 'Workflow',
+        description: longDescription,
+        parameters: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            objective: { type: 'string', description: 'Task objective.' },
+            max_turns: { type: 'number', description: 'Maximum number of turns.' },
+          },
+          required: ['objective'],
+        },
+      },
+    })
   })
 
   test.each([
@@ -373,6 +424,18 @@ describe('gateway chat completions request contract', () => {
     ['empty tools', Object.freeze([])],
     ['non-function tool type', Object.freeze([Object.freeze({ type: 'web_search', function: Object.freeze({ name: 'search' }) })])],
     ['unsafe function name', Object.freeze([Object.freeze({ type: 'function', function: Object.freeze({ name: ' exec_command ' }) })])],
+    [
+      'overlong description',
+      Object.freeze([
+        Object.freeze({
+          type: 'function',
+          function: Object.freeze({
+            name: 'exec_command',
+            description: 'x'.repeat(GATEWAY_CHAT_COMPLETIONS_MAX_TOOL_DESCRIPTION_LENGTH + 1),
+          }),
+        }),
+      ]),
+    ],
     ['non-json parameters', Object.freeze([Object.freeze({ type: 'function', function: Object.freeze({ name: 'exec_command', parameters: Number.NaN }) })])],
     ['invalid strict flag', Object.freeze([Object.freeze({ type: 'function', function: Object.freeze({ name: 'exec_command', strict: 'yes' }) })])],
   ])('rejects unsupported OpenAI chat tools shape: %s', (_name, tools) => {

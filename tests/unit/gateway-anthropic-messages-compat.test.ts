@@ -6,6 +6,7 @@ import {
   createChatCompletionRequestFromAnthropicMessagesRequest,
   normalizeGatewayAnthropicMessagesRequest,
 } from '@/modules/gateway/gateway-anthropic-messages-compat'
+import { normalizeGatewayChatCompletionsRequest } from '@/modules/gateway/gateway-chat-completions-request-contract'
 
 describe('gateway anthropic messages compatibility', () => {
   test('normalizes minimal non-stream Anthropic Messages input into chat completion semantics', () => {
@@ -258,6 +259,128 @@ describe('gateway anthropic messages compatibility', () => {
     expect((chatRequest as typeof chatRequest & { tools: readonly unknown[] }).tools).toHaveLength(24)
     expect(serializedChatRequest).not.toContain('temperature')
     expect(serializedChatRequest).not.toContain('metadata')
+  })
+
+  test('accepts Claude Code 2.1.160 tool descriptions that exceed the old 2KB per-tool limit', () => {
+    const workflowDescription = 'Workflow orchestration guidance. '.repeat(650).trim()
+    const agentDescription = 'Agent dispatch instructions. '.repeat(120).trim()
+    const normalized = normalizeGatewayAnthropicMessagesRequest(
+      Object.freeze({
+        model: 'claude-opus-4-8',
+        system: Object.freeze([
+          Object.freeze({ type: 'text', text: ' Claude Code system prompt. ' }),
+          Object.freeze({ type: 'text', text: ' x-anthropic-billing-header: cc_version=2.1.160 ' }),
+          Object.freeze({ type: 'text', text: ' Use concise responses. ' }),
+        ]),
+        messages: Object.freeze([
+          Object.freeze({
+            role: 'user',
+            content: Object.freeze([
+              Object.freeze({ type: 'text', text: ' Reply exactly: current-cli-ok ' }),
+              Object.freeze({ type: 'text', text: ' No extra words. ' }),
+            ]),
+          }),
+          Object.freeze({
+            role: 'system',
+            content: ' cwd=/Users/leo/.codex/worktrees/5b74/everyones-api\nshell=bash ',
+          }),
+        ]),
+        tools: Object.freeze([
+          Object.freeze({
+            name: 'Agent',
+            description: agentDescription,
+            input_schema: Object.freeze({
+              $schema: 'https://json-schema.org/draft/2020-12/schema',
+              type: 'object',
+              additionalProperties: false,
+              properties: Object.freeze({
+                prompt: Object.freeze({ type: 'string', description: 'Task prompt.' }),
+              }),
+              required: Object.freeze(['prompt']),
+            }),
+          }),
+          Object.freeze({
+            name: 'Workflow',
+            description: workflowDescription,
+            input_schema: Object.freeze({
+              $schema: 'https://json-schema.org/draft/2020-12/schema',
+              type: 'object',
+              additionalProperties: false,
+              properties: Object.freeze({
+                objective: Object.freeze({ type: 'string', description: 'Task objective.' }),
+                max_turns: Object.freeze({ type: 'number', description: 'Maximum number of turns.' }),
+              }),
+              required: Object.freeze(['objective']),
+            }),
+          }),
+        ]),
+        metadata: Object.freeze({ user_id: 'safe-client-metadata' }),
+        max_tokens: 32_000,
+        thinking: Object.freeze({ type: 'adaptive' }),
+        context_management: Object.freeze({ edits: Object.freeze([]) }),
+        output_config: Object.freeze({ effort: 'high' }),
+        stream: true,
+      }),
+    )
+
+    expect(normalized.ok).toBe(true)
+    if (!normalized.ok) {
+      throw new Error('expected current Claude Code request to normalize')
+    }
+
+    const chatRequest = createChatCompletionRequestFromAnthropicMessagesRequest(normalized.value)
+    const chatResult = normalizeGatewayChatCompletionsRequest(chatRequest)
+
+    expect(chatResult.ok).toBe(true)
+    expect(chatRequest).toEqual(
+      Object.freeze({
+        model: 'claude-opus-4-8',
+        stream: true,
+        messages: Object.freeze([
+          Object.freeze({
+            role: 'system',
+            content: 'Claude Code system prompt.\nx-anthropic-billing-header: cc_version=2.1.160\nUse concise responses.',
+          }),
+          Object.freeze({ role: 'user', content: 'Reply exactly: current-cli-ok\nNo extra words.' }),
+          Object.freeze({ role: 'system', content: 'cwd=/Users/leo/.codex/worktrees/5b74/everyones-api\nshell=bash' }),
+        ]),
+        tools: Object.freeze([
+          Object.freeze({
+            type: 'function',
+            function: Object.freeze({
+              name: 'Agent',
+              description: agentDescription,
+              parameters: Object.freeze({
+                $schema: 'https://json-schema.org/draft/2020-12/schema',
+                type: 'object',
+                additionalProperties: false,
+                properties: Object.freeze({
+                  prompt: Object.freeze({ type: 'string', description: 'Task prompt.' }),
+                }),
+                required: Object.freeze(['prompt']),
+              }),
+            }),
+          }),
+          Object.freeze({
+            type: 'function',
+            function: Object.freeze({
+              name: 'Workflow',
+              description: workflowDescription,
+              parameters: Object.freeze({
+                $schema: 'https://json-schema.org/draft/2020-12/schema',
+                type: 'object',
+                additionalProperties: false,
+                properties: Object.freeze({
+                  objective: Object.freeze({ type: 'string', description: 'Task objective.' }),
+                  max_turns: Object.freeze({ type: 'number', description: 'Maximum number of turns.' }),
+                }),
+                required: Object.freeze(['objective']),
+              }),
+            }),
+          }),
+        ]),
+      }),
+    )
   })
 
   test('maps Anthropic tool declarations into OpenAI function tool config', () => {

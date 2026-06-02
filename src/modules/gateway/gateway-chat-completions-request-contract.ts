@@ -2,6 +2,8 @@ export const GATEWAY_CHAT_COMPLETIONS_MAX_MODEL_LENGTH = 120
 export const GATEWAY_CHAT_COMPLETIONS_MAX_MESSAGES = 100
 export const GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH = 64_000
 export const GATEWAY_CHAT_COMPLETIONS_MAX_TOOL_CONFIG_BYTES = 128 * 1024
+export const GATEWAY_CHAT_COMPLETIONS_MAX_SINGLE_TOOL_BYTES = 64 * 1024
+export const GATEWAY_CHAT_COMPLETIONS_MAX_TOOL_DESCRIPTION_LENGTH = 32_000
 
 const GATEWAY_CHAT_COMPLETIONS_ROLES = ['system', 'user', 'assistant', 'tool'] as const
 const GATEWAY_CHAT_COMPLETIONS_SUPPORTED_TOP_LEVEL_FIELDS = Object.freeze([
@@ -243,7 +245,10 @@ function isSupportedFunctionTool(value: unknown): value is Record<string, unknow
     return false
   }
 
-  if (hasOwn(toolFunction, 'description') && (typeof toolFunction.description !== 'string' || toolFunction.description.length > 2_048)) {
+  if (
+    hasOwn(toolFunction, 'description') &&
+    (typeof toolFunction.description !== 'string' || toolFunction.description.length > GATEWAY_CHAT_COMPLETIONS_MAX_TOOL_DESCRIPTION_LENGTH)
+  ) {
     return false
   }
 
@@ -255,7 +260,7 @@ function isSupportedFunctionTool(value: unknown): value is Record<string, unknow
     return false
   }
 
-  return getJsonByteLength(value) <= 16 * 1024
+  return getJsonByteLength(value) <= GATEWAY_CHAT_COMPLETIONS_MAX_SINGLE_TOOL_BYTES
 }
 
 function isSupportedToolChoice(value: unknown): boolean {

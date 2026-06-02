@@ -1,8 +1,10 @@
 import {
   GATEWAY_CHAT_COMPLETIONS_MAX_MESSAGES,
   GATEWAY_CHAT_COMPLETIONS_MAX_MODEL_LENGTH,
+  GATEWAY_CHAT_COMPLETIONS_MAX_SINGLE_TOOL_BYTES,
   GATEWAY_CHAT_COMPLETIONS_MAX_TEXT_LENGTH,
   GATEWAY_CHAT_COMPLETIONS_MAX_TOOL_CONFIG_BYTES,
+  GATEWAY_CHAT_COMPLETIONS_MAX_TOOL_DESCRIPTION_LENGTH,
   type GatewayChatCompletionsJsonValue,
   type GatewayChatCompletionsRequest,
   type GatewayChatCompletionsToolConfig,
@@ -27,7 +29,6 @@ const GATEWAY_ANTHROPIC_MESSAGES_ROLES = Object.freeze(['system', 'user', 'assis
 const GATEWAY_ANTHROPIC_MESSAGES_MAX_TOKENS_LIMIT = 200_000
 const GATEWAY_ANTHROPIC_MESSAGES_TOOL_USE_ID_MAX_LENGTH = 256
 const GATEWAY_ANTHROPIC_MESSAGES_MAX_TOOL_NAME_LENGTH = 256
-const GATEWAY_ANTHROPIC_MESSAGES_MAX_TOOL_DESCRIPTION_LENGTH = 2_048
 
 type GatewayAnthropicMessagesRole = (typeof GATEWAY_ANTHROPIC_MESSAGES_ROLES)[number]
 
@@ -581,7 +582,10 @@ function normalizeAnthropicTool(value: unknown): GatewayChatCompletionsJsonValue
     return null
   }
 
-  if (hasOwn(value, 'description') && (typeof value.description !== 'string' || value.description.length > GATEWAY_ANTHROPIC_MESSAGES_MAX_TOOL_DESCRIPTION_LENGTH)) {
+  if (
+    hasOwn(value, 'description') &&
+    (typeof value.description !== 'string' || value.description.length > GATEWAY_CHAT_COMPLETIONS_MAX_TOOL_DESCRIPTION_LENGTH)
+  ) {
     return null
   }
 
@@ -589,7 +593,7 @@ function normalizeAnthropicTool(value: unknown): GatewayChatCompletionsJsonValue
     return null
   }
 
-  return Object.freeze({
+  const normalizedTool = Object.freeze({
     type: 'function' as const,
     function: Object.freeze({
       name: value.name,
@@ -597,6 +601,8 @@ function normalizeAnthropicTool(value: unknown): GatewayChatCompletionsJsonValue
       parameters: cloneJsonValue(hasOwn(value, 'input_schema') ? value.input_schema : Object.freeze({ type: 'object' })),
     }),
   })
+
+  return getJsonByteLength(normalizedTool) <= GATEWAY_CHAT_COMPLETIONS_MAX_SINGLE_TOOL_BYTES ? normalizedTool : null
 }
 
 function normalizeAnthropicToolChoice(value: unknown): GatewayChatCompletionsJsonValue | null {

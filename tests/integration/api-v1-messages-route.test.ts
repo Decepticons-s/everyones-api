@@ -649,6 +649,7 @@ describe('api v1 messages route', () => {
     )
     setV1ChatCompletionsGatewayHandlerForTests(gatewayHandler)
 
+    const workflowDescription = 'Workflow orchestration guidance. '.repeat(650).trim()
     const response = await POST_ALIAS(
       createAnthropicApiKeyMessagesRequest(
         Object.freeze({
@@ -664,7 +665,21 @@ describe('api v1 messages route', () => {
               content: ' cwd=/Users/leo/everyones-api\nshell=bash ',
             }),
           ]),
-          tools: Object.freeze([Object.freeze({ name: 'Bash', input_schema: Object.freeze({ type: 'object' }) })]),
+          tools: Object.freeze([
+            Object.freeze({ name: 'Bash', input_schema: Object.freeze({ type: 'object' }) }),
+            Object.freeze({
+              name: 'Workflow',
+              description: workflowDescription,
+              input_schema: Object.freeze({
+                type: 'object',
+                additionalProperties: false,
+                properties: Object.freeze({
+                  objective: Object.freeze({ type: 'string', description: 'Task objective.' }),
+                }),
+                required: Object.freeze(['objective']),
+              }),
+            }),
+          ]),
           thinking: Object.freeze({ type: 'adaptive' }),
           context_management: Object.freeze({ edits: Object.freeze([]) }),
           output_config: Object.freeze({ effort: 'high' }),
@@ -702,6 +717,21 @@ describe('api v1 messages route', () => {
               function: Object.freeze({
                 name: 'Bash',
                 parameters: Object.freeze({ type: 'object' }),
+              }),
+            }),
+            Object.freeze({
+              type: 'function',
+              function: Object.freeze({
+                name: 'Workflow',
+                description: workflowDescription,
+                parameters: Object.freeze({
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: Object.freeze({
+                    objective: Object.freeze({ type: 'string', description: 'Task objective.' }),
+                  }),
+                  required: Object.freeze(['objective']),
+                }),
               }),
             }),
           ]),
