@@ -62,7 +62,7 @@ describe('user-auth-service', () => {
       })
     })
 
-    test('calls BEGIN, inserts user/role/wallet, and COMMIT on success', async () => {
+    test('calls BEGIN, inserts user/roles/wallets, and COMMIT on success', async () => {
       let callIndex = 0
       const queryResults = [
         makeRows([]),
@@ -70,7 +70,7 @@ describe('user-auth-service', () => {
         makeRows([]),
         makeRows([]),
         makeRows([]),
-        makeRows([{ name: 'buyer' }]),
+        makeRows([{ name: 'buyer' }, { name: 'supplier' }]),
       ]
       const { client, query } = createClientMock(async () => {
         const result = queryResults[callIndex] ?? makeRows([])
@@ -81,7 +81,7 @@ describe('user-auth-service', () => {
       const service = createUserAuthService(client)
       const result = await service.register('user@example.com', 'password123', 'Test User')
 
-      expect(result.roles).toEqual(['buyer'])
+      expect(result.roles).toEqual(['buyer', 'supplier'])
       expect(typeof result.userId).toBe('string')
       expect(result.userId.length).toBeGreaterThan(0)
       expect(Object.isFrozen(result)).toBe(true)

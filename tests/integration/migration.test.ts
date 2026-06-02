@@ -568,6 +568,7 @@ VALUES (
       '0025_gateway_request_auth_session_attribution',
       '0026_supplier_constraint_repair',
       '0027_normalize_prolite_supplier_plan_tier',
+      '0028_backfill_dual_buyer_supplier_accounts',
     ])
 
     await applyMigrations(database as DatabaseClient)
@@ -666,6 +667,81 @@ VALUES (
     const applied = await checkMigrations(database as DatabaseClient)
 
     expect(accounts.rows[0]).toEqual({ plan_tier: 'pro' })
+    expect(applied.pendingMigrationIds).toEqual([])
+  })
+
+  test('backfills existing buyer or supplier users into dual-role marketplace accounts', async () => {
+    const database = new PGlite()
+    const migrationsBeforeDualRoleBackfill = migrations.filter((migration) => migration.id !== '0028_backfill_dual_buyer_supplier_accounts')
+
+    await database.query('BEGIN')
+    try {
+      await database.query('CREATE TABLE IF NOT EXISTS schema_migrations (id TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW())')
+      for (const migration of migrationsBeforeDualRoleBackfill) {
+        for (const statement of splitSqlStatements(migration.up)) {
+          await database.query(statement)
+        }
+        await database.query('INSERT INTO schema_migrations (id) VALUES ($1)', [migration.id])
+      }
+      await database.query('COMMIT')
+    } catch (error) {
+      await database.query('ROLLBACK')
+      throw error
+    }
+
+    await database.query(`
+INSERT INTO users (id, email, display_name, status)
+VALUES
+  ('10000000-0000-4000-8000-000000000928', 'buyer-only@example.com', 'Buyer Only', 'active'),
+  ('10000000-0000-4000-8000-000000000929', 'supplier-only@example.com', 'Supplier Only', 'active'),
+  ('10000000-0000-4000-8000-000000000930', 'admin-only@example.com', 'Admin Only', 'active')
+`)
+    await database.query(`
+INSERT INTO user_roles (user_id, role_id)
+VALUES
+  ('10000000-0000-4000-8000-000000000928', '00000000-0000-0000-0000-000000000001'),
+  ('10000000-0000-4000-8000-000000000929', '00000000-0000-0000-0000-000000000002'),
+  ('10000000-0000-4000-8000-000000000930', '00000000-0000-0000-0000-000000000003')
+`)
+    await database.query(`
+INSERT INTO wallets (id, user_id, wallet_type, currency, status, balance_usd_cents)
+VALUES
+  ('20000000-0000-4000-8000-000000000928', '10000000-0000-4000-8000-000000000928', 'buyer_cash', 'USD', 'active', 1200),
+  ('20000000-0000-4000-8000-000000000929', '10000000-0000-4000-8000-000000000929', 'supplier_payable', 'USD', 'active', 3400)
+`)
+
+    await applyMigrations(database as DatabaseClient)
+
+    const roleResult = await database.query<{ email: string; roles: string }>(`
+SELECT users.email, STRING_AGG(roles.name, ',' ORDER BY roles.name) AS roles
+FROM users
+JOIN user_roles ON user_roles.user_id = users.id
+JOIN roles ON roles.id = user_roles.role_id
+WHERE users.email IN ('buyer-only@example.com', 'supplier-only@example.com', 'admin-only@example.com')
+GROUP BY users.email
+ORDER BY users.email
+`)
+    expect(roleResult.rows).toEqual([
+      { email: 'admin-only@example.com', roles: 'admin' },
+      { email: 'buyer-only@example.com', roles: 'buyer,supplier' },
+      { email: 'supplier-only@example.com', roles: 'buyer,supplier' },
+    ])
+
+    const walletResult = await database.query<{ email: string; wallets: string | null }>(`
+SELECT users.email, STRING_AGG(wallets.wallet_type || ':' || wallets.balance_usd_cents::text, ',' ORDER BY wallets.wallet_type) AS wallets
+FROM users
+LEFT JOIN wallets ON wallets.user_id = users.id
+WHERE users.email IN ('buyer-only@example.com', 'supplier-only@example.com', 'admin-only@example.com')
+GROUP BY users.email
+ORDER BY users.email
+`)
+    expect(walletResult.rows).toEqual([
+      { email: 'admin-only@example.com', wallets: null },
+      { email: 'buyer-only@example.com', wallets: 'buyer_cash:1200,supplier_payable:0' },
+      { email: 'supplier-only@example.com', wallets: 'buyer_cash:0,supplier_payable:3400' },
+    ])
+
+    const applied = await checkMigrations(database as DatabaseClient)
     expect(applied.pendingMigrationIds).toEqual([])
   })
 })

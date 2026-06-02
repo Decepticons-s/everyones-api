@@ -69,28 +69,35 @@ describe('create funded buyer key script', () => {
     expect(userResult.rows).toHaveLength(1)
     await expect(verifyPassword(input.buyerPassword!, userResult.rows[0]!.password_hash)).resolves.toBe(true)
 
-    const roleResult = await database.query<{ count: string }>(
+    const roleResult = await database.query<{ name: string }>(
       `
-SELECT COUNT(*)::text AS count
+SELECT roles.name
 FROM user_roles
+INNER JOIN roles ON roles.id = user_roles.role_id
 WHERE user_id = $1
-  AND role_id = '00000000-0000-0000-0000-000000000001'
+ORDER BY roles.name
 `,
       [result.buyerUserId],
     )
-    expect(roleResult.rows[0]!.count).toBe('1')
+    expect(roleResult.rows.map((row) => row.name)).toEqual(['buyer', 'supplier'])
 
-    const walletResult = await database.query<{ balance_usd_cents: number }>(
+    const walletResult = await database.query<{ wallet_type: string; balance_usd_cents: number }>(
       `
-SELECT balance_usd_cents
+SELECT wallet_type, balance_usd_cents
 FROM wallets
 WHERE user_id = $1
-  AND wallet_type = 'buyer_cash'
   AND currency = 'USD'
+ORDER BY wallet_type
 `,
       [result.buyerUserId],
     )
-    expect(Number(walletResult.rows[0]!.balance_usd_cents)).toBe(2500)
+    expect(walletResult.rows.map((row) => Object.freeze({
+      walletType: row.wallet_type,
+      balanceUsdCents: Number(row.balance_usd_cents),
+    }))).toEqual([
+      { walletType: 'buyer_cash', balanceUsdCents: 2500 },
+      { walletType: 'supplier_payable', balanceUsdCents: 0 },
+    ])
 
     const keyResult = await database.query<{ key_hash: string }>(
       `SELECT key_hash FROM buyer_api_keys WHERE id = $1`,
@@ -163,6 +170,29 @@ VALUES ('20000000-0000-4000-8000-000000000777', '10000000-0000-4000-8000-0000000
     expect(transactionResult.rows).toHaveLength(1)
     expect(Number(transactionResult.rows[0]!.amount_usd_cents)).toBe(300)
     expect(Number(transactionResult.rows[0]!.balance_after_usd_cents)).toBe(2500)
+
+    const roleResult = await database.query<{ name: string }>(
+      `
+SELECT roles.name
+FROM user_roles
+INNER JOIN roles ON roles.id = user_roles.role_id
+WHERE user_id = '10000000-0000-4000-8000-000000000777'
+ORDER BY roles.name
+`,
+    )
+    expect(roleResult.rows.map((row) => row.name)).toEqual(['buyer', 'supplier'])
+
+    const supplierWalletResult = await database.query<{ balance_usd_cents: number }>(
+      `
+SELECT balance_usd_cents
+FROM wallets
+WHERE user_id = '10000000-0000-4000-8000-000000000777'
+  AND wallet_type = 'supplier_payable'
+  AND currency = 'USD'
+`,
+    )
+    expect(supplierWalletResult.rows).toHaveLength(1)
+    expect(Number(supplierWalletResult.rows[0]!.balance_usd_cents)).toBe(0)
   })
 
   test('resets an existing buyer password only when explicitly requested', async () => {

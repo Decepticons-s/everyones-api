@@ -864,4 +864,56 @@ WHERE plan_tier IS NOT NULL
 SELECT 1;
 `,
   },
+  {
+    id: '0028_backfill_dual_buyer_supplier_accounts',
+    up: `
+WITH marketplace_users AS (
+  SELECT DISTINCT user_id
+  FROM user_roles
+  WHERE role_id IN (
+    '00000000-0000-0000-0000-000000000001',
+    '00000000-0000-0000-0000-000000000002'
+  )
+)
+INSERT INTO user_roles (user_id, role_id)
+SELECT marketplace_users.user_id, roles.id
+FROM marketplace_users
+CROSS JOIN roles
+WHERE roles.id IN (
+    '00000000-0000-0000-0000-000000000001',
+    '00000000-0000-0000-0000-000000000002'
+  )
+ON CONFLICT (user_id, role_id) DO NOTHING;
+
+WITH marketplace_users AS (
+  SELECT DISTINCT user_id
+  FROM user_roles
+  WHERE role_id IN (
+    '00000000-0000-0000-0000-000000000001',
+    '00000000-0000-0000-0000-000000000002'
+  )
+)
+INSERT INTO wallets (id, user_id, wallet_type, currency, status, balance_usd_cents)
+SELECT (
+    SUBSTR(MD5(marketplace_users.user_id::text || ':' || wallet_types.wallet_type), 1, 8) || '-' ||
+    SUBSTR(MD5(marketplace_users.user_id::text || ':' || wallet_types.wallet_type), 9, 4) || '-' ||
+    SUBSTR(MD5(marketplace_users.user_id::text || ':' || wallet_types.wallet_type), 13, 4) || '-' ||
+    SUBSTR(MD5(marketplace_users.user_id::text || ':' || wallet_types.wallet_type), 17, 4) || '-' ||
+    SUBSTR(MD5(marketplace_users.user_id::text || ':' || wallet_types.wallet_type), 21, 12)
+  )::uuid,
+  marketplace_users.user_id,
+  wallet_types.wallet_type,
+  'USD',
+  'active',
+  0
+FROM marketplace_users
+CROSS JOIN (
+  VALUES ('buyer_cash'), ('supplier_payable')
+) AS wallet_types(wallet_type)
+ON CONFLICT (user_id, wallet_type, currency) DO NOTHING;
+`,
+    down: `
+SELECT 1;
+`,
+  },
 ])

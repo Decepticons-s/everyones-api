@@ -152,6 +152,30 @@ test('buyer and supplier roles can access dashboard but not admin', async ({ pag
   await expect(page).toHaveURL(/\/forbidden/)
 })
 
+test('one account with buyer and supplier roles can switch both dashboard workspaces', async ({ page }) => {
+  await mockDashboardReads(page)
+
+  await page.goto(`/api/auth/dev-session?roles=buyer,supplier&userId=${BUYER_USER_ID}`)
+  await page.goto('/dashboard')
+
+  await expect(page.getByRole('button', { name: 'Seller' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Buyer' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Seller workspace' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Buyer' }).click()
+  await expect(page.getByRole('heading', { name: 'What are you launching today?' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Console' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Wallet' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Seller' }).click()
+  await expect(page.getByRole('heading', { name: 'Seller workspace' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'My accounts' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Earnings' })).toBeVisible()
+
+  await page.goto('/admin')
+  await expect(page).toHaveURL(/\/forbidden/)
+})
+
 test('admin can access dashboard and admin workspaces', async ({ page }) => {
   await mockDashboardReads(page)
   await page.goto(`/api/auth/dev-session?roles=admin&userId=${ADMIN_USER_ID}`)

@@ -13,6 +13,7 @@ import { createBuyerApiKeyRepository, type BuyerApiKeyRecord } from '@/modules/b
 import { createDatabasePool, withDatabaseClient, type DatabaseClient } from '@/modules/database/postgres'
 
 const BUYER_ROLE_ID = '00000000-0000-0000-0000-000000000001'
+const SUPPLIER_ROLE_ID = '00000000-0000-0000-0000-000000000002'
 const DEFAULT_DISPLAY_NAME = 'Production Buyer'
 const DEFAULT_KEY_NAME = 'Production acceptance key'
 const DEFAULT_MIN_BALANCE_USD_CENTS = 10_000
@@ -196,8 +197,9 @@ async function ensureBuyer(
       ? await ensureExistingBuyerUser(client, input, existingUser, generatedPassword)
       : await createBuyerUser(client, input, generatedPassword)
 
-    await ensureBuyerRole(client, ensuredUser.buyerUserId)
+    await ensureMarketplaceRoles(client, ensuredUser.buyerUserId)
     await ensureBuyerWallet(client, ensuredUser.buyerUserId)
+    await ensureSupplierWallet(client, ensuredUser.buyerUserId)
     await client.query('COMMIT')
 
     return ensuredUser
@@ -285,14 +287,14 @@ VALUES ($1, $2, $3, $4, 'active')
   })
 }
 
-async function ensureBuyerRole(client: DatabaseClient, buyerUserId: string): Promise<void> {
+async function ensureMarketplaceRoles(client: DatabaseClient, buyerUserId: string): Promise<void> {
   await client.query(
     `
 INSERT INTO user_roles (user_id, role_id)
-VALUES ($1, $2)
+VALUES ($1, $2), ($1, $3)
 ON CONFLICT (user_id, role_id) DO NOTHING
 `,
-    [buyerUserId, BUYER_ROLE_ID],
+    [buyerUserId, BUYER_ROLE_ID, SUPPLIER_ROLE_ID],
   )
 }
 
@@ -322,6 +324,37 @@ LIMIT 1
     `
 INSERT INTO wallets (id, user_id, wallet_type, currency, status, balance_usd_cents)
 VALUES ($1, $2, 'buyer_cash', 'USD', 'active', 0)
+`,
+    [randomUUID(), buyerUserId],
+  )
+}
+
+async function ensureSupplierWallet(client: DatabaseClient, buyerUserId: string): Promise<void> {
+  const existingWallet = await client.query<WalletRow>(
+    `
+SELECT id, status, balance_usd_cents
+FROM wallets
+WHERE user_id = $1
+  AND wallet_type = 'supplier_payable'
+  AND currency = 'USD'
+LIMIT 1
+`,
+    [buyerUserId],
+  )
+  const wallet = existingWallet.rows[0]
+
+  if (wallet && wallet.status !== 'active') {
+    throw new Error('funded_buyer_supplier_wallet_not_active')
+  }
+
+  if (wallet) {
+    return
+  }
+
+  await client.query(
+    `
+INSERT INTO wallets (id, user_id, wallet_type, currency, status, balance_usd_cents)
+VALUES ($1, $2, 'supplier_payable', 'USD', 'active', 0)
 `,
     [randomUUID(), buyerUserId],
   )
