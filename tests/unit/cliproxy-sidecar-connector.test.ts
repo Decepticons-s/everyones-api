@@ -725,6 +725,55 @@ describe('CLIProxy sidecar connector', () => {
     )
   })
 
+  test('accepts streaming responses larger than management JSON body limit', async () => {
+    const largeChunkEvents = Array.from({ length: 80 }, (_, index) =>
+      JSON.stringify({
+        type: 'chunk',
+        occurredAt: new Date(Date.UTC(2026, 3, 25, 0, 2, index)).toISOString(),
+        delta: 'x'.repeat(1000),
+      }),
+    )
+    const fetchMock = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>(async () =>
+      createTextResponse({
+        status: 200,
+        body: [
+          JSON.stringify({ type: 'first_token', occurredAt: '2026-04-25T00:01:59.000Z', upstreamRequestId: 'upstream-req-1' }),
+          ...largeChunkEvents,
+          JSON.stringify({
+            type: 'usage_received',
+            occurredAt: '2026-04-25T00:03:20.000Z',
+            usage: { inputTokens: 12, outputTokens: 80_000, billableUnits: 80_012 },
+          }),
+          JSON.stringify({ type: 'completed', occurredAt: '2026-04-25T00:03:21.000Z' }),
+        ].join('\n'),
+        headers: { 'content-type': 'application/x-ndjson' },
+      }),
+    )
+    const connector = createCLIProxySidecarConnector({ config: sidecarConfig, fetch: fetchMock })
+
+    const result = await collectConnectorEvents(
+      connector.executeStreamingRequest({
+        supplierAccountId: 'supplier-account-1',
+        connectorAccountRef: 'connector-account-1',
+        authId: 'auth-id',
+        executionSessionId: 'execution-session-id',
+        provider: 'openai',
+        model: 'gpt-5.5',
+        messages: [{ role: 'user', content: 'write a long answer' }],
+        stream: true,
+      }),
+    )
+
+    expect(result).toHaveLength(83)
+    expect(result[0]).toEqual({ type: 'first_token', occurredAt: '2026-04-25T00:01:59.000Z', upstreamRequestId: 'upstream-req-1' })
+    expect(result.at(-2)).toEqual({
+      type: 'usage_received',
+      occurredAt: '2026-04-25T00:03:20.000Z',
+      usage: { inputTokens: 12, outputTokens: 80_000, billableUnits: 80_012 },
+    })
+    expect(result.at(-1)).toEqual({ type: 'completed', occurredAt: '2026-04-25T00:03:21.000Z' })
+  })
+
   test('passes OpenAI tool config to cpa-router and normalizes tool_call_delta events', async () => {
     const fetchMock = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>(async () =>
       createTextResponse({

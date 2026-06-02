@@ -93,7 +93,8 @@ const completeBusinessFailureSchema = z.strictObject({
   reason: z.literal('completion_not_completed'),
 })
 
-const maxResponseBodyBytes = 64 * 1024
+const maxJsonResponseBodyBytes = 64 * 1024
+const maxStreamingResponseBodyBytes = 2 * 1024 * 1024
 const maxStreamingLineBytes = 64 * 1024
 const maxPlatformTimeoutMs = 2_147_483_647
 const startPath = '/supplier-connections/start'
@@ -365,7 +366,7 @@ async function* executeStreamingRequest(
       }
 
       totalBytes += value.byteLength
-      if (totalBytes > maxResponseBodyBytes) {
+      if (totalBytes > maxStreamingResponseBodyBytes) {
         await reader.cancel()
         throw new Error('cliproxy_sidecar_response_too_large')
       }
@@ -493,7 +494,7 @@ async function readBoundedResponseBody(response: Response): Promise<string> {
 
     byteLength += value.byteLength
 
-    if (byteLength > maxResponseBodyBytes) {
+    if (byteLength > maxJsonResponseBodyBytes) {
       await reader.cancel()
       throw new Error('cliproxy_sidecar_response_too_large')
     }
